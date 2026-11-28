@@ -121,12 +121,27 @@ obter a URI selecionada e os flags de permissão.
 
 A estrutura `ANativeActivity` expõe a referência Java da Activity e o JNI para
 chamar APIs do framework; isso não adiciona o callback de retorno ausente. Uma
-solução comum exigiria uma Activity derivada que encaminhasse o resultado a
-Rust por JNI, ou outro host Android que fornecesse esse canal. Como o host
+solução SAF completa exigiria uma Activity derivada que encaminhasse o resultado
+a Rust por JNI, ou outro host Android que fornecesse esse canal. Como o host
 atual e a regra de implementação do Aceris são Rust-only, não introduzir uma
-classe Java/Kotlin silenciosamente para contornar o limite. Até existir uma
-solução compatível e autorizada, manter a entrada de caminho como fallback e
-não persistir uma URI que a biblioteca ainda não consegue enumerar nem abrir.
+classe Java/Kotlin silenciosamente para contornar o limite. Nenhuma URI SAF é
+falsamente persistida nem tratada como caminho local.
+
+#### Navegador local Android (implementado)
+
+A ação de importar pasta abre um navegador escrito em Rust quando o host informa
+acesso ao armazenamento compartilhado. A raiz é o caminho do armazenamento
+externo fornecido pelo próprio Android; o navegador canonicaliza a raiz e cada
+diretório aberto, limita a navegação a descendentes dessa raiz e não segue
+entradas de link simbólico. A seleção adiciona o caminho local escolhido à
+configuração de pastas da biblioteca já existente e inicia a varredura normal.
+
+A navegação funciona por toque, D-pad e controle físico. A lista aceita gesto
+vertical para percorrer diretórios longos. Este recurso **não é o seletor SAF**:
+ele só mostra pastas que o processo pode enumerar abaixo da raiz montada. Não
+seleciona provedores de documentos, arquivos em nuvem nem volumes que não
+estejam acessíveis por esse caminho. Se a raiz não puder ser aberta, a entrada
+manual de caminho continua disponível como fallback.
 
 #### Acesso ao armazenamento compartilhado (implementado)
 

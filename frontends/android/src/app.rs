@@ -249,7 +249,8 @@ impl FolderPickerState {
             return;
         }
         let last = self.directories.len().saturating_sub(1) as i64;
-        self.selected = (self.selected as i64 + i64::from(delta.signum())).clamp(0, last) as usize;
+        self.selected = (self.selected as i64 + i64::from(delta))
+            .clamp(0, last) as usize;
         let visible_rows = visible_rows.max(1);
         if self.selected < self.first_visible {
             self.first_visible = self.selected;
@@ -752,7 +753,7 @@ fn render_folder_picker_overlay(
             .notice()
             .unwrap_or("D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR"),
         if picker.notice().is_some() {
-            brand::ACCENT_GREEN_LIGHT
+            brand::ACCENT_RED_LIGHT
         } else {
             brand::TEXT_MUTED
         },
@@ -2802,19 +2803,34 @@ impl App {
             return;
         }
         if self.pointers.is_empty() {
-            let Some((x, y)) = previous.values().next().copied() else {
+            let Some((end_x, end_y)) = previous.values().next().copied() else {
                 self.folder_picker_tap = None;
                 return;
             };
-            if self.folder_picker_tap.take().is_none() {
+            let Some((_start_x, start_y)) = self.folder_picker_tap.take() else {
+                return;
+            };
+            let end_x = end_x.round() as i32;
+            let end_y = end_y.round() as i32;
+            let dragged_y = end_y - start_y;
+            let drag_threshold = (self.height as i32 / 80).max(12);
+            if dragged_y.abs() >= drag_threshold {
+                let row_height = folder_picker_layout(self.width, self.height)
+                    .map_or(28, |layout| layout.row_height) as f32;
+                let mut rows = (-(dragged_y as f32) / row_height).round() as i32;
+                if rows == 0 {
+                    rows = -dragged_y.signum();
+                }
+                self.move_folder_picker_selection(rows);
                 return;
             }
+
             let hit = self.folder_picker.as_ref().and_then(|picker| {
                 folder_picker_hit_test(
                     self.width,
                     self.height,
-                    x.round() as i32,
-                    y.round() as i32,
+                    end_x,
+                    end_y,
                     picker,
                 )
             });
@@ -3784,6 +3800,34 @@ mod tests {
                 .iter()
                 .any(|path| path == &selected)
         );
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn folder_picker_selection_scrolls_multiple_rows_and_clamps_at_the_edges() {
+        let (_app, dir) = app_with_games(0);
+        let root = dir.join("folder-picker-scroll");
+        for index in 0..8 {
+            fs::create_dir_all(root.join(format!("Folder-{index}"))).unwrap();
+        }
+
+        let mut picker = FolderPickerState::open(root).unwrap();
+        picker.move_selection(6, 3);
+        assert_eq!(picker.selected, 6);
+        assert_eq!(picker.first_visible(), 4);
+
+        picker.move_selection(-4, 3);
+        assert_eq!(picker.selected, 2);
+        assert_eq!(picker.first_visible(), 2);
+
+        picker.move_selection(-20, 3);
+        assert_eq!(picker.selected, 0);
+        assert_eq!(picker.first_visible(), 0);
+
+        picker.move_selection(20, 3);
+        assert_eq!(picker.selected, 7);
+        assert_eq!(picker.first_visible(), 5);
 
         fs::remove_dir_all(dir).ok();
     }
