@@ -3074,3 +3074,14 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Limite: isso somente identifica a imagem que os fluxos principais desktop/Android carregaram. Não implementa captura/restauração de `System`, não ativa Save/Load na UI e não torna os save states jogáveis. As entradas C ABI especializadas do Android que chamam loaders com chaves explícitas ainda não usam esse wrapper; não afirmar cobertura desses caminhos.
 - Nenhum loader interno de CPU/Thumb, PICA200, DSP/CSND, SVC ou rotina de snapshot foi modificado. Nenhuma ROM, firmware, chave ou dado derivado foi usado. Somente `main`.
 - Commits: `54eba1c` export do módulo; `2687c19` API; `d4b38b5` desktop; `4f892bc` app Android; `098decde` testes sintéticos. A CI e o APK do HEAD `098decde` ainda precisam concluir antes de validar esta etapa.
+
+
+## Revalidação do bootstrap de memória e ResourceLimit — 28/11/2026 (ChatGPT)
+
+- Revisado o código atual de `crates/aceris-core/src/loader/ncsd/session.rs`: SVC 0x38, 0x39 e 0x3A já estão ligados ao dispatcher. `ResourceLimit` usa handle tipado; COMMIT é derivado do address space ativo e os contadores modelados vêm do scheduler/tabela de objetos.
+- `ControlMemory` cobre no modelo atual heap APPLICATION ALLOC/FREE, MAP/UNMAP, PROTECT e FCRAM linear ALLOC/FREE. Os testes incluem `resource_limit_svc_reports_commit_pool_and_live_process_usage`, `resource_limit_budget_drives_control_memory_application_heap_allocation`, `control_memory_allocates_and_frees_application_heap_through_raw_svc_registers` e `control_memory_maps_and_unmaps_regular_heap_aliases`.
+- CI confirmada no HEAD `980d653252d128e9452a4d98e6a29c9410c5484b`, workflow [46200415859](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46200415859): Windows, Ubuntu, macOS e Android ARM64 concluíram com sucesso para os jobs publicados.
+- O diagnóstico de Super Mario 64 3DS Port no relatório de 25/11 continua sendo histórico. O teste com o CIA não foi repetido; a implementação sintética não autoriza afirmar que o jogo inicializa.
+- Próximo escopo de kernel: `MEMOP_RESERVE`/`MEMSTATE_RESERVED`, seletores de região APP/SYSTEM/BASE, promoção de reservado a privado, accounting real por classe e persistência/restore do estado reservado. Não substituir os limites de ResourceLimit por constantes sem origem.
+- Atualizados `docs/PERFORMANCE_TESTING.md` e `docs/ROADMAP.md` para que próximas sessões não confundam o bloqueio histórico com o código atual.
+- Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
