@@ -11843,6 +11843,48 @@ mod tests {
     }
 
     #[test]
+    fn console_collection_controller_moves_from_rail_to_games_and_commands() {
+        let mut library = library(6);
+
+        library.move_selection_responsive(-1, 1000, 600);
+        assert_eq!(library.home_focus, HomeFocus::Navigation);
+        assert_eq!(library.home_navigation_selected, 1);
+
+        library.move_selection_responsive(1, 1000, 600);
+        assert_eq!(library.home_navigation_selected, 2);
+        library.move_selection_horizontal_responsive(1, 1000, 600);
+        assert_eq!(library.home_focus, HomeFocus::Games);
+
+        library.move_selection_horizontal_responsive(1, 1000, 600);
+        assert_eq!(library.selected, 1);
+        library.move_selection_responsive(1, 1000, 600);
+        assert_eq!(library.selected, 4);
+        library.move_selection_responsive(1, 1000, 600);
+        assert_eq!(library.home_focus, HomeFocus::Actions);
+        assert_eq!(library.home_action_selected, 0);
+
+        library.move_selection_horizontal_responsive(1, 1000, 600);
+        assert_eq!(library.home_action_selected, 1);
+        assert_eq!(
+            library.activate_console_collection_selection(),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.favorite_count(), 1);
+
+        // Focus can return to the rail and activate a different destination.
+        library.move_selection_responsive(-1, 1000, 600);
+        assert_eq!(library.home_focus, HomeFocus::Games);
+        library.move_selection_horizontal_responsive(-1, 1000, 600);
+        assert_eq!(library.home_focus, HomeFocus::Navigation);
+        library.home_navigation_selected = 4;
+        assert_eq!(
+            library.activate_console_collection_selection(),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
+    #[test]
     fn console_collection_rail_tabs_and_game_cards_are_interactive() {
         let mut library = library(6);
 
