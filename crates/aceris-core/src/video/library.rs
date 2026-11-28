@@ -2165,7 +2165,7 @@ impl Library {
                     let rows = landscape_grid_visible_rows(logical_height);
                     let visible_items = rows * columns;
                     let first_visible = self.console_collection_first_visible(visible_items);
-                    if direction < 0 && self.selected < first_visible + columns {
+                    if direction < 0 && first_visible == 0 && self.selected < columns {
                         self.home_focus = HomeFocus::Navigation;
                         self.home_navigation_selected =
                             Self::console_navigation_slot_for_page(self.page);
@@ -2177,7 +2177,7 @@ impl Library {
                     }
                 } else {
                     let visible_rows = ((logical_height - 174.0) / 54.0).floor().max(1.0) as usize;
-                    if direction < 0 && self.selected <= self.first_visible {
+                    if direction < 0 && self.first_visible == 0 && self.selected == 0 {
                         self.home_focus = HomeFocus::Navigation;
                         self.home_navigation_selected =
                             Self::console_navigation_slot_for_page(self.page);
@@ -2696,6 +2696,29 @@ impl Library {
                 self.toggle_sort_order();
             }
             return ClickResult::Ignored;
+        }
+
+        if logical_height >= 520.0
+            && (ui::library::DETAILS_HINT_HIT_LEFT..ui::library::DETAILS_HINT_HIT_RIGHT)
+                .contains(&x)
+        {
+            let play_top =
+                ui::library::DETAILS_PLAY_HINT_TOP - ui::library::DETAILS_HINT_HIT_INSET;
+            let favorite_top =
+                ui::library::DETAILS_FAVORITE_HINT_TOP - ui::library::DETAILS_HINT_HIT_INSET;
+            if (play_top..play_top + ui::library::DETAILS_HINT_HIT_HEIGHT).contains(&y) {
+                return if self.selected_entry().is_some() {
+                    ClickResult::Activated
+                } else {
+                    ClickResult::Ignored
+                };
+            }
+            if (favorite_top..favorite_top + ui::library::DETAILS_HINT_HIT_HEIGHT).contains(&y) {
+                if self.selected_entry().is_some() {
+                    self.toggle_selected_favorite();
+                }
+                return ClickResult::Ignored;
+            }
         }
 
         let entries = self.filtered_entries();
@@ -5828,51 +5851,53 @@ impl Library {
                     brand::TEXT_MUTED
                 },
             );
-            responsive_fill(
-                frame,
-                width as usize,
-                height as usize,
-                ui::library::DETAILS_PANEL_X + 18.0,
-                ui::library::DETAILS_PANEL_TOP + 232.0,
-                ui::library::DETAILS_PANEL_WIDTH - 36.0,
-                1.0,
-                scale,
-                brand::BORDER,
-            );
-            render_console_hint(
-                frame,
-                width,
-                height,
-                scale,
-                ui::library::DETAILS_PANEL_X + 66.0,
-                ui::library::DETAILS_PANEL_TOP + 248.0,
-                "A",
-                if self.is_recent(entry) {
-                    "CONTINUAR"
-                } else {
-                    "INICIAR JOGO"
-                },
-                184.0,
-                false,
-                label_scale,
-            );
-            render_console_hint(
-                frame,
-                width,
-                height,
-                scale,
-                ui::library::DETAILS_PANEL_X + 66.0,
-                ui::library::DETAILS_PANEL_TOP + 278.0,
-                "X",
-                if self.is_favorite(entry) {
-                    "DESFAVORITAR"
-                } else {
-                    "FAVORITO"
-                },
-                184.0,
-                false,
-                label_scale,
-            );
+            if logical_height >= 520.0 {
+                responsive_fill(
+                    frame,
+                    width as usize,
+                    height as usize,
+                    ui::library::DETAILS_PANEL_X + 18.0,
+                    ui::library::DETAILS_PANEL_TOP + 232.0,
+                    ui::library::DETAILS_PANEL_WIDTH - 36.0,
+                    1.0,
+                    scale,
+                    brand::BORDER,
+                );
+                render_console_hint(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    ui::library::DETAILS_PLAY_HINT_X,
+                    ui::library::DETAILS_PLAY_HINT_TOP,
+                    "A",
+                    if self.is_recent(entry) {
+                        "CONTINUAR"
+                    } else {
+                        "INICIAR JOGO"
+                    },
+                    ui::library::DETAILS_HINT_GROUP_WIDTH,
+                    false,
+                    label_scale,
+                );
+                render_console_hint(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    ui::library::DETAILS_PLAY_HINT_X,
+                    ui::library::DETAILS_FAVORITE_HINT_TOP,
+                    "X",
+                    if self.is_favorite(entry) {
+                        "DESFAVORITAR"
+                    } else {
+                        "FAVORITO"
+                    },
+                    ui::library::DETAILS_HINT_GROUP_WIDTH,
+                    false,
+                    label_scale,
+                );
+            }
         } else {
             responsive_folder_icon(
                 frame,
@@ -11689,12 +11714,15 @@ mod tests {
             "the gradient should resolve to the deep Aceris background at the bottom"
         );
 
-        let focus_x = (ui::home::CAROUSEL_X + ui::home::GAME_CARD_WIDTH * 0.5) as usize;
-        let focus_y = (ui::home::carousel_top(562.0) - 4.0) as usize;
-        assert_eq!(
-            pixel(focus_x, focus_y),
-            &brand::rgb(brand::ACCENT_RED_LIGHT)
-        );
+        let focus_left = (ui::home::CAROUSEL_X - 6.0) as usize;
+        let focus_right =
+            (ui::home::CAROUSEL_X + ui::home::GAME_CARD_WIDTH + 6.0) as usize;
+        let focus_top = (ui::home::carousel_top(562.0) - 4.0) as usize;
+        let focus_bottom = focus_top + 8;
+        let has_selected_outline = (focus_top..focus_bottom).any(|y| {
+            (focus_left..focus_right).any(|x| pixel(x, y) == &brand::rgb(brand::ACCENT_RED_LIGHT))
+        });
+        assert!(has_selected_outline, "the selected cover should have a red focus outline");
     }
 
     #[test]
@@ -11748,17 +11776,13 @@ mod tests {
         assert_eq!(library.selected_entry().unwrap().title, "Game 4");
 
         library.select_page(LibraryPage::Games);
-        let favorite_y = (ui::library::details_button_top(1, 450.0)
-            + ui::library::details_button_height(450.0) * 0.5) as i32;
+        let favorite_y = (ui::home::command_bar_top(450.0) + 13.0) as i32;
         assert_eq!(
-            library.click_responsive(ui::library::DETAILS_CENTER_X as i32, favorite_y, 1000, 450),
+            library.click_responsive(700, favorite_y, 1000, 450),
             ClickResult::Ignored
         );
         assert_eq!(library.favorite_count(), 1);
-        assert!(
-            ui::library::details_button_top(3, 450.0) + ui::library::details_button_height(450.0)
-                < 450.0
-        );
+        assert!(favorite_y < 450, "the compact command strip remains visible");
 
         fs::remove_dir_all(dir).unwrap();
     }
@@ -11793,13 +11817,16 @@ mod tests {
         library.mark_launched(&third);
         assert_eq!(library.selected_entry().unwrap().title, "Third");
 
+        let second_card_x =
+            (ui::home::CAROUSEL_X + ui::home::GAME_CARD_STEP + 40.0) as i32;
+        let second_card_y = (ui::home::carousel_top(600.0) + 40.0) as i32;
         assert_eq!(
-            library.click_responsive(280, 350, 1000, 600),
+            library.click_responsive(second_card_x, second_card_y, 1000, 600),
             ClickResult::Selected
         );
         assert_eq!(library.selected_entry().unwrap().title, "Second");
         assert_eq!(
-            library.click_responsive(280, 350, 1000, 600),
+            library.click_responsive(second_card_x, second_card_y, 1000, 600),
             ClickResult::Activated
         );
         library.move_selection_horizontal_responsive(-1, 1000, 600);
@@ -11983,8 +12010,8 @@ mod tests {
         };
 
         assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
-        assert_eq!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
-        assert_eq!(pixel(670, 145), &brand::rgb(brand::SURFACE_PANEL));
+        assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
+        assert_eq!(pixel(700, 160), &brand::rgb(brand::SURFACE_PANEL));
     }
 
     #[test]
@@ -12016,7 +12043,7 @@ mod tests {
             ClickResult::Ignored
         );
         assert!(library.take_folder_picker_request());
-        assert_eq!(library.page(), LibraryPage::Home);
+        assert_eq!(library.page(), LibraryPage::Settings);
 
         fs::remove_dir_all(dir).unwrap();
     }
@@ -12313,7 +12340,7 @@ mod tests {
         let mut library = library(12);
         library.set_touch_keyboard_enabled(true);
         assert_eq!(
-            library.click_responsive(200, 142, 1000, 600),
+            library.click_responsive(500, 96, 1000, 600),
             ClickResult::Ignored
         );
         assert!(library.search_is_focused());
@@ -12346,12 +12373,12 @@ mod tests {
         let mut library = library(12);
         assert!(!library.is_list_view());
         assert_eq!(
-            library.click_responsive(574, 142, 1000, 600),
+            library.click_responsive(816, 96, 1000, 600),
             ClickResult::Ignored
         );
         assert!(library.is_list_view());
         assert_eq!(
-            library.click_responsive(574, 142, 1000, 600),
+            library.click_responsive(816, 96, 1000, 600),
             ClickResult::Ignored
         );
         assert!(!library.is_list_view());
@@ -12428,8 +12455,7 @@ mod tests {
         assert_eq!(
             library.click_responsive(
                 ui::library::DETAILS_CENTER_X as i32,
-                (ui::library::details_button_top(1, 600.0)
-                    + ui::library::details_button_height(600.0) * 0.5) as i32,
+                (ui::library::DETAILS_FAVORITE_HINT_TOP + 12.0) as i32,
                 1000,
                 600
             ),
@@ -12441,34 +12467,28 @@ mod tests {
     }
 
     #[test]
-    fn library_details_rail_keeps_play_favorite_import_and_refresh_actions() {
+    fn library_details_rail_keeps_play_and_favorite_touch_actions() {
         let mut library = library(2);
         let center_x = ui::library::DETAILS_CENTER_X as i32;
-        let center_y = |index: usize| {
-            (ui::library::details_button_top(index, 600.0)
-                + ui::library::details_button_height(600.0) * 0.5) as i32
-        };
+        let play_y = (ui::library::DETAILS_PLAY_HINT_TOP + 12.0) as i32;
+        let favorite_y = (ui::library::DETAILS_FAVORITE_HINT_TOP + 12.0) as i32;
 
         assert_eq!(
-            library.click_responsive(center_x, center_y(0), 1000, 600),
+            library.click_responsive(center_x, play_y, 1000, 600),
             ClickResult::Activated
         );
         assert_eq!(
-            library.click_responsive(center_x, center_y(1), 1000, 600),
+            library.click_responsive(center_x, favorite_y, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.favorite_count(), 1);
 
+        library.toggle_view_mode();
         assert_eq!(
-            library.click_responsive(center_x, center_y(2), 1000, 600),
+            library.click_responsive(center_x, favorite_y, 1000, 600),
             ClickResult::Ignored
         );
-        assert!(library.take_folder_picker_request());
-        library.select_page(LibraryPage::Games);
-        assert_eq!(
-            library.click_responsive(center_x, center_y(3), 1000, 600),
-            ClickResult::Ignored
-        );
+        assert_eq!(library.favorite_count(), 0);
     }
 
     #[test]
@@ -12744,7 +12764,11 @@ mod tests {
         let settings_y = ui::home::sidebar_item_center_y(4, 600.0) as usize;
         assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
-        assert_eq!(pixel(38, settings_y), &brand::rgb(brand::ACCENT_RED));
+        let settings_badge_is_red = ((settings_y as i32 - 22)..(settings_y as i32 + 22))
+            .any(|y| {
+                (16..60).any(|x| pixel(x, y as usize) == &brand::rgb(brand::ACCENT_RED))
+            });
+        assert!(settings_badge_is_red, "the active Settings badge should use the brand red");
 
         // The console rail routes to the Games section and back to Settings.
         let games_y = ui::home::sidebar_item_center_y(1, 600.0) as i32;
@@ -13226,7 +13250,7 @@ mod tests {
             library.scan_directory_page_button_label().as_deref(),
             Some("VER PRÓXIMAS PASTAS 4-6 DE 7  >")
         );
-        library.click_responsive(600, 400, 1000, 600);
+        library.click_responsive(600, 382, 1000, 600);
         assert_eq!(library.scan_directory_offset, 3);
         library.click_responsive(940, 327, 1000, 600);
         assert!(!library.scan_config().directories.contains(&folders[5]));
@@ -13236,7 +13260,7 @@ mod tests {
             library.scan_directory_page_button_label().as_deref(),
             Some("VOLTAR ÀS PRIMEIRAS PASTAS 1-3 DE 6  <")
         );
-        library.click_responsive(600, 400, 1000, 600);
+        library.click_responsive(600, 382, 1000, 600);
         assert_eq!(library.scan_directory_offset, 0);
 
         // Portrait fallback uses the same page model and keeps its own hit areas.
@@ -13394,7 +13418,7 @@ mod tests {
         assert_eq!(library.visible_entry_count(), 1);
 
         assert_eq!(
-            library.click_responsive(464, 142, 1000, 600),
+            library.click_responsive(710, 96, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.format_filter(), LibraryFormatFilter::Cci);

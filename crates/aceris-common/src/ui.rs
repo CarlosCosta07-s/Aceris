@@ -60,6 +60,16 @@ pub mod library {
     pub const DETAILS_BUTTON_WIDTH: f32 = 188.0;
     pub const DETAILS_BUTTON_HEIGHT: f32 = 32.0;
 
+    /// Touch targets for the Play and Favorite hints in the landscape details rail.
+    pub const DETAILS_PLAY_HINT_X: f32 = DETAILS_PANEL_X + 66.0;
+    pub const DETAILS_PLAY_HINT_TOP: f32 = DETAILS_PANEL_TOP + 248.0;
+    pub const DETAILS_FAVORITE_HINT_TOP: f32 = DETAILS_PANEL_TOP + 278.0;
+    pub const DETAILS_HINT_GROUP_WIDTH: f32 = 184.0;
+    pub const DETAILS_HINT_HIT_LEFT: f32 = DETAILS_PANEL_X + 36.0;
+    pub const DETAILS_HINT_HIT_RIGHT: f32 = DETAILS_PANEL_X + DETAILS_PANEL_WIDTH - 20.0;
+    pub const DETAILS_HINT_HIT_INSET: f32 = 4.0;
+    pub const DETAILS_HINT_HIT_HEIGHT: f32 = 28.0;
+
     pub fn details_panel_height(logical_height: f32) -> f32 {
         if logical_height < 520.0 {
             (logical_height - 216.0).clamp(180.0, DETAILS_PANEL_HEIGHT)
