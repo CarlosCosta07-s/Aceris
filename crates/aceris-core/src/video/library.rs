@@ -2176,8 +2176,7 @@ impl Library {
                         self.move_grid_selection(direction * columns as i32, visible_items);
                     }
                 } else {
-                    let visible_rows =
-                        ((logical_height - 174.0) / 54.0).floor().max(1.0) as usize;
+                    let visible_rows = ((logical_height - 174.0) / 54.0).floor().max(1.0) as usize;
                     if direction < 0 && self.selected <= self.first_visible {
                         self.home_focus = HomeFocus::Navigation;
                         self.home_navigation_selected =
@@ -2206,9 +2205,8 @@ impl Library {
                 }
             }
             HomeFocus::Actions => {
-                self.home_action_selected = (self.home_action_selected as i64
-                    + i64::from(direction))
-                .clamp(0, 3) as usize;
+                self.home_action_selected =
+                    (self.home_action_selected as i64 + i64::from(direction)).clamp(0, 3) as usize;
             }
             HomeFocus::Games => {
                 if direction < 0 && self.selected == 0 {
