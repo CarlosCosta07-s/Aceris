@@ -545,13 +545,16 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 
 ## Kernel ARM11 — ResourceLimit e heap após correções do bootstrap (28/11/2026)
 
+- [ ] Validar em hardware/firmware legítimo se `MEMOP_RESERVE` é aceito e quais resultados/condições são corretos; se a evidência confirmar que o kernel não o suporta, ajustar o SVC para reproduzir a rejeição em vez do modelo experimental.
+- [ ] Adicionar commit parcial e regras de proteção para subfaixas reservadas somente depois de confirmar a semântica física; não inferir esses comportamentos do nome da operação.
+
 - [x] Integrar SVCs `GetResourceLimit` (0x38), `GetResourceLimitLimitValues` (0x39) e `GetResourceLimitCurrentValues` (0x3A) ao dispatcher da sessão; criar handle tipado e validar ponteiros, handle, quantidade e IDs de recurso.
 - [x] Consultar `RESLIMIT_COMMIT`: limite configurado de 64 MiB no perfil Old 3DS atual e uso calculado com segmentos do processo, stack, regiões dinâmicas e FCRAM linear.
 - [x] Implementar valores atuais modelados para THREAD, EVENT, MUTEX, SEMAPHORE, TIMER, SHAREDMEMORY e ADDRESSARBITER, contando objetos únicos em vez de handles duplicados.
 - [x] Cobrir a sequência ResourceLimit → orçamento disponível → `ControlMemory(MEMOP_ALLOC)` e verificar que o COMMIT aumenta pelo tamanho da região alocada.
 - [x] Cobrir `ControlMemory` para heap regular ALLOC/FREE, aliases MAP/UNMAP, PROTECT e alocação/liberação linear nas áreas suportadas pelo modelo atual.
 - [~] Limites máximos de THREAD/EVENT/MUTEX/SEMAPHORE/TIMER/SHAREDMEMORY/ADDRESSARBITER ainda são valores do perfil configurado Old 3DS, não valores extraídos integralmente de cada exheader. CPU_TIME está desativado/representado por zero nesse perfil.
-- [ ] Implementar `MEMOP_RESERVE` e `MEMSTATE_RESERVED`, incluindo alocação posterior sobre faixa reservada, liberação, `QueryMemory`, contabilização COMMIT e round-trip do estado da address space.
+- [~] Modelo experimental de `MEMOP_RESERVE`/`MEMSTATE_RESERVED` no heap APPLICATION: reserva sem permissões, promoção por ALLOC de base/tamanho exatos, FREE, `QueryMemory`, accounting COMMIT separado e persistência v3; cobertura sintética adicionada. A aceitação e a semântica de operação em hardware real permanecem sem confirmação.
 - [ ] Interpretar e validar os seletores `MEMOP_REGION_APP`, `MEMOP_REGION_SYSTEM` e `MEMOP_REGION_BASE`; SYSTEM/BASE exigem regiões e accounting próprios, não devem ser simulados pelo heap APPLICATION.
 - [ ] Completar accounting por classe de memória e ciclo de vida multi-processo antes de expor limites como completos ou aceitar múltiplos espaços guest.
 - [x] CI do HEAD `980d653252d128e9452a4d98e6a29c9410c5484b` aprovada em 28/11/2026: testes/builds em Ubuntu, Windows e macOS e build Android ARM64. Execução: [46200415859](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46200415859).
