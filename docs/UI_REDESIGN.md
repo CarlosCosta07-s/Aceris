@@ -63,7 +63,7 @@ The visual quality bar is a finished first-party console interface: precise alig
 4. **Recent** — recently launched titles and clear empty state.
 5. **Homebrew** — homebrew collection with the same consistent browsing behavior.
 6. **Game details** — title identity, cover/icon when supplied by valid metadata, file/container information, favorite action and launch action.
-7. **Settings** — grouped pages for Library, Performance, Controls, Display and Interface; each setting needs a concise explanation and an obvious current value.
+7. **Settings** — a console-style two-column screen: Library, Performance and Controls categories in a left selector, with large option cards and current values in the right pane. Existing folder, scan, performance, deadzone and virtual-control persistence contracts remain unchanged.
 8. **In-game quick menu** — focused overlay with Continue, Restart, Library, Screen layout, Swap screens, Screenshot and available diagnostics. Destructive actions require confirmation.
 
 ## Component library
