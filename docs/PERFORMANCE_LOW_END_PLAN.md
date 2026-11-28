@@ -1,6 +1,6 @@
 # Plano de desempenho para PCs e dispositivos de entrada
 
-**Revisão:** 27/11/2026  
+**Revisão:** 28/11/2026  
 **Escopo:** execução ARM11, memória, recompilação, PICA200, apresentação, Android e builds desktop.  
 **Objetivo:** fazer o Aceris alcançar velocidade de emulação sustentável em hardware modesto, mantendo uma experiência de maior qualidade em máquinas mais fortes.
 
@@ -56,7 +56,7 @@ O projeto já possui benchmark release com aquecimento, amostras por quadro, mé
 
 ### 4.1 CPU ARM11: interpreter rápido antes do JIT
 
-1. **Cache de instruções decodificadas por bloco:** decodificar A32/Thumb uma vez e reutilizar a representação enquanto a página de código continuar válida. O bloco deve terminar em branch, SVC, exceção, operação CP15 relevante, evento, acesso MMIO ou outro ponto de sincronização necessário.
+1. **Decodificação e cache de execução:** A32 já usa cache de instruções decodificadas e blocos IR limitados a texto executável imutável. Thumb agora tem cache por codificação de 16 bits para shifts imediatos, ADD/SUB de três registradores/imediato e MOV/CMP/ADD/SUB imediato; as demais famílias continuam no interpretador preciso. Como a chave é a própria instrução, escritas e remapeamentos de código não exigem invalidação desse cache. A extensão para blocos IR Thumb ainda precisa respeitar branches, exceções, pontos de sincronização e limites de fetch.
 2. **Fast path de memória por página:** resolver rapidamente páginas comuns de RAM/FCRAM, mantendo verificação de privilégio/permissão, alinhamento, endianness, TLB, atributos, D-cache e fallback para MMIO/fault. A otimização não pode transformar toda a memória em um ponteiro plano.
 3. **Menos trabalho por instrução:** remover alocações e consultas repetidas apenas quando o perfil demonstrar que estão no caminho quente; manter scratch buffers, tabelas de decodificação e estruturas de tamanho fixo quando forem comprovadamente mais eficientes.
 4. **Escalonador por deadlines/eventos:** executar blocos maiores entre pontos de verificação quando for seguro, mas continuar respeitando orçamento de instruções, IRQ/FIQ, timers, WFI/WFE, IPC e conclusão GSP. O tamanho do bloco deve ser limitado por eventos pendentes.
@@ -147,7 +147,7 @@ O workspace já usa `opt-level = 3`, Thin LTO e um codegen unit no perfil releas
 
 ## 8. Próximo trabalho concreto
 
-A primeira mudança de código orientada por este plano deve ser **um cache de blocos ARM/Thumb decodificados, alimentado pelo perfil atual**, acompanhado de um fast path seguro para páginas de memória comuns. Não começar pelo JIT completo nem por micro-otimizações aleatórias. O novo caminho será comparado com o interpretador atual em testes diferenciais e no benchmark de sessão.
+O primeiro estágio já existe para A32: cache de decodificação, IR próprio e blocos limitados a texto imutável. O novo passo acrescenta decodificação em cache para as famílias aritméticas Thumb de uso comum e as compara exaustivamente com o interpretador de referência. Ainda não há medição de ganho em jogo real; o próximo marco é ampliar Thumb para blocos IR com fetch de 16 bits seguro, depois medir por benchmark antes de avançar ao JIT completo. O fast path de memória continuará sujeito às mesmas regras de MMU, privilégio, cache e MMIO.
 
 Depois dessa etapa, o projeto poderá avançar para IR/JIT. Paralelamente, a renderização PICA200 acelerada deve ser planejada como uma fase própria: a GPU host atual ainda é presenter de LCD, não substituto do rasterizador PICA200.
 

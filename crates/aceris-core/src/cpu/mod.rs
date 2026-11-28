@@ -159,6 +159,8 @@ pub struct Arm11Core {
     decode_cache: decode_cache::DecodeCache,
     /// Straight-line A32 blocks from bus-certified immutable executable text.
     block_cache: block_cache::BlockCache,
+    /// Decoded hot 16-bit Thumb arithmetic forms, keyed by instruction encoding.
+    thumb_decode_cache: thumb::ThumbDecodeCache,
     /// `r0`-`r15`. While an instruction executes, `r15` holds the address of
     /// that instruction; operand reads of `pc` add the pipeline offset.
     pub regs: [u32; 16],
@@ -722,7 +724,7 @@ impl Arm11Core {
             self.branch_taken = false;
             let (mut event, size) = if thumb {
                 (
-                    self.execute_thumb(bus, instruction)?,
+                    self.execute_thumb_fast(bus, instruction)?,
                     THUMB_INSTRUCTION_SIZE,
                 )
             } else {

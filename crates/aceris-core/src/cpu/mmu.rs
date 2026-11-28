@@ -1593,7 +1593,7 @@ impl Arm11Core {
 
                 self.branch_taken = false;
                 let execution = if thumb {
-                    self.execute_thumb(&mut mmu, instruction)
+                    self.execute_thumb_fast(&mut mmu, instruction)
                         .map(|event| (event, THUMB_INSTRUCTION_SIZE))
                 } else {
                     self.execute_arm_cached(&mut mmu, instruction)

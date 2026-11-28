@@ -14,6 +14,111 @@ use aceris_common::{Error, Result};
 /// Offset applied when a Thumb instruction reads `pc`.
 const PC_OFFSET: u32 = 4;
 
+/// Bounded decode cache for frequent 16-bit Thumb arithmetic encodings.
+const THUMB_DECODE_CACHE_ENTRIES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThumbFastOp {
+    Generic,
+    ShiftImmediate {
+        kind: ShiftKind,
+        amount: u8,
+        rs: u8,
+        rd: u8,
+    },
+    AddSubtract {
+        immediate: bool,
+        subtract: bool,
+        operand: u8,
+        rn: u8,
+        rd: u8,
+    },
+    Immediate {
+        operation: u8,
+        rd: u8,
+        value: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ThumbDecodeEntry {
+    encoding: u16,
+    operation: ThumbFastOp,
+}
+
+const EMPTY_THUMB_DECODE_ENTRY: ThumbDecodeEntry = ThumbDecodeEntry {
+    encoding: u16::MAX,
+    operation: ThumbFastOp::Generic,
+};
+
+/// Encoding-keyed cache; code writes and remaps need no address invalidation.
+#[derive(Clone, Debug)]
+pub(super) struct ThumbDecodeCache {
+    entries: Box<[ThumbDecodeEntry]>,
+}
+
+impl Default for ThumbDecodeCache {
+    fn default() -> Self {
+        Self {
+            entries: vec![EMPTY_THUMB_DECODE_ENTRY; THUMB_DECODE_CACHE_ENTRIES]
+                .into_boxed_slice(),
+        }
+    }
+}
+
+impl ThumbDecodeCache {
+    #[inline]
+    fn slot(encoding: u16) -> usize {
+        (u32::from(encoding).wrapping_mul(0x9E37_79B1) >> 22) as usize
+            & (THUMB_DECODE_CACHE_ENTRIES - 1)
+    }
+
+    #[inline]
+    fn lookup(&mut self, encoding: u16) -> ThumbFastOp {
+        let slot = Self::slot(encoding);
+        let entry = self.entries[slot];
+        if entry.encoding == encoding {
+            return entry.operation;
+        }
+
+        let operation = decode_thumb_fast(encoding);
+        self.entries[slot] = ThumbDecodeEntry {
+            encoding,
+            operation,
+        };
+        operation
+    }
+}
+
+fn decode_thumb_fast(encoding: u16) -> ThumbFastOp {
+    let word = u32::from(encoding);
+    match bits(word, 15, 13) {
+        0 if bits(word, 12, 11) == 0b11 => ThumbFastOp::AddSubtract {
+            immediate: bit(word, 10),
+            subtract: bit(word, 9),
+            operand: bits(word, 8, 6) as u8,
+            rn: bits(word, 5, 3) as u8,
+            rd: bits(word, 2, 0) as u8,
+        },
+        0 => ThumbFastOp::ShiftImmediate {
+            kind: match bits(word, 12, 11) {
+                0 => ShiftKind::Lsl,
+                1 => ShiftKind::Lsr,
+                _ => ShiftKind::Asr,
+            },
+            amount: bits(word, 10, 6) as u8,
+            rs: bits(word, 5, 3) as u8,
+            rd: bits(word, 2, 0) as u8,
+        },
+        1 => ThumbFastOp::Immediate {
+            operation: bits(word, 12, 11) as u8,
+            rd: bits(word, 10, 8) as u8,
+            value: bits(word, 7, 0) as u8,
+        },
+        _ => ThumbFastOp::Generic,
+    }
+}
+
 /// Word load with the classic unaligned-rotate behaviour.
 fn load_word<B: Bus + ?Sized>(
     core: &Arm11Core,
@@ -25,6 +130,77 @@ fn load_word<B: Bus + ?Sized>(
 }
 
 impl Arm11Core {
+    /// Executes common Thumb arithmetic through the encoding-keyed decode cache.
+    /// Unsupported families retain the architectural interpreter as a fallback.
+    #[inline]
+    pub(super) fn execute_thumb_fast<B: Bus + ?Sized>(
+        &mut self,
+        bus: &mut B,
+        half: u32,
+    ) -> Result<StepEvent> {
+        let Ok(encoding) = u16::try_from(half) else {
+            return self.execute_thumb(bus, half);
+        };
+        match self.thumb_decode_cache.lookup(encoding) {
+            ThumbFastOp::Generic => self.execute_thumb(bus, u32::from(encoding)),
+            ThumbFastOp::ShiftImmediate {
+                kind,
+                amount,
+                rs,
+                rd,
+            } => {
+                let (result, carry) = shift_imm(
+                    kind,
+                    self.regs[usize::from(rs)],
+                    u32::from(amount),
+                    self.cpsr.c(),
+                );
+                self.regs[usize::from(rd)] = result;
+                self.update_flags(result, Some(carry), None);
+                Ok(StepEvent::Executed)
+            }
+            ThumbFastOp::AddSubtract {
+                immediate,
+                subtract,
+                operand,
+                rn,
+                rd,
+            } => {
+                let b = if immediate {
+                    u32::from(operand)
+                } else {
+                    self.regs[usize::from(operand)]
+                };
+                let a = self.regs[usize::from(rn)];
+                if subtract {
+                    self.thumb_arith(Some(usize::from(rd)), a, !b, true);
+                } else {
+                    self.thumb_arith(Some(usize::from(rd)), a, b, false);
+                }
+                Ok(StepEvent::Executed)
+            }
+            ThumbFastOp::Immediate {
+                operation,
+                rd,
+                value,
+            } => {
+                let rd = usize::from(rd);
+                let immediate = u32::from(value);
+                let a = self.regs[rd];
+                match operation {
+                    0 => {
+                        self.regs[rd] = immediate;
+                        self.update_flags(immediate, None, None);
+                    }
+                    1 => self.thumb_arith(None, a, !immediate, true),
+                    2 => self.thumb_arith(Some(rd), a, immediate, false),
+                    _ => self.thumb_arith(Some(rd), a, !immediate, true),
+                }
+                Ok(StepEvent::Executed)
+            }
+        }
+    }
+
     pub(super) fn execute_thumb<B: Bus + ?Sized>(
         &mut self,
         bus: &mut B,
@@ -2515,6 +2691,67 @@ mod tests {
         assert_eq!(cpu.regs[1], 7);
         assert_eq!(cpu.pc(), 0x12);
         assert!(cpu.cpsr.thumb());
+    }
+
+    #[test]
+    fn cached_thumb_arithmetic_matches_the_reference_for_all_alu_encodings() {
+        let mut reference = Arm11Core::new();
+        let mut cached = Arm11Core::new();
+        let mut reference_bus = FlatMemory::new(0, 0x100);
+        let mut cached_bus = FlatMemory::new(0, 0x100);
+        let flag_patterns = [
+            (false, false, false, false),
+            (true, false, true, false),
+            (false, true, false, true),
+            (true, true, true, true),
+        ];
+
+        for (n, z, c, v) in flag_patterns {
+            for encoding in 0u16..0x4000 {
+                for register in 0..16 {
+                    let value = 0x1357_9BDFu32
+                        .rotate_left((register * 7) as u32)
+                        ^ (register as u32).wrapping_mul(0x1020_4081);
+                    reference.regs[register] = value;
+                    cached.regs[register] = value;
+                }
+                let mut status = Psr::from_flags(n, z, c, v);
+                status.set_thumb(true);
+                reference.cpsr = status;
+                cached.cpsr = status;
+                reference.set_pc(0);
+                cached.set_pc(0);
+
+                let instruction = u32::from(encoding);
+                let expected = reference
+                    .execute_thumb(&mut reference_bus, instruction)
+                    .unwrap();
+                let actual = cached
+                    .execute_thumb_fast(&mut cached_bus, instruction)
+                    .unwrap();
+
+                assert_eq!(actual, expected, "event for Thumb {encoding:#06x}");
+                assert_eq!(
+                    cached.regs, reference.regs,
+                    "registers for Thumb {encoding:#06x} with flags {n}{z}{c}{v}"
+                );
+                assert_eq!(
+                    cached.cpsr, reference.cpsr,
+                    "CPSR for Thumb {encoding:#06x} with flags {n}{z}{c}{v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fast_run_executes_cached_thumb_arithmetic_and_advances_pc() {
+        let mut machine = Machine::new(&[0x2005, 0x3003, 0x3801]);
+        let (executed, exit) = machine.cpu.run_fast(&mut machine.mem, 3).unwrap();
+
+        assert_eq!(executed, 3);
+        assert_eq!(exit, crate::cpu::FastRunExit::Budget);
+        assert_eq!(machine.cpu.regs[0], 7);
+        assert_eq!(machine.cpu.pc(), 6);
     }
 
     #[test]
