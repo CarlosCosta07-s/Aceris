@@ -2117,6 +2117,113 @@ impl Library {
         }
     }
 
+    fn is_console_collection_page(&self) -> bool {
+        matches!(
+            self.page,
+            LibraryPage::Games
+                | LibraryPage::Favorites
+                | LibraryPage::Recent
+                | LibraryPage::Homebrew
+        )
+    }
+
+    fn console_navigation_slot_for_page(page: LibraryPage) -> usize {
+        match page {
+            LibraryPage::Home => 0,
+            LibraryPage::Games | LibraryPage::Recent | LibraryPage::Homebrew => 1,
+            LibraryPage::Favorites => 3,
+            LibraryPage::Settings => 4,
+        }
+    }
+
+    fn move_console_collection_vertical(&mut self, delta: i32, logical_height: f32) {
+        if delta == 0 {
+            return;
+        }
+        let direction = delta.signum();
+        match self.home_focus {
+            HomeFocus::Navigation => {
+                self.home_navigation_selected = (self.home_navigation_selected as i64
+                    + i64::from(direction))
+                .clamp(0, ui::home::SIDEBAR_ITEM_COUNT as i64 - 1)
+                    as usize;
+            }
+            HomeFocus::Actions if direction < 0 => self.home_focus = HomeFocus::Games,
+            HomeFocus::Actions => {}
+            HomeFocus::Games => {
+                let count = self.visible_entry_count();
+                if count == 0 {
+                    if direction < 0 {
+                        self.home_focus = HomeFocus::Navigation;
+                        self.home_navigation_selected =
+                            Self::console_navigation_slot_for_page(self.page);
+                    }
+                    return;
+                }
+                if self.view_mode == LibraryViewMode::Grid {
+                    let columns = ui::library::GRID_COLUMNS;
+                    let rows = landscape_grid_visible_rows(logical_height);
+                    let visible_items = rows * columns;
+                    let first_visible = self.console_collection_first_visible(visible_items);
+                    if direction < 0 && self.selected < first_visible + columns {
+                        self.home_focus = HomeFocus::Navigation;
+                        self.home_navigation_selected =
+                            Self::console_navigation_slot_for_page(self.page);
+                    } else if direction > 0 && self.selected + columns >= count {
+                        self.home_focus = HomeFocus::Actions;
+                        self.home_action_selected = 0;
+                    } else {
+                        self.move_grid_selection(direction * columns as i32, visible_items);
+                    }
+                } else {
+                    let visible_rows =
+                        ((logical_height - 174.0) / 54.0).floor().max(1.0) as usize;
+                    if direction < 0 && self.selected <= self.first_visible {
+                        self.home_focus = HomeFocus::Navigation;
+                        self.home_navigation_selected =
+                            Self::console_navigation_slot_for_page(self.page);
+                    } else if direction > 0 && self.selected + 1 >= count {
+                        self.home_focus = HomeFocus::Actions;
+                        self.home_action_selected = 0;
+                    } else {
+                        self.move_selection_with_visible(direction, visible_rows);
+                    }
+                }
+            }
+        }
+        self.status = None;
+    }
+
+    fn move_console_collection_horizontal(&mut self, delta: i32, logical_height: f32) {
+        if delta == 0 {
+            return;
+        }
+        let direction = delta.signum();
+        match self.home_focus {
+            HomeFocus::Navigation => {
+                if direction > 0 {
+                    self.home_focus = HomeFocus::Games;
+                }
+            }
+            HomeFocus::Actions => {
+                self.home_action_selected = (self.home_action_selected as i64
+                    + i64::from(direction))
+                .clamp(0, 3) as usize;
+            }
+            HomeFocus::Games => {
+                if direction < 0 && self.selected == 0 {
+                    self.home_focus = HomeFocus::Navigation;
+                    self.home_navigation_selected =
+                        Self::console_navigation_slot_for_page(self.page);
+                } else if self.view_mode == LibraryViewMode::Grid {
+                    let rows = landscape_grid_visible_rows(logical_height);
+                    self.move_grid_selection(direction, rows * ui::library::GRID_COLUMNS);
+                }
+            }
+        }
+        self.status = None;
+    }
+
     fn entry_matches_search(&self, entry: &Entry) -> bool {
         let query = fold_search_text(&self.search_query);
         query.is_empty()
@@ -2246,6 +2353,10 @@ impl Library {
         }
         if self.page == LibraryPage::Settings {
             self.move_settings_control_vertical(delta);
+            return;
+        }
+        if self.is_console_collection_page() && !portrait {
+            self.move_console_collection_vertical(delta, logical_height);
             return;
         }
         if portrait {
@@ -2464,6 +2575,10 @@ impl Library {
             } else {
                 self.select_settings_section(self.settings_section.move_by(delta));
             }
+            return;
+        }
+        if self.is_console_collection_page() && !portrait {
+            self.move_console_collection_horizontal(delta, logical_height);
             return;
         }
         if self.page == LibraryPage::Home {
@@ -5131,6 +5246,53 @@ impl Library {
                 self.home_focus == HomeFocus::Actions && self.home_action_selected == slot,
                 label_scale,
             );
+        }
+    }
+
+    /// Activates the current console collection focus (rail, game or command).
+    pub fn activate_console_collection_selection(&mut self) -> ClickResult {
+        if !self.is_console_collection_page() {
+            return ClickResult::Ignored;
+        }
+        match self.home_focus {
+            HomeFocus::Games => {
+                if self.selected_entry().is_some() {
+                    ClickResult::Activated
+                } else {
+                    ClickResult::Ignored
+                }
+            }
+            HomeFocus::Navigation => {
+                match self.home_navigation_selected {
+                    0 => self.select_page(LibraryPage::Home),
+                    1 => self.select_page(LibraryPage::Games),
+                    2 => self.request_folder_picker(),
+                    3 => self.select_page(LibraryPage::Favorites),
+                    4 => self.select_page(LibraryPage::Settings),
+                    _ => {}
+                }
+                ClickResult::Ignored
+            }
+            HomeFocus::Actions => match self.home_action_selected {
+                0 if self.selected_entry().is_some() => ClickResult::Activated,
+                0 => {
+                    self.request_folder_picker();
+                    ClickResult::Ignored
+                }
+                1 => {
+                    self.toggle_selected_favorite();
+                    ClickResult::Ignored
+                }
+                2 => {
+                    self.select_page(LibraryPage::Settings);
+                    ClickResult::Ignored
+                }
+                3 => {
+                    self.toggle_view_mode();
+                    ClickResult::Ignored
+                }
+                _ => ClickResult::Ignored,
+            },
         }
     }
 
