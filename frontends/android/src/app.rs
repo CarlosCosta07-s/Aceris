@@ -2698,12 +2698,14 @@ impl App {
     /// Import Folder opens the local Rust directory browser after shared
     /// storage access is granted; path entry remains the compatibility fallback.
     fn open_folder_entry(&mut self) {
-        if self.storage_access == StorageAccess::Missing {
-            self.storage_then_add_folder = true;
-            self.storage_prompt_selected = 1;
-            self.screen = Screen::StorageAccess;
-        } else {
-            self.open_folder_browser();
+        match self.storage_access {
+            StorageAccess::Missing => {
+                self.storage_then_add_folder = true;
+                self.storage_prompt_selected = 1;
+                self.screen = Screen::StorageAccess;
+            }
+            StorageAccess::Granted => self.open_folder_browser(),
+            StorageAccess::Unknown => self.library.begin_add_folder_path(),
         }
     }
 
@@ -3714,9 +3716,10 @@ mod tests {
         assert_eq!(*app.screen(), Screen::StorageAccess);
         app.set_storage_access(true, None);
         assert_eq!(*app.screen(), Screen::FolderPicker);
+        let expected_root = fs::canonicalize(&root).unwrap();
         assert_eq!(
             app.folder_picker.as_ref().unwrap().current_path(),
-            root.as_path()
+            expected_root.as_path()
         );
         assert!(!app.library.search_is_focused(), "path entry stays closed");
         fs::remove_dir_all(dir).ok();
@@ -3743,10 +3746,12 @@ mod tests {
 
         picker.select(1);
         assert!(picker.enter_selected().unwrap());
-        assert_eq!(picker.current_path(), games.as_path());
+        let expected_games = fs::canonicalize(&games).unwrap();
+        assert_eq!(picker.current_path(), expected_games.as_path());
         assert!(picker.can_go_parent());
         assert!(picker.go_parent().unwrap());
-        assert_eq!(picker.current_path(), root.as_path());
+        let expected_root = fs::canonicalize(&root).unwrap();
+        assert_eq!(picker.current_path(), expected_root.as_path());
         assert!(!picker.go_parent().unwrap());
 
         fs::remove_dir_all(dir).ok();
@@ -3787,9 +3792,10 @@ mod tests {
         picker.select(index);
         app.enter_folder_picker_selection();
 
+        let expected_selected = fs::canonicalize(&selected).unwrap();
         assert_eq!(
             app.folder_picker.as_ref().unwrap().current_path(),
-            selected.as_path()
+            expected_selected.as_path()
         );
         app.add_current_folder_to_library();
         assert_eq!(*app.screen(), Screen::Library);
@@ -3798,7 +3804,7 @@ mod tests {
                 .scan_config()
                 .directories
                 .iter()
-                .any(|path| path == &selected)
+                .any(|path| path == &expected_selected)
         );
 
         fs::remove_dir_all(dir).ok();
