@@ -5956,7 +5956,7 @@ impl Library {
                 100.0,
             ),
         ];
-        for (x, key, label, group_width) in command_items {
+        for (slot, (x, key, label, group_width)) in command_items.into_iter().enumerate() {
             render_console_hint(
                 frame,
                 width,
@@ -5967,7 +5967,7 @@ impl Library {
                 key,
                 label,
                 group_width,
-                false,
+                self.home_focus == HomeFocus::Actions && self.home_action_selected == slot,
                 label_scale,
             );
         }
@@ -11945,6 +11945,25 @@ mod tests {
             ClickResult::Ignored
         );
         assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
+    #[test]
+    fn console_collection_command_bar_renders_the_focused_controller_action() {
+        let mut library = library(3);
+        library.home_focus = HomeFocus::Actions;
+        library.home_action_selected = 0;
+        let play_focused = library.render_responsive(1000, 600);
+
+        library.home_action_selected = 1;
+        let favorite_focused = library.render_responsive(1000, 600);
+
+        // A point inside the first command's background changes when focus
+        // moves to the second command, proving the focus is visible on screen.
+        let offset = (560usize * 1000 + 505) * 4;
+        assert_ne!(
+            &play_focused[offset..offset + 4],
+            &favorite_focused[offset..offset + 4]
+        );
     }
 
     #[test]
