@@ -6353,6 +6353,7 @@ impl Library {
             return ClickResult::Ignored;
         }
 
+        let vertical_scale = (logical_height / 600.0).clamp(0.68, 1.0);
         let y = y / vertical_scale;
         if (108.0..300.0).contains(&x) {
             if (158.0..228.0).contains(&y) {
