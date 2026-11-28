@@ -3085,3 +3085,16 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Próximo escopo de kernel: `MEMOP_RESERVE`/`MEMSTATE_RESERVED`, seletores de região APP/SYSTEM/BASE, promoção de reservado a privado, accounting real por classe e persistência/restore do estado reservado. Não substituir os limites de ResourceLimit por constantes sem origem.
 - Atualizados `docs/PERFORMANCE_TESTING.md` e `docs/ROADMAP.md` para que próximas sessões não confundam o bloqueio histórico com o código atual.
 - Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
+
+
+## Modelo experimental de MEMOP_RESERVE e validação inicial — 28/11/2026 (ChatGPT)
+
+- Pesquisa registrada em `docs/INDEPENDENT_RESEARCH.md`, seção 9. libctru declara o identificador público `MEMOP_RESERVE=2` e o estado `MEMSTATE_RESERVED=1`; a referência Azahar consultada comenta que a operação parece não ser aceita pelo kernel. O Aceris não deve apresentar essa hipótese como comportamento de hardware confirmado.
+- `crates/aceris-core/src/loader/ncsd/process.rs`: `Arm11MemoryState::Reserved`, accounting separado de bytes virtuais e comprometidos, reserva de heap APPLICATION, proteção contra acesso/mapa enquanto reservado, commit exato, FREE sem writeback de dados não materializados e persistência no formato de estado v3. Snapshots v1/v2 continuam sendo lidos com regiões dinâmicas interpretadas como PRIVATE.
+- `crates/aceris-core/src/loader/ncsd/session.rs`: SVC `ControlMemory` reconhece provisoriamente `MEMOP_RESERVE` com `addr1=0` e permissões zero. O commit usa somente o intervalo reservado inteiro; commit parcial e seletores APP/SYSTEM/BASE permanecem pendentes.
+- Testes adicionados: `control_memory_reserves_commits_and_frees_application_heap` e extensão de `process_memory_snapshot_round_trips_static_heap_and_shared_aliases`. O baseline do COMMIT considera páginas TLS já criadas para o processo de teste; reservar não aumenta o uso, commit aumenta exatamente pelo tamanho, FREE devolve ao baseline.
+- Commits de código: `be6fa83` (estado reservado e accounting), `f213bfa` (dispatch SVC e teste de ciclo), `a94457f` (snapshot), `1935ff8`/`2e59e8c` (rustfmt) e `5a0db0b` (baseline TLS correto). Pesquisa: `6d0ef01`.
+- CI do HEAD de código `5a0db0b`, workflow [46201753056](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46201753056): no momento deste registro, Linux e macOS concluíram testes workspace, benchmark de testes e Clippy com sucesso; Windows ainda executa a suíte. Build Android ARM64 concluiu com sucesso. APK em [46201753103](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46201753103) ainda em execução. Atualizar este registro quando todos os jobs terminarem.
+- Limite fundamental: a implementação é experimental e só vale para faixa exata do heap APPLICATION; nenhum teste de hardware/comercial foi executado. Reexecutar o CIA/homebrew do relatório de 25/11 continua sob responsabilidade do mantenedor.
+- Próximo escopo: confirmar a aceitação de `MEMOP_RESERVE` em hardware/firmware legítimo; se não suportada, ajustar o comportamento para rejeitar. Só depois avaliar commit parcial, regiões SYSTEM/BASE e limites ResourceLimit oriundos do exheader.
+- Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
