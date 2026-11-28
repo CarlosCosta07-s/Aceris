@@ -1395,6 +1395,8 @@ impl DynamicMemoryBacking {
 struct DynamicMemoryRegion {
     address: u32,
     backing: DynamicMemoryBacking,
+    /// QueryMemory state for this mapping. Dynamic regions are private or reserved.
+    state: Arm11MemoryState,
     /// 3DS MemoryPermission bits: bit 0 read, bit 1 write.
     permissions: u32,
 }
@@ -1545,6 +1547,7 @@ impl fmt::Display for Arm11SegmentKind {
 #[repr(u32)]
 pub enum Arm11MemoryState {
     Free = 0,
+    Reserved = 1,
     Code = 4,
     Private = 5,
     Shared = 6,
@@ -1873,8 +1876,10 @@ pub struct Arm11MemoryUsageReport {
     pub static_segment_allocated_bytes: usize,
     /// Guest-visible application-heap address space reserved by ControlMemory.
     pub application_heap_virtual_bytes: usize,
-    /// All dynamic regions, including TLS pages.
+    /// All dynamic regions, including reserved address ranges and TLS pages.
     pub dynamic_region_virtual_bytes: usize,
+    /// Dynamic regions committed as PRIVATE; excludes MEMOP_RESERVE ranges.
+    pub dynamic_region_committed_bytes: usize,
     /// Guest virtual size of mapped shared-memory views; aliases are not deduplicated.
     pub shared_mapping_virtual_bytes: usize,
     /// Unique physical FCRAM bytes visible through linear aliases.
@@ -1908,7 +1913,7 @@ pub struct Arm11MemoryUsageReport {
 }
 
 const ADDRESS_SPACE_STATE_MAGIC: &[u8; 8] = b"ACADDRSP";
-const ADDRESS_SPACE_STATE_VERSION: u16 = 2;
+const ADDRESS_SPACE_STATE_VERSION: u16 = 3;
 const ADDRESS_SPACE_STATE_MAX_BYTES: usize = 512 * 1024 * 1024;
 const ADDRESS_SPACE_STATE_MAX_REGIONS: usize = 4096;
 const ADDRESS_SPACE_STATE_MAX_TLS_SLOTS: usize =
@@ -2251,6 +2256,17 @@ impl Arm11CodeAddressSpace {
                     "dynamic-region permissions are invalid",
                 ));
             }
+            if !matches!(
+                region.state,
+                Arm11MemoryState::Private | Arm11MemoryState::Reserved
+            ) || (region.state == Arm11MemoryState::Reserved
+                && (region.permissions != 0
+                    || matches!(&region.backing, DynamicMemoryBacking::Shared(_))))
+            {
+                return Err(SharedMemoryStateError::InvalidAddressSpaceState(
+                    "dynamic-region state is invalid",
+                ));
+            }
             address_state_write(writer.write_u32(region.address))?;
             let backing = region.backing.backing_ref();
             let backing_kind = match &region.backing {
@@ -2262,6 +2278,7 @@ impl Arm11CodeAddressSpace {
             address_state_write(writer.write_u64(backing.root_base_offset() as u64))?;
             address_state_write(writer.write_u64(backing.length as u64))?;
             address_state_write(writer.write_u32(region.permissions))?;
+            address_state_write(writer.write_u8(region.state as u8))?;
         }
 
         address_state_write(writer.write_u32(self.shared_regions.len() as u32))?;
@@ -2457,6 +2474,24 @@ impl Arm11CodeAddressSpace {
                     "dynamic-region permissions are invalid",
                 ));
             }
+            let state = if version >= 3 {
+                match address_state_read(reader.read_u8())? {
+                    1 => Arm11MemoryState::Reserved,
+                    5 => Arm11MemoryState::Private,
+                    _ => {
+                        return Err(SharedMemoryStateError::InvalidAddressSpaceState(
+                            "dynamic-region state is invalid",
+                        ));
+                    }
+                }
+            } else {
+                Arm11MemoryState::Private
+            };
+            if state == Arm11MemoryState::Reserved && (permissions != 0 || kind != 0) {
+                return Err(SharedMemoryStateError::InvalidAddressSpaceState(
+                    "reserved dynamic region has committed permissions or shared backing",
+                ));
+            }
             address_state_validate_region_range(address, length)?;
             let backing = catalog.view(slot, root_offset, length)?;
             let backing = match kind {
@@ -2471,6 +2506,7 @@ impl Arm11CodeAddressSpace {
             dynamic_regions.push(DynamicMemoryRegion {
                 address,
                 backing,
+                state,
                 permissions,
             });
         }
@@ -3307,7 +3343,11 @@ impl Arm11CodeAddressSpace {
             if let Some(region) = self
                 .dynamic_regions
                 .iter_mut()
-                .find(|region| region.address == address && region.len() == size as usize)
+                .find(|region| {
+                    region.state == Arm11MemoryState::Private
+                        && region.address == address
+                        && region.len() == size as usize
+                })
             {
                 region.permissions = permissions;
                 return Ok(());
@@ -3475,7 +3515,11 @@ impl Arm11CodeAddressSpace {
         let Some(region) = self
             .dynamic_regions
             .iter_mut()
-            .find(|region| address >= region.address && end <= region.end_address())
+            .find(|region| {
+                region.state == Arm11MemoryState::Private
+                    && address >= region.address
+                    && end <= region.end_address()
+            })
         else {
             return Err(Arm11DynamicMemoryError::MappingNotFound { address, size });
         };
@@ -3711,6 +3755,74 @@ impl Arm11CodeAddressSpace {
         }
     }
 
+    /// Reserves a page-aligned range in the APPLICATION heap without committing it.
+    ///
+    /// The host backing is sparse and inaccessible to the guest until a later
+    /// exact-range MEMOP_ALLOC promotes the reservation to PRIVATE memory.
+    pub fn reserve_application_heap_region(
+        &mut self,
+        address: u32,
+        size: u32,
+    ) -> std::result::Result<u32, Arm11DynamicMemoryError> {
+        if size == 0 || u64::from(size) % PAGE_SIZE != 0 {
+            return Err(Arm11DynamicMemoryError::InvalidSize(size));
+        }
+        let address = if address == 0 {
+            self.first_fit_application_heap_address(size)?
+        } else {
+            address
+        };
+        if !address.is_multiple_of(PAGE_SIZE as u32) {
+            return Err(Arm11DynamicMemoryError::MisalignedAddress(address));
+        }
+
+        let end = u64::from(address)
+            .checked_add(u64::from(size))
+            .ok_or(Arm11DynamicMemoryError::OutsideApplicationHeap { address, size })?;
+        if address < APPLICATION_HEAP_BASE || end > APPLICATION_HEAP_END {
+            return Err(Arm11DynamicMemoryError::OutsideApplicationHeap { address, size });
+        }
+
+        let static_segments = [
+            self.layout.text,
+            self.layout.read_only,
+            self.layout.data,
+            self.layout.bss,
+            self.layout.stack,
+        ];
+        if static_segments.iter().any(|segment| {
+            !segment.is_empty()
+                && u64::from(address) < segment.end_address()
+                && end > u64::from(segment.address)
+        }) || self.dynamic_regions.iter().any(|region| {
+            u64::from(address) < region.end_address() && end > u64::from(region.address)
+        }) || self.shared_regions.iter().any(|region| {
+            region.end_address().is_some_and(|region_end| {
+                u64::from(address) < region_end && end > u64::from(region.address)
+            })
+        }) || self.linear_regions.iter().any(|region| {
+            u64::from(address) < region.virtual_end() && end > u64::from(region.virtual_base)
+        }) {
+            return Err(Arm11DynamicMemoryError::OverlappingMapping);
+        }
+
+        let backing_size =
+            usize::try_from(size).map_err(|_| Arm11DynamicMemoryError::InvalidSize(size))?;
+        let backing = SharedMemoryBacking::zeroed(backing_size)
+            .map_err(Arm11DynamicMemoryError::AllocationFailure)?;
+        self.dynamic_regions
+            .try_reserve(1)
+            .map_err(|error| Arm11DynamicMemoryError::AllocationFailure(error.to_string()))?;
+        self.dynamic_regions.push(DynamicMemoryRegion {
+            address,
+            backing: DynamicMemoryBacking::Private(backing),
+            state: Arm11MemoryState::Reserved,
+            permissions: 0,
+        });
+        self.dynamic_regions.sort_by_key(|region| region.address);
+        Ok(address)
+    }
+
     pub fn allocate_application_heap_region(
         &mut self,
         address: u32,
@@ -3735,6 +3847,16 @@ impl Arm11CodeAddressSpace {
             .ok_or(Arm11DynamicMemoryError::OutsideApplicationHeap { address, size })?;
         if address < APPLICATION_HEAP_BASE || end > APPLICATION_HEAP_END {
             return Err(Arm11DynamicMemoryError::OutsideApplicationHeap { address, size });
+        }
+
+        if let Some(region) = self.dynamic_regions.iter_mut().find(|region| {
+            region.address == address
+                && region.len() == size as usize
+                && region.state == Arm11MemoryState::Reserved
+        }) {
+            region.state = Arm11MemoryState::Private;
+            region.permissions = 3;
+            return Ok(address);
         }
 
         let static_segments = [
@@ -3775,6 +3897,7 @@ impl Arm11CodeAddressSpace {
         self.dynamic_regions.push(DynamicMemoryRegion {
             address,
             backing: DynamicMemoryBacking::Private(backing),
+            state: Arm11MemoryState::Private,
             permissions: 3,
         });
         self.dynamic_regions.sort_by_key(|region| region.address);
@@ -3812,6 +3935,7 @@ impl Arm11CodeAddressSpace {
                                 Arm11DynamicMemoryError::AllocationFailure(error)
                             })?,
                         ),
+                        state: Arm11MemoryState::Private,
                         permissions: 3,
                     });
                     self.dynamic_regions.sort_by_key(|region| region.address);
@@ -3902,8 +4026,10 @@ impl Arm11CodeAddressSpace {
         {
             return Err(Arm11DynamicMemoryError::OverlappingMapping);
         }
-        self.flush_data_cache_range_for_kernel(address, size)
-            .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
+        if self.dynamic_regions[index].state != Arm11MemoryState::Reserved {
+            self.flush_data_cache_range_for_kernel(address, size)
+                .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
+        }
         self.drain_arm11_write_buffer()
             .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
         self.invalidate_exclusive_range(address, size as usize);
@@ -4126,8 +4252,8 @@ impl Arm11CodeAddressSpace {
                 base_address: region.address,
                 size_bytes: u32::try_from(region.len())
                     .expect("dynamic mappings are limited to u32-sized regions"),
-                permissions: 3,
-                state: Arm11MemoryState::Private,
+                permissions: region.permissions,
+                state: region.state,
                 page_flags: 0,
             });
         }
@@ -5578,6 +5704,11 @@ impl Arm11CodeAddressSpace {
             .dynamic_regions
             .iter()
             .fold(0usize, |total, region| total.saturating_add(region.len()));
+        let dynamic_region_committed_bytes = self
+            .dynamic_regions
+            .iter()
+            .filter(|region| region.state == Arm11MemoryState::Private)
+            .fold(0usize, |total, region| total.saturating_add(region.len()));
         let shared_mapping_virtual_bytes =
             self.shared_regions.iter().fold(0usize, |total, region| {
                 total.saturating_add(region.backing.length)
@@ -5644,6 +5775,7 @@ impl Arm11CodeAddressSpace {
             static_segment_allocated_bytes,
             application_heap_virtual_bytes,
             dynamic_region_virtual_bytes,
+            dynamic_region_committed_bytes,
             shared_mapping_virtual_bytes,
             linear_physical_allocated_bytes,
             unique_sparse_backing_count: unique_backings.len(),
