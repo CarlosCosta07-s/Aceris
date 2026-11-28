@@ -5789,8 +5789,7 @@ impl Library {
         let title_scale =
             ui::typography_scale(ui::TypographyRole::Display, scale * vertical_scale).min(4);
         let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale * vertical_scale);
-        let label_scale =
-            ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
+        let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
 
         responsive_vertical_gradient(
             frame,
