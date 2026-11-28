@@ -367,8 +367,8 @@ mod tests {
     #[test]
     fn compact_landscape_metrics_keep_home_and_details_actions_visible() {
         let compact_height = 450.0;
-        assert_eq!(home::carousel_top(compact_height), 292.0);
-        assert_eq!(home::game_card_height(compact_height), 144.0);
+        assert_eq!(home::carousel_top(compact_height), 153.0);
+        assert_eq!(home::game_card_height(compact_height), 225.0);
         assert!(!home::summary_visible(compact_height));
         assert!(
             home::carousel_top(compact_height) + home::game_card_height(compact_height)
