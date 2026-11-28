@@ -3271,7 +3271,7 @@ mod tests {
         let (mut app, dir) = app_with_games(6);
         app.resize(1000, 600);
         app.screen = Screen::Library;
-        app.library.select_page(library::LibraryPage::Games);
+        app.library.select_page(library::LibraryPage::Homebrew);
 
         assert!(
             app.key(19, true),
