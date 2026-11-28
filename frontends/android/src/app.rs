@@ -6,11 +6,15 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use aceris_common::brand;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
+use aceris_core::video::font;
 use aceris_core::video::frontend::{
     self, ORIENTATION_AUTO, ScreenLayout, ScreenLayoutMode, ScreenRect, compute_screen_layout,
     compute_screen_layout_for_mode,
@@ -85,6 +89,8 @@ pub enum Screen {
     },
     /// Asks for shared-storage access over the library.
     StorageAccess,
+    /// Browses local directories available to the Android app.
+    FolderPicker,
 }
 
 /// Whether the app may read shared storage, as reported by the Android host.
@@ -94,6 +100,613 @@ pub enum StorageAccess {
     Unknown,
     Granted,
     Missing,
+}
+
+
+/// Local directory browser for filesystem paths the Android app can access.
+/// It is not an Android Storage Access Framework (SAF) tree provider.
+#[derive(Clone, Debug)]
+struct FolderPickerState {
+    root: PathBuf,
+    current: PathBuf,
+    directories: Vec<PathBuf>,
+    selected: usize,
+    first_visible: usize,
+    notice: Option<String>,
+}
+
+impl FolderPickerState {
+    fn open(root: PathBuf) -> io::Result<Self> {
+        let root = fs::canonicalize(root)?;
+        if !root.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "pasta inicial indisponível"));
+        }
+        let mut picker = Self {
+            current: root.clone(),
+            root,
+            directories: Vec::new(),
+            selected: 0,
+            first_visible: 0,
+            notice: None,
+        };
+        picker.refresh()?;
+        Ok(picker)
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        let current = fs::canonicalize(&self.current)?;
+        if !current.starts_with(&self.root) || !current.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "a navegação não pode sair da pasta inicial",
+            ));
+        }
+        let mut directories = Vec::new();
+        for entry in fs::read_dir(&current)? {
+            let Ok(entry) = entry else { continue };
+            // file_type does not follow symbolic links.
+            let Ok(file_type) = entry.file_type() else { continue };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Ok(path) = fs::canonicalize(entry.path()) else { continue };
+            if path.starts_with(&self.root) && path.is_dir() {
+                directories.push(path);
+            }
+        }
+        directories.sort_by_cached_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        });
+        self.current = current;
+        self.directories = directories;
+        self.selected = self.selected.min(self.directories.len().saturating_sub(1));
+        self.first_visible = 0;
+        self.notice = None;
+        Ok(())
+    }
+
+    fn current_path(&self) -> &Path {
+        &self.current
+    }
+
+    fn directories(&self) -> &[PathBuf] {
+        &self.directories
+    }
+
+    fn first_visible(&self) -> usize {
+        self.first_visible
+    }
+
+    fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    fn set_notice(&mut self, message: impl Into<String>) {
+        self.notice = Some(message.into());
+    }
+
+    fn can_go_parent(&self) -> bool {
+        self.current != self.root
+            && self.current.parent().is_some_and(|parent| parent.starts_with(&self.root))
+    }
+
+    fn go_parent(&mut self) -> io::Result<bool> {
+        if !self.can_go_parent() {
+            return Ok(false);
+        }
+        let Some(parent) = self.current.parent().map(Path::to_path_buf) else {
+            return Ok(false);
+        };
+        let previous = self.current.clone();
+        self.current = parent;
+        self.selected = 0;
+        match self.refresh() {
+            Ok(()) => Ok(true),
+            Err(error) => {
+                self.current = previous;
+                self.notice = Some(format!("NÃO FOI POSSÍVEL ABRIR: {error}"));
+                Err(error)
+            }
+        }
+    }
+
+    fn enter_selected(&mut self) -> io::Result<bool> {
+        let Some(next) = self.directories.get(self.selected).cloned() else {
+            self.notice = Some("NENHUMA SUBPASTA DISPONÍVEL".to_string());
+            return Ok(false);
+        };
+        let previous = self.current.clone();
+        self.current = next;
+        match self.refresh() {
+            Ok(()) => Ok(true),
+            Err(error) => {
+                self.current = previous;
+                self.notice = Some(format!("NÃO FOI POSSÍVEL ABRIR: {error}"));
+                Err(error)
+            }
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        if index < self.directories.len() {
+            self.selected = index;
+        }
+    }
+
+    fn move_selection(&mut self, delta: i32, visible_rows: usize) {
+        if self.directories.is_empty() || delta == 0 {
+            return;
+        }
+        let last = self.directories.len().saturating_sub(1) as i64;
+        self.selected = (self.selected as i64 + i64::from(delta.signum()))
+            .clamp(0, last) as usize;
+        let visible_rows = visible_rows.max(1);
+        if self.selected < self.first_visible {
+            self.first_visible = self.selected;
+        } else if self.selected >= self.first_visible + visible_rows {
+            self.first_visible = self.selected + 1 - visible_rows;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderPickerHit {
+    Parent,
+    Directory(usize),
+    UseCurrent,
+    Cancel,
+}
+
+#[derive(Clone, Copy)]
+struct FolderPickerRect {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+impl FolderPickerRect {
+    fn contains(self, x: i32, y: i32) -> bool {
+        if x < 0 || y < 0 {
+            return false;
+        }
+        let (x, y) = (x as usize, y as usize);
+        x >= self.x
+            && x < self.x.saturating_add(self.width)
+            && y >= self.y
+            && y < self.y.saturating_add(self.height)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FolderPickerLayout {
+    panel: FolderPickerRect,
+    parent: FolderPickerRect,
+    use_current: FolderPickerRect,
+    cancel: FolderPickerRect,
+    list_top: usize,
+    row_height: usize,
+    row_gap: usize,
+    visible_rows: usize,
+    scale: usize,
+    text_scale: usize,
+    title_scale: usize,
+}
+
+fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
+    if width < 220 || height < 150 || width > 4096 || height > 4096 {
+        return None;
+    }
+    let (width, height) = (width as usize, height as usize);
+    let scale = (width.min(height) / 360).clamp(1, 4);
+    let margin = 8 * scale;
+    let panel_width = (900 * scale).min(width.saturating_sub(margin * 2));
+    let panel_height = (640 * scale).min(height.saturating_sub(margin * 2));
+    if panel_width < 190 * scale || panel_height < 130 * scale {
+        return None;
+    }
+    let panel = FolderPickerRect {
+        x: (width - panel_width) / 2,
+        y: (height - panel_height) / 2,
+        width: panel_width,
+        height: panel_height,
+    };
+    let parent = FolderPickerRect {
+        x: panel.x + panel.width.saturating_sub(90 * scale),
+        y: panel.y + 42 * scale,
+        width: 72 * scale,
+        height: 26 * scale,
+    };
+    let list_top = panel.y + 82 * scale;
+    let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
+    let row_height = 28 * scale;
+    let row_gap = 4 * scale;
+    let visible_rows = ((footer_top.saturating_sub(list_top) + row_gap)
+        / (row_height + row_gap))
+        .max(1);
+    let side = 16 * scale;
+    let gap = 12 * scale;
+    let button_width = panel.width.saturating_sub(side * 2 + gap) / 2;
+    let button_y = panel.y + panel.height.saturating_sub(36 * scale);
+    let use_current = FolderPickerRect {
+        x: panel.x + side,
+        y: button_y,
+        width: button_width,
+        height: 28 * scale,
+    };
+    let cancel = FolderPickerRect {
+        x: use_current.x + button_width + gap,
+        ..use_current
+    };
+    Some(FolderPickerLayout {
+        panel,
+        parent,
+        use_current,
+        cancel,
+        list_top,
+        row_height,
+        row_gap,
+        visible_rows,
+        scale,
+        text_scale: 2 * scale,
+        title_scale: 3 * scale,
+    })
+}
+
+fn folder_picker_visible_rows(width: u32, height: u32) -> usize {
+    folder_picker_layout(width, height).map_or(1, |layout| layout.visible_rows)
+}
+
+fn folder_picker_hit_test(
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    picker: &FolderPickerState,
+) -> Option<FolderPickerHit> {
+    let layout = folder_picker_layout(width, height)?;
+    if layout.parent.contains(x, y) && picker.can_go_parent() {
+        return Some(FolderPickerHit::Parent);
+    }
+    if layout.use_current.contains(x, y) {
+        return Some(FolderPickerHit::UseCurrent);
+    }
+    if layout.cancel.contains(x, y) {
+        return Some(FolderPickerHit::Cancel);
+    }
+    for visible in 0..layout.visible_rows {
+        let index = picker.first_visible() + visible;
+        if index >= picker.directories().len() {
+            break;
+        }
+        let row = FolderPickerRect {
+            x: layout.panel.x + 16 * layout.scale,
+            y: layout.list_top + visible * (layout.row_height + layout.row_gap),
+            width: layout.panel.width.saturating_sub(32 * layout.scale),
+            height: layout.row_height,
+        };
+        if row.contains(x, y) {
+            return Some(FolderPickerHit::Directory(index));
+        }
+    }
+    None
+}
+
+fn folder_picker_fit(text: &str, maximum_width: usize, scale: usize, tail: bool) -> String {
+    if font::measure_text(text, scale) <= maximum_width {
+        return text.to_string();
+    }
+    let mut result = String::new();
+    if tail {
+        for character in text.chars().rev() {
+            let candidate = format!("{character}{result}");
+            if font::measure_text(&format!("...{candidate}"), scale) > maximum_width {
+                break;
+            }
+            result.insert(0, character);
+        }
+        format!("...{result}")
+    } else {
+        for character in text.chars() {
+            let candidate = format!("{result}{character}");
+            if font::measure_text(&format!("{candidate}..."), scale) > maximum_width {
+                break;
+            }
+            result.push(character);
+        }
+        format!("{result}...")
+    }
+}
+
+fn folder_picker_blend(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    rect: FolderPickerRect,
+    color: [u8; 3],
+    alpha: u8,
+) {
+    let left = rect.x.min(width);
+    let right = rect.x.saturating_add(rect.width).min(width);
+    let top = rect.y.min(height);
+    let bottom = rect.y.saturating_add(rect.height).min(height);
+    if left >= right || top >= bottom {
+        return;
+    }
+    let alpha = u32::from(alpha);
+    let inverse = 255 - alpha;
+    for y in top..bottom {
+        for x in left..right {
+            let offset = (y * width + x) * 4;
+            for (channel, source) in color.iter().copied().enumerate() {
+                let destination = u32::from(frame[offset + channel]);
+                frame[offset + channel] =
+                    ((u32::from(source) * alpha + destination * inverse + 127) / 255) as u8;
+            }
+            frame[offset + 3] = 255;
+        }
+    }
+}
+
+fn folder_picker_fill(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    rect: FolderPickerRect,
+    color: u32,
+) {
+    folder_picker_blend(frame, width, height, rect, brand::rgb(color), 255);
+}
+
+fn folder_picker_outline(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    rect: FolderPickerRect,
+    thickness: usize,
+    color: u32,
+) {
+    let thickness = thickness.max(1).min(rect.width / 2).min(rect.height / 2);
+    let color = brand::rgb(color);
+    for edge in [
+        FolderPickerRect { height: thickness, ..rect },
+        FolderPickerRect {
+            y: rect.y + rect.height.saturating_sub(thickness),
+            height: thickness,
+            ..rect
+        },
+        FolderPickerRect { width: thickness, ..rect },
+        FolderPickerRect {
+            x: rect.x + rect.width.saturating_sub(thickness),
+            width: thickness,
+            ..rect
+        },
+    ] {
+        folder_picker_blend(frame, width, height, edge, color, 255);
+    }
+}
+
+fn folder_picker_draw_text(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    maximum_width: usize,
+    scale: usize,
+    text: &str,
+    color: u32,
+    tail: bool,
+) {
+    let fitted = folder_picker_fit(text, maximum_width, scale, tail);
+    font::draw_text(
+        frame,
+        width,
+        height,
+        x.min(i32::MAX as usize) as i32,
+        y.min(i32::MAX as usize) as i32,
+        scale,
+        &fitted,
+        brand::rgb(color),
+    );
+}
+
+fn folder_picker_button(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    rect: FolderPickerRect,
+    label: &str,
+    scale: usize,
+    text_scale: usize,
+    highlighted: bool,
+) {
+    folder_picker_fill(
+        frame,
+        width,
+        height,
+        rect,
+        if highlighted { brand::SURFACE_SELECTED } else { brand::SURFACE_CARD },
+    );
+    folder_picker_outline(
+        frame,
+        width,
+        height,
+        rect,
+        scale,
+        if highlighted { brand::ACCENT_RED } else { brand::BORDER },
+    );
+    let text = folder_picker_fit(label, rect.width.saturating_sub(12 * scale), text_scale, false);
+    let text_width = font::measure_text(&text, text_scale);
+    let x = rect.x + rect.width.saturating_sub(text_width) / 2;
+    let y = rect.y + rect.height.saturating_sub(7 * text_scale) / 2;
+    folder_picker_draw_text(
+        frame,
+        width,
+        height,
+        x,
+        y,
+        rect.width.saturating_sub(12 * scale),
+        text_scale,
+        &text,
+        brand::TEXT,
+        false,
+    );
+}
+
+fn render_folder_picker_overlay(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    picker: &FolderPickerState,
+) -> bool {
+    let Some(layout) = folder_picker_layout(width, height) else {
+        return false;
+    };
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4));
+    if expected != Some(frame.len()) {
+        return false;
+    }
+    let (w, h) = (width as usize, height as usize);
+    folder_picker_blend(
+        frame,
+        w,
+        h,
+        FolderPickerRect { x: 0, y: 0, width: w, height: h },
+        brand::rgb(brand::SURFACE_BASE),
+        190,
+    );
+    folder_picker_fill(frame, w, h, layout.panel, brand::SURFACE_PANEL);
+    folder_picker_outline(frame, w, h, layout.panel, 2 * layout.scale, brand::BORDER);
+    folder_picker_fill(
+        frame,
+        w,
+        h,
+        FolderPickerRect {
+            x: layout.panel.x + 10 * layout.scale,
+            y: layout.panel.y + layout.scale,
+            width: layout.panel.width.saturating_sub(20 * layout.scale),
+            height: 3 * layout.scale,
+        },
+        brand::ACCENT_RED,
+    );
+
+    folder_picker_draw_text(
+        frame,
+        w,
+        h,
+        layout.panel.x + 18 * layout.scale,
+        layout.panel.y + 10 * layout.scale,
+        layout.panel.width.saturating_sub(36 * layout.scale),
+        layout.title_scale,
+        "IMPORTAR PASTA",
+        brand::TEXT,
+        false,
+    );
+    let path = format!("LOCAL  {}", picker.current_path().display());
+    let path_x = layout.panel.x + 18 * layout.scale;
+    folder_picker_draw_text(
+        frame,
+        w,
+        h,
+        path_x,
+        layout.parent.y + (layout.parent.height.saturating_sub(7 * layout.text_scale)) / 2,
+        layout.parent.x.saturating_sub(path_x + 8 * layout.scale),
+        layout.text_scale,
+        &path,
+        brand::TEXT_MUTED,
+        true,
+    );
+    folder_picker_button(
+        frame,
+        w,
+        h,
+        layout.parent,
+        if picker.can_go_parent() { "SUBIR" } else { "RAIZ" },
+        layout.scale,
+        layout.text_scale,
+        false,
+    );
+
+    for visible in 0..layout.visible_rows {
+        let index = picker.first_visible() + visible;
+        let Some(directory) = picker.directories().get(index) else { break };
+        let row = FolderPickerRect {
+            x: layout.panel.x + 16 * layout.scale,
+            y: layout.list_top + visible * (layout.row_height + layout.row_gap),
+            width: layout.panel.width.saturating_sub(32 * layout.scale),
+            height: layout.row_height,
+        };
+        let selected = index == picker.selected;
+        folder_picker_fill(
+            frame,
+            w,
+            h,
+            row,
+            if selected { brand::SURFACE_SELECTED } else { brand::SURFACE_CARD },
+        );
+        folder_picker_outline(
+            frame,
+            w,
+            h,
+            row,
+            if selected { 2 * layout.scale } else { layout.scale },
+            if selected { brand::ACCENT_RED } else { brand::BORDER },
+        );
+        let name = directory.file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| directory.display().to_string());
+        folder_picker_draw_text(
+            frame,
+            w,
+            h,
+            row.x + 12 * layout.scale,
+            row.y + (row.height.saturating_sub(7 * layout.text_scale)) / 2,
+            row.width.saturating_sub(24 * layout.scale),
+            layout.text_scale,
+            &format!(">  {name}"),
+            brand::TEXT,
+            false,
+        );
+    }
+
+    folder_picker_draw_text(
+        frame,
+        w,
+        h,
+        layout.panel.x + 18 * layout.scale,
+        layout.panel.y + layout.panel.height.saturating_sub(57 * layout.scale),
+        layout.panel.width.saturating_sub(36 * layout.scale),
+        layout.text_scale,
+        picker.notice().unwrap_or("D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR"),
+        if picker.notice().is_some() { brand::ACCENT_GREEN_LIGHT } else { brand::TEXT_MUTED },
+        false,
+    );
+    folder_picker_button(
+        frame,
+        w,
+        h,
+        layout.use_current,
+        "USAR ESTA PASTA",
+        layout.scale,
+        layout.text_scale,
+        true,
+    );
+    folder_picker_button(
+        frame,
+        w,
+        h,
+        layout.cancel,
+        "CANCELAR",
+        layout.scale,
+        layout.text_scale,
+        false,
+    );
+    true
 }
 
 /// Persisted answers for the storage prompt (`key=1` lines).
@@ -119,6 +732,8 @@ pub struct App {
     games_dir: PathBuf,
     screen: Screen,
     library: Library,
+    folder_picker: Option<FolderPickerState>,
+    folder_picker_tap: Option<(i32, i32)>,
     system: Option<System>,
     current_game_path: Option<PathBuf>,
     active_image_identity: Option<LoadedImageIdentity>,
@@ -190,6 +805,8 @@ impl App {
             games_dir: games_dir_owned,
             screen: Screen::Intro { frame: 0 },
             library,
+            folder_picker: None,
+            folder_picker_tap: None,
             system: None,
             current_game_path: None,
             active_image_identity: None,
@@ -305,6 +922,25 @@ impl App {
         if self.gamepad_mapping_editor || self.controls_editor {
             self.gamepad_home_navigation = 0;
             return false;
+        }
+
+        if matches!(self.screen, Screen::FolderPicker) {
+            let navigation = gamepad_home_navigation_mask(x, -y);
+            let newly_pressed = navigation & !self.gamepad_home_navigation;
+            self.gamepad_home_navigation = navigation;
+            if newly_pressed & GAMEPAD_HOME_NAV_UP != 0 {
+                self.move_folder_picker_selection(-1);
+            }
+            if newly_pressed & GAMEPAD_HOME_NAV_DOWN != 0 {
+                self.move_folder_picker_selection(1);
+            }
+            if newly_pressed & GAMEPAD_HOME_NAV_LEFT != 0 {
+                self.go_folder_picker_parent();
+            }
+            if newly_pressed & GAMEPAD_HOME_NAV_RIGHT != 0 {
+                self.enter_folder_picker_selection();
+            }
+            return true;
         }
 
         if matches!(self.screen, Screen::Library)
@@ -434,6 +1070,7 @@ impl App {
                 self.update_game_menu_confirmation_touch(&previous, action)
             }
             Screen::StorageAccess => self.update_storage_prompt_touch(&previous),
+            Screen::FolderPicker => self.update_folder_picker_touch(&previous),
         }
     }
 
@@ -462,6 +1099,7 @@ impl App {
                     // letting NativeActivity finish (close) the app.
                     Screen::Intro { .. } => self.finish_intro(),
                     Screen::StorageAccess => self.answer_storage_prompt(false),
+                    Screen::FolderPicker => self.go_folder_picker_parent(),
                     _ => {}
                 }
             }
@@ -636,6 +1274,15 @@ impl App {
                 }
                 _ => {}
             },
+            Screen::FolderPicker if pressed => match pad_bit {
+                pad::UP => self.move_folder_picker_selection(-1),
+                pad::DOWN => self.move_folder_picker_selection(1),
+                pad::LEFT | pad::B => self.go_folder_picker_parent(),
+                pad::RIGHT | pad::A => self.enter_folder_picker_selection(),
+                pad::START => self.add_current_folder_to_library(),
+                _ => {}
+            },
+            Screen::FolderPicker => {}
             Screen::Intro { .. } if pressed => self.finish_intro(),
             Screen::StorageAccess if pressed => match pad_bit {
                 pad::UP | pad::LEFT => self.storage_prompt_selected = 0,
@@ -730,6 +1377,19 @@ impl App {
             Screen::GameMenu => self.step_game_menu_into(output),
             Screen::GameMenuConfirm { action } => {
                 self.step_game_menu_confirmation_into(output, action)
+            }
+            Screen::FolderPicker => {
+                let _ = self
+                    .library
+                    .render_responsive_into(self.width, self.height, output);
+                if let Some(picker) = self.folder_picker.as_ref() {
+                    let _ = render_folder_picker_overlay(
+                        output,
+                        self.width,
+                        self.height,
+                        picker,
+                    );
+                }
             }
             Screen::StorageAccess => {
                 let _ = self
@@ -1976,7 +2636,134 @@ impl App {
             self.storage_prompt_selected = 1;
             self.screen = Screen::StorageAccess;
         } else {
-            self.library.begin_add_folder_path();
+            self.open_folder_browser();
+        }
+    }
+
+    fn open_folder_browser(&mut self) {
+        let root = self
+            .storage_root
+            .clone()
+            .unwrap_or_else(|| self.games_dir.clone());
+        match FolderPickerState::open(root) {
+            Ok(picker) => {
+                self.folder_picker = Some(picker);
+                self.folder_picker_tap = None;
+                self.gamepad_home_navigation = 0;
+                self.screen = Screen::FolderPicker;
+            }
+            Err(error) => {
+                self.library.begin_add_folder_path();
+                self.library.set_status(format!(
+                    "NÃO FOI POSSÍVEL ABRIR O SELETOR: {error}. INFORME O CAMINHO."
+                ));
+            }
+        }
+    }
+
+    fn close_folder_browser(&mut self) {
+        self.folder_picker = None;
+        self.folder_picker_tap = None;
+        self.gamepad_home_navigation = 0;
+        self.screen = Screen::Library;
+    }
+
+    fn move_folder_picker_selection(&mut self, delta: i32) {
+        if let Some(picker) = self.folder_picker.as_mut() {
+            picker.move_selection(
+                delta,
+                folder_picker_visible_rows(self.width, self.height),
+            );
+        }
+    }
+
+    fn enter_folder_picker_selection(&mut self) {
+        if let Some(picker) = self.folder_picker.as_mut() {
+            match picker.enter_selected() {
+                Ok(true) => {}
+                Ok(false) => picker.set_notice("NENHUMA SUBPASTA DISPONÍVEL"),
+                Err(error) => picker.set_notice(format!("ERRO AO ABRIR A PASTA: {error}")),
+            }
+        }
+    }
+
+    fn go_folder_picker_parent(&mut self) {
+        let result = self.folder_picker.as_mut().map(FolderPickerState::go_parent);
+        match result {
+            Some(Ok(true)) => {}
+            Some(Ok(false)) | None => self.close_folder_browser(),
+            Some(Err(error)) => {
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice(format!("ERRO AO VOLTAR: {error}"));
+                }
+            }
+        }
+    }
+
+    fn add_current_folder_to_library(&mut self) {
+        let Some(path) = self
+            .folder_picker
+            .as_ref()
+            .map(|picker| picker.current_path().to_path_buf())
+        else {
+            self.close_folder_browser();
+            return;
+        };
+        match self.library.add_scan_directory(path.clone()) {
+            Ok(true) => {
+                self.close_folder_browser();
+                self.library
+                    .set_status(format!("PASTA ADICIONADA: {}", path.display()));
+            }
+            Ok(false) => {
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice("ESTA PASTA JÁ ESTÁ NA BIBLIOTECA");
+                }
+            }
+            Err(error) => {
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice(format!("NÃO FOI POSSÍVEL SALVAR A PASTA: {error}"));
+                }
+            }
+        }
+    }
+
+    fn update_folder_picker_touch(&mut self, previous: &BTreeMap<i32, (f32, f32)>) {
+        if previous.is_empty() {
+            if let Some((&_id, &(x, y))) = self.pointers.iter().next() {
+                self.folder_picker_tap = Some((x.round() as i32, y.round() as i32));
+            }
+            return;
+        }
+        if self.pointers.is_empty() {
+            let Some((x, y)) = previous.values().next().copied() else {
+                self.folder_picker_tap = None;
+                return;
+            };
+            if self.folder_picker_tap.take().is_none() {
+                return;
+            }
+            let hit = self.folder_picker.as_ref().and_then(|picker| {
+                folder_picker_hit_test(
+                    self.width,
+                    self.height,
+                    x.round() as i32,
+                    y.round() as i32,
+                    picker,
+                )
+            });
+            match hit {
+                Some(FolderPickerHit::Parent) => self.go_folder_picker_parent(),
+                Some(FolderPickerHit::Directory(index)) => {
+                    if let Some(picker) = self.folder_picker.as_mut() {
+                        picker.select(index);
+                    }
+                    self.enter_folder_picker_selection();
+                }
+                Some(FolderPickerHit::UseCurrent) => self.add_current_folder_to_library(),
+                Some(FolderPickerHit::Cancel) => self.close_folder_browser(),
+                None => {}
+            }
         }
     }
 
@@ -2040,7 +2827,7 @@ impl App {
                 self.screen = Screen::Library;
             }
             if std::mem::take(&mut self.storage_then_add_folder) {
-                self.library.begin_add_folder_path();
+                self.open_folder_browser();
             }
         } else if !granted
             && previous == StorageAccess::Unknown
@@ -2834,16 +3621,108 @@ mod tests {
     }
 
     #[test]
-    fn import_folder_without_access_asks_first_then_opens_path_entry() {
+    fn import_folder_without_access_asks_first_then_opens_directory_browser() {
         let (mut app, dir) = app_with_games(0);
-        app.set_storage_access(false, Some(dir.join("shared")));
+        let root = dir.join("shared");
+        fs::create_dir_all(&root).unwrap();
+        app.set_storage_access(false, Some(root.clone()));
         app.screen = Screen::Library;
         app.storage_prompt_dismissed = true;
         app.open_folder_entry();
         assert_eq!(*app.screen(), Screen::StorageAccess);
         app.set_storage_access(true, None);
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+        assert_eq!(app.folder_picker.as_ref().unwrap().current_path(), root.as_path());
+        assert!(!app.library.search_is_focused(), "path entry stays closed");
+        fs::remove_dir_all(dir).ok();
+    }
+
+
+    #[test]
+    fn folder_picker_lists_only_real_child_directories_and_stays_inside_its_root() {
+        let (_app, dir) = app_with_games(0);
+        let root = dir.join("folder-picker-root");
+        let games = root.join("Games");
+        let documents = root.join("Documents");
+        fs::create_dir_all(&games).unwrap();
+        fs::create_dir_all(&documents).unwrap();
+        fs::write(root.join("not-a-folder.3dsx"), b"placeholder").unwrap();
+
+        let mut picker = FolderPickerState::open(root.clone()).unwrap();
+        let names: Vec<String> = picker
+            .directories()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Documents", "Games"]);
+        assert!(!picker.can_go_parent());
+
+        picker.select(1);
+        assert!(picker.enter_selected().unwrap());
+        assert_eq!(picker.current_path(), games.as_path());
+        assert!(picker.can_go_parent());
+        assert!(picker.go_parent().unwrap());
+        assert_eq!(picker.current_path(), root.as_path());
+        assert!(!picker.go_parent().unwrap());
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn android_folder_browser_adds_the_current_directory_to_the_library() {
+        let (mut app, dir) = app_with_games(0);
+        let root = dir.join("storage");
+        let selected = root.join("Nintendo").join("3DS");
+        fs::create_dir_all(&selected).unwrap();
+        app.set_storage_access(true, Some(root.clone()));
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+
+        let picker = app.folder_picker.as_mut().unwrap();
+        let index = picker.directories().iter().position(|path| {
+            path.file_name().is_some_and(|name| name.to_string_lossy() == "Nintendo")
+        }).unwrap();
+        picker.select(index);
+        app.enter_folder_picker_selection();
+
+        let picker = app.folder_picker.as_mut().unwrap();
+        let index = picker.directories().iter().position(|path| {
+            path.file_name().is_some_and(|name| name.to_string_lossy() == "3DS")
+        }).unwrap();
+        picker.select(index);
+        app.enter_folder_picker_selection();
+
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            selected.as_path()
+        );
+        app.add_current_folder_to_library();
         assert_eq!(*app.screen(), Screen::Library);
-        assert!(app.library.search_is_focused(), "path entry is open");
+        assert!(app
+            .library
+            .scan_config()
+            .directories
+            .iter()
+            .any(|path| path == &selected));
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn android_folder_browser_renders_a_landscape_overlay() {
+        let (mut app, dir) = app_with_games(0);
+        let root = dir.join("storage");
+        fs::create_dir_all(root.join("Games")).unwrap();
+        app.set_storage_access(true, Some(root));
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+        app.resize(800, 360);
+
+        let mut frame = Vec::new();
+        app.step_into(&mut frame);
+        assert_eq!(frame.len(), 800 * 360 * 4);
+        assert_eq!(*app.screen(), Screen::FolderPicker);
         fs::remove_dir_all(dir).ok();
     }
 
