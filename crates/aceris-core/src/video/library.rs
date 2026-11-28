@@ -2639,23 +2639,36 @@ impl Library {
                     4 => self.select_page(LibraryPage::Settings),
                     _ => {}
                 }
+                self.home_focus = HomeFocus::Navigation;
+                self.home_navigation_selected = slot;
             }
             return ClickResult::Ignored;
         }
 
         let command_top = ui::home::command_bar_top(logical_height);
         if y >= command_top {
-            if (492.0..620.0).contains(&x) {
-                if self.selected_entry().is_some() {
-                    return ClickResult::Activated;
-                }
-                self.request_folder_picker();
+            let action = if (492.0..620.0).contains(&x) {
+                Some(0)
             } else if (630.0..770.0).contains(&x) {
-                self.toggle_selected_favorite();
+                Some(1)
             } else if (774.0..892.0).contains(&x) {
-                self.select_page(LibraryPage::Settings);
+                Some(2)
             } else if (892.0..1000.0).contains(&x) {
-                self.toggle_view_mode();
+                Some(3)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                self.home_focus = HomeFocus::Actions;
+                self.home_action_selected = action;
+                match action {
+                    0 if self.selected_entry().is_some() => return ClickResult::Activated,
+                    0 => self.request_folder_picker(),
+                    1 => self.toggle_selected_favorite(),
+                    2 => self.select_page(LibraryPage::Settings),
+                    3 => self.toggle_view_mode(),
+                    _ => {}
+                }
             }
             return ClickResult::Ignored;
         }
@@ -2663,10 +2676,13 @@ impl Library {
         if (78.0..116.0).contains(&y) {
             if (96.0..182.0).contains(&x) {
                 self.select_page(LibraryPage::Games);
+                self.home_focus = HomeFocus::Games;
             } else if (188.0..288.0).contains(&x) {
                 self.select_page(LibraryPage::Recent);
+                self.home_focus = HomeFocus::Games;
             } else if (296.0..408.0).contains(&x) {
                 self.select_page(LibraryPage::Homebrew);
+                self.home_focus = HomeFocus::Games;
             } else if (420.0..620.0).contains(&x) {
                 self.focus_search();
             } else if (620.0..650.0).contains(&x) {
@@ -2710,6 +2726,7 @@ impl Library {
                     self.console_collection_first_visible(visible_rows * ui::library::GRID_COLUMNS);
                 let index = first_visible + row * ui::library::GRID_COLUMNS + column;
                 if index < entries.len() {
+                    self.home_focus = HomeFocus::Games;
                     if index == self.selected {
                         return ClickResult::Activated;
                     }
@@ -2722,6 +2739,7 @@ impl Library {
             let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0) as usize;
             let index = self.first_visible + row;
             if index < entries.len() {
+                self.home_focus = HomeFocus::Games;
                 if index == self.selected {
                     return ClickResult::Activated;
                 }
@@ -5347,7 +5365,15 @@ impl Library {
             brand::PURPLE_LIGHT,
             brand::SURFACE_BASE,
         );
-        render_console_sidebar(frame, width, height, scale, logical_height, self.page);
+        render_console_sidebar(
+            frame,
+            width,
+            height,
+            scale,
+            logical_height,
+            self.page,
+            (self.home_focus == HomeFocus::Navigation).then_some(self.home_navigation_selected),
+        );
 
         let (page_title, page_subtitle) = match self.page {
             LibraryPage::Games => ("JOGOS", "Sua coleção completa"),
@@ -5972,6 +5998,7 @@ impl Library {
             scale,
             logical_height,
             LibraryPage::Settings,
+            None,
         );
 
         responsive_text(
@@ -10255,6 +10282,7 @@ fn render_console_sidebar(
     scale: f32,
     logical_height: f32,
     page: LibraryPage,
+    focused_slot: Option<usize>,
 ) {
     responsive_fill(
         frame,
@@ -10312,7 +10340,8 @@ fn render_console_sidebar(
         let center_y = ui::home::sidebar_item_center_y(slot, logical_height);
         let selected = destination == Some(page)
             || (slot == 1 && matches!(page, LibraryPage::Recent | LibraryPage::Homebrew));
-        if selected {
+        let focused = focused_slot == Some(slot);
+        if selected || focused {
             responsive_rounded_fill(
                 frame,
                 width as usize,
@@ -10323,8 +10352,50 @@ fn render_console_sidebar(
                 44.0,
                 scale,
                 22.0,
-                brand::ACCENT_RED,
+                if selected {
+                    brand::ACCENT_RED
+                } else {
+                    brand::SURFACE_SELECTED
+                },
             );
+            if focused && !selected {
+                responsive_rounded_fill(
+                    frame,
+                    width as usize,
+                    height as usize,
+                    ui::home::SIDEBAR_BRAND_CENTER_X - 24.0,
+                    center_y - 24.0,
+                    48.0,
+                    48.0,
+                    scale,
+                    24.0,
+                    brand::ACCENT_RED_LIGHT,
+                );
+                responsive_rounded_fill(
+                    frame,
+                    width as usize,
+                    height as usize,
+                    ui::home::SIDEBAR_BRAND_CENTER_X - 21.0,
+                    center_y - 21.0,
+                    42.0,
+                    42.0,
+                    scale,
+                    21.0,
+                    brand::SURFACE_SELECTED,
+                );
+            } else if focused {
+                responsive_circle_outline(
+                    frame,
+                    width,
+                    height,
+                    ui::home::SIDEBAR_BRAND_CENTER_X,
+                    center_y,
+                    25.0,
+                    2.2,
+                    scale,
+                    brand::ACCENT_RED_LIGHT,
+                );
+            }
         } else {
             responsive_rounded_fill(
                 frame,
