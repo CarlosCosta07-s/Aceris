@@ -2700,8 +2700,6 @@ impl Library {
 
         let entries = self.filtered_entries();
         if self.view_mode == LibraryViewMode::Grid {
-            let first_visible =
-                self.console_collection_first_visible((ui::library::GRID_COLUMNS * 2).max(1));
             let column = ((x - ui::library::GRID_ORIGIN_X) / ui::library::GRID_STEP_X)
                 .floor()
                 .max(0.0) as usize;
