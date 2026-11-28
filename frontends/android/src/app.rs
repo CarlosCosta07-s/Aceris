@@ -308,7 +308,14 @@ impl App {
         }
 
         if matches!(self.screen, Screen::Library)
-            && self.library.page() == library::LibraryPage::Home
+            && matches!(
+                self.library.page(),
+                library::LibraryPage::Home
+                    | library::LibraryPage::Games
+                    | library::LibraryPage::Favorites
+                    | library::LibraryPage::Recent
+                    | library::LibraryPage::Homebrew
+            )
         {
             let navigation = gamepad_home_navigation_mask(x, -y);
             let newly_pressed = navigation & !self.gamepad_home_navigation;
@@ -611,6 +618,18 @@ impl App {
                     library::LibraryPage::Settings => {
                         self.library
                             .activate_settings_selection(self.width, self.height);
+                    }
+                    library::LibraryPage::Games
+                    | library::LibraryPage::Favorites
+                    | library::LibraryPage::Recent
+                    | library::LibraryPage::Homebrew => {
+                        if self
+                            .library
+                            .activate_console_collection_selection()
+                            == ClickResult::Activated
+                        {
+                            self.launch_selected();
+                        }
                     }
                     _ => self.launch_selected(),
                 },
