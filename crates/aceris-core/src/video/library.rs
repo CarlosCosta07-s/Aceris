@@ -2702,8 +2702,7 @@ impl Library {
             && (ui::library::DETAILS_HINT_HIT_LEFT..ui::library::DETAILS_HINT_HIT_RIGHT)
                 .contains(&x)
         {
-            let play_top =
-                ui::library::DETAILS_PLAY_HINT_TOP - ui::library::DETAILS_HINT_HIT_INSET;
+            let play_top = ui::library::DETAILS_PLAY_HINT_TOP - ui::library::DETAILS_HINT_HIT_INSET;
             let favorite_top =
                 ui::library::DETAILS_FAVORITE_HINT_TOP - ui::library::DETAILS_HINT_HIT_INSET;
             if (play_top..play_top + ui::library::DETAILS_HINT_HIT_HEIGHT).contains(&y) {
@@ -11715,14 +11714,16 @@ mod tests {
         );
 
         let focus_left = (ui::home::CAROUSEL_X - 6.0) as usize;
-        let focus_right =
-            (ui::home::CAROUSEL_X + ui::home::GAME_CARD_WIDTH + 6.0) as usize;
+        let focus_right = (ui::home::CAROUSEL_X + ui::home::GAME_CARD_WIDTH + 6.0) as usize;
         let focus_top = (ui::home::carousel_top(562.0) - 4.0) as usize;
         let focus_bottom = focus_top + 8;
         let has_selected_outline = (focus_top..focus_bottom).any(|y| {
             (focus_left..focus_right).any(|x| pixel(x, y) == &brand::rgb(brand::ACCENT_RED_LIGHT))
         });
-        assert!(has_selected_outline, "the selected cover should have a red focus outline");
+        assert!(
+            has_selected_outline,
+            "the selected cover should have a red focus outline"
+        );
     }
 
     #[test]
@@ -11782,7 +11783,10 @@ mod tests {
             ClickResult::Ignored
         );
         assert_eq!(library.favorite_count(), 1);
-        assert!(favorite_y < 450, "the compact command strip remains visible");
+        assert!(
+            favorite_y < 450,
+            "the compact command strip remains visible"
+        );
 
         fs::remove_dir_all(dir).unwrap();
     }
@@ -11817,8 +11821,7 @@ mod tests {
         library.mark_launched(&third);
         assert_eq!(library.selected_entry().unwrap().title, "Third");
 
-        let second_card_x =
-            (ui::home::CAROUSEL_X + ui::home::GAME_CARD_STEP + 40.0) as i32;
+        let second_card_x = (ui::home::CAROUSEL_X + ui::home::GAME_CARD_STEP + 40.0) as i32;
         let second_card_y = (ui::home::carousel_top(600.0) + 40.0) as i32;
         assert_eq!(
             library.click_responsive(second_card_x, second_card_y, 1000, 600),
@@ -12765,10 +12768,11 @@ mod tests {
         assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
         let settings_badge_is_red = ((settings_y as i32 - 22)..(settings_y as i32 + 22))
-            .any(|y| {
-                (16..60).any(|x| pixel(x, y as usize) == &brand::rgb(brand::ACCENT_RED))
-            });
-        assert!(settings_badge_is_red, "the active Settings badge should use the brand red");
+            .any(|y| (16..60).any(|x| pixel(x, y as usize) == &brand::rgb(brand::ACCENT_RED)));
+        assert!(
+            settings_badge_is_red,
+            "the active Settings badge should use the brand red"
+        );
 
         // The console rail routes to the Games section and back to Settings.
         let games_y = ui::home::sidebar_item_center_y(1, 600.0) as i32;
