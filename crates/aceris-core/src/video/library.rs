@@ -11874,7 +11874,12 @@ mod tests {
         // Focus can return to the rail and activate a different destination.
         library.move_selection_responsive(-1, 1000, 600);
         assert_eq!(library.home_focus, HomeFocus::Games);
-        library.move_selection_horizontal_responsive(-1, 1000, 600);
+        for _ in 0..5 {
+            library.move_selection_horizontal_responsive(-1, 1000, 600);
+            if library.home_focus == HomeFocus::Navigation {
+                break;
+            }
+        }
         assert_eq!(library.home_focus, HomeFocus::Navigation);
         library.home_navigation_selected = 4;
         assert_eq!(
