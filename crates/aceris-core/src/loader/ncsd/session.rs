@@ -6263,6 +6263,11 @@ mod tests {
         ]);
         const ADDRESS: u32 = 0x0800_4000;
         const SIZE: u32 = 0x2000;
+        let committed_before_reserve = session.process_committed_memory_bytes();
+        let dynamic_committed_before_reserve = session
+            .address_space
+            .memory_usage_report()
+            .dynamic_region_committed_bytes;
 
         {
             let core = session.scheduler.current_core_mut().unwrap();
@@ -6297,14 +6302,18 @@ mod tests {
         assert!(session.read_memory_u32(ADDRESS).is_err());
         assert!(session.write_memory_u32(ADDRESS, 0xAABB_CCDD).is_err());
 
-        let committed_before = session.process_committed_memory_bytes();
+        assert_eq!(
+            session.process_committed_memory_bytes(),
+            committed_before_reserve
+        );
         assert_eq!(
             session
                 .address_space
                 .memory_usage_report()
                 .dynamic_region_committed_bytes,
-            0
+            dynamic_committed_before_reserve
         );
+        let committed_before = session.process_committed_memory_bytes();
 
         {
             let core = session.scheduler.current_core_mut().unwrap();
