@@ -60,8 +60,7 @@ pub(super) struct ThumbDecodeCache {
 impl Default for ThumbDecodeCache {
     fn default() -> Self {
         Self {
-            entries: vec![EMPTY_THUMB_DECODE_ENTRY; THUMB_DECODE_CACHE_ENTRIES]
-                .into_boxed_slice(),
+            entries: vec![EMPTY_THUMB_DECODE_ENTRY; THUMB_DECODE_CACHE_ENTRIES].into_boxed_slice(),
         }
     }
 }
@@ -2709,8 +2708,7 @@ mod tests {
         for (n, z, c, v) in flag_patterns {
             for encoding in 0u16..0x4000 {
                 for register in 0..16 {
-                    let value = 0x1357_9BDFu32
-                        .rotate_left((register * 7) as u32)
+                    let value = 0x1357_9BDFu32.rotate_left((register * 7) as u32)
                         ^ (register as u32).wrapping_mul(0x1020_4081);
                     reference.regs[register] = value;
                     cached.regs[register] = value;
