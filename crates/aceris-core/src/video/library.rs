@@ -2725,31 +2725,9 @@ impl Library {
             return self.click_console_collection(x, y, width, height, logical_height);
         }
 
-        if !portrait && self.page == LibraryPage::Settings && x < ui::home::SIDEBAR_WIDTH {
-            if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
-                let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
-                (center_y - 24.0..center_y + 24.0).contains(&y)
-            }) {
-                match slot {
-                    0 => self.select_page(LibraryPage::Home),
-                    1 => self.select_page(LibraryPage::Games),
-                    2 => self.request_folder_picker(),
-                    3 => self.select_page(LibraryPage::Favorites),
-                    4 => self.select_page(LibraryPage::Settings),
-                    _ => {}
-                }
-            }
-            return ClickResult::Ignored;
+        if !portrait && self.page == LibraryPage::Settings {
+            return self.click_console_settings(x, y, logical_height);
         }
-        if !portrait && self.page == LibraryPage::Settings && y < ui::chrome::HEADER_HEIGHT {
-            return ClickResult::Ignored;
-        }
-        let x = if !portrait && self.page == LibraryPage::Settings {
-            (x - ui::home::SIDEBAR_WIDTH)
-                * (1000.0 / (1000.0 - ui::home::SIDEBAR_WIDTH))
-        } else {
-            x
-        };
 
         if !portrait
             && matches!(
@@ -5798,6 +5776,615 @@ impl Library {
         }
     }
 
+    fn render_console_settings(
+        &self,
+        frame: &mut [u8],
+        width: u32,
+        height: u32,
+        scale: f32,
+        logical_height: f32,
+    ) {
+        let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale).min(4);
+        let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
+        let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale);
+
+        responsive_vertical_gradient(
+            frame,
+            width as usize,
+            height as usize,
+            0.0,
+            0.0,
+            1000.0,
+            logical_height,
+            scale,
+            brand::PURPLE_LIGHT,
+            brand::SURFACE_BASE,
+        );
+        render_console_sidebar(
+            frame,
+            width,
+            height,
+            scale,
+            logical_height,
+            LibraryPage::Settings,
+        );
+
+        responsive_text(
+            frame,
+            width,
+            height,
+            ui::home::SIDEBAR_WIDTH + 22.0,
+            28.0,
+            title_scale,
+            "AJUSTES",
+            brand::TEXT,
+        );
+        responsive_text(
+            frame,
+            width,
+            height,
+            ui::home::SIDEBAR_WIDTH + 24.0,
+            55.0,
+            label_scale,
+            "Preferências do sistema",
+            brand::TEXT_MUTED,
+        );
+
+        responsive_panel(
+            frame,
+            width,
+            height,
+            96.0,
+            142.0,
+            204.0,
+            390.0,
+            scale,
+            brand::SURFACE_PANEL,
+        );
+        let categories = [
+            (SettingsSection::Library, "BIBLIOTECA", "Pastas e organização"),
+            (
+                SettingsSection::Performance,
+                "DESEMPENHO",
+                "Execução e controle",
+            ),
+            (
+                SettingsSection::Controls,
+                "CONTROLES",
+                "Entradas e toque",
+            ),
+        ];
+        for (index, (section, heading, subtitle)) in categories.into_iter().enumerate() {
+            let y = 158.0 + index as f32 * 86.0;
+            let selected = self.settings_section == section;
+            responsive_panel(
+                frame,
+                width,
+                height,
+                108.0,
+                y,
+                180.0,
+                70.0,
+                scale,
+                if selected {
+                    brand::SURFACE_SELECTED
+                } else {
+                    brand::SURFACE_CARD
+                },
+            );
+            if selected {
+                responsive_fill(
+                    frame,
+                    width as usize,
+                    height as usize,
+                    108.0,
+                    y + 10.0,
+                    3.0,
+                    50.0,
+                    scale,
+                    brand::ACCENT_RED_LIGHT,
+                );
+            }
+            responsive_text(
+                frame,
+                width,
+                height,
+                122.0,
+                y + 22.0,
+                body_scale,
+                heading,
+                if selected {
+                    brand::TEXT
+                } else {
+                    brand::TEXT_MUTED
+                },
+            );
+            responsive_text(
+                frame,
+                width,
+                height,
+                122.0,
+                y + 44.0,
+                label_scale,
+                subtitle,
+                brand::TEXT_MUTED,
+            );
+        }
+
+        responsive_panel(
+            frame,
+            width,
+            height,
+            316.0,
+            142.0,
+            664.0,
+            390.0,
+            scale,
+            brand::SURFACE_PANEL,
+        );
+
+        let (section_title, section_description) = match self.settings_section {
+            SettingsSection::Library => (
+                "BIBLIOTECA",
+                "Gerencie as pastas monitoradas e a organização dos jogos.",
+            ),
+            SettingsSection::Performance => (
+                "DESEMPENHO",
+                "Ajuste o perfil de execução e a resposta do controle.",
+            ),
+            SettingsSection::Controls => (
+                "CONTROLES",
+                "Configure os controles virtuais e sua aparência.",
+            ),
+        };
+        responsive_text(
+            frame,
+            width,
+            height,
+            344.0,
+            165.0,
+            body_scale,
+            section_title,
+            brand::TEXT,
+        );
+        responsive_text(
+            frame,
+            width,
+            height,
+            344.0,
+            188.0,
+            label_scale,
+            section_description,
+            brand::TEXT_MUTED,
+        );
+
+        match self.settings_section {
+            SettingsSection::Library => {
+                responsive_text(
+                    frame,
+                    width,
+                    height,
+                    344.0,
+                    220.0,
+                    label_scale,
+                    &format!("PASTAS MONITORADAS  ·  {}", self.scan_config.directories.len()),
+                    brand::ACCENT_GREEN_LIGHT,
+                );
+
+                for (visible_index, directory) in self
+                    .scan_config
+                    .directories
+                    .iter()
+                    .skip(self.scan_directory_offset)
+                    .take(VISIBLE_SCAN_DIRECTORIES)
+                    .enumerate()
+                {
+                    let y = 240.0 + visible_index as f32 * 36.0;
+                    responsive_panel(
+                        frame,
+                        width,
+                        height,
+                        340.0,
+                        y,
+                        576.0,
+                        30.0,
+                        scale,
+                        brand::SURFACE_CARD,
+                    );
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        352.0,
+                        y + 18.0,
+                        label_scale,
+                        &tail(&directory.to_string_lossy(), 72),
+                        brand::TEXT,
+                    );
+                    responsive_panel(
+                        frame,
+                        width,
+                        height,
+                        922.0,
+                        y + 2.0,
+                        38.0,
+                        26.0,
+                        scale,
+                        brand::SURFACE_SELECTED,
+                    );
+                    responsive_text_centered(
+                        frame,
+                        width,
+                        height,
+                        941.0,
+                        y + 9.0,
+                        label_scale,
+                        "×",
+                        brand::TEXT,
+                    );
+                }
+
+                let action_y = 397.0;
+                if let Some(label) = self.scan_directory_page_button_label() {
+                    responsive_panel(
+                        frame,
+                        width,
+                        height,
+                        340.0,
+                        386.0,
+                        620.0,
+                        28.0,
+                        scale,
+                        brand::SURFACE_CARD,
+                    );
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        352.0,
+                        395.0,
+                        label_scale,
+                        &truncate(&label, 82),
+                        brand::TEXT_MUTED,
+                    );
+                }
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    action_y,
+                    294.0,
+                    58.0,
+                    "IMPORTAR PASTA",
+                    "Adicionar um diretório à biblioteca",
+                    "＋",
+                    self.settings_controls_focused && self.settings_control_selected == 0,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    648.0,
+                    action_y,
+                    312.0,
+                    58.0,
+                    "BUSCA RECURSIVA",
+                    "Incluir subpastas na leitura",
+                    if self.scan_config.options.recursive {
+                        "ATIVA"
+                    } else {
+                        "INATIVA"
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 1,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    465.0,
+                    294.0,
+                    58.0,
+                    "VISUALIZAÇÃO",
+                    "Grade ou lista de jogos",
+                    if self.view_mode == LibraryViewMode::Grid {
+                        "GRADE"
+                    } else {
+                        "LISTA"
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 2,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    648.0,
+                    465.0,
+                    312.0,
+                    58.0,
+                    "ORDENAÇÃO",
+                    "Ordem dos títulos na biblioteca",
+                    if self.sort_descending { "Z–A" } else { "A–Z" },
+                    self.settings_controls_focused && self.settings_control_selected == 3,
+                    body_scale,
+                    label_scale,
+                );
+            }
+            SettingsSection::Performance => {
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    222.0,
+                    620.0,
+                    78.0,
+                    "MODO DESEMPENHO",
+                    "Aplica o perfil ao iniciar o próximo jogo",
+                    if self.performance_mode {
+                        "ATIVADO"
+                    } else {
+                        "DESATIVADO"
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 0,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    318.0,
+                    620.0,
+                    78.0,
+                    "ZONA MORTA DO ANALÓGICO",
+                    "Sensibilidade mínima do controle físico",
+                    &format!("{}%", self.gamepad_deadzone_percent()),
+                    self.settings_controls_focused && self.settings_control_selected == 1,
+                    body_scale,
+                    label_scale,
+                );
+                responsive_text(
+                    frame,
+                    width,
+                    height,
+                    344.0,
+                    430.0,
+                    label_scale,
+                    "As alterações são salvas automaticamente.",
+                    brand::TEXT_MUTED,
+                );
+            }
+            SettingsSection::Controls => {
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    214.0,
+                    620.0,
+                    68.0,
+                    "CONTROLES VIRTUAIS",
+                    "Exibir os botões na tela durante o jogo",
+                    if !self.touch_keyboard_enabled {
+                        "INDISPONÍVEL"
+                    } else if self.virtual_controls_visible() {
+                        "VISÍVEIS"
+                    } else {
+                        "OCULTOS"
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 0,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    294.0,
+                    620.0,
+                    58.0,
+                    "OPACIDADE",
+                    "Intensidade visual dos controles na tela",
+                    &format!("{}%", self.virtual_controls_opacity_percent()),
+                    self.settings_controls_focused && self.settings_control_selected == 1,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    364.0,
+                    620.0,
+                    58.0,
+                    "TAMANHO",
+                    "Escala dos botões virtuais",
+                    &format!("{}%", self.virtual_controls_size_percent()),
+                    self.settings_controls_focused && self.settings_control_selected == 2,
+                    body_scale,
+                    label_scale,
+                );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    434.0,
+                    620.0,
+                    58.0,
+                    "DISTRIBUIÇÃO",
+                    "Posição dos controles virtuais",
+                    self.virtual_controls_preset().label(),
+                    self.settings_controls_focused && self.settings_control_selected == 3,
+                    body_scale,
+                    label_scale,
+                );
+                if !self.touch_keyboard_enabled {
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        344.0,
+                        514.0,
+                        label_scale,
+                        "As opções de toque ficam disponíveis no Android.",
+                        brand::TEXT_MUTED,
+                    );
+                }
+            }
+        }
+
+        if let Some(status) = &self.status {
+            responsive_text(
+                frame,
+                width,
+                height,
+                344.0,
+                (logical_height - 39.0).max(0.0),
+                label_scale,
+                &truncate(status, 86),
+                brand::TEXT_MUTED,
+            );
+        }
+        responsive_fill(
+            frame,
+            width as usize,
+            height as usize,
+            0.0,
+            (logical_height - 18.0).max(0.0),
+            1000.0,
+            18.0,
+            scale,
+            brand::SURFACE_HEADER,
+        );
+        responsive_text(
+            frame,
+            width,
+            height,
+            ui::home::SIDEBAR_WIDTH + 22.0,
+            (logical_height - 13.0).max(0.0),
+            label_scale,
+            "ACERIS  |  AJUSTES  |  CONFIGURAÇÕES DO SISTEMA",
+            brand::TEXT_MUTED,
+        );
+
+        if self.touch_keyboard_open {
+            self.render_touch_keyboard(frame, width, height, scale, logical_height, body_scale);
+        }
+    }
+
+    fn click_console_settings(
+        &mut self,
+        x: f32,
+        y: f32,
+        logical_height: f32,
+    ) -> ClickResult {
+        if x < ui::home::SIDEBAR_WIDTH {
+            if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
+                let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
+                (center_y - 24.0..center_y + 24.0).contains(&y)
+            }) {
+                match slot {
+                    0 => self.select_page(LibraryPage::Home),
+                    1 => self.select_page(LibraryPage::Games),
+                    2 => self.request_folder_picker(),
+                    3 => self.select_page(LibraryPage::Favorites),
+                    4 => self.select_page(LibraryPage::Settings),
+                    _ => {}
+                }
+            }
+            return ClickResult::Ignored;
+        }
+
+        if (108.0..300.0).contains(&x) {
+            if (158.0..228.0).contains(&y) {
+                self.select_settings_section(SettingsSection::Library);
+            } else if (244.0..314.0).contains(&y) {
+                self.select_settings_section(SettingsSection::Performance);
+            } else if (330.0..400.0).contains(&y) {
+                self.select_settings_section(SettingsSection::Controls);
+            }
+            return ClickResult::Ignored;
+        }
+
+        match self.settings_section {
+            SettingsSection::Library => {
+                let visible_count = self
+                    .scan_config
+                    .directories
+                    .len()
+                    .saturating_sub(self.scan_directory_offset)
+                    .min(VISIBLE_SCAN_DIRECTORIES);
+                for visible_index in 0..visible_count {
+                    let index = self.scan_directory_offset + visible_index;
+                    let row_y = 240.0 + visible_index as f32 * 36.0;
+                    if (row_y..row_y + 30.0).contains(&y) && (922.0..960.0).contains(&x) {
+                        self.remove_scan_directory_from_settings(index);
+                        return ClickResult::Ignored;
+                    }
+                }
+                if (386.0..414.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.advance_scan_directory_page();
+                } else if (397.0..455.0).contains(&y) {
+                    if (340.0..634.0).contains(&x) {
+                        self.request_folder_picker();
+                    } else if (648.0..960.0).contains(&x) {
+                        self.toggle_recursive_from_settings();
+                    }
+                } else if (465.0..523.0).contains(&y) {
+                    if (340.0..634.0).contains(&x) {
+                        self.toggle_view_mode();
+                    } else if (648.0..960.0).contains(&x) {
+                        self.toggle_sort_order();
+                    }
+                }
+            }
+            SettingsSection::Performance => {
+                if (222.0..300.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.toggle_performance_mode_from_settings();
+                } else if (318.0..396.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.cycle_gamepad_deadzone_from_settings();
+                }
+            }
+            SettingsSection::Controls => {
+                if !self.touch_keyboard_enabled {
+                    return ClickResult::Ignored;
+                }
+                if (214.0..282.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.toggle_virtual_controls_from_settings();
+                } else if (294.0..352.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.cycle_virtual_controls_opacity_from_settings();
+                } else if (364.0..422.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.cycle_virtual_controls_size_from_settings();
+                } else if (434.0..492.0).contains(&y) && (340.0..960.0).contains(&x) {
+                    self.cycle_virtual_controls_preset_from_settings();
+                }
+            }
+        }
+        ClickResult::Ignored
+    }
+
     fn render_landscape(
         &self,
         frame: &mut [u8],
@@ -5837,6 +6424,10 @@ impl Library {
                 | LibraryPage::Homebrew
         ) {
             self.render_console_collection(frame, width, height, scale, logical_height);
+            return;
+        }
+        if self.page == LibraryPage::Settings {
+            self.render_console_settings(frame, width, height, scale, logical_height);
             return;
         }
 
@@ -7740,98 +8331,6 @@ impl Library {
             brand::TEXT_MUTED,
         );
 
-        // Settings keeps its existing controls and persistence contracts, but
-        // its rendered content is fitted into the same console shell. This
-        // avoids maintaining a second set of settings widgets during migration.
-        if self.page == LibraryPage::Settings {
-            let source_left = 0usize;
-            let destination_left = (ui::home::SIDEBAR_WIDTH * scale)
-                .floor()
-                .max(0.0) as usize;
-            let destination_left = destination_left.min(width as usize);
-            let source_span = width as usize;
-            let destination_span = width as usize - destination_left;
-            let header_bottom = (ui::chrome::HEADER_HEIGHT * scale)
-                .ceil()
-                .min(height as f32) as usize;
-            let background = brand::rgb(brand::SURFACE_BASE);
-
-            // The new content starts to the right of the fixed rail. Shift and
-            // compress each row in place from right to left so no framebuffer
-            // clone or per-frame allocation is required.
-            if source_span > 0 && destination_span > 0 {
-                for y in header_bottom..height as usize {
-                    for offset in (0..destination_span).rev() {
-                        let source_offset = if destination_span > 1 {
-                            offset * source_span.saturating_sub(1) / (destination_span - 1)
-                        } else {
-                            0
-                        };
-                        let source_x = source_left + source_offset;
-                        let destination_x = destination_left + offset;
-                        let source = (y * width as usize + source_x) * 4;
-                        let destination = (y * width as usize + destination_x) * 4;
-                        frame.copy_within(source..source + 4, destination);
-                    }
-
-                    let row_start = y * width as usize * 4;
-                    for pixel in
-                        frame[row_start..row_start + destination_left * 4].chunks_exact_mut(4)
-                    {
-                        pixel[0] = background[0];
-                        pixel[1] = background[1];
-                        pixel[2] = background[2];
-                        pixel[3] = 255;
-                    }
-                }
-            }
-
-            // The old header is removed; a short in-brand gradient provides
-            // the same visual entry point as Home and the collection pages.
-            responsive_vertical_gradient(
-                frame,
-                width as usize,
-                height as usize,
-                0.0,
-                0.0,
-                1000.0,
-                ui::chrome::HEADER_HEIGHT,
-                scale,
-                brand::PURPLE_LIGHT,
-                brand::SURFACE_BASE,
-            );
-
-            render_console_sidebar(
-                frame,
-                width,
-                height,
-                scale,
-                logical_height,
-                LibraryPage::Settings,
-            );
-            responsive_fill(
-                frame,
-                width as usize,
-                height as usize,
-                ui::home::SIDEBAR_WIDTH,
-                (logical_height - 18.0).max(0.0),
-                1000.0 - ui::home::SIDEBAR_WIDTH,
-                18.0,
-                scale,
-                brand::SURFACE_HEADER,
-            );
-            responsive_text(
-                frame,
-                width,
-                height,
-                ui::home::SIDEBAR_WIDTH + 20.0,
-                (logical_height - 13.0).max(0.0),
-                small_scale,
-                "ACERIS  |  AJUSTES  |  CONFIGURAÇÕES DO SISTEMA",
-                brand::TEXT_MUTED,
-            );
-        }
-
         if self.touch_keyboard_open {
             self.render_touch_keyboard(frame, width, height, scale, logical_height, text_scale);
         }
@@ -9458,6 +9957,87 @@ fn render_console_hint(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn render_console_setting_option(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    scale: f32,
+    x: f32,
+    y: f32,
+    card_width: f32,
+    card_height: f32,
+    title: &str,
+    description: &str,
+    value: &str,
+    focused: bool,
+    body_scale: usize,
+    label_scale: usize,
+) {
+    responsive_panel(
+        frame,
+        width,
+        height,
+        x,
+        y,
+        card_width,
+        card_height,
+        scale,
+        if focused {
+            brand::SURFACE_SELECTED
+        } else {
+            brand::SURFACE_CARD
+        },
+    );
+    if focused {
+        responsive_fill(
+            frame,
+            width as usize,
+            height as usize,
+            x,
+            y + 8.0,
+            3.0,
+            (card_height - 16.0).max(4.0),
+            scale,
+            brand::ACCENT_RED_LIGHT,
+        );
+    }
+    responsive_text(
+        frame,
+        width,
+        height,
+        x + 14.0,
+        y + 20.0,
+        body_scale,
+        title,
+        brand::TEXT,
+    );
+    responsive_text(
+        frame,
+        width,
+        height,
+        x + 14.0,
+        y + card_height - 14.0,
+        label_scale,
+        description,
+        brand::TEXT_MUTED,
+    );
+    responsive_text_centered(
+        frame,
+        width,
+        height,
+        x + card_width - 66.0,
+        y + card_height * 0.5 - 4.0,
+        label_scale.max(1),
+        value,
+        if focused {
+            brand::ACCENT_RED_LIGHT
+        } else {
+            brand::TEXT
+        },
+    );
+}
+
 /// Shared five-destination rail used by all console-style collection screens.
 fn render_console_sidebar(
     frame: &mut [u8],
