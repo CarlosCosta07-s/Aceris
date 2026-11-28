@@ -249,8 +249,7 @@ impl FolderPickerState {
             return;
         }
         let last = self.directories.len().saturating_sub(1) as i64;
-        self.selected = (self.selected as i64 + i64::from(delta))
-            .clamp(0, last) as usize;
+        self.selected = (self.selected as i64 + i64::from(delta)).clamp(0, last) as usize;
         let visible_rows = visible_rows.max(1);
         if self.selected < self.first_visible {
             self.first_visible = self.selected;
@@ -2828,13 +2827,7 @@ impl App {
             }
 
             let hit = self.folder_picker.as_ref().and_then(|picker| {
-                folder_picker_hit_test(
-                    self.width,
-                    self.height,
-                    end_x,
-                    end_y,
-                    picker,
-                )
+                folder_picker_hit_test(self.width, self.height, end_x, end_y, picker)
             });
             match hit {
                 Some(FolderPickerHit::Parent) => self.go_folder_picker_parent(),
