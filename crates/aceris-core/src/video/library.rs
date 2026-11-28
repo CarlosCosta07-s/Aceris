@@ -11094,7 +11094,10 @@ mod tests {
     fn test_settings_directory() -> String {
         static NEXT_DIRECTORY: std::sync::atomic::AtomicUsize =
             std::sync::atomic::AtomicUsize::new(0);
-        let test_name = std::thread::current().name().unwrap_or("unnamed").to_owned();
+        let test_name = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_owned();
         let safe_test_name = test_name
             .chars()
             .map(|character| {
