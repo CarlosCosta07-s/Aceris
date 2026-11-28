@@ -3340,15 +3340,11 @@ impl Arm11CodeAddressSpace {
             .ok_or(Arm11DynamicMemoryError::AddressRangeOverflow { address, size })?;
 
         if address >= APPLICATION_HEAP_BASE && end <= APPLICATION_HEAP_END {
-            if let Some(region) = self
-                .dynamic_regions
-                .iter_mut()
-                .find(|region| {
-                    region.state == Arm11MemoryState::Private
-                        && region.address == address
-                        && region.len() == size as usize
-                })
-            {
+            if let Some(region) = self.dynamic_regions.iter_mut().find(|region| {
+                region.state == Arm11MemoryState::Private
+                    && region.address == address
+                    && region.len() == size as usize
+            }) {
                 region.permissions = permissions;
                 return Ok(());
             }
@@ -3512,15 +3508,11 @@ impl Arm11CodeAddressSpace {
             return Err(Arm11DynamicMemoryError::OutsideApplicationHeap { address, size });
         }
 
-        let Some(region) = self
-            .dynamic_regions
-            .iter_mut()
-            .find(|region| {
-                region.state == Arm11MemoryState::Private
-                    && address >= region.address
-                    && end <= region.end_address()
-            })
-        else {
+        let Some(region) = self.dynamic_regions.iter_mut().find(|region| {
+            region.state == Arm11MemoryState::Private
+                && address >= region.address
+                && end <= region.end_address()
+        }) else {
             return Err(Arm11DynamicMemoryError::MappingNotFound { address, size });
         };
         let offset = usize::try_from(address - region.address)
