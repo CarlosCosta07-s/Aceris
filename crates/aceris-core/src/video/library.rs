@@ -5970,6 +5970,27 @@ impl Library {
                     &format!("PASTAS MONITORADAS  ·  {}", self.scan_config.directories.len()),
                     brand::ACCENT_GREEN_LIGHT,
                 );
+                responsive_panel(
+                    frame,
+                    width,
+                    height,
+                    844.0,
+                    154.0,
+                    116.0,
+                    34.0,
+                    scale,
+                    brand::SURFACE_CARD,
+                );
+                responsive_text_centered(
+                    frame,
+                    width,
+                    height,
+                    902.0,
+                    166.0,
+                    label_scale,
+                    "ATUALIZAR",
+                    brand::TEXT,
+                );
 
                 for (visible_index, directory) in self
                     .scan_config
@@ -6325,6 +6346,14 @@ impl Library {
             } else if (330.0..400.0).contains(&y) {
                 self.select_settings_section(SettingsSection::Controls);
             }
+            return ClickResult::Ignored;
+        }
+
+        if self.settings_section == SettingsSection::Library
+            && (844.0..960.0).contains(&x)
+            && (154.0..188.0).contains(&y)
+        {
+            self.reload();
             return ClickResult::Ignored;
         }
 
@@ -11214,9 +11243,9 @@ mod tests {
         let mut library = Library::new(Vec::new(), dir.display().to_string());
         library.select_page(LibraryPage::Settings);
 
-        // Landscape Settings uses the shared header refresh control at the top-right.
+        // The Library Settings panel exposes a compact refresh action beside its title.
         assert_eq!(
-            library.click_responsive(870, 405, 1000, 600),
+            library.click_responsive(900, 172, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.entries().len(), 1);
@@ -12336,11 +12365,11 @@ mod tests {
         library.select_page(LibraryPage::Settings);
 
         // Landscape 1000x600: open the Performance category before changing its options.
-        library.click_responsive(380, 150, 1000, 600);
-        library.click_responsive(200, 290, 1000, 600);
+        library.click_responsive(200, 275, 1000, 600);
+        library.click_responsive(600, 260, 1000, 600);
         assert!(library.performance_mode());
         assert!(Library::from_scan_settings(&settings, &root).performance_mode());
-        library.click_responsive(550, 290, 1000, 600);
+        library.click_responsive(600, 350, 1000, 600);
         assert_eq!(library.gamepad_deadzone_percent(), 20);
         assert_eq!(
             Library::from_scan_settings(&settings, &root).gamepad_deadzone_percent(),
@@ -12379,8 +12408,8 @@ mod tests {
         assert!(!library.sort_descending);
 
         // Desktop / landscape Library category groups view and sort side by side.
-        library.click_responsive(136, 440, 1000, 600);
-        library.click_responsive(543, 440, 1000, 600);
+        library.click_responsive(480, 495, 1000, 600);
+        library.click_responsive(800, 495, 1000, 600);
         assert!(library.is_list_view());
         assert!(library.sort_descending);
 
@@ -12436,13 +12465,13 @@ mod tests {
 
         // The relocated section tabs and controls still activate the original actions.
         assert_eq!(
-            library.click_responsive(420, 150, 1000, 600),
+            library.click_responsive(200, 275, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.settings_section, SettingsSection::Performance);
         let previous_mode = library.performance_mode();
         assert_eq!(
-            library.click_responsive(200, 280, 1000, 600),
+            library.click_responsive(600, 260, 1000, 600),
             ClickResult::Ignored
         );
         assert_ne!(library.performance_mode(), previous_mode);
@@ -12459,15 +12488,15 @@ mod tests {
         library.select_page(LibraryPage::Settings);
 
         assert_eq!(library.settings_section, SettingsSection::Library);
-        library.click_responsive(380, 150, 1000, 600);
+        library.click_responsive(200, 275, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Performance);
-        library.click_responsive(200, 290, 1000, 600);
+        library.click_responsive(600, 260, 1000, 600);
         assert!(library.performance_mode());
 
-        library.click_responsive(600, 150, 1000, 600);
+        library.click_responsive(200, 360, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Controls);
         library.set_touch_keyboard_enabled(true);
-        library.click_responsive(600, 280, 1000, 600);
+        library.click_responsive(600, 248, 1000, 600);
         assert!(!library.virtual_controls_visible());
 
         library.move_selection_horizontal_responsive(-1, 1000, 600);
@@ -12831,10 +12860,10 @@ mod tests {
         library.select_page(LibraryPage::Settings);
         assert_eq!(library.entries().len(), 1);
 
-        library.click_responsive(540, 365, 1000, 600);
+        library.click_responsive(800, 426, 1000, 600);
         assert!(library.scan_config().options.recursive);
 
-        library.click_responsive(200, 365, 1000, 600);
+        library.click_responsive(480, 426, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         assert!(library.search_is_focused());
@@ -12847,11 +12876,11 @@ mod tests {
         assert_eq!(library.entries().len(), 2);
         assert!(!library.search_is_focused());
 
-        library.click_responsive(694, 260, 1000, 600);
+        library.click_responsive(940, 291, 1000, 600);
         assert_eq!(library.scan_config().directories.len(), 1);
         assert_eq!(library.entries().len(), 1);
 
-        library.click_responsive(694, 232, 1000, 600);
+        library.click_responsive(940, 255, 1000, 600);
         assert_eq!(library.scan_config().directories.len(), 1);
         assert_eq!(
             library.status_message(),
@@ -12890,9 +12919,9 @@ mod tests {
             library.scan_directory_page_button_label().as_deref(),
             Some("VER PRÓXIMAS PASTAS 4-6 DE 7  >")
         );
-        library.click_responsive(200, 322, 1000, 600);
+        library.click_responsive(600, 400, 1000, 600);
         assert_eq!(library.scan_directory_offset, 3);
-        library.click_responsive(694, 293, 1000, 600);
+        library.click_responsive(940, 327, 1000, 600);
         assert!(!library.scan_config().directories.contains(&folders[5]));
         assert_eq!(library.scan_config().directories.len(), 6);
         assert_eq!(library.scan_directory_offset, 3);
@@ -12900,7 +12929,7 @@ mod tests {
             library.scan_directory_page_button_label().as_deref(),
             Some("VOLTAR ÀS PRIMEIRAS PASTAS 1-3 DE 6  <")
         );
-        library.click_responsive(200, 322, 1000, 600);
+        library.click_responsive(600, 400, 1000, 600);
         assert_eq!(library.scan_directory_offset, 0);
 
         // Portrait fallback uses the same page model and keeps its own hit areas.
@@ -12951,7 +12980,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut library = Library::new(Vec::new(), dir.display().to_string());
         library.select_page(LibraryPage::Settings);
-        library.click_responsive(200, 365, 1000, 600);
+        library.click_responsive(480, 426, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         for character in "/path/that/does/not/exist".chars() {
@@ -12977,7 +13006,7 @@ mod tests {
         library.set_touch_keyboard_enabled(true);
 
         // The organized Library category exposes its folder picker in this row.
-        library.click_responsive(200, 365, 1000, 600);
+        library.click_responsive(480, 426, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         assert!(library.touch_keyboard_is_open());
@@ -13093,8 +13122,8 @@ mod tests {
         library.select_page(LibraryPage::Settings);
         library.set_touch_keyboard_enabled(true);
         library.set_virtual_controls_visible(true).unwrap();
-        library.click_responsive(600, 150, 1000, 600);
-        library.click_responsive(600, 280, 1000, 600);
+        library.click_responsive(200, 360, 1000, 600);
+        library.click_responsive(600, 248, 1000, 600);
         assert!(!library.virtual_controls_visible());
 
         // Opacity, size and preset occupy separate cards in the Controls category.
@@ -13103,16 +13132,16 @@ mod tests {
             library.virtual_controls_preset(),
             VirtualControlPreset::Standard
         );
-        library.click_responsive(150, 380, 1000, 600);
+        library.click_responsive(450, 323, 1000, 600);
         assert_eq!(library.virtual_controls_opacity(), 204);
-        library.click_responsive(375, 380, 1000, 600);
+        library.click_responsive(600, 393, 1000, 600);
         assert_eq!(library.virtual_controls_size_percent(), 120);
-        library.click_responsive(600, 380, 1000, 600);
+        library.click_responsive(800, 463, 1000, 600);
         assert_eq!(
             library.virtual_controls_preset(),
             VirtualControlPreset::Compact
         );
-        library.click_responsive(600, 380, 1000, 600);
+        library.click_responsive(800, 463, 1000, 600);
         assert_eq!(
             library.virtual_controls_preset(),
             VirtualControlPreset::LeftHanded
