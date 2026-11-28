@@ -12494,6 +12494,17 @@ mod tests {
         );
         assert_ne!(library.performance_mode(), previous_mode);
 
+        // Compact landscape keeps the same control visible and clickable.
+        library.select_page(LibraryPage::Settings);
+        library.select_settings_section(SettingsSection::Performance);
+        library.set_performance_mode(false).unwrap();
+        assert_eq!(
+            library.click_responsive(600, 195, 1000, 450),
+            ClickResult::Ignored
+        );
+        assert!(library.performance_mode());
+        assert_eq!(library.render_responsive(1000, 450).len(), 1000 * 450 * 4);
+
         fs::remove_dir_all(root).unwrap();
     }
 
