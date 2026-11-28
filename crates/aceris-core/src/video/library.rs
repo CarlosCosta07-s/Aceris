@@ -11087,6 +11087,33 @@ mod tests {
     use super::super::frontend::{self, ORIENTATION_PORTRAIT, VirtualControlOffset};
     use super::*;
 
+    /// Gives each test library its own persisted settings directory.
+    ///
+    /// Library view preferences are intentionally persisted by production code;
+    /// sharing a fixed `/games/.aceris` path made parallel tests race on Windows.
+    fn test_settings_directory() -> String {
+        static NEXT_DIRECTORY: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let test_name = std::thread::current().name().unwrap_or("unnamed");
+        let safe_test_name = test_name
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>();
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-test-{safe_test_name}-{}-{}",
+            std::process::id(),
+            NEXT_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        directory.display().to_string()
+    }
+
     fn library(count: usize) -> Library {
         let entries = (0..count)
             .map(|i| Entry {
@@ -11094,7 +11121,7 @@ mod tests {
                 path: PathBuf::from(format!("g{i}.3ds")),
             })
             .collect();
-        let mut library = Library::new(entries, "/games".to_string());
+        let mut library = Library::new(entries, test_settings_directory());
         library.select_page(LibraryPage::Games);
         library
     }
@@ -11242,7 +11269,7 @@ mod tests {
 
     #[test]
     fn responsive_background_is_cover_cropped_and_invalid_frames_are_ignored() {
-        let library = Library::new(Vec::new(), "/games".to_string());
+        let library = Library::new(Vec::new(), test_settings_directory());
         let (width, height) = (800, 1200);
         let plain = library.render_responsive(width, height);
         let background = vec![240u8; WIDTH * HEIGHT * 4];
@@ -11257,7 +11284,7 @@ mod tests {
 
     #[test]
     fn responsive_launcher_fills_phone_and_desktop_surfaces() {
-        let library = Library::new(Vec::new(), "/games".to_string());
+        let library = Library::new(Vec::new(), test_settings_directory());
         for (width, height) in [(689, 1536), (960, 600), (1920, 1080)] {
             let frame = library.render_responsive(width, height);
             assert_eq!(frame.len(), width as usize * height as usize * 4);
@@ -12319,7 +12346,7 @@ mod tests {
                 path: PathBuf::from("/games/homebrew/demo.3dsx"),
             },
         ];
-        let mut library = Library::new(entries, "/games".into());
+        let mut library = Library::new(entries, test_settings_directory());
         library.select_page(LibraryPage::Games);
         library.focus_search();
         for character in "POKEMON".chars() {
@@ -12517,7 +12544,7 @@ mod tests {
                 path: PathBuf::from("beta.3ds"),
             },
         ];
-        let mut library = Library::new(entries, "/games".into());
+        let mut library = Library::new(entries, test_settings_directory());
         library.select_page(LibraryPage::Games);
         assert_eq!(library.selected_entry().unwrap().title, "Alpha");
         library.toggle_sort_order();
@@ -12548,7 +12575,7 @@ mod tests {
                 path: PathBuf::from("demo.3dsx"),
             },
         ];
-        let mut library = Library::new(entries, "/games".into());
+        let mut library = Library::new(entries, test_settings_directory());
         library.select_page(LibraryPage::Games);
         assert_eq!(library.visible_entry_count(), 1);
         assert_eq!(library.selected_entry().unwrap().title, "Retail");
