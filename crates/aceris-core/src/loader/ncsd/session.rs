@@ -95,6 +95,7 @@ pub const RESULT_OUT_OF_MEMORY: u32 = 0xD860_07F3;
 pub const RESULT_MEMORY_BLOCK_NOT_ALLOWED: u32 = 0xD920_07EA;
 
 const MEMOP_FREE: u32 = 1;
+const MEMOP_RESERVE: u32 = 2;
 const MEMOP_ALLOC: u32 = 3;
 const MEMOP_MAP: u32 = 4;
 const MEMOP_UNMAP: u32 = 5;
@@ -2814,6 +2815,10 @@ impl Arm11ProcessSession {
             (operation, 0, MEMPERM_NONE) if operation == (MEMOP_FREE | MEMOP_LINEAR) => {
                 self.free_linear_memory_region(address, size)
             }
+            (MEMOP_RESERVE, 0, MEMPERM_NONE) => self
+                .address_space
+                .reserve_application_heap_region(address, size)
+                .map_err(dynamic_memory_result_code),
             (MEMOP_ALLOC, 0, MEMPERM_READ_WRITE) => self
                 .address_space
                 .allocate_application_heap_region(address, size)
@@ -3980,7 +3985,7 @@ impl Arm11ProcessSession {
         .map(u64::from)
         .fold(0u64, u64::saturating_add);
         let memory_usage = self.address_space.memory_usage_report();
-        let dynamic_bytes = memory_usage.dynamic_region_virtual_bytes as u64;
+        let dynamic_bytes = memory_usage.dynamic_region_committed_bytes as u64;
         let linear_bytes = memory_usage.linear_physical_allocated_bytes as u64;
         static_bytes
             .saturating_add(dynamic_bytes)
@@ -6247,6 +6252,88 @@ mod tests {
         assert_eq!(session.core().regs[0], 0);
         assert_eq!(session.core().regs[1], 0x0800_0000);
         assert!(!session.address_space.is_writable_range(0x0800_0000, 1));
+    }
+
+    #[test]
+    fn control_memory_reserves_commits_and_frees_application_heap() {
+        let mut session = test_session_with_program(&[
+            0xEF00_0001, // SVC ControlMemory: reserve application heap
+            0xEF00_0001, // SVC ControlMemory: commit the reserved range
+            0xEF00_0001, // SVC ControlMemory: free the committed range
+        ]);
+        const ADDRESS: u32 = 0x0800_4000;
+        const SIZE: u32 = 0x2000;
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = MEMOP_RESERVE;
+            core.regs[1] = ADDRESS;
+            core.regs[2] = 0;
+            core.regs[3] = SIZE;
+            core.regs[4] = MEMPERM_NONE;
+        }
+        session.run_instructions(1).unwrap();
+        assert_eq!(session.core().regs[0], 0);
+        assert_eq!(session.core().regs[1], ADDRESS);
+
+        let reserved = session.address_space.query_memory(ADDRESS + 0x1000);
+        assert_eq!(reserved.base_address, ADDRESS);
+        assert_eq!(reserved.size_bytes, SIZE);
+        assert_eq!(reserved.permissions, MEMPERM_NONE);
+        assert_eq!(reserved.state, crate::loader::ncsd::process::Arm11MemoryState::Reserved);
+        assert!(!session.address_space.is_readable_range(ADDRESS, SIZE as usize));
+        assert!(!session.address_space.is_writable_range(ADDRESS, SIZE as usize));
+        assert!(session.read_memory_u32(ADDRESS).is_err());
+        assert!(session.write_memory_u32(ADDRESS, 0xAABB_CCDD).is_err());
+
+        let committed_before = session.process_committed_memory_bytes();
+        assert_eq!(
+            session.address_space.memory_usage_report().dynamic_region_committed_bytes,
+            0
+        );
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = MEMOP_ALLOC;
+            core.regs[1] = ADDRESS;
+            core.regs[2] = 0;
+            core.regs[3] = SIZE;
+            core.regs[4] = MEMPERM_READ_WRITE;
+        }
+        session.run_instructions(1).unwrap();
+        assert_eq!(session.core().regs[0], 0);
+        assert_eq!(session.core().regs[1], ADDRESS);
+
+        let committed = session.address_space.query_memory(ADDRESS + 0x1000);
+        assert_eq!(committed.base_address, ADDRESS);
+        assert_eq!(committed.size_bytes, SIZE);
+        assert_eq!(committed.permissions, MEMPERM_READ_WRITE);
+        assert_eq!(committed.state, crate::loader::ncsd::process::Arm11MemoryState::Private);
+        assert_eq!(
+            session.process_committed_memory_bytes(),
+            committed_before + u64::from(SIZE)
+        );
+        session.write_memory_u32(ADDRESS, 0x1234_5678).unwrap();
+        assert_eq!(session.read_memory_u32(ADDRESS).unwrap(), 0x1234_5678);
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = MEMOP_FREE;
+            core.regs[1] = ADDRESS;
+            core.regs[2] = 0;
+            core.regs[3] = SIZE;
+            core.regs[4] = MEMPERM_NONE;
+        }
+        session.run_instructions(1).unwrap();
+        assert_eq!(session.core().regs[0], 0);
+        assert_eq!(session.core().regs[1], ADDRESS);
+        let released = session.address_space.query_memory(ADDRESS);
+        assert_eq!(released.state, crate::loader::ncsd::process::Arm11MemoryState::Free);
+        assert!(!session.address_space.is_writable_range(ADDRESS, 1));
+        assert_eq!(
+            session.process_committed_memory_bytes(),
+            committed_before
+        );
     }
 
     #[test]
