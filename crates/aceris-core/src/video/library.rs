@@ -5842,17 +5842,17 @@ impl Library {
             brand::SURFACE_PANEL,
         );
         let categories = [
-            (SettingsSection::Library, "BIBLIOTECA", "Pastas e organização"),
+            (
+                SettingsSection::Library,
+                "BIBLIOTECA",
+                "Pastas e organização",
+            ),
             (
                 SettingsSection::Performance,
                 "DESEMPENHO",
                 "Execução e controle",
             ),
-            (
-                SettingsSection::Controls,
-                "CONTROLES",
-                "Entradas e toque",
-            ),
+            (SettingsSection::Controls, "CONTROLES", "Entradas e toque"),
         ];
         for (index, (section, heading, subtitle)) in categories.into_iter().enumerate() {
             let y = 158.0 + index as f32 * 86.0;
@@ -5967,7 +5967,10 @@ impl Library {
                     344.0,
                     220.0,
                     label_scale,
-                    &format!("PASTAS MONITORADAS  ·  {}", self.scan_config.directories.len()),
+                    &format!(
+                        "PASTAS MONITORADAS  ·  {}",
+                        self.scan_config.directories.len()
+                    ),
                     brand::ACCENT_GREEN_LIGHT,
                 );
                 responsive_panel(
@@ -6136,7 +6139,11 @@ impl Library {
                     58.0,
                     "ORDENAÇÃO",
                     "Ordem dos títulos na biblioteca",
-                    if self.sort_descending { "Z–A" } else { "A–Z" },
+                    if self.sort_descending {
+                        "Z–A"
+                    } else {
+                        "A–Z"
+                    },
                     self.settings_controls_focused && self.settings_control_selected == 3,
                     body_scale,
                     label_scale,
@@ -6315,12 +6322,7 @@ impl Library {
         }
     }
 
-    fn click_console_settings(
-        &mut self,
-        x: f32,
-        y: f32,
-        logical_height: f32,
-    ) -> ClickResult {
+    fn click_console_settings(&mut self, x: f32, y: f32, logical_height: f32) -> ClickResult {
         if x < ui::home::SIDEBAR_WIDTH {
             if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
                 let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
