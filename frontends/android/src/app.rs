@@ -674,6 +674,21 @@ fn render_folder_picker_overlay(
         );
     }
 
+    if picker.directories().is_empty() {
+        folder_picker_draw_text(
+            frame,
+            w,
+            h,
+            layout.panel.x + 18 * layout.scale,
+            layout.list_top + 12 * layout.scale,
+            layout.panel.width.saturating_sub(36 * layout.scale),
+            layout.text_scale,
+            "NENHUMA SUBPASTA NESTE LOCAL",
+            brand::TEXT_MUTED,
+            false,
+        );
+    }
+
     folder_picker_draw_text(
         frame,
         w,
@@ -1282,7 +1297,7 @@ impl App {
                 pad::START => self.add_current_folder_to_library(),
                 _ => {}
             },
-            Screen::FolderPicker => {}
+            Screen::FolderPicker => {},
             Screen::Intro { .. } if pressed => self.finish_intro(),
             Screen::StorageAccess if pressed => match pad_bit {
                 pad::UP | pad::LEFT => self.storage_prompt_selected = 0,
@@ -2627,9 +2642,8 @@ impl App {
             };
     }
 
-    /// Import Folder: path entry needs shared-storage access to be useful, so
-    /// ask for it first. (SAF is not usable: the pure-Rust NativeActivity host
-    /// has no `onActivityResult` bridge to receive the chosen tree URI.)
+    /// Import Folder opens the local Rust directory browser after shared
+    /// storage access is granted; path entry remains the compatibility fallback.
     fn open_folder_entry(&mut self) {
         if self.storage_access == StorageAccess::Missing {
             self.storage_then_add_folder = true;
@@ -3654,7 +3668,7 @@ mod tests {
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["Documents", "Games"]);
+        assert_eq!(names, vec!["Documents".to_string(), "Games".to_string()]);
         assert!(!picker.can_go_parent());
 
         picker.select(1);
