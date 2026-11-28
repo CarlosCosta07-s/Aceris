@@ -6547,6 +6547,10 @@ mod tests {
         original
             .map_shared_memory_region(0x0600_2000, shared_root.clone(), 2)
             .unwrap();
+        let reserved_address = heap + 0x4000;
+        original
+            .reserve_application_heap_region(reserved_address, 0x3000)
+            .unwrap();
 
         let mut catalog = SharedMemoryBackingCatalog::new();
         original.collect_shared_backings(&mut catalog).unwrap();
@@ -6558,12 +6562,22 @@ mod tests {
         restored
             .restore_memory_state(&encoded, &restored_catalog)
             .unwrap();
-        assert_eq!(restored.dynamic_regions.len(), 1);
+        assert_eq!(restored.dynamic_regions.len(), 2);
         assert_eq!(restored.shared_regions.len(), 2);
         assert!(restored.is_readable_range(heap, 0x2000));
         assert!(!restored.is_writable_range(heap, 0x2000));
         assert!(!restored.is_readable_range(0x0600_2000, 0x1000));
         assert!(restored.is_writable_range(0x0600_2000, 0x1000));
+        let restored_reservation = restored.query_memory(reserved_address + 0x1000);
+        assert_eq!(restored_reservation.base_address, reserved_address);
+        assert_eq!(restored_reservation.size_bytes, 0x3000);
+        assert_eq!(restored_reservation.permissions, 0);
+        assert_eq!(restored_reservation.state, Arm11MemoryState::Reserved);
+        assert!(!restored.is_readable_range(reserved_address, 0x3000));
+        assert!(!restored.is_writable_range(reserved_address, 0x3000));
+        let memory_usage = restored.memory_usage_report();
+        assert_eq!(memory_usage.dynamic_region_virtual_bytes, 0x5000);
+        assert_eq!(memory_usage.dynamic_region_committed_bytes, 0x2000);
 
         let dynamic = restored.dynamic_regions[0].backing.backing_ref();
         let mut heap_bytes = [0u8; 4];
