@@ -2664,7 +2664,9 @@ impl Library {
                 match action {
                     0 if self.selected_entry().is_some() => return ClickResult::Activated,
                     0 => self.request_folder_picker(),
-                    1 => self.toggle_selected_favorite(),
+                    1 => {
+                        self.toggle_selected_favorite();
+                    }
                     2 => self.select_page(LibraryPage::Settings),
                     3 => self.toggle_view_mode(),
                     _ => {}
