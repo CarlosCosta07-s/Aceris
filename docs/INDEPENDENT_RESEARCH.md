@@ -641,3 +641,24 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
   - rejeição rápida do MPCore.
   - Frame-sonda no modo preciso: 1,865G → 0,807G instruções de host.
 - **Confiança:** alta para os conceitos; nenhum detalhe interno de terceiros foi usado.
+
+
+## 9. ControlMemory — reserva virtual e limites de evidência (28/11/2026)
+
+**Pergunta técnica:** quais operações e estados de memória fazem parte do ABI público de `svcControlMemory`, e o que é possível afirmar sobre a disponibilidade real de `MEMOP_RESERVE`?
+
+**Fontes consultadas:**
+
+- **libctru** — [repositório](https://github.com/devkitPro/libctru), arquivo `libctru/include/3ds/svc.h`, revisão do arquivo `0cbae436c860e816f21bb01549f745d3dc16537b`, commit do arquivo em 15/05/2023. A licença declarada no README do projeto é uma licença permissiva estilo zlib; o cabeçalho consultado não contém uma licença separada. O arquivo enumera `MEMOP_FREE=1`, `MEMOP_RESERVE=2`, `MEMOP_ALLOC=3`, `MEMOP_MAP=4`, `MEMOP_UNMAP=5`, `MEMOP_PROT=6`, seletores de região e estados `MEMSTATE_RESERVED=1`, `MEMSTATE_PRIVATE=5`, `MEMSTATE_SHARED=6`.
+- **Azahar** — [repositório](https://github.com/azahar-emu/azahar), arquivo `src/core/hle/kernel/svc.cpp`, revisão `c9e1e946a0b5d30a58ae14dee83c1f203a49622d`, commit do arquivo em 06/10/2026. A licença do repositório é GNU GPL-3.0 conforme `LICENSE.txt`; o arquivo consultado não apresenta cabeçalho de licença próprio. Na definição local de operações, o comentário diz que `MEMOP_RESERVE` parece não ser suportado pelo kernel; no dispatcher observado, o tratamento explícito fica em FREE, COMMIT/ALLOC, MAP, UNMAP e PROTECT, com operações desconhecidas rejeitadas. Este é um registro de comportamento de uma implementação de referência, não prova definitiva do hardware.
+- **3dbrew** — [Memory Management](https://3dbrew.org/wiki/Memory_Management), documentação comunitária não oficial consultada em 28/11/2026. A tabela lista os códigos de operação e estados, mas a própria tabela não demonstra que a operação RESERVE seja aceita por todos os kernels/firmwares.
+
+**Conclusão e nível de confiança:** o ABI público documenta o identificador 2 e o estado RESERVED, mas há evidência divergente sobre se o SVC de usuário realmente aceita a operação em um kernel de produção. Classificação: **E2 para os valores enumerados; H para a semântica operacional de RESERVE no hardware**. Não tratar a enumeração de libctru como confirmação de que jogos comerciais chamam ou conseguem usar a operação.
+
+**Contrato experimental implementado no Aceris:** o modelo atual aceita RESERVE somente no heap APPLICATION, com endereço e tamanho alinhados a 4 KiB e `addr1=0/permissions=0`; QueryMemory reporta RESERVED sem permissão de leitura/escrita. Um ALLOC subsequente só converte a reserva se base e tamanho coincidirem exatamente; commit parcial, region SYSTEM/BASE e flags de região permanecem sem suporte. FREE libera uma reserva exata. O estado é serializado no formato de memória do processo v3; versões anteriores são lidas como regiões dinâmicas PRIVATE. Isso deve ser considerado um **modelo experimental do Aceris**, não uma afirmação de equivalência ao kernel físico.
+
+**Testes Aceris derivados independentemente:** `control_memory_reserves_commits_and_frees_application_heap` cobre a transição SVC reserva → commit → acesso RW → FREE e a variação de RESLIMIT_COMMIT; `process_memory_snapshot_round_trips_static_heap_and_shared_aliases` também cobre a persistência de uma reserva. A CI precisa confirmar esses testes e a validação manual em hardware ainda está pendente.
+
+**Limitações em aberto:** verificar em firmware/hardware legítimo se RESERVE é aceito, quais condições/retornos se aplicam e se a implementação do Aceris deve rejeitá-lo por fidelidade; definir semântica correta para commit parcial; estudar o significado real dos seletores de região para processos especiais sem generalizar o comportamento do loader para aplicações normais.
+
+**Regra de independência:** nenhuma implementação, trecho de código, teste, fixture, asset ou estrutura interna foi copiada dos projetos consultados. As referências foram usadas apenas para confrontar nomes públicos de ABI e registrar uma divergência de comportamento.
