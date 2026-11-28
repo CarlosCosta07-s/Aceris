@@ -102,7 +102,6 @@ pub enum StorageAccess {
     Missing,
 }
 
-
 /// Local directory browser for filesystem paths the Android app can access.
 /// It is not an Android Storage Access Framework (SAF) tree provider.
 #[derive(Clone, Debug)]
@@ -119,7 +118,10 @@ impl FolderPickerState {
     fn open(root: PathBuf) -> io::Result<Self> {
         let root = fs::canonicalize(root)?;
         if !root.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "pasta inicial indisponível"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "pasta inicial indisponível",
+            ));
         }
         let mut picker = Self {
             current: root.clone(),
@@ -145,11 +147,15 @@ impl FolderPickerState {
         for entry in fs::read_dir(&current)? {
             let Ok(entry) = entry else { continue };
             // file_type does not follow symbolic links.
-            let Ok(file_type) = entry.file_type() else { continue };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
             if !file_type.is_dir() {
                 continue;
             }
-            let Ok(path) = fs::canonicalize(entry.path()) else { continue };
+            let Ok(path) = fs::canonicalize(entry.path()) else {
+                continue;
+            };
             if path.starts_with(&self.root) && path.is_dir() {
                 directories.push(path);
             }
@@ -189,7 +195,10 @@ impl FolderPickerState {
 
     fn can_go_parent(&self) -> bool {
         self.current != self.root
-            && self.current.parent().is_some_and(|parent| parent.starts_with(&self.root))
+            && self
+                .current
+                .parent()
+                .is_some_and(|parent| parent.starts_with(&self.root))
     }
 
     fn go_parent(&mut self) -> io::Result<bool> {
@@ -240,8 +249,7 @@ impl FolderPickerState {
             return;
         }
         let last = self.directories.len().saturating_sub(1) as i64;
-        self.selected = (self.selected as i64 + i64::from(delta.signum()))
-            .clamp(0, last) as usize;
+        self.selected = (self.selected as i64 + i64::from(delta.signum())).clamp(0, last) as usize;
         let visible_rows = visible_rows.max(1);
         if self.selected < self.first_visible {
             self.first_visible = self.selected;
@@ -323,9 +331,8 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
     let row_height = 28 * scale;
     let row_gap = 4 * scale;
-    let visible_rows = ((footer_top.saturating_sub(list_top) + row_gap)
-        / (row_height + row_gap))
-        .max(1);
+    let visible_rows =
+        ((footer_top.saturating_sub(list_top) + row_gap) / (row_height + row_gap)).max(1);
     let side = 16 * scale;
     let gap = 12 * scale;
     let button_width = panel.width.saturating_sub(side * 2 + gap) / 2;
@@ -471,15 +478,22 @@ fn folder_picker_outline(
     let thickness = thickness.max(1).min(rect.width / 2).min(rect.height / 2);
     let color = brand::rgb(color);
     for edge in [
-        FolderPickerRect { height: thickness, ..rect },
+        FolderPickerRect {
+            height: thickness,
+            ..rect
+        },
         FolderPickerRect {
             y: rect.y + rect.height.saturating_sub(thickness),
             height: thickness,
             ..rect
         },
-        FolderPickerRect { width: thickness, ..rect },
+        FolderPickerRect {
+            width: thickness,
+            ..rect
+        },
         FolderPickerRect {
             x: rect.x + rect.width.saturating_sub(thickness),
+
             width: thickness,
             ..rect
         },
@@ -528,7 +542,11 @@ fn folder_picker_button(
         width,
         height,
         rect,
-        if highlighted { brand::SURFACE_SELECTED } else { brand::SURFACE_CARD },
+        if highlighted {
+            brand::SURFACE_SELECTED
+        } else {
+            brand::SURFACE_CARD
+        },
     );
     folder_picker_outline(
         frame,
@@ -536,9 +554,18 @@ fn folder_picker_button(
         height,
         rect,
         scale,
-        if highlighted { brand::ACCENT_RED } else { brand::BORDER },
+        if highlighted {
+            brand::ACCENT_RED
+        } else {
+            brand::BORDER
+        },
     );
-    let text = folder_picker_fit(label, rect.width.saturating_sub(12 * scale), text_scale, false);
+    let text = folder_picker_fit(
+        label,
+        rect.width.saturating_sub(12 * scale),
+        text_scale,
+        false,
+    );
     let text_width = font::measure_text(&text, text_scale);
     let x = rect.x + rect.width.saturating_sub(text_width) / 2;
     let y = rect.y + rect.height.saturating_sub(7 * text_scale) / 2;
@@ -576,7 +603,12 @@ fn render_folder_picker_overlay(
         frame,
         w,
         h,
-        FolderPickerRect { x: 0, y: 0, width: w, height: h },
+        FolderPickerRect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        },
         brand::rgb(brand::SURFACE_BASE),
         190,
     );
@@ -626,7 +658,11 @@ fn render_folder_picker_overlay(
         w,
         h,
         layout.parent,
-        if picker.can_go_parent() { "SUBIR" } else { "RAIZ" },
+        if picker.can_go_parent() {
+            "SUBIR"
+        } else {
+            "RAIZ"
+        },
         layout.scale,
         layout.text_scale,
         false,
@@ -634,7 +670,9 @@ fn render_folder_picker_overlay(
 
     for visible in 0..layout.visible_rows {
         let index = picker.first_visible() + visible;
-        let Some(directory) = picker.directories().get(index) else { break };
+        let Some(directory) = picker.directories().get(index) else {
+            break;
+        };
         let row = FolderPickerRect {
             x: layout.panel.x + 16 * layout.scale,
             y: layout.list_top + visible * (layout.row_height + layout.row_gap),
@@ -647,17 +685,30 @@ fn render_folder_picker_overlay(
             w,
             h,
             row,
-            if selected { brand::SURFACE_SELECTED } else { brand::SURFACE_CARD },
+            if selected {
+                brand::SURFACE_SELECTED
+            } else {
+                brand::SURFACE_CARD
+            },
         );
         folder_picker_outline(
             frame,
             w,
             h,
             row,
-            if selected { 2 * layout.scale } else { layout.scale },
-            if selected { brand::ACCENT_RED } else { brand::BORDER },
+            if selected {
+                2 * layout.scale
+            } else {
+                layout.scale
+            },
+            if selected {
+                brand::ACCENT_RED
+            } else {
+                brand::BORDER
+            },
         );
-        let name = directory.file_name()
+        let name = directory
+            .file_name()
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_else(|| directory.display().to_string());
         folder_picker_draw_text(
@@ -697,8 +748,14 @@ fn render_folder_picker_overlay(
         layout.panel.y + layout.panel.height.saturating_sub(57 * layout.scale),
         layout.panel.width.saturating_sub(36 * layout.scale),
         layout.text_scale,
-        picker.notice().unwrap_or("D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR"),
-        if picker.notice().is_some() { brand::ACCENT_GREEN_LIGHT } else { brand::TEXT_MUTED },
+        picker
+            .notice()
+            .unwrap_or("D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR"),
+        if picker.notice().is_some() {
+            brand::ACCENT_GREEN_LIGHT
+        } else {
+            brand::TEXT_MUTED
+        },
         false,
     );
     folder_picker_button(
@@ -1297,7 +1354,7 @@ impl App {
                 pad::START => self.add_current_folder_to_library(),
                 _ => {}
             },
-            Screen::FolderPicker => {},
+            Screen::FolderPicker => {}
             Screen::Intro { .. } if pressed => self.finish_intro(),
             Screen::StorageAccess if pressed => match pad_bit {
                 pad::UP | pad::LEFT => self.storage_prompt_selected = 0,
@@ -1398,12 +1455,7 @@ impl App {
                     .library
                     .render_responsive_into(self.width, self.height, output);
                 if let Some(picker) = self.folder_picker.as_ref() {
-                    let _ = render_folder_picker_overlay(
-                        output,
-                        self.width,
-                        self.height,
-                        picker,
-                    );
+                    let _ = render_folder_picker_overlay(output, self.width, self.height, picker);
                 }
             }
             Screen::StorageAccess => {
@@ -2684,10 +2736,7 @@ impl App {
 
     fn move_folder_picker_selection(&mut self, delta: i32) {
         if let Some(picker) = self.folder_picker.as_mut() {
-            picker.move_selection(
-                delta,
-                folder_picker_visible_rows(self.width, self.height),
-            );
+            picker.move_selection(delta, folder_picker_visible_rows(self.width, self.height));
         }
     }
 
@@ -2702,7 +2751,10 @@ impl App {
     }
 
     fn go_folder_picker_parent(&mut self) {
-        let result = self.folder_picker.as_mut().map(FolderPickerState::go_parent);
+        let result = self
+            .folder_picker
+            .as_mut()
+            .map(FolderPickerState::go_parent);
         match result {
             Some(Ok(true)) => {}
             Some(Ok(false)) | None => self.close_folder_browser(),
@@ -3646,11 +3698,13 @@ mod tests {
         assert_eq!(*app.screen(), Screen::StorageAccess);
         app.set_storage_access(true, None);
         assert_eq!(*app.screen(), Screen::FolderPicker);
-        assert_eq!(app.folder_picker.as_ref().unwrap().current_path(), root.as_path());
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            root.as_path()
+        );
         assert!(!app.library.search_is_focused(), "path entry stays closed");
         fs::remove_dir_all(dir).ok();
     }
-
 
     #[test]
     fn folder_picker_lists_only_real_child_directories_and_stays_inside_its_root() {
@@ -3694,16 +3748,26 @@ mod tests {
         assert_eq!(*app.screen(), Screen::FolderPicker);
 
         let picker = app.folder_picker.as_mut().unwrap();
-        let index = picker.directories().iter().position(|path| {
-            path.file_name().is_some_and(|name| name.to_string_lossy() == "Nintendo")
-        }).unwrap();
+        let index = picker
+            .directories()
+            .iter()
+            .position(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy() == "Nintendo")
+            })
+            .unwrap();
         picker.select(index);
         app.enter_folder_picker_selection();
 
         let picker = app.folder_picker.as_mut().unwrap();
-        let index = picker.directories().iter().position(|path| {
-            path.file_name().is_some_and(|name| name.to_string_lossy() == "3DS")
-        }).unwrap();
+        let index = picker
+            .directories()
+            .iter()
+            .position(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy() == "3DS")
+            })
+            .unwrap();
         picker.select(index);
         app.enter_folder_picker_selection();
 
@@ -3713,12 +3777,13 @@ mod tests {
         );
         app.add_current_folder_to_library();
         assert_eq!(*app.screen(), Screen::Library);
-        assert!(app
-            .library
-            .scan_config()
-            .directories
-            .iter()
-            .any(|path| path == &selected));
+        assert!(
+            app.library
+                .scan_config()
+                .directories
+                .iter()
+                .any(|path| path == &selected)
+        );
 
         fs::remove_dir_all(dir).ok();
     }
