@@ -672,15 +672,22 @@ fn browse_library(
                         }
                     } else {
                         library.finish_search();
-                        activate =
-                            if library.page() == aceris_core::video::library::LibraryPage::Home {
+                        activate = match library.page() {
+                            aceris_core::video::library::LibraryPage::Home => {
                                 library.activate_home_selection(
                                     window::CANVAS_WIDTH as u32,
                                     window::CANVAS_HEIGHT as u32,
                                 ) == ClickResult::Activated
-                            } else {
-                                true
-                            };
+                            }
+                            aceris_core::video::library::LibraryPage::Games
+                            | aceris_core::video::library::LibraryPage::Favorites
+                            | aceris_core::video::library::LibraryPage::Recent
+                            | aceris_core::video::library::LibraryPage::Homebrew => {
+                                library.activate_console_collection_selection()
+                                    == ClickResult::Activated
+                            }
+                            _ => true,
+                        };
                     }
                 }
                 window::WindowEvent::Scroll(rows) => library.move_selection_responsive(
@@ -756,6 +763,12 @@ fn browse_library(
                         window::CANVAS_HEIGHT as u32,
                     );
                     false
+                }
+                aceris_core::video::library::LibraryPage::Games
+                | aceris_core::video::library::LibraryPage::Favorites
+                | aceris_core::video::library::LibraryPage::Recent
+                | aceris_core::video::library::LibraryPage::Homebrew => {
+                    library.activate_console_collection_selection() == ClickResult::Activated
                 }
                 _ => true,
             };
