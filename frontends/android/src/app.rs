@@ -623,9 +623,7 @@ impl App {
                     | library::LibraryPage::Favorites
                     | library::LibraryPage::Recent
                     | library::LibraryPage::Homebrew => {
-                        if self
-                            .library
-                            .activate_console_collection_selection()
+                        if self.library.activate_console_collection_selection()
                             == ClickResult::Activated
                         {
                             self.launch_selected();
@@ -3275,7 +3273,10 @@ mod tests {
         app.screen = Screen::Library;
         app.library.select_page(library::LibraryPage::Games);
 
-        assert!(app.key(19, true), "D-pad Up focuses the current rail destination");
+        assert!(
+            app.key(19, true),
+            "D-pad Up focuses the current rail destination"
+        );
         assert!(app.key(20, true), "D-pad Down moves to Import");
         assert!(app.key(22, true), "D-pad Right enters the cover grid");
 
