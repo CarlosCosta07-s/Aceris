@@ -5784,9 +5784,13 @@ impl Library {
         scale: f32,
         logical_height: f32,
     ) {
-        let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale).min(4);
-        let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
-        let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale);
+        let vertical_scale = (logical_height / 600.0).clamp(0.68, 1.0);
+        let vertical = |value: f32| value * vertical_scale;
+        let title_scale =
+            ui::typography_scale(ui::TypographyRole::Display, scale * vertical_scale).min(4);
+        let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale * vertical_scale);
+        let label_scale =
+            ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
 
         responsive_vertical_gradient(
             frame,
@@ -5814,7 +5818,7 @@ impl Library {
             width,
             height,
             ui::home::SIDEBAR_WIDTH + 22.0,
-            28.0,
+            vertical(28.0),
             title_scale,
             "AJUSTES",
             brand::TEXT,
@@ -5824,7 +5828,7 @@ impl Library {
             width,
             height,
             ui::home::SIDEBAR_WIDTH + 24.0,
-            55.0,
+            vertical(55.0),
             label_scale,
             "Preferências do sistema",
             brand::TEXT_MUTED,
@@ -5835,9 +5839,9 @@ impl Library {
             width,
             height,
             96.0,
-            142.0,
+            vertical(142.0),
             204.0,
-            390.0,
+            vertical(390.0),
             scale,
             brand::SURFACE_PANEL,
         );
@@ -5855,7 +5859,7 @@ impl Library {
             (SettingsSection::Controls, "CONTROLES", "Entradas e toque"),
         ];
         for (index, (section, heading, subtitle)) in categories.into_iter().enumerate() {
-            let y = 158.0 + index as f32 * 86.0;
+            let y = vertical(158.0 + index as f32 * 86.0);
             let selected = self.settings_section == section;
             responsive_panel(
                 frame,
@@ -5864,7 +5868,7 @@ impl Library {
                 108.0,
                 y,
                 180.0,
-                70.0,
+                vertical(70.0),
                 scale,
                 if selected {
                     brand::SURFACE_SELECTED
@@ -5878,9 +5882,9 @@ impl Library {
                     width as usize,
                     height as usize,
                     108.0,
-                    y + 10.0,
+                    y + vertical(10.0),
                     3.0,
-                    50.0,
+                    vertical(50.0),
                     scale,
                     brand::ACCENT_RED_LIGHT,
                 );
@@ -5890,7 +5894,7 @@ impl Library {
                 width,
                 height,
                 122.0,
-                y + 22.0,
+                y + vertical(22.0),
                 body_scale,
                 heading,
                 if selected {
@@ -5904,7 +5908,7 @@ impl Library {
                 width,
                 height,
                 122.0,
-                y + 44.0,
+                y + vertical(44.0),
                 label_scale,
                 subtitle,
                 brand::TEXT_MUTED,
@@ -5916,9 +5920,9 @@ impl Library {
             width,
             height,
             316.0,
-            142.0,
+            vertical(142.0),
             664.0,
-            390.0,
+            vertical(390.0),
             scale,
             brand::SURFACE_PANEL,
         );
@@ -5942,7 +5946,7 @@ impl Library {
             width,
             height,
             344.0,
-            165.0,
+            vertical(165.0),
             body_scale,
             section_title,
             brand::TEXT,
@@ -5952,7 +5956,7 @@ impl Library {
             width,
             height,
             344.0,
-            188.0,
+            vertical(188.0),
             label_scale,
             section_description,
             brand::TEXT_MUTED,
@@ -5965,7 +5969,7 @@ impl Library {
                     width,
                     height,
                     344.0,
-                    220.0,
+                    vertical(220.0),
                     label_scale,
                     &format!(
                         "PASTAS MONITORADAS  ·  {}",
@@ -5978,9 +5982,9 @@ impl Library {
                     width,
                     height,
                     844.0,
-                    154.0,
+                    vertical(154.0),
                     116.0,
-                    34.0,
+                    vertical(34.0),
                     scale,
                     brand::SURFACE_CARD,
                 );
@@ -5989,7 +5993,7 @@ impl Library {
                     width,
                     height,
                     902.0,
-                    166.0,
+                    vertical(171.0),
                     label_scale,
                     "ATUALIZAR",
                     brand::TEXT,
@@ -6003,7 +6007,7 @@ impl Library {
                     .take(VISIBLE_SCAN_DIRECTORIES)
                     .enumerate()
                 {
-                    let y = 240.0 + visible_index as f32 * 36.0;
+                    let y = vertical(236.0 + visible_index as f32 * 34.0);
                     responsive_panel(
                         frame,
                         width,
@@ -6011,7 +6015,7 @@ impl Library {
                         340.0,
                         y,
                         576.0,
-                        30.0,
+                        vertical(28.0),
                         scale,
                         brand::SURFACE_CARD,
                     );
@@ -6020,7 +6024,7 @@ impl Library {
                         width,
                         height,
                         352.0,
-                        y + 18.0,
+                        y + vertical(17.0),
                         label_scale,
                         &tail(&directory.to_string_lossy(), 72),
                         brand::TEXT,
@@ -6030,9 +6034,9 @@ impl Library {
                         width,
                         height,
                         922.0,
-                        y + 2.0,
+                        y + vertical(1.0),
                         38.0,
-                        26.0,
+                        vertical(26.0),
                         scale,
                         brand::SURFACE_SELECTED,
                     );
@@ -6041,23 +6045,23 @@ impl Library {
                         width,
                         height,
                         941.0,
-                        y + 9.0,
+                        y + vertical(9.0),
                         label_scale,
                         "×",
                         brand::TEXT,
                     );
                 }
 
-                let action_y = 397.0;
+                let action_y = vertical(397.0);
                 if let Some(label) = self.scan_directory_page_button_label() {
                     responsive_panel(
                         frame,
                         width,
                         height,
                         340.0,
-                        386.0,
+                        vertical(370.0),
                         620.0,
-                        28.0,
+                        vertical(24.0),
                         scale,
                         brand::SURFACE_CARD,
                     );
@@ -6066,7 +6070,7 @@ impl Library {
                         width,
                         height,
                         352.0,
-                        395.0,
+                        vertical(382.0),
                         label_scale,
                         &truncate(&label, 82),
                         brand::TEXT_MUTED,
@@ -6087,6 +6091,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 0,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6107,6 +6112,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 1,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6114,9 +6120,9 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    465.0,
+                    vertical(465.0),
                     294.0,
-                    58.0,
+                    vertical(58.0),
                     "VISUALIZAÇÃO",
                     "Grade ou lista de jogos",
                     if self.view_mode == LibraryViewMode::Grid {
@@ -6127,6 +6133,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 2,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6134,9 +6141,9 @@ impl Library {
                     height,
                     scale,
                     648.0,
-                    465.0,
+                    vertical(465.0),
                     312.0,
-                    58.0,
+                    vertical(58.0),
                     "ORDENAÇÃO",
                     "Ordem dos títulos na biblioteca",
                     if self.sort_descending {
@@ -6147,6 +6154,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 3,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
             }
             SettingsSection::Performance => {
@@ -6156,9 +6164,9 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    222.0,
+                    vertical(222.0),
                     620.0,
-                    78.0,
+                    vertical(78.0),
                     "MODO DESEMPENHO",
                     "Aplica o perfil ao iniciar o próximo jogo",
                     if self.performance_mode {
@@ -6169,6 +6177,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 0,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6176,22 +6185,23 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    318.0,
+                    vertical(318.0),
                     620.0,
-                    78.0,
+                    vertical(78.0),
                     "ZONA MORTA DO ANALÓGICO",
                     "Sensibilidade mínima do controle físico",
                     &format!("{}%", self.gamepad_deadzone_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 1,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 responsive_text(
                     frame,
                     width,
                     height,
                     344.0,
-                    430.0,
+                    vertical(430.0),
                     label_scale,
                     "As alterações são salvas automaticamente.",
                     brand::TEXT_MUTED,
@@ -6204,9 +6214,9 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    214.0,
+                    vertical(214.0),
                     620.0,
-                    68.0,
+                    vertical(68.0),
                     "CONTROLES VIRTUAIS",
                     "Exibir os botões na tela durante o jogo",
                     if !self.touch_keyboard_enabled {
@@ -6219,6 +6229,7 @@ impl Library {
                     self.settings_controls_focused && self.settings_control_selected == 0,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6226,15 +6237,16 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    294.0,
+                    vertical(294.0),
                     620.0,
-                    58.0,
+                    vertical(58.0),
                     "OPACIDADE",
                     "Intensidade visual dos controles na tela",
                     &format!("{}%", self.virtual_controls_opacity_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 1,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6242,15 +6254,16 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    364.0,
+                    vertical(364.0),
                     620.0,
-                    58.0,
+                    vertical(58.0),
                     "TAMANHO",
                     "Escala dos botões virtuais",
                     &format!("{}%", self.virtual_controls_size_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 2,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 render_console_setting_option(
                     frame,
@@ -6258,15 +6271,16 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    434.0,
+                    vertical(434.0),
                     620.0,
-                    58.0,
+                    vertical(58.0),
                     "DISTRIBUIÇÃO",
                     "Posição dos controles virtuais",
                     self.virtual_controls_preset().label(),
                     self.settings_controls_focused && self.settings_control_selected == 3,
                     body_scale,
                     label_scale,
+                    vertical_scale,
                 );
                 if !self.touch_keyboard_enabled {
                     responsive_text(
@@ -6274,7 +6288,7 @@ impl Library {
                         width,
                         height,
                         344.0,
-                        514.0,
+                        vertical(514.0),
                         label_scale,
                         "As opções de toque ficam disponíveis no Android.",
                         brand::TEXT_MUTED,
@@ -6340,6 +6354,7 @@ impl Library {
             return ClickResult::Ignored;
         }
 
+        let y = y / vertical_scale;
         if (108.0..300.0).contains(&x) {
             if (158.0..228.0).contains(&y) {
                 self.select_settings_section(SettingsSection::Library);
@@ -6369,13 +6384,13 @@ impl Library {
                     .min(VISIBLE_SCAN_DIRECTORIES);
                 for visible_index in 0..visible_count {
                     let index = self.scan_directory_offset + visible_index;
-                    let row_y = 240.0 + visible_index as f32 * 36.0;
-                    if (row_y..row_y + 30.0).contains(&y) && (922.0..960.0).contains(&x) {
+                    let row_y = 236.0 + visible_index as f32 * 34.0;
+                    if (row_y..row_y + 28.0).contains(&y) && (922.0..960.0).contains(&x) {
                         self.remove_scan_directory_from_settings(index);
                         return ClickResult::Ignored;
                     }
                 }
-                if (386.0..414.0).contains(&y) && (340.0..960.0).contains(&x) {
+                if (370.0..394.0).contains(&y) && (340.0..960.0).contains(&x) {
                     self.advance_scan_directory_page();
                 } else if (397.0..455.0).contains(&y) {
                     if (340.0..634.0).contains(&x) {
@@ -10004,6 +10019,7 @@ fn render_console_setting_option(
     focused: bool,
     body_scale: usize,
     label_scale: usize,
+    vertical_scale: f32,
 ) {
     responsive_panel(
         frame,
@@ -10026,9 +10042,9 @@ fn render_console_setting_option(
             width as usize,
             height as usize,
             x,
-            y + 8.0,
+            y + 8.0 * vertical_scale,
             3.0,
-            (card_height - 16.0).max(4.0),
+            (card_height - 16.0 * vertical_scale).max(4.0),
             scale,
             brand::ACCENT_RED_LIGHT,
         );
@@ -10038,7 +10054,7 @@ fn render_console_setting_option(
         width,
         height,
         x + 14.0,
-        y + 20.0,
+        y + 20.0 * vertical_scale,
         body_scale,
         title,
         brand::TEXT,
@@ -10048,7 +10064,7 @@ fn render_console_setting_option(
         width,
         height,
         x + 14.0,
-        y + card_height - 14.0,
+        y + card_height - 14.0 * vertical_scale,
         label_scale,
         description,
         brand::TEXT_MUTED,
@@ -10058,7 +10074,7 @@ fn render_console_setting_option(
         width,
         height,
         x + card_width - 66.0,
-        y + card_height * 0.5 - 4.0,
+        y + card_height * 0.5 - 4.0 * vertical_scale,
         label_scale.max(1),
         value,
         if focused {
