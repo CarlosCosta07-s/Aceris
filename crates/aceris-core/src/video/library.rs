@@ -2745,7 +2745,8 @@ impl Library {
             return ClickResult::Ignored;
         }
         let x = if !portrait && self.page == LibraryPage::Settings {
-            28.0 + (x - 96.0) * (972.0 / 904.0)
+            (x - ui::home::SIDEBAR_WIDTH)
+                * (1000.0 / (1000.0 - ui::home::SIDEBAR_WIDTH))
         } else {
             x
         };
@@ -7743,11 +7744,12 @@ impl Library {
         // its rendered content is fitted into the same console shell. This
         // avoids maintaining a second set of settings widgets during migration.
         if self.page == LibraryPage::Settings {
-            let source_left = (28.0 * scale).floor().max(0.0) as usize;
-            let destination_left = (96.0 * scale).floor().max(0.0) as usize;
-            let source_left = source_left.min(width as usize);
+            let source_left = 0usize;
+            let destination_left = (ui::home::SIDEBAR_WIDTH * scale)
+                .floor()
+                .max(0.0) as usize;
             let destination_left = destination_left.min(width as usize);
-            let source_span = width as usize - source_left;
+            let source_span = width as usize;
             let destination_span = width as usize - destination_left;
             let header_bottom = (ui::chrome::HEADER_HEIGHT * scale)
                 .ceil()
