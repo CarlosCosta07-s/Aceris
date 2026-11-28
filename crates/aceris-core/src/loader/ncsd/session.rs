@@ -6280,15 +6280,29 @@ mod tests {
         assert_eq!(reserved.base_address, ADDRESS);
         assert_eq!(reserved.size_bytes, SIZE);
         assert_eq!(reserved.permissions, MEMPERM_NONE);
-        assert_eq!(reserved.state, crate::loader::ncsd::process::Arm11MemoryState::Reserved);
-        assert!(!session.address_space.is_readable_range(ADDRESS, SIZE as usize));
-        assert!(!session.address_space.is_writable_range(ADDRESS, SIZE as usize));
+        assert_eq!(
+            reserved.state,
+            crate::loader::ncsd::process::Arm11MemoryState::Reserved
+        );
+        assert!(
+            !session
+                .address_space
+                .is_readable_range(ADDRESS, SIZE as usize)
+        );
+        assert!(
+            !session
+                .address_space
+                .is_writable_range(ADDRESS, SIZE as usize)
+        );
         assert!(session.read_memory_u32(ADDRESS).is_err());
         assert!(session.write_memory_u32(ADDRESS, 0xAABB_CCDD).is_err());
 
         let committed_before = session.process_committed_memory_bytes();
         assert_eq!(
-            session.address_space.memory_usage_report().dynamic_region_committed_bytes,
+            session
+                .address_space
+                .memory_usage_report()
+                .dynamic_region_committed_bytes,
             0
         );
 
@@ -6308,7 +6322,10 @@ mod tests {
         assert_eq!(committed.base_address, ADDRESS);
         assert_eq!(committed.size_bytes, SIZE);
         assert_eq!(committed.permissions, MEMPERM_READ_WRITE);
-        assert_eq!(committed.state, crate::loader::ncsd::process::Arm11MemoryState::Private);
+        assert_eq!(
+            committed.state,
+            crate::loader::ncsd::process::Arm11MemoryState::Private
+        );
         assert_eq!(
             session.process_committed_memory_bytes(),
             committed_before + u64::from(SIZE)
@@ -6328,12 +6345,12 @@ mod tests {
         assert_eq!(session.core().regs[0], 0);
         assert_eq!(session.core().regs[1], ADDRESS);
         let released = session.address_space.query_memory(ADDRESS);
-        assert_eq!(released.state, crate::loader::ncsd::process::Arm11MemoryState::Free);
-        assert!(!session.address_space.is_writable_range(ADDRESS, 1));
         assert_eq!(
-            session.process_committed_memory_bytes(),
-            committed_before
+            released.state,
+            crate::loader::ncsd::process::Arm11MemoryState::Free
         );
+        assert!(!session.address_space.is_writable_range(ADDRESS, 1));
+        assert_eq!(session.process_committed_memory_bytes(), committed_before);
     }
 
     #[test]
