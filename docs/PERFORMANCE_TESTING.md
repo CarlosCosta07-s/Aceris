@@ -89,6 +89,23 @@ A leitura estática do bootstrap em `0x001D7608` fechou a ligação: os dois buf
 
 **Interpretação:** isto identifica primeiro um bloqueio de compatibilidade na inicialização de heap/stack e nos SVCs do kernel guest, não um gargalo de CPU/GPU já mensurável. Não otimize o rasterizador, o decoder ou a memória com base nesses cinco quadros. Primeiro é necessário confirmar o contrato dos SVCs e a origem do tamanho zero, mapear corretamente a região pretendida e alcançar uma primeira apresentação LCD não preta.
 
+
+### Estado posterior às correções de kernel — 28/11/2026
+
+O diagnóstico acima registra a execução observada em 25/11/2026. Ele é histórico e **não representa a implementação atual da branch `main`**. Desde então, o núcleo recebeu handlers e testes para a parte do bootstrap que estava ausente naquele ensaio:
+
+- SVC `GetResourceLimit` (0x38), `GetResourceLimitLimitValues` (0x39) e `GetResourceLimitCurrentValues` (0x3A) estão ligados ao dispatcher da sessão ARM11. O primeiro cria um handle tipado para o processo atual; os dois seguintes validam esse handle e consultam valores de 64 bits.
+- `RESLIMIT_COMMIT` tem teto configurado de 64 MiB para o perfil Old 3DS atual e uso calculado a partir dos segmentos mapeados, heap/TLS e FCRAM linear. Handles duplicados não contam como objetos adicionais nas categorias modeladas.
+- `ControlMemory` implementa o caminho modelado de heap regular (ALLOC/FREE), aliases (MAP/UNMAP), proteção (PROTECT) e alocação/liberação de FCRAM linear.
+- Testes de sessão cobrem as consultas ResourceLimit, a atualização do COMMIT depois de uma alocação de heap, rejeição de handles/tipos inválidos e operações de heap/alias/proteção.
+- A CI do HEAD `980d653252d128e9452a4d98e6a29c9410c5484b` concluiu com sucesso em 28/11/2026: testes/builds Linux, Windows e macOS, mais builds Android ARM64.
+
+**O que isso não prova:** o arquivo CIA usado no ensaio de 25/11 não foi reexecutado após essas correções. Portanto, não se deve registrar que o erro `0x08007FF8` foi resolvido para aquele título, nem que qualquer jogo comercial inicializa, até o mantenedor repetir o teste local e registrar o resultado em `docs/MANUAL_COMPATIBILITY_TESTS.md`.
+
+Limitações de memória que continuam abertas: `MEMOP_RESERVE` (operação 2) e o estado `MEMSTATE_RESERVED` ainda não estão modelados; os seletores de região `MEMOP_REGION_APP/SYSTEM/BASE` não são interpretados; os limites máximos de ResourceLimit ainda usam o perfil Old 3DS configurado em vez de serem extraídos integralmente do exheader; e o accounting não representa todos os tipos de memória/processos. Não trate os handlers atuais como uma implementação completa do gerenciador de memória do 3DS.
+
+Próximo passo técnico: completar reserva/commit de regiões virtuais e a semântica de regiões de memória, com estados `QueryMemory` coerentes, testes de serialização/save-state e validação por traces; depois repetir o mesmo ensaio local com o mantenedor.
+
 ## Imagens criptografadas: chaves fornecidas pelo usuário
 
 Sem variáveis de chave, o benchmark tenta os caminhos sem criptografia já suportados pelo carregador. Para uma imagem NCSD criptografada, o usuário pode fornecer as duas chaves exigidas pelo caminho existente:
