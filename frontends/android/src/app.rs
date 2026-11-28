@@ -3269,6 +3269,33 @@ mod tests {
     }
 
     #[test]
+    fn collection_dpad_moves_through_console_rail_covers_and_actions() {
+        let (mut app, dir) = app_with_games(6);
+        app.resize(1000, 600);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Games);
+
+        assert!(app.key(19, true), "D-pad Up focuses the current rail destination");
+        assert_eq!(app.library.home_focus, library::HomeFocus::Navigation);
+        assert!(app.key(20, true), "D-pad Down moves to Import");
+        assert_eq!(app.library.home_navigation_selected, 2);
+        assert!(app.key(22, true), "D-pad Right enters the cover grid");
+        assert_eq!(app.library.home_focus, library::HomeFocus::Games);
+
+        assert!(app.key(22, true), "D-pad Right selects the next cover");
+        assert_eq!(app.library.selected_entry().unwrap().title, "game1");
+        assert!(app.key(20, true), "D-pad Down selects the next grid row");
+        assert_eq!(app.library.selected, 4);
+        assert!(app.key(20, true), "D-pad Down reaches the command strip");
+        assert_eq!(app.library.home_focus, library::HomeFocus::Actions);
+        assert!(app.key(22, true), "D-pad Right focuses Favorite");
+        assert!(app.key(96, true), "A toggles the focused favorite command");
+        assert_eq!(app.library.favorite_count(), 1);
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn focused_library_accepts_android_text_backspace_and_enter() {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::Library;
