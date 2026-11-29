@@ -19,7 +19,8 @@ pub use interrupt::{
     InterruptTargetKind,
 };
 pub use thread::{
-    Arm11ThreadScheduler, MAIN_THREAD_ID, ThreadId, ThreadInfo, ThreadSchedulerError, ThreadState,
+    Arm11ThreadScheduler, LOWEST_THREAD_PRIORITY, MAIN_THREAD_ID, ThreadId, ThreadInfo,
+    ThreadSchedulerError, ThreadState,
 };
 
 use std::collections::BTreeMap;
@@ -91,6 +92,9 @@ pub const RESULT_INVALID_ADDRESS: u32 = 0xE0E0_1BF5;
 /// Nintendo 3DS result: kernel application-memory allocation failed.
 pub const RESULT_OUT_OF_MEMORY: u32 = 0xD860_07F3;
 
+/// Kernel result returned when a requested thread priority exceeds the process limit.
+pub const RESULT_NOT_AUTHORIZED: u32 = 0xD900_1BEA;
+
 /// Nintendo 3DS result: anonymous shared memory is forbidden for APPLICATION processes.
 pub const RESULT_MEMORY_BLOCK_NOT_ALLOWED: u32 = 0xD920_07EA;
 
@@ -119,8 +123,12 @@ pub const RESULT_INVALID_POINTER: u32 = 0xD8E0_07F6;
 /// Kernel result returned when a timeout is negative and is not -1.
 pub const RESULT_INVALID_TIMEOUT: u32 = 0xD8E0_07FD;
 
-/// Kernel OutOfRange result, returned for an invalid handle count.
+/// Kernel OutOfRange result, used for values outside a supported SVC range.
 pub const RESULT_OUT_OF_RANGE: u32 = 0xE0E0_1BFD;
+
+/// Lowest scheduling urgency permitted to an application thread in the current Old-3DS profile.
+/// Lower numeric values represent higher scheduling priority.
+const APPLICATION_MINIMUM_PRIORITY: i32 = 0x18;
 
 /// Reason an instruction-budgeted run stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2520,14 +2528,21 @@ impl Arm11ProcessSession {
                     .regs;
                 let handle = registers[0];
                 let priority = registers[1] as i32;
-                let code = match self.thread_id_for_handle(handle) {
-                    Some(id) => self
-                        .scheduler
-                        .set_priority(id, priority)
-                        .err()
-                        .map(thread_scheduler_result_code)
-                        .unwrap_or(0),
-                    None => RESULT_INVALID_HANDLE,
+                let code = if !(0..=i32::from(LOWEST_THREAD_PRIORITY)).contains(&priority) {
+                    RESULT_OUT_OF_RANGE
+                } else {
+                    match self.thread_id_for_handle(handle) {
+                        None => RESULT_INVALID_HANDLE,
+                        Some(_) if priority < APPLICATION_MINIMUM_PRIORITY => {
+                            RESULT_NOT_AUTHORIZED
+                        }
+                        Some(id) => self
+                            .scheduler
+                            .set_priority(id, priority)
+                            .err()
+                            .map(thread_scheduler_result_code)
+                            .unwrap_or(0),
+                    }
                 };
                 self.scheduler
                     .core_mut(caller)
@@ -3022,7 +3037,11 @@ impl Arm11ProcessSession {
         let stack_top = registers[3];
         let processor_id = registers[4] as i32;
 
-        let result = if stack_top == 0 || stack_top & 7 != 0 {
+        let result = if !(0..=i32::from(LOWEST_THREAD_PRIORITY)).contains(&priority) {
+            Err(RESULT_OUT_OF_RANGE)
+        } else if priority < APPLICATION_MINIMUM_PRIORITY {
+            Err(RESULT_NOT_AUTHORIZED)
+        } else if stack_top == 0 || stack_top & 7 != 0 {
             Err(if stack_top == 0 {
                 RESULT_INVALID_ADDRESS
             } else {
@@ -4045,6 +4064,7 @@ impl Arm11ProcessSession {
         caller: ThreadId,
         return_limit: bool,
     ) -> SvcRunDisposition {
+        const RESOURCE_LIMIT_PRIORITY: u32 = 0;
         const RESOURCE_LIMIT_COMMIT: u32 = 1;
         const RESOURCE_LIMIT_THREAD: u32 = 2;
         const MAX_RESOURCE_TYPES: i32 = 10;
@@ -4089,7 +4109,7 @@ impl Arm11ProcessSession {
                 // The application category defaults used by the current 64 MiB
                 // Old-3DS production profile. CPU-time preemption is disabled
                 // in this single-core bootstrap, represented by zero.
-                (true, 0) => 0x18, // PRIORITY
+                (true, RESOURCE_LIMIT_PRIORITY) => APPLICATION_MINIMUM_PRIORITY as u64,
                 (true, RESOURCE_LIMIT_COMMIT) => Self::RESOURCE_LIMIT_COMMIT_MAX_BYTES,
                 (true, RESOURCE_LIMIT_THREAD) => 0x20, // THREAD
                 (true, 3 | 4) => 0x20,                 // EVENT / MUTEX
@@ -6751,7 +6771,7 @@ mod tests {
 
         {
             let core = session.scheduler.current_core_mut().unwrap();
-            core.regs[0] = 0x20;
+            core.regs[0] = APPLICATION_MINIMUM_PRIORITY as u32;
             core.regs[1] = 0x0010_0020;
             core.regs[2] = 0xCAFE_BABE;
             core.regs[3] = heap_base + 0x4000;
@@ -7693,6 +7713,69 @@ mod tests {
     }
 
     #[test]
+    fn create_thread_enforces_application_priority_limit_and_range() {
+        let mut unauthorized = test_session_with_program(&[0xEF00_0008]);
+        {
+            let core = unauthorized.scheduler.current_core_mut().unwrap();
+            core.regs[0] = (APPLICATION_MINIMUM_PRIORITY - 1) as u32;
+            // Deliberately-invalid remaining inputs prove that priority
+            // authorization is checked before allocating TLS or inspecting memory.
+            core.regs[1] = 0;
+            core.regs[2] = 0;
+            core.regs[3] = 0;
+            core.regs[4] = 0;
+        }
+        unauthorized.run_instructions(1).unwrap();
+        assert_eq!(unauthorized.core().regs[0], RESULT_NOT_AUTHORIZED);
+        assert_eq!(unauthorized.scheduler.thread_count(), 1);
+
+        let mut out_of_range = test_session_with_program(&[0xEF00_0008]);
+        {
+            let core = out_of_range.scheduler.current_core_mut().unwrap();
+            core.regs[0] = u32::from(LOWEST_THREAD_PRIORITY) + 1;
+            core.regs[1] = 0;
+            core.regs[2] = 0;
+            core.regs[3] = 0;
+            core.regs[4] = 0;
+        }
+        out_of_range.run_instructions(1).unwrap();
+        assert_eq!(out_of_range.core().regs[0], RESULT_OUT_OF_RANGE);
+        assert_eq!(out_of_range.scheduler.thread_count(), 1);
+    }
+
+    #[test]
+    fn set_thread_priority_enforces_application_priority_limit_and_range() {
+        let mut session = test_session_with_program(&[
+            0xEF00_000C, // SVC SetThreadPriority: below ResourceLimit
+            0xEF00_000C, // SVC SetThreadPriority: out of scheduler range
+        ]);
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = CURRENT_THREAD_HANDLE;
+            core.regs[1] = (APPLICATION_MINIMUM_PRIORITY - 1) as u32;
+        }
+        session.run_instructions(1).unwrap();
+        assert_eq!(session.core().regs[0], RESULT_NOT_AUTHORIZED);
+        assert_eq!(
+            session.scheduler.priority(MAIN_THREAD_ID).unwrap(),
+            DEFAULT_MAIN_THREAD_PRIORITY as u8
+        );
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = CURRENT_THREAD_HANDLE;
+            core.regs[1] = u32::from(LOWEST_THREAD_PRIORITY) + 1;
+        }
+        session.run_instructions(1).unwrap();
+        assert_eq!(session.core().regs[0], RESULT_OUT_OF_RANGE);
+        assert_eq!(
+            session.scheduler.priority(MAIN_THREAD_ID).unwrap(),
+            DEFAULT_MAIN_THREAD_PRIORITY as u8
+        );
+    }
+
+    #[test]
     fn get_and_set_thread_priority_use_the_documented_register_abi() {
         let mut session = test_session_with_program(&[
             0xEF00_000B, // SVC GetThreadPriority
@@ -7711,11 +7794,14 @@ mod tests {
         {
             let main = session.scheduler.current_core_mut().unwrap();
             main.regs[0] = CURRENT_THREAD_HANDLE;
-            main.regs[1] = 0x10;
+            main.regs[1] = 0x18;
         }
         session.run_instructions(1).unwrap();
         assert_eq!(session.core().regs[0], 0);
-        assert_eq!(session.scheduler.priority(MAIN_THREAD_ID).unwrap(), 0x10);
+        assert_eq!(
+            session.scheduler.priority(MAIN_THREAD_ID).unwrap(),
+            APPLICATION_MINIMUM_PRIORITY as u8
+        );
 
         {
             let main = session.scheduler.current_core_mut().unwrap();
@@ -7723,7 +7809,10 @@ mod tests {
         }
         session.run_instructions(1).unwrap();
         assert_eq!(session.core().regs[0], 0);
-        assert_eq!(session.core().regs[1], 0x10);
+        assert_eq!(
+            session.core().regs[1],
+            APPLICATION_MINIMUM_PRIORITY as u32
+        );
     }
 
     #[test]
@@ -8956,7 +9045,10 @@ mod tests {
         assert_eq!(decrement.read_memory_u32(address).unwrap(), u32::MAX);
         assert!(decrement.arbiter_waiters.is_empty());
         assert!(!decrement.wait_deadlines.contains_key(&MAIN_THREAD_ID));
-        assert_eq!(decrement.scheduler.current_thread_id(), Some(MAIN_THREAD_ID));
+        assert_eq!(
+            decrement.scheduler.current_thread_id(),
+            Some(MAIN_THREAD_ID)
+        );
 
         let mut wait_only = test_session_with_program(&[]);
         let wait_only_arbiter = wait_only.kernel_objects.insert_address_arbiter().unwrap();
