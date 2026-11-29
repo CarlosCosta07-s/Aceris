@@ -2,7 +2,7 @@ name: Android emulator startup diagnostics
 
 on:
   push:
-    branches: ["diag/**"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34]
+        api: [30, 34, 36]
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM

@@ -5,15 +5,39 @@ set -u
 PACKAGE=org.aceris.emulator
 fail=0
 
-adb install -r build/diag.apk
+adb install -r build/diag.apk || exit 1
 adb logcat -c
-adb shell am start -W -n $PACKAGE/android.app.NativeActivity
-for t in 2 5 5; do
-  sleep $t
-  echo "=== after +${t}s: pid=$(adb shell pidof $PACKAGE || echo DEAD)"
-done
+adb shell am start -W -n "$PACKAGE/android.app.NativeActivity" || {
+  adb logcat -d | tail -150
+  exit 1
+}
 
 aceris_log() { adb logcat -d -s Aceris:I; }
+
+wait_for_log_marker() {
+  marker="$1"
+  timeout_seconds="$2"
+  elapsed=0
+  while [ "$elapsed" -lt "$timeout_seconds" ]; do
+    if aceris_log | grep -Fq "$marker"; then
+      return 0
+    fi
+    if [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]; then
+      return 1
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  return 1
+}
+
+if wait_for_log_marker "First application frame presented" 45; then
+  echo "First application frame was presented."
+else
+  echo "::error::Aceris did not present its first frame within 45 seconds."
+  adb logcat -d | grep -E "Aceris|aceris|AndroidRuntime|FATAL|linker|ActivityManager.*(org.aceris|died)|#[0-9]{2} pc" | tail -200 || true
+  fail=1
+fi
 
 echo "=== storage prompt"
 if aceris_log | grep -q "Shared storage access: missing"; then
