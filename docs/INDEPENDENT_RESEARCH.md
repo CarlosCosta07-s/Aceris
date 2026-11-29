@@ -662,3 +662,24 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 **Limitações em aberto:** verificar em firmware/hardware legítimo se RESERVE é aceito, quais condições/retornos se aplicam e se a implementação do Aceris deve rejeitá-lo por fidelidade; definir semântica correta para commit parcial; estudar o significado real dos seletores de região para processos especiais sem generalizar o comportamento do loader para aplicações normais.
 
 **Regra de independência:** nenhuma implementação, trecho de código, teste, fixture, asset ou estrutura interna foi copiada dos projetos consultados. As referências foram usadas apenas para confrontar nomes públicos de ABI e registrar uma divergência de comportamento.
+
+
+## 10) Limite de prioridade de threads do processo APPLICATION (29/11/2026)
+
+**Pergunta técnica:** `SVC CreateThread` (0x08) e `SVC SetThreadPriority` (0x0C) devem limitar a prioridade que uma aplicação pode solicitar de acordo com o `ResourceLimit` do processo, além de validar o intervalo numérico global?
+
+**Referências consultadas:**
+
+- **libctru** — `libctru/include/3ds/svc.h`, revisão `0cbae436c860e816f21bb01549f745d3dc16537b` (15/05/2023), licença permissiva zlib-style. A documentação de `svcCreateThread` e `svcSetThreadPriority` informa que, para aplicações userland, o intervalo permitido é `[0x18, 0x3F]` e que valores numéricos menores representam prioridades mais altas.
+- **3dbrew / documentação comunitária** — [Multi-threading](https://docs.mikage.app/Multi-threading/), consultada em 29/11/2026. A seção Threads confirma o intervalo userland `0x18..0x3F`; a descrição de CreateThread informa o intervalo bruto `0x00..0x3F` e o resultado `0xE0E01BFD` para valores fora dele. As duas restrições são compatíveis: o primeiro é o limite do processo de aplicação, o segundo é o intervalo que o kernel consegue representar.
+- **Azahar** — `src/core/hle/kernel/svc.cpp`, revisão `c9e1e946a0b5d30a58ae14dee83c1f203a49622d` (06/10/2026), licença GNU GPL-3.0. A implementação consultada valida o intervalo bruto e compara a prioridade solicitada com `ResourceLimitType::Priority` tanto em CreateThread como em SetThreadPriority; uma classe de processo privilegiada pode ter uma exceção em CreateThread. `src/core/hle/kernel/errors.h` define `ResultNotAuthorized` (0xD9001BEA). Essa fonte foi usada somente para confrontar semântica e códigos de resultado; nenhum código, estrutura ou teste foi copiado.
+
+**Conclusão e nível de evidência:** os nomes/ABIs e o intervalo `0x00..0x3F` têm evidência E2; o limite de aplicação `0x18` tem evidência E2 convergente em libctru e documentação comunitária. A relação entre esse limite e o ResourceLimit do processo é corroborada pela implementação de referência, mas ainda não foi medida diretamente em hardware nesta sessão. Não generalizar a regra de aplicação para processos de sistema/BASE.
+
+**Contrato Aceris para o processo APPLICATION atual:** o perfil Old 3DS informa `ResourceLimit PRIORITY = 0x18`. Os SVCs CreateThread e SetThreadPriority agora rejeitam valores fora de `0..=0x3F` com `RESULT_OUT_OF_RANGE` (0xE0E01BFD) e recusam prioridades numericamente menores que 0x18 com `RESULT_NOT_AUTHORIZED` (0xD9001BEA). O valor de limite exposto por GetResourceLimitLimitValues usa a mesma constante aplicada pelos dois SVCs. A API interna do escalonador permanece genérica em `0..=0x3F`; a política é aplicada na fronteira SVC do processo guest.
+
+**Testes Aceris adicionados:** `create_thread_enforces_application_priority_limit_and_range`, `set_thread_priority_enforces_application_priority_limit_and_range` e `get_and_set_thread_priority_use_the_documented_register_abi`. A integração de CreateThread com stack no heap usa o limite exato 0x18; os testes verificam que valores abaixo do limite não criam thread nem consomem TLS e que valores acima de 0x3F retornam OutOfRange.
+
+**Limitações em aberto:** o Aceris ainda modela apenas um processo APPLICATION com teto 0x18 fixo no perfil. Não há ainda limites de prioridade derivados do exheader por processo, processos de sistema/BASE, nem a exceção privilegiada `no_thread_restrictions`. A política deve ser substituída por dados do processo quando o gerenciador multi-processo e a leitura integral dos limites forem implementados. Nenhuma execução de homebrew em hardware real foi feita nesta etapa.
+
+**Regra de independência:** as referências foram utilizadas para identificar valores públicos de ABI e confrontar resultados observados; a implementação, os testes e a organização interna do Aceris permanecem originais e em Rust.

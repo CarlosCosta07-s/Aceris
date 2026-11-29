@@ -561,3 +561,12 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [ ] Reexecutar localmente o homebrew/CIA do diagnóstico de 25/11 depois das mudanças de kernel. CI sintética não comprova boot, primeiro frame ou compatibilidade de jogos comerciais.
 
 **Nota de estado:** o erro de heap descrito em `docs/PERFORMANCE_TESTING.md` é um resultado histórico de 25/11. Os handlers ResourceLimit e os testes de alocação existem no HEAD de 28/11; não repetir a conclusão antiga de que 0x38–0x3A ainda não têm handlers. O resultado no título original permanece pendente de novo teste manual.
+
+
+## Kernel ARM11 — prioridade de threads e ResourceLimit (29/11/2026)
+
+- [x] Unificar o limite `ResourceLimit PRIORITY` do processo APPLICATION com a política de SVC: o perfil atual expõe 0x18 e tanto CreateThread (0x08) quanto SetThreadPriority (0x0C) recusam valores mais urgentes que o limite.
+- [x] Distinguir prioridade fora do intervalo global `0..=0x3F` (`RESULT_OUT_OF_RANGE`) de prioridade não autorizada pelo processo (`RESULT_NOT_AUTHORIZED`). O escalonador interno mantém a faixa geral; a política é aplicada na fronteira guest/SVC.
+- [x] Testar limite exato 0x18, rejeição de 0x17 sem criação/alocação de TLS e rejeição de 0x40, além do round-trip GetThreadPriority/SetThreadPriority.
+- [~] O teto 0x18 ainda é fixo no perfil APPLICATION Old 3DS atual; exheader por processo, processos SYSTEM/BASE e exceções privilegiadas ainda não são modelados. Não usar esta política como regra universal para todos os tipos de processo.
+- [ ] Revalidar a sequência com homebrew em hardware/firmware legítimo. CI sintética não substitui o teste no console nem demonstra compatibilidade com jogos comerciais.

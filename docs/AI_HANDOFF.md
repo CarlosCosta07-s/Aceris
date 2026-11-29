@@ -3098,3 +3098,14 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Limite fundamental: a implementação é experimental e só vale para faixa exata do heap APPLICATION; nenhum teste de hardware/comercial foi executado. Reexecutar o CIA/homebrew do relatório de 25/11 continua sob responsabilidade do mantenedor.
 - Próximo escopo: confirmar a aceitação de `MEMOP_RESERVE` em hardware/firmware legítimo; se não suportada, ajustar o comportamento para rejeitar. Só depois avaliar commit parcial, regiões SYSTEM/BASE e limites ResourceLimit oriundos do exheader.
 - Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
+
+
+## SVC de prioridade de threads — ResourceLimit APPLICATION (29/11/2026)
+
+- Pesquisa registrada em `docs/INDEPENDENT_RESEARCH.md`, seção 10. libctru e documentação comunitária indicam prioridade userland `0x18..0x3F`; a referência Azahar consultada aplica o `ResourceLimitType::Priority` em CreateThread/SetThreadPriority. Não foi copiado código nem estrutura de terceiros.
+- `session.rs`: `APPLICATION_MINIMUM_PRIORITY = 0x18` é agora a mesma constante usada no valor retornado por GetResourceLimitLimitValues(PRIORITY), CreateThread e SetThreadPriority. Valores fora de `0..=0x3F` retornam `RESULT_OUT_OF_RANGE`; valores abaixo de 0x18 retornam `RESULT_NOT_AUTHORIZED`. A validação ocorre antes da alocação de TLS em CreateThread. O escalonador interno continua aceitando a faixa geral, pois a política pertence ao processo SVC.
+- Testes adicionados/ajustados: `create_thread_enforces_application_priority_limit_and_range`, `set_thread_priority_enforces_application_priority_limit_and_range`, `get_and_set_thread_priority_use_the_documented_register_abi`; `control_memory_heap_can_supply_a_secondary_thread_stack` exercita o limite 0x18 permitido.
+- Commits de implementação e formatação: `2ab3a3f`, `ed8363a`; documentação de integração do scheduler: `a5e98f9`. O commit de código mais recente é `ed8363aa3abf909afdc28e266b8882411d67e512`.
+- CI do HEAD `ed8363a` está em andamento: workflow [46258802735](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46258802735); APK [46258802720](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46258802720). Não declarar a etapa aprovada até todos os jobs terminarem.
+- Limitação: o processo atual é apenas APPLICATION com limite de prioridade fixo 0x18. A exceção de processo privilegiado, prioridades derivadas por exheader e processos SYSTEM/BASE estão pendentes. Validação física ainda não executada.
+- Somente `main`; nenhuma ROM, firmware, chave ou conteúdo derivado foi adicionado.
