@@ -2199,6 +2199,8 @@ impl Arm11ProcessSession {
                 self.wait_all_waits.remove(&thread);
                 self.kernel_objects.take_handoff(thread);
                 self.kernel_objects.remove_waiter(thread);
+                self.arbiter_waiters
+                    .retain(|(_, waiter)| *waiter != thread);
                 if let Some(core) = self.scheduler.core_mut(thread) {
                     core.regs[0] = RESULT_TIMEOUT;
                 }
@@ -3766,11 +3768,11 @@ impl Arm11ProcessSession {
     }
 
     /// ArbitrateAddress (0x22): r0 = arbiter, r1 = address, r2 = type,
-    /// r3 = value (3dbrew "SVC", libctru `svcArbitrateAddress`).
+    /// r3 = value and r4-r5 = signed timeout in nanoseconds.
     ///
     /// Types: 0 signal (wake `value` waiters, negative = all), 1 wait if less
-    /// than, 2 decrement and wait if less than, 3/4 the same with a timeout.
-    /// The timeout variants currently wait without a deadline (not modelled).
+    /// than, 2 decrement and wait if less than, 3/4 the corresponding waits
+    /// with a deadline. A timeout of -1 is infinite; zero times out immediately.
     fn svc_arbitrate_address(&mut self, caller: ThreadId) -> SvcRunDisposition {
         let regs = self
             .scheduler
@@ -3778,11 +3780,15 @@ impl Arm11ProcessSession {
             .expect("caller context exists")
             .regs;
         let (handle, address, kind, value) = (regs[0], regs[1], regs[2], regs[3] as i32);
+        let timeout = (u64::from(regs[4]) | (u64::from(regs[5]) << 32)) as i64;
         if !self.kernel_objects.is_address_arbiter(handle) {
             return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
         }
         if kind > 4 {
             return self.write_svc_result(caller, RESULT_INVALID_ENUM);
+        }
+        if matches!(kind, 3 | 4) && timeout < -1 {
+            return self.write_svc_result(caller, RESULT_INVALID_TIMEOUT);
         }
         if address % 4 != 0 {
             return self.write_svc_result(caller, RESULT_MISALIGNED_ADDRESS);
@@ -3819,6 +3825,7 @@ impl Arm11ProcessSession {
                     break;
                 };
                 self.arbiter_waiters.remove(queue_order);
+                self.wait_deadlines.remove(&thread);
                 if let Some(core) = self.scheduler.core_mut(thread) {
                     core.regs[0] = 0;
                 }
@@ -3843,12 +3850,24 @@ impl Arm11ProcessSession {
         {
             return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
         }
+        if matches!(kind, 3 | 4) && timeout == 0 {
+            return self.write_svc_result(caller, RESULT_TIMEOUT);
+        }
+
         self.arbiter_waiters.push((address, caller));
+        if matches!(kind, 3 | 4) && timeout > 0 {
+            let deadline = self
+                .scheduler
+                .virtual_time_ns()
+                .saturating_add(timeout as u64);
+            self.wait_deadlines.insert(caller, (handle, deadline));
+        }
         match self.scheduler.wait_current() {
             Ok(Some(_)) => SvcRunDisposition::Resume,
             Ok(None) => SvcRunDisposition::NoRunnableThread,
             Err(_) => {
                 self.arbiter_waiters.retain(|(_, thread)| *thread != caller);
+                self.wait_deadlines.remove(&caller);
                 SvcRunDisposition::KernelServiceError {
                     number: 0x22,
                     result: RESULT_INVALID_ENUM,
@@ -8766,6 +8785,144 @@ mod tests {
                 flags: 0,
             })
         );
+    }
+
+    #[test]
+    fn arbitrate_address_finite_timeout_wakes_waiter_and_removes_queue_entry() {
+        let mut session = test_session_with_program(&[]);
+        let arbiter = session.kernel_objects.insert_address_arbiter().unwrap();
+        let address = session.address_space.layout().initial_stack_pointer - 0x100;
+        session.write_memory_u32(address, 0).unwrap();
+        let child = session
+            .scheduler
+            .create_thread(0x0010_0000, 0, 0x1000_1000, 0x20, 0)
+            .unwrap();
+
+        {
+            let core = session.scheduler.core_mut(child).unwrap();
+            core.regs[0] = arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 3; // WAIT_IF_LESS_THAN_TIMEOUT
+            core.regs[3] = 1;
+            core.regs[4] = 25;
+            core.regs[5] = 0;
+        }
+        assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::Resume);
+        assert_eq!(session.scheduler.current_thread_id(), Some(MAIN_THREAD_ID));
+        assert_eq!(
+            session.scheduler.thread_info(child).unwrap().state,
+            ThreadState::Waiting
+        );
+        assert_eq!(session.arbiter_waiters, vec![(address, child)]);
+        assert_eq!(
+            session.wait_deadlines.get(&child),
+            Some(&(arbiter, session.scheduler.virtual_time_ns() + 25))
+        );
+
+        session.advance_time(24);
+        assert_eq!(
+            session.scheduler.thread_info(child).unwrap().state,
+            ThreadState::Waiting
+        );
+        assert_eq!(session.arbiter_waiters, vec![(address, child)]);
+
+        session.advance_time(1);
+        assert_eq!(
+            session.scheduler.thread_info(child).unwrap().state,
+            ThreadState::Ready
+        );
+        assert_eq!(session.scheduler.core(child).unwrap().regs[0], RESULT_TIMEOUT);
+        assert!(session.arbiter_waiters.is_empty());
+        assert!(!session.wait_deadlines.contains_key(&child));
+    }
+
+    #[test]
+    fn arbitrate_address_signal_cancels_finite_timeout_before_deadline() {
+        let mut session = test_session_with_program(&[]);
+        let arbiter = session.kernel_objects.insert_address_arbiter().unwrap();
+        let address = session.address_space.layout().initial_stack_pointer - 0x100;
+        session.write_memory_u32(address, 0).unwrap();
+        let child = session
+            .scheduler
+            .create_thread(0x0010_0000, 0, 0x1000_1000, 0x20, 0)
+            .unwrap();
+
+        {
+            let core = session.scheduler.core_mut(child).unwrap();
+            core.regs[0] = arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 4; // DECREMENT_AND_WAIT_IF_LESS_THAN_TIMEOUT
+            core.regs[3] = 1;
+            core.regs[4] = 50;
+            core.regs[5] = 0;
+        }
+        assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::Resume);
+        assert_eq!(session.read_memory_u32(address).unwrap(), u32::MAX);
+        assert!(session.wait_deadlines.contains_key(&child));
+
+        {
+            let core = session.scheduler.core_mut(MAIN_THREAD_ID).unwrap();
+            core.regs[0] = arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 0; // SIGNAL
+            core.regs[3] = 1;
+        }
+        assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::Resume);
+        assert_eq!(
+            session.scheduler.thread_info(child).unwrap().state,
+            ThreadState::Ready
+        );
+        assert_eq!(session.scheduler.core(child).unwrap().regs[0], 0);
+        assert!(!session.wait_deadlines.contains_key(&child));
+        assert!(session.arbiter_waiters.is_empty());
+
+        session.advance_time(100);
+        assert_eq!(session.scheduler.core(child).unwrap().regs[0], 0);
+        assert_eq!(
+            session.scheduler.thread_info(child).unwrap().state,
+            ThreadState::Ready
+        );
+    }
+
+    #[test]
+    fn arbitrate_address_rejects_invalid_finite_timeout_without_blocking() {
+        let mut session = test_session_with_program(&[]);
+        let arbiter = session.kernel_objects.insert_address_arbiter().unwrap();
+        let address = session.address_space.layout().initial_stack_pointer - 0x100;
+        session.write_memory_u32(address, 0).unwrap();
+
+        {
+            let core = session.scheduler.current_core_mut().unwrap();
+            core.regs[0] = arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 3;
+            core.regs[3] = 1;
+            core.regs[4] = u32::MAX;
+            core.regs[5] = u32::MAX; // -1 is valid; test a value below -1 below.
+        }
+        // -1 is the infinite-wait sentinel and is accepted.
+        assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::NoRunnableThread);
+        assert!(session.arbiter_waiters.iter().any(|(_, thread)| *thread == MAIN_THREAD_ID));
+
+        let mut invalid = test_session_with_program(&[]);
+        let invalid_arbiter = invalid.kernel_objects.insert_address_arbiter().unwrap();
+        invalid.write_memory_u32(address, 0).unwrap();
+        {
+            let core = invalid.scheduler.current_core_mut().unwrap();
+            core.regs[0] = invalid_arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 3;
+            core.regs[3] = 1;
+            core.regs[4] = u32::MAX - 1;
+            core.regs[5] = u32::MAX; // -2
+        }
+        assert_eq!(
+            invalid.dispatch_svc(0x22),
+            SvcRunDisposition::Resume
+        );
+        assert_eq!(invalid.core().regs[0], RESULT_INVALID_TIMEOUT);
+        assert!(invalid.arbiter_waiters.is_empty());
+        assert!(!invalid.wait_deadlines.contains_key(&MAIN_THREAD_ID));
     }
 
     #[test]
