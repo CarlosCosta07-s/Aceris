@@ -440,3 +440,21 @@ A alteração reduz trabalho de upload quando a janela está oculta/minimizada o
 ### Cópia das linhas ampliadas desktop sem sobreposição (27/11/2026)
 
 Na expansão desktop 2×–4×, a cópia vertical da primeira linha ampliada usa slices disjuntas (`split_at_mut`/`copy_from_slice`) quando o destino começa após o fim da origem; se uma geometria futura permitir sobreposição, o código mantém o fallback `copy_within`. A saída continua comparada pixel a pixel pela sonda diferencial `row_major_scaled_composition_matches_reference_pixel_for_pixel`. Validar o possível ganho de cópia em Release; a mudança ainda não tem medição.
+
+
+## Comparação do despacho Thumb — caminho preciso versus run_fast
+
+O perfil de componentes agora executa o mesmo laço Thumb nos dois caminhos:
+- `Arm11Core::step`, como referência precisa por instrução;
+- `Arm11Core::run_fast`, que usa o cache de decodificação Thumb existente para as famílias cobertas e retorna ao interpretador genérico nas demais.
+
+O laço contém MOVS, ADDS, CMP e um branch para repetir o mesmo trecho. O código/fixture é criado antes das regiões cronometradas. Depois da execução, o benchmark exige a mesma quantidade de instruções e compara todos os registradores, CPSR e PC. Qualquer divergência interrompe o perfil com erro; não é calculada uma razão de desempenho para estados divergentes.
+
+Execute no PC:
+```sh
+cargo run --release -p aceris-core --example benchmark -- --profile-components
+```
+
+No Android ARM64, use o artefato `aceris-android-benchmark-arm64-v8a` produzido pela CI e execute o mesmo argumento `--profile-components`, conforme as instruções ADB acima.
+
+O relatório apresenta instruções/s para os dois caminhos e a razão de throughput `run_fast / step`. Essa razão é um microbenchmark de uma mistura pequena de instruções Thumb, sem MMU, scheduler, memória de jogo, interrupções ou serviços. Ela **não** representa o ganho total de um jogo ou FPS do 3DS. O resultado precisa ser medido separadamente em cada aparelho e arquitetura; nenhum ganho é presumido.

@@ -142,3 +142,17 @@ Estas referências servem para comparação de comportamento, camadas e critéri
 - [Azahar — Android default settings](https://github.com/azahar-emu/azahar/blob/master/src/android/app/src/main/jni/default_ini.h): persistência da cache de shaders e fator de resolução por configuração.
 
 A implementação do Aceris permanece independente e em Rust. A cache `wgpu::PipelineCache` existente não será apresentada como se fosse a cache de shaders PICA do Azahar.
+
+
+## Thumb — comparação do despacho rápido com o caminho preciso (29/11/2026)
+
+O Aceris já possui um cache de decodificação Thumb indexado pela codificação de 16 bits e `execute_thumb_fast` para famílias aritméticas comuns. `Arm11Core::run_fast` usa esse caminho e mantém o interpretador Thumb genérico como fallback. Portanto, esta etapa **não** cria um segundo decoder, não adiciona uma cache redundante e não afirma que já exista cache de blocos Thumb.
+
+O benchmark de componentes agora executa um laço Thumb idêntico por `step` e por `run_fast`:
+- fixture de quatro instruções (MOVS, ADDS, CMP e branch de retorno) montada antes da medição;
+- tempos de cada caminho medidos separadamente;
+- exigência de que `run_fast` retire exatamente o orçamento e termine por `FastRunExit::Budget`;
+- comparação integral dos registradores, CPSR e PC entre os dois caminhos;
+- falha explícita do benchmark em caso de divergência.
+
+Isto dá uma base objetiva para decidir se uma futura otimização por blocos Thumb vale o custo. O perfil não usa MMU, scheduler, interrupções ou conteúdo de jogo, e não deve ser apresentado como FPS ou ganho de gameplay. A CI executa o perfil sintético; o throughput real deve ser coletado também em PC e aparelho Android físico antes de alterar o caminho quente.

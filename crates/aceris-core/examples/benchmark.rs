@@ -13,7 +13,7 @@ use std::{
 
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
-    cpu::{Arm11Core, StepEvent},
+    cpu::{Arm11Core, FastRunExit, StepEvent},
     gpu::{
         DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, REG_DEPTHMAP_ENABLE,
         REG_SCISSORTEST_MODE, REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, RasterVertex,
@@ -490,40 +490,67 @@ fn profile_cpu(iterations: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn profile_cpu_thumb(iterations: usize) -> Result<std::time::Duration, String> {
+fn profile_cpu_thumb(
+    iterations: usize,
+) -> Result<(std::time::Duration, std::time::Duration), String> {
     const CODE_BASE: u32 = 0x2000;
-    const INSTRUCTIONS: [u16; 4] = [
-        0x2001, // MOVS r0, #1
-        0x3001, // ADDS r0, #1
-        0x2880, // CMP r0, #0x80
-        0x0001, // MOVS r1, r0
-    ];
+    // MOVS r0,#1; ADDS r0,#1; CMP r0,#0x80; B back to CODE_BASE.
+    // Both timed paths execute this exact repeating guest loop.
+    const INSTRUCTIONS: [u16; 4] = [0x2001, 0x3001, 0x2880, 0xE7FB];
     let code_bytes = (INSTRUCTIONS.len() * 2) as u32;
-    let mut memory = FlatMemory::new(CODE_BASE, code_bytes as usize);
+    let mut precise_memory = FlatMemory::new(CODE_BASE, code_bytes as usize);
+    let mut fast_memory = FlatMemory::new(CODE_BASE, code_bytes as usize);
     for (index, instruction) in INSTRUCTIONS.iter().copied().enumerate() {
-        Bus::write16(&mut memory, CODE_BASE + (index as u32 * 2), instruction)
-            .map_err(|error| format!("Thumb profile setup failed: {error}"))?;
+        let address = CODE_BASE + (index as u32 * 2);
+        Bus::write16(&mut precise_memory, address, instruction)
+            .map_err(|error| format!("Thumb precise profile setup failed: {error}"))?;
+        Bus::write16(&mut fast_memory, address, instruction)
+            .map_err(|error| format!("Thumb fast profile setup failed: {error}"))?;
     }
 
-    let mut cpu = Arm11Core::new();
-    cpu.regs[15] = CODE_BASE;
-    cpu.cpsr.set_thumb(true);
-    let started = Instant::now();
+    let mut precise_cpu = Arm11Core::new();
+    precise_cpu.regs[15] = CODE_BASE;
+    precise_cpu.cpsr.set_thumb(true);
+    let precise_started = Instant::now();
     for _ in 0..iterations {
-        if cpu.regs[15] >= CODE_BASE + code_bytes {
-            cpu.regs[15] = CODE_BASE;
-        }
-        match cpu
-            .step(&mut memory)
-            .map_err(|error| format!("Thumb profile instruction failed: {error}"))?
+        match precise_cpu.step(&mut precise_memory)
+            .map_err(|error| format!("Thumb precise profile instruction failed: {error}"))?
         {
             StepEvent::Executed => {}
-            event => return Err(format!("Thumb profile stopped unexpectedly: {event:?}")),
+            event => return Err(format!("Thumb precise profile stopped unexpectedly: {event:?}")),
         }
     }
-    let elapsed = started.elapsed();
-    black_box((cpu.regs[0], cpu.regs[1], cpu.cpsr.0));
-    Ok(elapsed)
+    let precise_elapsed = precise_started.elapsed();
+
+    let mut fast_cpu = Arm11Core::new();
+    fast_cpu.regs[15] = CODE_BASE;
+    fast_cpu.cpsr.set_thumb(true);
+    let fast_started = Instant::now();
+    let (executed, exit) = fast_cpu.run_fast(&mut fast_memory, iterations as u64)
+        .map_err(|error| format!("Thumb fast profile failed: {error}"))?;
+    let fast_elapsed = fast_started.elapsed();
+
+    if executed != iterations as u64 || exit != FastRunExit::Budget {
+        return Err(format!(
+            "Thumb fast profile retired {executed}/{iterations} instructions and exited with {exit:?}"
+        ));
+    }
+    if precise_cpu.regs != fast_cpu.regs
+        || precise_cpu.cpsr != fast_cpu.cpsr
+        || precise_cpu.pc() != fast_cpu.pc()
+    {
+        return Err(format!(
+            "Thumb fast dispatch diverged from precise execution: precise PC/CPSR={:#010X}/{:#010X}, fast={:#010X}/{:#010X}",
+            precise_cpu.pc(),
+            precise_cpu.cpsr.0,
+            fast_cpu.pc(),
+            fast_cpu.cpsr.0
+        ));
+    }
+
+    black_box((precise_cpu.regs, precise_cpu.cpsr.0, precise_cpu.pc()));
+    black_box((fast_cpu.regs, fast_cpu.cpsr.0, fast_cpu.pc()));
+    Ok((precise_elapsed, fast_elapsed))
 }
 
 fn profile_pica_commands(command_lists: usize) -> Result<std::time::Duration, String> {
@@ -690,19 +717,27 @@ fn run_component_profile_once() -> Result<(), String> {
     println!();
     println!("Aceris standalone component profile");
     println!("Host: {} / {}", env::consts::OS, env::consts::ARCH);
-    println!("CPU A32/Thumb instructions: {ITERATIONS} each");
+    println!("CPU A32 precise / Thumb precise+fast instructions: {ITERATIONS} each");
     println!("PICA command lists: {PICA_COMMAND_LISTS} (four register writes/list)");
     println!("Memory operations per path: {ITERATIONS}");
     println!("GPU triangles: {GPU_TRIANGLES} at 400x240");
     println!("IPC messages: {ITERATIONS}");
     println!();
     profile_cpu(ITERATIONS)?;
-    let thumb_elapsed = profile_cpu_thumb(ITERATIONS)?;
+    let (thumb_precise_elapsed, thumb_fast_elapsed) = profile_cpu_thumb(ITERATIONS)?;
     print_operation_rate(
-        "ARM11 interpreter (Thumb mix)",
+        "ARM11 precise step (Thumb mix)",
         ITERATIONS as u64,
-        thumb_elapsed,
+        thumb_precise_elapsed,
     );
+    print_operation_rate(
+        "ARM11 run_fast (Thumb mix)",
+        ITERATIONS as u64,
+        thumb_fast_elapsed,
+    );
+    let thumb_throughput_ratio =
+        thumb_precise_elapsed.as_secs_f64() / thumb_fast_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
+    println!("Thumb fast/precise throughput ratio: {thumb_throughput_ratio:.2}x");
     let pica_elapsed = profile_pica_commands(PICA_COMMAND_LISTS)?;
     print_operation_rate(
         "PICA command lists (4 registers)",
@@ -715,7 +750,7 @@ fn run_component_profile_once() -> Result<(), String> {
     println!();
     println!("Scope and interpretation:");
     println!(
-        "- CPU measures bare A32 and Thumb instruction mixes; both exclude the process scheduler and guest MMU."
+        "- A32 measures the precise step path. Thumb measures the precise step path and production run_fast dispatch on the same loop, then checks registers, CPSR and PC for equivalence; both exclude the process scheduler and guest MMU."
     );
     println!(
         "- PICA measures command-list decoding and four register writes per list; it excludes geometry, shaders, rasterization and GPU memory traffic."
@@ -1056,6 +1091,13 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumb_profile_checks_fast_dispatch_against_precise_execution() {
+        let (precise, fast) = profile_cpu_thumb(16_384).unwrap();
+        assert!(!precise.is_zero());
+        assert!(!fast.is_zero());
+    }
 
     #[test]
     fn scripted_tap_parses_coordinates_frame_and_default_hold() {
