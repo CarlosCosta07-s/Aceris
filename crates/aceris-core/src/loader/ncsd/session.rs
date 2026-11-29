@@ -2199,8 +2199,7 @@ impl Arm11ProcessSession {
                 self.wait_all_waits.remove(&thread);
                 self.kernel_objects.take_handoff(thread);
                 self.kernel_objects.remove_waiter(thread);
-                self.arbiter_waiters
-                    .retain(|(_, waiter)| *waiter != thread);
+                self.arbiter_waiters.retain(|(_, waiter)| *waiter != thread);
                 if let Some(core) = self.scheduler.core_mut(thread) {
                     core.regs[0] = RESULT_TIMEOUT;
                 }
@@ -8831,7 +8830,10 @@ mod tests {
             session.scheduler.thread_info(child).unwrap().state,
             ThreadState::Ready
         );
-        assert_eq!(session.scheduler.core(child).unwrap().regs[0], RESULT_TIMEOUT);
+        assert_eq!(
+            session.scheduler.core(child).unwrap().regs[0],
+            RESULT_TIMEOUT
+        );
         assert!(session.arbiter_waiters.is_empty());
         assert!(!session.wait_deadlines.contains_key(&child));
     }
@@ -8901,8 +8903,16 @@ mod tests {
             core.regs[5] = u32::MAX; // -1 is valid; test a value below -1 below.
         }
         // -1 is the infinite-wait sentinel and is accepted.
-        assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::NoRunnableThread);
-        assert!(session.arbiter_waiters.iter().any(|(_, thread)| *thread == MAIN_THREAD_ID));
+        assert_eq!(
+            session.dispatch_svc(0x22),
+            SvcRunDisposition::NoRunnableThread
+        );
+        assert!(
+            session
+                .arbiter_waiters
+                .iter()
+                .any(|(_, thread)| *thread == MAIN_THREAD_ID)
+        );
 
         let mut invalid = test_session_with_program(&[]);
         let invalid_arbiter = invalid.kernel_objects.insert_address_arbiter().unwrap();
@@ -8916,10 +8926,7 @@ mod tests {
             core.regs[4] = u32::MAX - 1;
             core.regs[5] = u32::MAX; // -2
         }
-        assert_eq!(
-            invalid.dispatch_svc(0x22),
-            SvcRunDisposition::Resume
-        );
+        assert_eq!(invalid.dispatch_svc(0x22), SvcRunDisposition::Resume);
         assert_eq!(invalid.core().regs[0], RESULT_INVALID_TIMEOUT);
         assert!(invalid.arbiter_waiters.is_empty());
         assert!(!invalid.wait_deadlines.contains_key(&MAIN_THREAD_ID));
