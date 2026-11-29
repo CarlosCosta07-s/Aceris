@@ -23,6 +23,10 @@ pub const LOWEST_THREAD_PRIORITY: u8 = 0x3F;
 /// Processor ID used by the current single-application-core implementation.
 pub const APPLICATION_PROCESSOR_ID: i32 = 0;
 
+/// Processor ID allowing the thread to run on any available processor.
+/// The current single-core scheduler resolves this to its only emulated core.
+pub const ALL_PROCESSORS_ID: i32 = -1;
+
 /// Processor ID meaning the process default core.
 pub const DEFAULT_PROCESSOR_ID: i32 = -2;
 
@@ -431,9 +435,10 @@ impl Arm11ThreadScheduler {
     /// Creates a separate ARM/Thumb CPU context in the Created state.
     ///
     /// Processor ID 0 selects the currently modelled application core.
-    /// Processor ID -2 resolves to the process default (currently core 0).
-    /// Other processor IDs are rejected rather than pretending that multiple
-    /// application cores are already emulated.
+    /// Processor ID -1 allows any processor; with one emulated core it resolves
+    /// to core 0. Processor ID -2 resolves to the process default (currently
+    /// core 0). Other processor IDs are rejected rather than pretending that
+    /// multiple application cores are already emulated.
     ///
     /// The caller must validate that the entrypoint is executable and that the
     /// supplied stack range is mapped writable before starting this thread.
@@ -447,7 +452,9 @@ impl Arm11ThreadScheduler {
     ) -> std::result::Result<ThreadId, ThreadSchedulerError> {
         let priority = validate_priority(priority)?;
         let resolved_processor_id = match processor_id {
-            APPLICATION_PROCESSOR_ID | DEFAULT_PROCESSOR_ID => APPLICATION_PROCESSOR_ID,
+            APPLICATION_PROCESSOR_ID | ALL_PROCESSORS_ID | DEFAULT_PROCESSOR_ID => {
+                APPLICATION_PROCESSOR_ID
+            }
             other => return Err(ThreadSchedulerError::UnsupportedProcessorId(other)),
         };
 
@@ -991,6 +998,18 @@ mod tests {
         let mut scheduler = scheduler();
         let id = scheduler
             .create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, DEFAULT_PROCESSOR_ID)
+            .unwrap();
+        assert_eq!(
+            scheduler.thread_info(id).unwrap().processor_id,
+            APPLICATION_PROCESSOR_ID
+        );
+    }
+
+    #[test]
+    fn all_processor_id_resolves_to_the_only_emulated_core() {
+        let mut scheduler = scheduler();
+        let id = scheduler
+            .create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, ALL_PROCESSORS_ID)
             .unwrap();
         assert_eq!(
             scheduler.thread_info(id).unwrap().processor_id,
