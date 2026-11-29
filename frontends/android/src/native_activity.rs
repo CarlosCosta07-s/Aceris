@@ -163,6 +163,10 @@ unsafe extern "C" {
 
 /// Writes startup diagnostics to Android's native log, which remains available
 /// even when the app thread exits before the first frame.
+pub(crate) fn android_log_info(message: &str) {
+    android_log(ANDROID_LOG_INFO, message);
+}
+
 fn android_log(priority: i32, message: &str) {
     #[cfg(target_os = "android")]
     {

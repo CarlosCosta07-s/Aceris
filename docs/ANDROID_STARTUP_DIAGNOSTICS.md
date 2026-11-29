@@ -38,6 +38,6 @@ This diagnostic app is not a replacement frontend and must not be used for norma
 
 ## Automated startup regression on the main branch
 
-The **Android emulator startup diagnostics** workflow runs on pushes to `main` and launches the full Aceris NativeActivity on Android API 30, 34 and 36 (Android 16). It builds both x86_64 and ARM64 native libraries, then runs the x86_64 package in a Google APIs emulator using the software graphics renderer. The startup script waits for the explicit `First application frame presented` log marker before validating the storage-permission flow and process lifetime.
+The **Android emulator startup diagnostics** workflow runs on pushes to `main` and launches the full Aceris NativeActivity on Android API 30, 34 and 36 (Android 16). It builds both x86_64 and ARM64 native libraries, then runs the x86_64 package in a Google APIs emulator using the software graphics renderer. The startup script waits for the explicit `First application frame presented` marker, grants the shared-storage app-op directly (headless emulators cannot reliably synthesize the system permission-dialog interaction), force-stops/relaunches Aceris, then verifies the first frame and `Shared storage access: granted` state again.
 
 This is a repeatable platform/startup regression test, not proof of stability on physical ARM64 phones or vendor Vulkan/OpenGL drivers. The ARM64 APK still requires physical-device validation with the model, SoC, GPU/driver and Logcat data recorded in [ANDROID_DEVICE_TRIAL.md](ANDROID_DEVICE_TRIAL.md).

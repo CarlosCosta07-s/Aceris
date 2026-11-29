@@ -119,3 +119,25 @@ A primeira janela pode incluir a inicialização fria do presenter e do driver. 
 O fallback `ANativeWindow` agora detecta buffers com stride exatamente igual à largura do frame e dimensões idênticas. Nesse caso, copia o frame RGBA inteiro em uma operação; em buffers com padding ou dimensões recortadas, mantém a cópia por linha.
 
 Esse caminho só atua quando o presenter GPU não está sendo usado. Para testá-lo, registre o backend selecionado no log e faça um ensaio com presenter GPU e outro com fallback CPU, mantendo o mesmo aparelho, jogo, resolução e sequência de entrada. Não considere o build ARM64 como evidência de aceleração: a cópia ainda precisa ser medida em hardware físico.
+
+
+## Diagnóstico da seleção de jogos (Android)
+
+O Aceris agora registra, no Logcat com a tag `Aceris`, os estágios da abertura sem imprimir o caminho privado do arquivo:
+
+- `GAME_LOAD_BEGIN`: extensão e tamanho do contêiner;
+- `GAME_LOAD_SYSTEM_BEGIN/READY`: construção do sistema;
+- `GAME_LOAD_EXECUTABLE_BEGIN/READY/FAILED`: preparação do executável e duração;
+- `GAME_LOAD_SESSION_ACTIVE`: sessão entregue ao emulador;
+- `GAME_BOOT_FIRST_GUEST_FRAME_BEGIN/READY/FAILED`: primeira execução ARM11 e duração.
+
+Para coletar um teste:
+
+```sh
+adb logcat -c
+adb logcat -s Aceris:I Aceris:E AndroidRuntime:E DEBUG:F
+```
+
+Inicie o Aceris, selecione uma única cópia do jogo e, quando o app fechar ou congelar, preserve o Logcat imediatamente. Não envie o arquivo do jogo. O último marcador permite separar falha na construção do sistema, no carregamento NCCH/ExeFS e na primeira execução guest.
+
+O Android não calcula o SHA-256 completo do CIA/CCI no caminho de abertura. Essa impressão digital é metadado destinado a futuros save states; como snapshots completos ainda não estão disponíveis, ler vários gigabytes durante a seleção só atrasaria a inicialização.

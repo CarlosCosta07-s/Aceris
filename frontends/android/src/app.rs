@@ -27,7 +27,7 @@ use aceris_core::video::{
 };
 use aceris_core::{
     System,
-    loaded_image::{LoadedImageIdentity, load_executable_file_with_identity},
+    loaded_image::LoadedImageIdentity,
 };
 
 const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
@@ -790,6 +790,14 @@ const TURBO_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis
 const STORAGE_PROMPT_DISMISSED_KEY: &str = "prompt_dismissed";
 const SHARED_GAMES_FOLDER_ADDED_KEY: &str = "shared_folder_added";
 
+fn app_log_info(message: &str) {
+    #[cfg(any(target_os = "android", aceris_typecheck_native))]
+    crate::native_activity::android_log_info(message);
+    #[cfg(not(any(target_os = "android", aceris_typecheck_native)))]
+    eprintln!("[Aceris] {message}");
+}
+
+
 /// One active touch pointer in surface pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
@@ -861,6 +869,8 @@ pub struct App {
     storage_prompt_selected: usize,
     /// Fast-forward speed in percent; 0 means off. Reset on every launch.
     turbo_percent: u16,
+    /// Emits one diagnostic pair around the first ARM11 guest frame after launch.
+    first_guest_frame_pending: bool,
 }
 
 impl App {
@@ -918,6 +928,7 @@ impl App {
             storage_then_add_folder: false,
             storage_prompt_selected: 1,
             turbo_percent: 0,
+            first_guest_frame_pending: false,
         }
     }
 
@@ -974,8 +985,9 @@ impl App {
 
     /// Identity of the exact executable currently loaded, when available.
     ///
-    /// This is metadata for future save-state operations; it does not imply
-    /// that full machine snapshots are currently supported.
+    /// Android defers the full-container SHA-256 fingerprint until save-state
+    /// identity is consumed by a real snapshot feature. It is not needed to boot
+    /// an executable and must not add a multi-gigabyte read to the launch path.
     pub fn active_image_identity(&self) -> Option<LoadedImageIdentity> {
         self.active_image_identity
     }
@@ -1663,9 +1675,25 @@ impl App {
             if frame > 0 && tick_started.elapsed() >= TURBO_FRAME_BUDGET {
                 break;
             }
+            let is_first_guest_frame = self.first_guest_frame_pending;
+            let guest_frame_started = Instant::now();
+            if is_first_guest_frame {
+                app_log_info("GAME_BOOT_FIRST_GUEST_FRAME_BEGIN");
+            }
             if let Err(error) = system.run_frame() {
+                if is_first_guest_frame {
+                    app_log_info(&format!("GAME_BOOT_FIRST_GUEST_FRAME_FAILED error={error}"));
+                }
                 failure = Some(error.to_string());
                 break;
+            }
+            if is_first_guest_frame {
+                self.first_guest_frame_pending = false;
+                app_log_info(&format!(
+                    "GAME_BOOT_FIRST_GUEST_FRAME_READY elapsed_ms={} pc={:#010X}",
+                    guest_frame_started.elapsed().as_millis(),
+                    system.cpu().pc()
+                ));
             }
             let keep = self.audio.len();
             system.take_audio_samples(&mut self.audio);
@@ -2629,6 +2657,7 @@ impl App {
                 self.menu_tap = None;
                 self.menu_button_pointer = None;
                 self.quick_menu_selected = 0;
+                self.first_guest_frame_pending = true;
                 self.screen = Screen::Game;
             }
             Err(error) => {
@@ -2965,7 +2994,22 @@ impl App {
             return;
         };
         let path = entry.path.clone();
+        let file_size = fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("unknown");
+        app_log_info(&format!(
+            "GAME_LOAD_BEGIN format={extension} bytes={file_size}"
+        ));
+
+        let system_started = Instant::now();
+        app_log_info("GAME_LOAD_SYSTEM_BEGIN");
         let mut system = System::new();
+        app_log_info(&format!(
+            "GAME_LOAD_SYSTEM_READY elapsed_ms={}",
+            system_started.elapsed().as_millis()
+        ));
         system.enable_guest_gpu_rendering();
         if self.library.performance_mode() {
             // Opt-in "Desempenho" mode chosen in Settings; never a default.
@@ -2977,22 +3021,32 @@ impl App {
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
         self.active_image_identity = None;
-        match load_executable_file_with_identity(&mut system, &path) {
-            Ok(loaded) => {
+
+        let load_started = Instant::now();
+        app_log_info("GAME_LOAD_EXECUTABLE_BEGIN");
+        match system.load_executable_file(&path) {
+            Ok(format) => {
+                let game_identity = system.game_identity();
+                app_log_info(&format!(
+                    "GAME_LOAD_EXECUTABLE_READY format={format:?} title_id={game_identity:?} elapsed_ms={}",
+                    load_started.elapsed().as_millis()
+                ));
                 let settings_directory = self.games_dir.join(".aceris");
                 self.gamepad_mapping = GamepadMapping::load_for_context(
                     &settings_directory,
                     None,
-                    loaded.game_identity,
+                    game_identity,
                 );
                 self.gamepad_axis_settings = GamepadAxisSettings::load_for_context(
                     &settings_directory,
                     None,
-                    loaded.game_identity,
+                    game_identity,
                 );
-                self.library.set_active_game_identity(loaded.game_identity);
+                self.library.set_active_game_identity(game_identity);
                 self.library.mark_launched(&path);
-                self.active_image_identity = Some(loaded);
+                // Full-file SHA-256 is save-state metadata, not a boot requirement.
+                // Avoid reading every byte of a large CIA/CCI on the render/input thread.
+                self.active_image_identity = None;
                 self.system = Some(system);
                 self.current_game_path = Some(path);
                 self.key_mask = 0;
@@ -3000,10 +3054,16 @@ impl App {
                 self.gamepad_trigger_axis_mask = 0;
                 self.quick_menu_selected = 0;
                 self.turbo_percent = 0;
+                self.first_guest_frame_pending = true;
                 self.screen = Screen::Game;
+                app_log_info("GAME_LOAD_SESSION_ACTIVE");
                 self.apply_game_input();
             }
             Err(error) => {
+                app_log_info(&format!(
+                    "GAME_LOAD_FAILED stage=executable elapsed_ms={} error={error}",
+                    load_started.elapsed().as_millis()
+                ));
                 self.library
                     .set_status(format!("Não foi possível carregar: {error}"));
             }
@@ -3026,6 +3086,7 @@ impl App {
         self.active_image_identity = None;
         self.library.set_active_game_identity(None);
         self.current_game_path = None;
+        self.first_guest_frame_pending = false;
         self.audio.clear();
         self.key_mask = 0;
         self.gamepad_button_mask = 0;
