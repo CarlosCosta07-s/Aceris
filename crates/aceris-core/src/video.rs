@@ -13,6 +13,7 @@ pub mod library;
 pub mod png;
 mod present;
 pub mod quick_menu;
+pub mod vector_font;
 pub mod wallpaper;
 pub use lcd::{
     LcdController, LcdControllerError, LcdPanel, LcdPixelFormat, LcdScanoutReport, PDC_CONTROL,
