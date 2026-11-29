@@ -6198,7 +6198,7 @@ mod tests {
         // process-local GSP completion event as its argument (child r0).
         {
             let session = system.ncsd_session.as_mut().unwrap();
-            assert!(session.set_current_register(0, 0x10));
+            assert!(session.set_current_register(0, 0x18));
             assert!(session.set_current_register(1, 0x0010_0020));
             assert!(session.set_current_register(2, event_handle));
             let stack_top = session.address_space().layout().initial_stack_pointer;
