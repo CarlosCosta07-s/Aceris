@@ -1,9 +1,9 @@
 //! ARM11 application-thread contexts and cooperative scheduling primitives.
 //!
 //! The scheduler keeps a separate CPU register context for every thread and
-//! models the 3DS priority ordering. It is intentionally not wired to SVC
-//! CreateThread yet: the process address space still needs per-thread stack
-//! reservation and validation before guest code may run on a new context.
+//! models the 3DS priority ordering. Process-session SVC handlers validate
+//! guest memory and process ResourceLimit policy before creating threads or
+//! changing their priorities.
 
 use std::fmt;
 
