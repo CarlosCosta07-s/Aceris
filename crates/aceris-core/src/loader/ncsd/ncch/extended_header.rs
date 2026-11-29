@@ -128,8 +128,6 @@ impl NcchExtendedHeader {
 }
 
 impl NcchExtendedHeader {
-
-impl NcchExtendedHeader {
     /// Parses the first 0x400 bytes of an extended header.
     pub fn parse(data: &[u8]) -> Result<Self, ExtendedHeaderError> {
         if data.len() < EXTENDED_HEADER_SIZE {
