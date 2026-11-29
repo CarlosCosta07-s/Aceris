@@ -6773,12 +6773,17 @@ mod tests {
             core.regs[1] = 0x0010_0020;
             core.regs[2] = 0xCAFE_BABE;
             core.regs[3] = heap_base + 0x4000;
-            core.regs[4] = 0;
+            core.regs[4] = (-1i32) as u32;
         }
         session.run_instructions(1).unwrap();
 
         assert_eq!(session.scheduler.thread_count(), 2);
-        assert_eq!(session.current_thread_id().unwrap().raw(), 2);
+        let worker = session.current_thread_id().unwrap();
+        assert_eq!(worker.raw(), 2);
+        assert_eq!(
+            session.thread_info(worker).unwrap().processor_id,
+            thread::APPLICATION_PROCESSOR_ID
+        );
     }
 
     #[test]
