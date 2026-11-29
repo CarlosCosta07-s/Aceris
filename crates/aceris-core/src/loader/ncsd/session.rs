@@ -126,7 +126,7 @@ pub const RESULT_INVALID_TIMEOUT: u32 = 0xD8E0_07FD;
 /// Kernel OutOfRange result, used for values outside a supported SVC range.
 pub const RESULT_OUT_OF_RANGE: u32 = 0xE0E0_1BFD;
 
-/// Lowest scheduling urgency permitted to an application thread in the current Old-3DS profile.
+/// Smallest numeric priority permitted to an application thread in the current Old-3DS profile.
 /// Lower numeric values represent higher scheduling priority.
 const APPLICATION_MINIMUM_PRIORITY: i32 = 0x18;
 
