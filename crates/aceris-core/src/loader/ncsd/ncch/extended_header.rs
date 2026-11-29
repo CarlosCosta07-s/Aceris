@@ -24,6 +24,10 @@ const SYSTEM_INFO_OFFSET: usize = 0x1C0;
 const SAVE_DATA_SIZE_OFFSET: usize = SYSTEM_INFO_OFFSET;
 const JUMP_ID_OFFSET: usize = SYSTEM_INFO_OFFSET + 0x08;
 const ACCESS_CONTROL_INFO_OFFSET: usize = SYSTEM_CONTROL_INFO_SIZE;
+const ARM11_LOCAL_SYSTEM_CAPABILITIES_FLAG0_OFFSET: usize = 0x0E;
+const IDEAL_PROCESSOR_MASK: u8 = 0b0000_0011;
+const AFFINITY_MASK_MASK: u8 = 0b0000_1100;
+const AFFINITY_MASK_SHIFT: u32 = 2;
 const ARM11_KERNEL_CAPABILITIES_OFFSET: usize = 0x170;
 const ARM11_KERNEL_CAPABILITIES_SIZE: usize = 0x80;
 const OTHER_CAPABILITIES_DESCRIPTOR_MASK: u32 = 0xFF00_0000;
@@ -104,6 +108,26 @@ pub struct NcchExtendedHeader {
     /// Raw 0x200-byte Access Control Info, retained for later validation.
     pub access_control_info: [u8; ACCESS_CONTROL_INFO_SIZE],
 }
+
+impl NcchExtendedHeader {
+    /// Returns the process' ideal ARM11 processor ID encoded in ACI Flag0 bits 0-1.
+    ///
+    /// This is the ExHeader default used by CreateThread when processor_id is -2;
+    /// it is not a guarantee that the selected core is available in this emulator.
+    pub const fn ideal_processor_id(&self) -> u8 {
+        self.access_control_info[ARM11_LOCAL_SYSTEM_CAPABILITIES_FLAG0_OFFSET]
+            & IDEAL_PROCESSOR_MASK
+    }
+
+    /// Returns the two-bit ARM11 affinity mask encoded in ACI Flag0 bits 2-3.
+    pub const fn affinity_mask(&self) -> u8 {
+        (self.access_control_info[ARM11_LOCAL_SYSTEM_CAPABILITIES_FLAG0_OFFSET]
+            & AFFINITY_MASK_MASK)
+            >> AFFINITY_MASK_SHIFT
+    }
+}
+
+impl NcchExtendedHeader {
 
 impl NcchExtendedHeader {
     /// Parses the first 0x400 bytes of an extended header.
@@ -375,6 +399,17 @@ mod tests {
         assert_eq!(header.save_data_size_bytes, 0x20000);
         assert_eq!(header.jump_id, 0x0004_0000_8765_4321);
         assert!(header.access_control_info.iter().all(|byte| *byte == 0xA5));
+    }
+
+    #[test]
+    fn parses_ideal_processor_and_affinity_mask_from_access_control_flag0() {
+        let mut data = valid_extended_header();
+        data[ACCESS_CONTROL_INFO_OFFSET + ARM11_LOCAL_SYSTEM_CAPABILITIES_FLAG0_OFFSET] =
+            (2 << AFFINITY_MASK_SHIFT) as u8 | 1;
+        let header = NcchExtendedHeader::parse(&data).unwrap();
+
+        assert_eq!(header.ideal_processor_id(), 1);
+        assert_eq!(header.affinity_mask(), 2);
     }
 
     #[test]

@@ -3033,7 +3033,12 @@ impl Arm11ProcessSession {
         let entrypoint = registers[1];
         let argument = registers[2];
         let stack_top = registers[3];
-        let processor_id = registers[4] as i32;
+        let requested_processor_id = registers[4] as i32;
+        let processor_id = if requested_processor_id == thread::DEFAULT_PROCESSOR_ID {
+            i32::from(self.address_space.ideal_processor_id())
+        } else {
+            requested_processor_id
+        };
 
         let result = if !(0..=i32::from(LOWEST_THREAD_PRIORITY)).contains(&priority) {
             Err(RESULT_OUT_OF_RANGE)
@@ -4386,11 +4391,24 @@ mod tests {
         instructions: &[(usize, u32)],
         memory_type: u8,
     ) -> Arm11ProcessSession {
+        test_session_with_program_and_data_and_memory_type_and_ideal_processor(
+            instructions,
+            memory_type,
+            0,
+        )
+    }
+
+    fn test_session_with_program_and_data_and_memory_type_and_ideal_processor(
+        instructions: &[(usize, u32)],
+        memory_type: u8,
+        ideal_processor_id: u8,
+    ) -> Arm11ProcessSession {
         let mut text = vec![0u8; 0x1000];
         for (offset, instruction) in instructions.iter().copied() {
             text[offset..offset + 4].copy_from_slice(&instruction.to_le_bytes());
         }
         let mut access_control_info = [0; 0x200];
+        access_control_info[0x0E] = ideal_processor_id & 0x03;
         let other_capabilities = 0xFF00_0000 | (u32::from(memory_type) << 8);
         access_control_info[0x170..0x174].copy_from_slice(&other_capabilities.to_le_bytes());
 
@@ -7713,6 +7731,48 @@ mod tests {
         );
         assert_eq!(session.core().regs[0], RESULT_INVALID_ADDRESS);
         assert_eq!(session.scheduler.thread_count(), 1);
+    }
+
+    #[test]
+    fn create_thread_default_processor_id_uses_exheader_ideal_processor() {
+        let mut core_zero = test_session_with_program_and_data_and_memory_type_and_ideal_processor(
+            &[(0, 0xEF00_0008)],
+            1,
+            0,
+        );
+        {
+            let core = core_zero.scheduler.current_core_mut().unwrap();
+            core.regs[0] = APPLICATION_MINIMUM_PRIORITY as u32;
+            core.regs[1] = 0x0010_0000;
+            core.regs[2] = 0xCAFE_BABE;
+            core.regs[3] = 0x0020_2000;
+            core.regs[4] = (-2i32) as u32;
+        }
+        core_zero.run_instructions(1).unwrap();
+        let worker = core_zero.current_thread_id().unwrap();
+        assert_eq!(worker.raw(), 2);
+        assert_eq!(
+            core_zero.thread_info(worker).unwrap().processor_id,
+            thread::APPLICATION_PROCESSOR_ID
+        );
+
+        let mut unsupported_core =
+            test_session_with_program_and_data_and_memory_type_and_ideal_processor(
+                &[(0, 0xEF00_0008)],
+                1,
+                1,
+            );
+        {
+            let core = unsupported_core.scheduler.current_core_mut().unwrap();
+            core.regs[0] = APPLICATION_MINIMUM_PRIORITY as u32;
+            core.regs[1] = 0x0010_0000;
+            core.regs[2] = 0;
+            core.regs[3] = 0x0020_2000;
+            core.regs[4] = (-2i32) as u32;
+        }
+        unsupported_core.run_instructions(1).unwrap();
+        assert_eq!(unsupported_core.core().regs[0], RESULT_INVALID_ENUM);
+        assert_eq!(unsupported_core.scheduler.thread_count(), 1);
     }
 
     #[test]

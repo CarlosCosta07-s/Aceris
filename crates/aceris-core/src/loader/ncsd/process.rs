@@ -1816,6 +1816,8 @@ impl PreparedArm11Image {
 pub struct Arm11CodeAddressSpace {
     layout: Arm11ProcessLayout,
     memory_type: Arm11MemoryType,
+    /// Default ARM11 processor from the NCCH ExHeader; 3DSX defaults to core 0.
+    ideal_processor_id: u8,
     /// Service ACL from the NCCH exheader; 3DSX homebrew has no exheader ACL.
     service_access_control: Option<ServiceAccessControl>,
     text: Vec<u8>,
@@ -2847,6 +2849,7 @@ impl Arm11CodeAddressSpace {
         prepared: PreparedArm11Image,
     ) -> std::result::Result<Self, Arm11ProcessLayoutError> {
         let memory_type = prepared.extended_header.arm11_memory_type();
+        let ideal_processor_id = prepared.extended_header.ideal_processor_id();
         let service_access_control = Some(ServiceAccessControl::parse(
             &prepared.extended_header.access_control_info,
         ));
@@ -2873,6 +2876,7 @@ impl Arm11CodeAddressSpace {
         Ok(Self {
             layout,
             memory_type,
+            ideal_processor_id,
             service_access_control,
             text: prepared.text,
             read_only: prepared.read_only,
@@ -2975,6 +2979,7 @@ impl Arm11CodeAddressSpace {
         Ok(Self {
             layout,
             memory_type: Arm11MemoryType::Application,
+            ideal_processor_id: 0,
             service_access_control: None,
             text,
             read_only,
@@ -3013,6 +3018,11 @@ impl Arm11CodeAddressSpace {
     /// Returns the ARM11 FCRAM region assigned to this process.
     pub const fn memory_type(&self) -> Arm11MemoryType {
         self.memory_type
+    }
+
+    /// Returns the ideal ARM11 processor encoded in this process' ExHeader.
+    pub const fn ideal_processor_id(&self) -> u8 {
+        self.ideal_processor_id
     }
 
     /// Checks whether the NCCH exheader permits access to a service.
