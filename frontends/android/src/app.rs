@@ -25,10 +25,7 @@ use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
 };
-use aceris_core::{
-    System,
-    loaded_image::LoadedImageIdentity,
-};
+use aceris_core::{System, loaded_image::LoadedImageIdentity};
 
 const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
 const GAMEPAD_HOME_NAV_DOWN: u8 = 1 << 1;
@@ -796,7 +793,6 @@ fn app_log_info(message: &str) {
     #[cfg(not(any(target_os = "android", aceris_typecheck_native)))]
     eprintln!("[Aceris] {message}");
 }
-
 
 /// One active touch pointer in surface pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2994,7 +2990,9 @@ impl App {
             return;
         };
         let path = entry.path.clone();
-        let file_size = fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+        let file_size = fs::metadata(&path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
         let extension = path
             .extension()
             .and_then(|value| value.to_str())
@@ -3032,16 +3030,10 @@ impl App {
                     load_started.elapsed().as_millis()
                 ));
                 let settings_directory = self.games_dir.join(".aceris");
-                self.gamepad_mapping = GamepadMapping::load_for_context(
-                    &settings_directory,
-                    None,
-                    game_identity,
-                );
-                self.gamepad_axis_settings = GamepadAxisSettings::load_for_context(
-                    &settings_directory,
-                    None,
-                    game_identity,
-                );
+                self.gamepad_mapping =
+                    GamepadMapping::load_for_context(&settings_directory, None, game_identity);
+                self.gamepad_axis_settings =
+                    GamepadAxisSettings::load_for_context(&settings_directory, None, game_identity);
                 self.library.set_active_game_identity(game_identity);
                 self.library.mark_launched(&path);
                 // Full-file SHA-256 is save-state metadata, not a boot requirement.
