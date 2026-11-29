@@ -2533,9 +2533,7 @@ impl Arm11ProcessSession {
                 } else {
                     match self.thread_id_for_handle(handle) {
                         None => RESULT_INVALID_HANDLE,
-                        Some(_) if priority < APPLICATION_MINIMUM_PRIORITY => {
-                            RESULT_NOT_AUTHORIZED
-                        }
+                        Some(_) if priority < APPLICATION_MINIMUM_PRIORITY => RESULT_NOT_AUTHORIZED,
                         Some(id) => self
                             .scheduler
                             .set_priority(id, priority)
@@ -7809,10 +7807,7 @@ mod tests {
         }
         session.run_instructions(1).unwrap();
         assert_eq!(session.core().regs[0], 0);
-        assert_eq!(
-            session.core().regs[1],
-            APPLICATION_MINIMUM_PRIORITY as u32
-        );
+        assert_eq!(session.core().regs[1], APPLICATION_MINIMUM_PRIORITY as u32);
     }
 
     #[test]
