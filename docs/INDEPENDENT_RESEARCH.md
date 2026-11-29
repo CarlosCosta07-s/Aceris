@@ -683,3 +683,23 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 **Limitações em aberto:** o Aceris ainda modela apenas um processo APPLICATION com teto 0x18 fixo no perfil. Não há ainda limites de prioridade derivados do exheader por processo, processos de sistema/BASE, nem a exceção privilegiada `no_thread_restrictions`. A política deve ser substituída por dados do processo quando o gerenciador multi-processo e a leitura integral dos limites forem implementados. Nenhuma execução de homebrew em hardware real foi feita nesta etapa.
 
 **Regra de independência:** as referências foram utilizadas para identificar valores públicos de ABI e confrontar resultados observados; a implementação, os testes e a organização interna do Aceris permanecem originais e em Rust.
+
+
+## 11) Processor ID -1 em CreateThread (29/11/2026)
+
+**Pergunta técnica:** como o SVC `CreateThread` deve interpretar `processor_id = -1` (“qualquer processador”) quando o emulador ainda disponibiliza somente um core ARM11 de aplicação?
+
+**Referências consultadas:**
+
+- **libctru** — `libctru/include/3ds/svc.h`, revisão do arquivo `682760092df98b3833de46c8e1a8672bf420076d`; commit público `0cbae436c860e816f21bb01549f745d3dc16537b` (15/05/2023), distribuição sob licença permissiva zlib-style. A documentação de `svcCreateThread` descreve `processor_id` como inteiro assinado: IDs a partir de zero designam processadores; `-1` significa todos os CPUs e `-2` significa obter o padrão do ExHeader.
+- **Mikage / documentação comunitária 3DS** — [Multi-threading](https://docs.mikage.app/Multi-threading/), consultada em 29/11/2026. Corrobora os valores especiais `-1` e `-2` e a natureza de processador padrão definida pelo processo.
+
+**Conclusão e nível de evidência:** a codificação pública do argumento `processor_id` tem evidência E2. Isso não implica que o Aceris possua vários processadores guest ou que possa executar threads simultaneamente em mais de um core. A implementação precisa traduzir o pedido “qualquer processador” para o conjunto de CPUs que o próprio emulador realmente disponibiliza.
+
+**Contrato Aceris no modelo atual:** `APPLICATION_PROCESSOR_ID = 0` identifica o único core ARM11 de aplicação emulado; `ALL_PROCESSORS_ID = -1` e `DEFAULT_PROCESSOR_ID = -2` são aceitos e resolvidos para esse core 0. `ThreadInfo.processor_id` registra o destino efetivo, não o valor especial solicitado pelo guest. Outros IDs, incluindo o core de sistema 1, continuam rejeitados com `UnsupportedProcessorId`; o Aceris não finge suportar multicore.
+
+**Testes Aceris adicionados:** `all_processor_id_resolves_to_the_only_emulated_core` verifica a resolução no scheduler; `control_memory_heap_can_supply_a_secondary_thread_stack` agora executa o SVC `CreateThread` guest com `r4 = 0xFFFFFFFF` (s32 -1) e verifica que o thread criado recebe `processor_id = 0`. `default_processor_id_resolves_to_the_application_core` mantém a cobertura de `-2`; `rejects_unavailable_processor_ids` continua cobrindo um ID físico não modelado.
+
+**Limitações em aberto:** `-2` ainda resolve para core 0 por fallback, pois o ExHeader do processo não fornece ainda uma configuração de processador ideal integrada ao scheduler. Não há múltiplos cores guest, afinidade por thread, preempção multicore nem validação de requisitos New 3DS para IDs 2/3. A aceitação de -1 neste caso cobre apenas o contrato de processo APPLICATION no emulador single-core.
+
+**Regra de independência:** foram consultados somente nomes e semântica do ABI público. O mapeamento para o único core, o código Rust e os testes do Aceris foram desenvolvidos independentemente; nenhum código ou estrutura da libctru ou de outro emulador foi copiado.

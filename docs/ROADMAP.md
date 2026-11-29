@@ -570,3 +570,13 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [x] Testar limite exato 0x18, rejeição de 0x17 sem criação/alocação de TLS e rejeição de 0x40, além do round-trip GetThreadPriority/SetThreadPriority.
 - [~] O teto 0x18 ainda é fixo no perfil APPLICATION Old 3DS atual; exheader por processo, processos SYSTEM/BASE e exceções privilegiadas ainda não são modelados. Não usar esta política como regra universal para todos os tipos de processo.
 - [ ] Revalidar a sequência com homebrew em hardware/firmware legítimo. CI sintética não substitui o teste no console nem demonstra compatibilidade com jogos comerciais.
+
+
+## Kernel ARM11 — CreateThread com afinidade “qualquer processador” (29/11/2026)
+
+- [x] Adicionar `ALL_PROCESSORS_ID = -1` e aceitar o valor especial no scheduler. Como o Aceris emula um único core ARM11 de aplicação, a solicitação “qualquer CPU” resolve para `APPLICATION_PROCESSOR_ID = 0`.
+- [x] Manter `DEFAULT_PROCESSOR_ID = -2` como valor distinto, atualmente resolvido para core 0 pelo perfil single-core. `ThreadInfo.processor_id` conserva o destino efetivo.
+- [x] Testar a resolução de -1 diretamente no scheduler e no SVC guest `CreateThread` (r4 = `0xFFFFFFFF`), além de manter cobertura para -2 e rejeição dos IDs não disponíveis.
+- [~] O ExHeader ainda não fornece ao scheduler a afinidade ideal do processo; por isso -2 usa fallback para core 0. Não há suporte a execução guest multicore, afinidade por thread ou CPUs de sistema/New 3DS.
+- [ ] Implementar suporte a múltiplos cores guest somente junto da modelagem de MPCore, GIC, scheduler por CPU, sincronização inter-core e regras reais de ExHeader. Não mapear IDs 1–3 para core 0 antes disso.
+- [ ] Reexecutar homebrew em hardware/firmware legítimo para observar o contrato em console real. CI sintética não comprova compatibilidade de jogos comerciais.

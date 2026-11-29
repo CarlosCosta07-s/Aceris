@@ -3109,3 +3109,13 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - CI do HEAD `ed8363a` está em andamento: workflow [46258802735](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46258802735); APK [46258802720](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46258802720). Não declarar a etapa aprovada até todos os jobs terminarem.
 - Limitação: o processo atual é apenas APPLICATION com limite de prioridade fixo 0x18. A exceção de processo privilegiado, prioridades derivadas por exheader e processos SYSTEM/BASE estão pendentes. Validação física ainda não executada.
 - Somente `main`; nenhuma ROM, firmware, chave ou conteúdo derivado foi adicionado.
+
+
+## CreateThread processor_id -1 — modelo single-core (29/11/2026)
+
+- Pesquisa registrada em `docs/INDEPENDENT_RESEARCH.md`, seção 11. O ABI público de libctru (`svc.h`, revisão `682760092df98b3833de46c8e1a8672bf420076d`, commit `0cbae436c860e816f21bb01549f745d3dc16537b`) define `-1` como todos os CPUs e `-2` como processador padrão do ExHeader. A fonte foi usada apenas para semântica de ABI; não houve cópia de código.
+- `crates/aceris-core/src/loader/ncsd/session/thread.rs`: adiciona `ALL_PROCESSORS_ID = -1`. `create_thread` resolve `0`, `-1` e `-2` para o único `APPLICATION_PROCESSOR_ID = 0` atualmente emulado. Outros IDs continuam rejeitados.
+- `crates/aceris-core/src/loader/ncsd/session.rs`: o teste guest `control_memory_heap_can_supply_a_secondary_thread_stack` passa `r4 = 0xFFFFFFFF` ao SVC CreateThread e confere o destino efetivo 0. O scheduler tem o teste `all_processor_id_resolves_to_the_only_emulated_core`; os testes de -2 e processor IDs indisponíveis continuam ativos.
+- Commits de código: `7e92662316ceefd5f8e6ad4d09b557c2b88ff983` (scheduler/ABI special value) e `d186617f18d192ee11ea8cdda0cb9574d5b13ffc` (teste raw do SVC). O HEAD de código foi validado pela CI [46259553831](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46259553831), concluída com sucesso em Ubuntu, Windows, macOS e Android ARM64; APK [46259553801](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46259553801) também concluiu com sucesso.
+- Limitação central: -1 resolve para o único core existente e não habilita multicore. -2 ainda usa fallback para core 0 porque a afinidade padrão do ExHeader não está integrada. IDs 1–3 permanecem indisponíveis; não declarar suporte a MPCore guest, affinity ou scheduling inter-core.
+- Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
