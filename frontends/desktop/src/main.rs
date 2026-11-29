@@ -2212,7 +2212,7 @@ fn emulate(
                         audio_time: audio_elapsed,
                         presentation_time: presentation_elapsed,
                         presented: frame_presented,
-                    gpu_presented: had_gpu_presenter && presenter.is_some() && frame_presented,
+                        gpu_presented: had_gpu_presenter && presenter.is_some() && frame_presented,
                     },
                 );
             }
