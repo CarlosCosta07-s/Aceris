@@ -1,6 +1,6 @@
 # Matriz de capacidades reais do Aceris
 
-> Auditoria de produto e código — 27/11/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
+> Auditoria de produto e código — revisão 29/11/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
 
 **Regra de leitura:** suporte no core, capacidade na ABI e opção disponível na interface são três níveis diferentes. Um tipo, registrador, parser, sink de áudio, helper ou função exportada não significa por si só que o usuário tenha uma opção funcional.
 
@@ -15,7 +15,7 @@
 
 | Capacidade | Estado | Comportamento observado e limite |
 |---|---|---|
-| Página inicial | Disponível | Mostra retomada do título recente, contador de favoritos, coleção homebrew e indicação de mídia externa; ainda sem capas reais. |
+| Página inicial | Disponível — protótipo funcional | Home em console shell com rail Aceris, título selecionado e metadados, carrossel de cinco posições (a quinta pode ficar parcialmente cortada), estados Recente/Favorito e faixa inferior de ações contextuais. Composição baseada no protótipo fornecido pelo mantenedor; paleta e símbolos são originais do Aceris. |
 | Jogos, Favoritos, Recentes e Homebrew | Disponível | Seções próprias na biblioteca compartilhada em Rust. |
 | Pesquisa | Disponível | Pesquisa local pelo título derivado do nome e pelo caminho; não consulta Title ID nem catálogo externo. |
 | Favoritos | Disponível | Persistidos em .aceris/favorites.txt, identificados por caminho completo com prefixo versionado. |
@@ -32,7 +32,7 @@
 | Varredura incremental/monitoramento automático | Não disponível | Há varredura ao iniciar e atualização manual; não há watcher de filesystem nem cache incremental de índice. |
 | Duplicatas | Parcial | O scanner deduplica caminhos e raízes sobrepostas. Não identifica cópias byte-a-byte do mesmo jogo em caminhos diferentes. |
 | Seleção múltipla/ações em lote | Não disponível | Não há seleção múltipla da biblioteca. |
-| Capas e metadados de jogos | Não disponível | A grade usa cartões genéricos; não há busca ou cadastro de capa/Title ID pela interface. |
+| Capas e metadados de jogos | Parcial | Home e cards usam ícones SMDH quando disponíveis e arte geométrica de fallback; título e extensão são exibidos, com marcadores Recente/Favorito. Ainda não há catálogo externo de capas, editor de metadados completos, editor/cadastro de Title ID, tempo de jogo ou publisher/ano validados. |
 | Página detalhada do jogo | Não disponível | Não há painel de propriedades do título. |
 
 **Evidência principal:** crates/aceris-core/src/video/library.rs — LibraryPage, LibraryFormatFilter, LibraryScanConfig, scan_games_from_directories, Library::from_scan_settings, toggle_view_mode, toggle_sort_order, filtered_entries, render_landscape e click_responsive.
@@ -165,3 +165,10 @@ A sequência deve continuar alinhada a docs/PRODUCT_IMPLEMENTATION_PLAN.md:
 6. Menu de pausa real, com coordenação segura da sessão, antes de expor ações durante a partida.
 
 A matriz é um retrato conservador do código, não uma promessa de compatibilidade de jogos.
+
+
+## 10. Revisão visual e referência Azahar — 29/11/2026
+
+A Home do Aceris tem uma especificação dedicada em [UI_REDESIGN.md](UI_REDESIGN.md). O protótipo do mantenedor é a referência de composição: rail vertical, título em destaque, shelf horizontal de capas e comandos contextuais no rodapé. O Azahar não é a referência da identidade visual da Home.
+
+A atualização do inventário de recursos visíveis do Azahar, com a comparação Aceris e as prioridades de adoção, está em [AZAHAR_FEATURE_AUDIT_2026-11.md](AZAHAR_FEATURE_AUDIT_2026-11.md). Esta auditoria não autoriza copiar código ou assets.

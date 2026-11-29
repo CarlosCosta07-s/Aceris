@@ -121,3 +121,10 @@ A lista de compatibilidade do Azahar usa uma escala de 0 a 5 e distingue título
 ## Regra de implementação
 
 Toda implementação do Aceris permanece 100% original e em Rust, somente na branch `main`. Referências externas orientam o que testar e qual comportamento buscar; não fornecem código para reutilização. Preservar o isolamento de trabalho entre agentes e consultar o mantenedor antes de qualquer sobreposição.
+
+
+## Revisão de produto — 29/11/2026
+
+A auditoria de recursos publicada do Azahar foi atualizada com a referência estável 2127.0.1 e a release candidate 2127.1-rc1. Consulte [Inventário de funcionalidades do Azahar](AZAHAR_FEATURE_AUDIT_2026-11.md) para a cobertura completa por biblioteca, conteúdo, execução, gráficos, controles, sistema, multiplayer e ferramentas.
+
+A prioridade não muda: P0 continua sendo fazer um jogo comercial compatível chegar a gameplay com imagem, entrada, áudio e save data. Configurações por jogo, ADPF, ROM Bundles, save states completos, cheats, multiplayer e ferramentas avançadas entram em ondas posteriores, depois de seus pré-requisitos. A Home segue o protótipo do mantenedor e a especificação independente em [UI_REDESIGN.md](UI_REDESIGN.md).
