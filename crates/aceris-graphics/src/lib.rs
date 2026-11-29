@@ -503,8 +503,24 @@ impl GraphicsPresenter {
         Ok(())
     }
 
-    /// Uploads and presents a tightly packed top-to-bottom RGBA8 frame.
+    /// Uploads an RGBA8 frame. Transient surface timeouts/occlusion are non-fatal.
+    ///
+    /// Use [`Self::present_rgba_with_status`] when the caller must distinguish a
+    /// submitted frame from one skipped because the surface was unavailable.
     pub fn present_rgba(&mut self, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+        self.present_rgba_with_status(rgba, width, height).map(|_| ())
+    }
+
+    /// Uploads RGBA8 and reports whether the frame was submitted for presentation.
+    ///
+    /// Returns `Ok(false)` for a transient surface timeout or an occluded surface;
+    /// these conditions are not device-loss errors and should be retried next frame.
+    pub fn present_rgba_with_status(
+        &mut self,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<bool, String> {
         let byte_len = frame_byte_len(width, height)?;
         if rgba.len() != byte_len {
             return Err(format!(
@@ -519,6 +535,18 @@ impl GraphicsPresenter {
     /// Uploads tightly packed BGRX8 bytes directly as a BGRA texture.
     /// The shader ignores the padding byte and forces alpha to fully opaque.
     pub fn present_bgrx(&mut self, bgrx: &[u8], width: u32, height: u32) -> Result<(), String> {
+        self.present_bgrx_with_status(bgrx, width, height).map(|_| ())
+    }
+
+    /// Uploads BGRX8 and reports whether the frame was submitted for presentation.
+    ///
+    /// Returns `Ok(false)` for a transient surface timeout or an occluded surface.
+    pub fn present_bgrx_with_status(
+        &mut self,
+        bgrx: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<bool, String> {
         let byte_len = frame_byte_len(width, height)?;
         if bgrx.len() != byte_len {
             return Err(format!(
@@ -536,7 +564,7 @@ impl GraphicsPresenter {
         width: u32,
         height: u32,
         upload_format: FrameUploadFormat,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if width != self.surface_config.width || height != self.surface_config.height {
             self.resize(width, height)?;
         }
@@ -556,7 +584,7 @@ impl GraphicsPresenter {
                         frame
                     }
                     wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
+                    | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
                     wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                         return Err(
                             "GPU surface remained outdated or lost after reconfiguration"
@@ -569,7 +597,7 @@ impl GraphicsPresenter {
                 }
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 return Err("GPU surface acquisition failed validation".to_string());
@@ -649,7 +677,7 @@ impl GraphicsPresenter {
         if configure_after_present {
             self.surface.configure(&self.device, &self.surface_config);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn ensure_frame_texture(&mut self, width: u32, height: u32, upload_format: FrameUploadFormat) {
