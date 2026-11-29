@@ -367,16 +367,17 @@ fn present_desktop_frame(
     bgrx: &[u8],
     width: usize,
     height: usize,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let gpu_result = presenter.as_mut().map(|gpu| {
-        gpu.present_bgrx(
+        gpu.present_bgrx_with_status(
             bgrx,
             u32::try_from(width).map_err(|_| "GPU frame width is too large".to_string())?,
             u32::try_from(height).map_err(|_| "GPU frame height is too large".to_string())?,
         )
     });
     match gpu_result {
-        Some(Ok(())) => return Ok(()),
+        Some(Ok(true)) => return Ok(true),
+        Some(Ok(false)) => return Ok(false),
         Some(Err(error)) => {
             eprintln!("GPU presenter lost; switching to CPU presentation: {error}");
             presenter.take();
@@ -385,6 +386,7 @@ fn present_desktop_frame(
     }
     window
         .present(bgrx)
+        .map(|()| true)
         .map_err(|error| format!("could not draw the frame: {error}"))
 }
 
@@ -425,7 +427,7 @@ fn play_intro(
             .unwrap_or_default();
         let had_gpu_presenter = presenter.is_some();
         let presentation_started = performance.as_ref().map(|_| Instant::now());
-        present_desktop_frame(
+        let frame_presented = present_desktop_frame(
             window,
             presenter,
             &bgrx,
@@ -444,7 +446,8 @@ fn play_intro(
                     composition_time: composition_elapsed,
                     audio_time: Duration::ZERO,
                     presentation_time: presentation_elapsed,
-                    gpu_presented: had_gpu_presenter && presenter.is_some(),
+                    presented: frame_presented,
+                    gpu_presented: had_gpu_presenter && presenter.is_some() && frame_presented,
                 },
             );
         }
@@ -799,7 +802,7 @@ fn browse_library(
             .unwrap_or_default();
         let had_gpu_presenter = presenter.is_some();
         let presentation_started = performance.as_ref().map(|_| Instant::now());
-        present_desktop_frame(
+        let frame_presented = present_desktop_frame(
             window,
             presenter,
             &bgrx,
@@ -818,7 +821,8 @@ fn browse_library(
                     composition_time: composition_elapsed,
                     audio_time: Duration::ZERO,
                     presentation_time: presentation_elapsed,
-                    gpu_presented: had_gpu_presenter && presenter.is_some(),
+                    presented: frame_presented,
+                    gpu_presented: had_gpu_presenter && presenter.is_some() && frame_presented,
                 },
             );
         }
@@ -2192,7 +2196,8 @@ fn emulate(
 
         let had_gpu_presenter = presenter.is_some();
         let presentation_started = performance.as_ref().map(|_| Instant::now());
-        present_desktop_frame(window, presenter, &frame, frame_width, frame_height)?;
+        let frame_presented =
+            present_desktop_frame(window, presenter, &frame, frame_width, frame_height)?;
         let presentation_elapsed = presentation_started
             .map(|presentation_started| presentation_started.elapsed())
             .unwrap_or_default();
@@ -2206,7 +2211,8 @@ fn emulate(
                         composition_time: composition_elapsed,
                         audio_time: audio_elapsed,
                         presentation_time: presentation_elapsed,
-                        gpu_presented: had_gpu_presenter && presenter.is_some(),
+                        presented: frame_presented,
+                    gpu_presented: had_gpu_presenter && presenter.is_some() && frame_presented,
                     },
                 );
             }

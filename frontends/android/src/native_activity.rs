@@ -1918,13 +1918,13 @@ fn render(
                 gpu.presenter
                     .as_mut()
                     .expect("Android GPU presenter is present while its owner is alive")
-                    .present_rgba(frame, width, height)
+                    .present_rgba_with_status(frame, width, height)
             })
         } else {
             None
         };
         match gpu_result {
-            Some(Ok(())) => {
+            Some(Ok(true)) => {
                 let _ = std::fs::remove_file(recovery_file);
                 record_performance_sample(
                     performance_monitor,
@@ -1936,6 +1936,20 @@ fn render(
                     true,
                 );
                 return true;
+            }
+            Some(Ok(false)) => {
+                // A transient timeout/occlusion is not a device failure. Do not
+                // count it as a presented frame or clear the recovery marker.
+                record_performance_sample(
+                    performance_monitor,
+                    app,
+                    frame_started,
+                    emulation_elapsed,
+                    presentation_started,
+                    false,
+                    false,
+                );
+                return false;
             }
             Some(Err(error)) => {
                 eprintln!("Android GPU surface lost; switching to CPU presentation: {error}");

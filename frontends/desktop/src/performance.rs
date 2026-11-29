@@ -35,6 +35,7 @@ pub(crate) struct DesktopFrameTimings {
     pub(crate) composition_time: Duration,
     pub(crate) audio_time: Duration,
     pub(crate) presentation_time: Duration,
+    pub(crate) presented: bool,
     pub(crate) gpu_presented: bool,
 }
 
@@ -113,12 +114,17 @@ impl DesktopPerformanceMonitor {
         }
 
         let now = Instant::now();
-        let presentation_interval = self
-            .last_presentation
-            .map(|last| now.duration_since(last))
-            .filter(|interval| *interval <= Duration::from_secs(2))
-            .unwrap_or_default();
-        self.last_presentation = Some(now);
+        let presentation_interval = if timings.presented {
+            let interval = self
+                .last_presentation
+                .map(|last| now.duration_since(last))
+                .filter(|interval| *interval <= Duration::from_secs(2))
+                .unwrap_or_default();
+            self.last_presentation = Some(now);
+            interval
+        } else {
+            Duration::ZERO
+        };
 
         self.samples[self.next_sample] = FrameSample {
             frame_ns: duration_ns(timings.frame_time),
@@ -130,9 +136,11 @@ impl DesktopPerformanceMonitor {
         };
         self.next_sample = (self.next_sample + 1) % SAMPLE_CAPACITY;
         self.sample_count = (self.sample_count + 1).min(SAMPLE_CAPACITY);
-        self.presented_frames += 1;
-        if timings.gpu_presented {
-            self.gpu_presented_frames += 1;
+        if timings.presented {
+            self.presented_frames += 1;
+            if timings.gpu_presented {
+                self.gpu_presented_frames += 1;
+            }
         }
 
         let elapsed = self.interval_started.elapsed();
@@ -386,6 +394,28 @@ mod tests {
     }
 
     #[test]
+    fn skipped_surface_frames_do_not_increment_the_presented_frame_counter() {
+        let mut monitor = DesktopPerformanceMonitor::new();
+        monitor.record(
+            DesktopFrameKind::Game,
+            DesktopFrameTimings {
+                frame_time: Duration::from_millis(20),
+                emulation_time: Duration::from_millis(10),
+                composition_time: Duration::from_millis(3),
+                audio_time: Duration::ZERO,
+                presentation_time: Duration::from_millis(1),
+                presented: false,
+                gpu_presented: false,
+            },
+        );
+
+        assert_eq!(monitor.sample_count, 1);
+        assert_eq!(monitor.presented_frames, 0);
+        assert_eq!(monitor.gpu_presented_frames, 0);
+        assert!(monitor.last_presentation.is_none());
+    }
+
+    #[test]
     fn monitor_resets_its_timing_window_after_a_quick_menu_pause() {
         let mut monitor = DesktopPerformanceMonitor::new();
         monitor.record(
@@ -396,6 +426,7 @@ mod tests {
                 composition_time: Duration::from_millis(2),
                 audio_time: Duration::from_millis(1),
                 presentation_time: Duration::from_millis(2),
+                presented: true,
                 gpu_presented: true,
             },
         );
@@ -423,6 +454,7 @@ mod tests {
                 composition_time: Duration::from_millis(2),
                 audio_time: Duration::ZERO,
                 presentation_time: Duration::from_millis(1),
+                presented: true,
                 gpu_presented: false,
             },
         );
@@ -446,6 +478,7 @@ mod tests {
                 composition_time: Duration::from_millis(3),
                 audio_time: Duration::from_millis(1),
                 presentation_time: Duration::from_millis(2),
+                presented: true,
                 gpu_presented: true,
             },
         );
