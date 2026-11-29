@@ -8936,6 +8936,49 @@ mod tests {
     }
 
     #[test]
+    fn arbitrate_address_zero_timeout_returns_without_enqueuing_waiters() {
+        let mut decrement = test_session_with_program(&[]);
+        let arbiter = decrement.kernel_objects.insert_address_arbiter().unwrap();
+        let address = decrement.address_space.layout().initial_stack_pointer - 0x100;
+        decrement.write_memory_u32(address, 0).unwrap();
+        {
+            let core = decrement.scheduler.current_core_mut().unwrap();
+            core.regs[0] = arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 4; // DECREMENT_AND_WAIT_IF_LESS_THAN_TIMEOUT
+            core.regs[3] = 1;
+            core.regs[4] = 0;
+            core.regs[5] = 0;
+        }
+
+        assert_eq!(decrement.dispatch_svc(0x22), SvcRunDisposition::Resume);
+        assert_eq!(decrement.core().regs[0], RESULT_TIMEOUT);
+        assert_eq!(decrement.read_memory_u32(address).unwrap(), u32::MAX);
+        assert!(decrement.arbiter_waiters.is_empty());
+        assert!(!decrement.wait_deadlines.contains_key(&MAIN_THREAD_ID));
+        assert_eq!(decrement.scheduler.current_thread_id(), Some(MAIN_THREAD_ID));
+
+        let mut wait_only = test_session_with_program(&[]);
+        let wait_only_arbiter = wait_only.kernel_objects.insert_address_arbiter().unwrap();
+        wait_only.write_memory_u32(address, 0).unwrap();
+        {
+            let core = wait_only.scheduler.current_core_mut().unwrap();
+            core.regs[0] = wait_only_arbiter;
+            core.regs[1] = address;
+            core.regs[2] = 3; // WAIT_IF_LESS_THAN_TIMEOUT
+            core.regs[3] = 1;
+            core.regs[4] = 0;
+            core.regs[5] = 0;
+        }
+
+        assert_eq!(wait_only.dispatch_svc(0x22), SvcRunDisposition::Resume);
+        assert_eq!(wait_only.core().regs[0], RESULT_TIMEOUT);
+        assert_eq!(wait_only.read_memory_u32(address).unwrap(), 0);
+        assert!(wait_only.arbiter_waiters.is_empty());
+        assert!(!wait_only.wait_deadlines.contains_key(&MAIN_THREAD_ID));
+    }
+
+    #[test]
     fn arbitrate_address_signal_wakes_highest_priority_then_fifo_waiters() {
         fn set_arbitration_registers(
             session: &mut Arm11ProcessSession,
