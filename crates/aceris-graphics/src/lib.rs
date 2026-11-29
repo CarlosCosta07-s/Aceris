@@ -508,7 +508,8 @@ impl GraphicsPresenter {
     /// Use [`Self::present_rgba_with_status`] when the caller must distinguish a
     /// submitted frame from one skipped because the surface was unavailable.
     pub fn present_rgba(&mut self, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
-        self.present_rgba_with_status(rgba, width, height).map(|_| ())
+        self.present_rgba_with_status(rgba, width, height)
+            .map(|_| ())
     }
 
     /// Uploads RGBA8 and reports whether the frame was submitted for presentation.
@@ -535,7 +536,8 @@ impl GraphicsPresenter {
     /// Uploads tightly packed BGRX8 bytes directly as a BGRA texture.
     /// The shader ignores the padding byte and forces alpha to fully opaque.
     pub fn present_bgrx(&mut self, bgrx: &[u8], width: u32, height: u32) -> Result<(), String> {
-        self.present_bgrx_with_status(bgrx, width, height).map(|_| ())
+        self.present_bgrx_with_status(bgrx, width, height)
+            .map(|_| ())
     }
 
     /// Uploads BGRX8 and reports whether the frame was submitted for presentation.
