@@ -8828,8 +8828,9 @@ mod tests {
         session.advance_time(1);
         assert_eq!(
             session.scheduler.thread_info(child).unwrap().state,
-            ThreadState::Ready
+            ThreadState::Running
         );
+        assert_eq!(session.scheduler.current_thread_id(), Some(child));
         assert_eq!(
             session.scheduler.core(child).unwrap().regs[0],
             RESULT_TIMEOUT
@@ -8872,8 +8873,9 @@ mod tests {
         assert_eq!(session.dispatch_svc(0x22), SvcRunDisposition::Resume);
         assert_eq!(
             session.scheduler.thread_info(child).unwrap().state,
-            ThreadState::Ready
+            ThreadState::Running
         );
+        assert_eq!(session.scheduler.current_thread_id(), Some(child));
         assert_eq!(session.scheduler.core(child).unwrap().regs[0], 0);
         assert!(!session.wait_deadlines.contains_key(&child));
         assert!(session.arbiter_waiters.is_empty());
@@ -8882,8 +8884,9 @@ mod tests {
         assert_eq!(session.scheduler.core(child).unwrap().regs[0], 0);
         assert_eq!(
             session.scheduler.thread_info(child).unwrap().state,
-            ThreadState::Ready
+            ThreadState::Running
         );
+        assert_eq!(session.scheduler.current_thread_id(), Some(child));
     }
 
     #[test]
