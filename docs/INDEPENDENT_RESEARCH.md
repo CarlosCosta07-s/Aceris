@@ -703,3 +703,24 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 **Limitações em aberto:** `-2` ainda resolve para core 0 por fallback, pois o ExHeader do processo não fornece ainda uma configuração de processador ideal integrada ao scheduler. Não há múltiplos cores guest, afinidade por thread, preempção multicore nem validação de requisitos New 3DS para IDs 2/3. A aceitação de -1 neste caso cobre apenas o contrato de processo APPLICATION no emulador single-core.
 
 **Regra de independência:** foram consultados somente nomes e semântica do ABI público. O mapeamento para o único core, o código Rust e os testes do Aceris foram desenvolvidos independentemente; nenhum código ou estrutura da libctru ou de outro emulador foi copiado.
+
+
+## 12) Ideal processor e affinity mask do ExHeader (29/11/2026)
+
+**Pergunta técnica:** como `CreateThread(processor_id = -2)` deve selecionar o processador padrão do processo e como preservar a informação de afinidade quando o scheduler ainda é single-core?
+
+**Referência consultada:**
+
+- **3dbrew** — [NCCH / Extended Header](https://www.3dbrew.org/wiki/NCCH/Extended_Header), consultado em 29/11/2026, documentação comunitária não oficial. O ExHeader possui SCI (0x200 bytes) e ACI (0x200 bytes). Dentro do ACI, ARM11 Local System Capabilities ocupa 0x000–0x16F; `Flag0` está no offset ACI `0x0E`. Os bits 0–1 representam *ideal processor*; bits 2–3 representam *affinity mask*; bits 4–7 representam Old-3DS system mode. O mesmo documento distingue o ideal processor do ExHeader (índice) da representação correspondente como máscara no AccessDesc.
+- **libctru** — `libctru/include/3ds/svc.h`, revisão consultada na etapa anterior (`682760092df98b3833de46c8e1a8672bf420076d`), licença permissiva zlib-style. A documentação do `svcCreateThread` define `processor_id = -2` como o processador padrão do ExHeader e `-1` como qualquer processador permitido.
+- **Azahar** — `src/core/file_sys/ncch_container.h`, revisão consultada em 29/11/2026, licença GNU GPL-3.0. A struct pública tipa os mesmos subcampos de Flag0 em bits 0–1 e 2–3. Foi usada apenas para confirmar os nomes/campos do layout público; nenhuma implementação foi copiada.
+
+**Conclusão e nível de evidência:** os offsets e bitfields têm evidência E2 na documentação comunitária e concordância estrutural da referência de software. Esta evidência não demonstra que o Aceris já implemente a validação integral do AccessDesc nem que possua scheduler para os processadores 1–3.
+
+**Contrato Aceris:** `NcchExtendedHeader::ideal_processor_id()` e `affinity_mask()` decodificam os dois campos a partir de `access_control_info[0x0E]`. `Arm11CodeAddressSpace` preserva o ideal processor do NCCH; 3DSX, que não possui ExHeader, usa 0. No SVC `CreateThread`, `processor_id = -2` é substituído pelo ideal processor do processo. A scheduler atualmente só suporta `APPLICATION_PROCESSOR_ID = 0`: valor 0 funciona; um ideal processor não modelado é rejeitado, sem fallback silencioso para CPU 0. `processor_id = -1` continua representando todos os processadores emulados, que neste momento contém somente CPU 0.
+
+**Testes Aceris:** `parses_ideal_processor_and_affinity_mask_from_access_control_flag0` confere ambos os subcampos. `create_thread_default_processor_id_uses_exheader_ideal_processor` executa o SVC raw com `-2`: ExHeader ideal 0 cria a thread no core 0; ideal 1 é rejeitado porque esse core não está emulado.
+
+**Limitações abertas:** `affinity_mask()` é somente decodificado/exposto; não é usado para selecionar ou restringir CPUs. O caminho `processor_id = -1` também não consulta a máscara ainda. As regras de compatibilidade entre ideal processor, affinity mask, AccessDesc e processador disponível devem ser completadas junto do scheduler multicore e da validação integral do ExHeader/AccessDesc. O código não declara suporte a CPUs 1–3, MPCore guest ou agendamento inter-core.
+
+**Regra de independência:** somente formato público, offsets, bitfields e contrato SVC foram confrontados. O parser, a passagem de metadados, a integração do SVC e os testes do Aceris foram implementados independentemente em Rust; nenhum código de Azahar/libctru foi copiado.

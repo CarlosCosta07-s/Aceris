@@ -3119,3 +3119,14 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Commits de código: `7e92662316ceefd5f8e6ad4d09b557c2b88ff983` (scheduler/ABI special value) e `d186617f18d192ee11ea8cdda0cb9574d5b13ffc` (teste raw do SVC). O HEAD de código foi validado pela CI [46259553831](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46259553831), concluída com sucesso em Ubuntu, Windows, macOS e Android ARM64; APK [46259553801](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46259553801) também concluiu com sucesso.
 - Limitação central: -1 resolve para o único core existente e não habilita multicore. -2 ainda usa fallback para core 0 porque a afinidade padrão do ExHeader não está integrada. IDs 1–3 permanecem indisponíveis; não declarar suporte a MPCore guest, affinity ou scheduling inter-core.
 - Somente `main`; nenhum conteúdo de jogo, firmware, chave ou dado derivado foi adicionado.
+
+
+## ExHeader ideal processor / affinity — atualização após CI (29/11/2026)
+
+- `NcchExtendedHeader` agora decodifica `ideal_processor_id` (Flag0 bits 0–1) e `affinity_mask` (bits 2–3) em ACI offset `0x0E`. Pesquisa registrada em `docs/INDEPENDENT_RESEARCH.md`, seção 12; referência principal: 3dbrew NCCH/Extended Header, documentação comunitária não oficial consultada em 29/11/2026.
+- `Arm11CodeAddressSpace` preserva o ideal processor do NCCH. 3DSX define ideal 0 por não ter ExHeader. `CreateThread` com `processor_id = -2` usa esse valor; ideal 0 funciona no scheduler atual, ideal 1–3 é rejeitado porque só o core 0 é emulado. `-1` continua significando qualquer CPU disponível no emulador (somente 0 atualmente).
+- `affinity_mask` é decodificado mas ainda não aplicado pelo scheduler. Validação integral AccessDesc, regras de máscara e scheduler multicore continuam pendentes; não declarar suporte a CPUs 1–3, GIC multicore ou afinidade guest.
+- Testes: `parses_ideal_processor_and_affinity_mask_from_access_control_flag0` e `create_thread_default_processor_id_uses_exheader_ideal_processor`.
+- Correção de sintaxe após a primeira CI: `e3e9356ba24c00b5606b045f75622f69575229d0`. CI do HEAD `e3e9356` concluída com sucesso em Linux, Windows, macOS, Android ARM64: workflow [46260463650](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46260463650); APK [46260463670](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46260463670) também passou. Linux/macOS/Windows passaram format, build, workspace tests, benchmark de teste, Clippy e Release; perfis de benchmark também concluíram.
+- A versão inicial `57ca7bd` teve falha de compilação por um `impl` duplicado no parser; isso foi corrigido no HEAD `e3e9356` e validado integralmente. Não usar o status da tentativa anterior `46260363169` como resultado final.
+- Somente `main`; nenhuma ROM, firmware, chave ou conteúdo derivado foi adicionado.

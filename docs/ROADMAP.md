@@ -577,6 +577,18 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [x] Adicionar `ALL_PROCESSORS_ID = -1` e aceitar o valor especial no scheduler. Como o Aceris emula um único core ARM11 de aplicação, a solicitação “qualquer CPU” resolve para `APPLICATION_PROCESSOR_ID = 0`.
 - [x] Manter `DEFAULT_PROCESSOR_ID = -2` como valor distinto, atualmente resolvido para core 0 pelo perfil single-core. `ThreadInfo.processor_id` conserva o destino efetivo.
 - [x] Testar a resolução de -1 diretamente no scheduler e no SVC guest `CreateThread` (r4 = `0xFFFFFFFF`), além de manter cobertura para -2 e rejeição dos IDs não disponíveis.
-- [~] O ExHeader ainda não fornece ao scheduler a afinidade ideal do processo; por isso -2 usa fallback para core 0. Não há suporte a execução guest multicore, afinidade por thread ou CPUs de sistema/New 3DS.
+- [~] `-2` agora lê o ideal processor do ExHeader ACI Flag0 e o encaminha ao scheduler. O único core suportado é 0: ExHeader ideal 0 funciona; valores 1–3 são rejeitados em vez de serem redirecionados silenciosamente. `affinity_mask` também é decodificado, mas ainda não é aplicado pelo scheduler; -1 resolve somente para o conjunto de cores emulados (atualmente apenas 0). Multicore, afinidade por thread e CPUs de sistema/New 3DS continuam pendentes.
 - [ ] Implementar suporte a múltiplos cores guest somente junto da modelagem de MPCore, GIC, scheduler por CPU, sincronização inter-core e regras reais de ExHeader. Não mapear IDs 1–3 para core 0 antes disso.
 - [ ] Reexecutar homebrew em hardware/firmware legítimo para observar o contrato em console real. CI sintética não comprova compatibilidade de jogos comerciais.
+
+
+## Kernel ARM11 — ExHeader ideal processor e affinity mask (29/11/2026)
+
+- [x] Decodificar `ideal processor` (ACI Flag0 bits 0–1) e `affinity mask` (bits 2–3), em ACI offset `0x0E`, e expor os valores como metadados do `NcchExtendedHeader`.
+- [x] Preservar o ideal processor no address space NCCH. Imagens 3DSX não têm ExHeader e usam default 0.
+- [x] Fazer `CreateThread` com `processor_id = -2` usar o ideal processor do processo; core 0 é suportado, core não emulado é recusado. `-1` continua resolvido para o único core emulado.
+- [x] Testes de parse dos bitfields e SVC raw para ExHeader ideal 0 (sucesso) e 1 (rejeição sem criar thread).
+- [~] `affinity_mask` é atualmente parse-only: não restringe scheduler nem o caminho `-1`. Falta validar regras contra AccessDesc e aplicar a máscara quando existir scheduler multicore.
+- [ ] Integrar ideal processor/affinity com validação integral do AccessDesc e com a disponibilidade real de processadores por classe de processo, sem assumir que CPUs 1–3 são executáveis no build atual.
+- [ ] Implementar scheduling multi-core, GIC/inter-core, afinidade e políticas New 3DS somente como subsistema conjunto; não simular múltiplos cores mapeando-os para CPU 0.
+- [ ] Validar em homebrew e hardware/firmware legítimo. A CI confirma apenas o parser e o modelo single-core sintético.
