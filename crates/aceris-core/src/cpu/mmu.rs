@@ -1587,8 +1587,7 @@ impl Arm11Core {
                         &mut mmu,
                         &mut self.thumb_decode_cache,
                     ) {
-                        let remaining =
-                            usize::try_from(budget - executed).unwrap_or(usize::MAX);
+                        let remaining = usize::try_from(budget - executed).unwrap_or(usize::MAX);
                         for index in 0..block.len().min(remaining) {
                             let Some(operation) = block.operation(index) else {
                                 break;
@@ -1608,8 +1607,7 @@ impl Arm11Core {
                                 }
                             };
                             if !self.branch_taken {
-                                self.regs[PC] =
-                                    instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
+                                self.regs[PC] = instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
                             }
                             if std::mem::take(&mut self.exception_return_wakeup) {
                                 event = StepEvent::ExceptionReturn;
@@ -4071,7 +4069,10 @@ pub(super) mod tests {
         let (mut fast_cpu, mut fast_bus) = prepared_machine(&PROGRAM);
 
         for _ in 0..32 {
-            assert_eq!(precise_cpu.step(&mut precise_bus).unwrap(), StepEvent::Executed);
+            assert_eq!(
+                precise_cpu.step(&mut precise_bus).unwrap(),
+                StepEvent::Executed
+            );
         }
 
         let (executed, exit) = fast_cpu.run_fast(&mut fast_bus, 32).unwrap();

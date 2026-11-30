@@ -540,7 +540,14 @@ fn profile_cpu(iterations: usize) -> Result<(), String> {
 
 fn profile_cpu_thumb(
     iterations: usize,
-) -> Result<(std::time::Duration, std::time::Duration, ThumbBlockCacheStats), String> {
+) -> Result<
+    (
+        std::time::Duration,
+        std::time::Duration,
+        ThumbBlockCacheStats,
+    ),
+    String,
+> {
     const CODE_BASE: u32 = 0x2000;
     // MOVS r0,#1; ADDS r0,#1; CMP r0,#0x80; B back to CODE_BASE.
     // Both timed paths execute this exact repeating guest loop.

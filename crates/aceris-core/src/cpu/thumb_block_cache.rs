@@ -166,8 +166,7 @@ impl ThumbBlockCache {
     }
 
     fn record_fallback(&mut self) {
-        self.stats.non_cacheable_fallbacks =
-            self.stats.non_cacheable_fallbacks.saturating_add(1);
+        self.stats.non_cacheable_fallbacks = self.stats.non_cacheable_fallbacks.saturating_add(1);
     }
 
     pub(super) fn stats(&self) -> ThumbBlockCacheStats {

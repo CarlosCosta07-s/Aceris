@@ -24,7 +24,6 @@ mod thumb_block_cache;
 mod vfp;
 
 pub use block_cache::BlockCacheStats;
-pub use thumb_block_cache::ThumbBlockCacheStats;
 pub use condition::Condition;
 pub use cp15::Cp15;
 pub use mpcore_gic::{
@@ -42,6 +41,7 @@ pub use mpcore_timer::{
 };
 pub use psr::Psr;
 pub use state::CpuStateError;
+pub use thumb_block_cache::ThumbBlockCacheStats;
 pub use vfp::Vfp;
 
 use state::{StateReader, StateWriter};
@@ -728,27 +728,24 @@ impl Arm11Core {
             }
             if thumb {
                 let mode = self.cpsr.mode();
-                if let Some(block) = self.thumb_block_cache.block_for(
-                    pc,
-                    mode,
-                    bus,
-                    &mut self.thumb_decode_cache,
-                ) {
+                if let Some(block) =
+                    self.thumb_block_cache
+                        .block_for(pc, mode, bus, &mut self.thumb_decode_cache)
+                {
                     for index in 0..block.len().min((budget - executed) as usize) {
                         let Some(operation) = block.operation(index) else {
                             break;
                         };
                         let instruction_pc = self.pc();
-                        if instruction_pc !=
-                            pc.wrapping_add((index as u32) * THUMB_INSTRUCTION_SIZE)
+                        if instruction_pc
+                            != pc.wrapping_add((index as u32) * THUMB_INSTRUCTION_SIZE)
                         {
                             break;
                         }
                         self.branch_taken = false;
                         let mut event = self.execute_thumb_fast_decoded(operation)?;
                         if !self.branch_taken {
-                            self.regs[PC] =
-                                instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
+                            self.regs[PC] = instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
                         }
                         if std::mem::take(&mut self.exception_return_wakeup) {
                             event = StepEvent::ExceptionReturn;
