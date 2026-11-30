@@ -3420,6 +3420,14 @@ mod screenshot_tests {
         let directory =
             std::env::temp_dir().join(format!("aceris-home-stick-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
+        let settings_directory = directory.join(".aceris");
+        fs::create_dir_all(&settings_directory)
+            .expect("temporary launcher settings directory should be creatable");
+        fs::write(
+            settings_directory.join("ui_preferences_v1.txt"),
+            "ACERIS_UI_PREFERENCES_V1\nlanguage=pt-BR\ntheme=aceris\nmotion=false\nwallpaper=false\nfont=inter\n",
+        )
+        .expect("test launcher preferences should be writable");
         let mut app = App::new(&directory);
         app.resize(1000, 600);
         app.screen = Screen::Library;
