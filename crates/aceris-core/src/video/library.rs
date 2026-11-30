@@ -202,6 +202,10 @@ enum UiTheme {
     Sunset,
     Aurora,
     Oled,
+    Indigo,
+    Glacier,
+    Ember,
+    Mint,
 }
 impl UiTheme {
     const fn next(self) -> Self {
@@ -213,7 +217,11 @@ impl UiTheme {
             Self::Graphite => Self::Sunset,
             Self::Sunset => Self::Aurora,
             Self::Aurora => Self::Oled,
-            Self::Oled => Self::Aceris,
+            Self::Oled => Self::Indigo,
+            Self::Indigo => Self::Glacier,
+            Self::Glacier => Self::Ember,
+            Self::Ember => Self::Mint,
+            Self::Mint => Self::Aceris,
         }
     }
     const fn id(self) -> &'static str {
@@ -226,6 +234,10 @@ impl UiTheme {
             Self::Sunset => "sunset",
             Self::Aurora => "aurora",
             Self::Oled => "oled",
+            Self::Indigo => "indigo",
+            Self::Glacier => "glacier",
+            Self::Ember => "ember",
+            Self::Mint => "mint",
         }
     }
     const fn label(self) -> &'static str {
@@ -238,6 +250,10 @@ impl UiTheme {
             Self::Sunset => "Aceris Sunset",
             Self::Aurora => "Aceris Aurora",
             Self::Oled => "Aceris OLED",
+            Self::Indigo => "Aceris Indigo",
+            Self::Glacier => "Aceris Glacier",
+            Self::Ember => "Aceris Ember",
+            Self::Mint => "Aceris Mint",
         }
     }
 }
@@ -354,6 +370,10 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("theme", "sunset") if theme.is_none() => theme = Some(UiTheme::Sunset),
             ("theme", "aurora") if theme.is_none() => theme = Some(UiTheme::Aurora),
             ("theme", "oled") if theme.is_none() => theme = Some(UiTheme::Oled),
+            ("theme", "indigo") if theme.is_none() => theme = Some(UiTheme::Indigo),
+            ("theme", "glacier") if theme.is_none() => theme = Some(UiTheme::Glacier),
+            ("theme", "ember") if theme.is_none() => theme = Some(UiTheme::Ember),
+            ("theme", "mint") if theme.is_none() => theme = Some(UiTheme::Mint),
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
@@ -2607,6 +2627,59 @@ impl Library {
                 brand::SURFACE_SELECTED => 0x303541,
                 brand::SURFACE_BUTTON => 0x20232B,
                 brand::BORDER => 0x404653,
+                _ => color,
+            },
+            // A deep violet palette with a restrained glow, echoing Aceris's
+            // GameCube-inspired visual roots without borrowing console artwork.
+            UiTheme::Indigo => match color {
+                brand::PURPLE_LIGHT => 0x34305D,
+                brand::SURFACE_BASE => 0x101020,
+                brand::SURFACE_HEADER => 0x17172C,
+                brand::SURFACE_PANEL => 0x20203A,
+                brand::SURFACE_CARD => 0x292950,
+                brand::SURFACE_RAISED => 0x393967,
+                brand::SURFACE_SELECTED => 0x3E3974,
+                brand::SURFACE_BUTTON => 0x30305A,
+                brand::BORDER => 0x54518A,
+                _ => color,
+            },
+            // Cool blue surfaces designed for a calm, high-contrast library.
+            UiTheme::Glacier => match color {
+                brand::PURPLE_LIGHT => 0x254A62,
+                brand::SURFACE_BASE => 0x0B1722,
+                brand::SURFACE_HEADER => 0x112433,
+                brand::SURFACE_PANEL => 0x173346,
+                brand::SURFACE_CARD => 0x1C4054,
+                brand::SURFACE_RAISED => 0x285770,
+                brand::SURFACE_SELECTED => 0x2B6179,
+                brand::SURFACE_BUTTON => 0x244A60,
+                brand::BORDER => 0x477B91,
+                _ => color,
+            },
+            // Warm red-brown surfaces keep the selected tile legible.
+            UiTheme::Ember => match color {
+                brand::PURPLE_LIGHT => 0x653A35,
+                brand::SURFACE_BASE => 0x1D1112,
+                brand::SURFACE_HEADER => 0x291618,
+                brand::SURFACE_PANEL => 0x3A1F22,
+                brand::SURFACE_CARD => 0x4B282B,
+                brand::SURFACE_RAISED => 0x613438,
+                brand::SURFACE_SELECTED => 0x773F41,
+                brand::SURFACE_BUTTON => 0x582E31,
+                brand::BORDER => 0x895355,
+                _ => color,
+            },
+            // Muted green surfaces for a softer, natural accent.
+            UiTheme::Mint => match color {
+                brand::PURPLE_LIGHT => 0x2C5A4D,
+                brand::SURFACE_BASE => 0x0D1B19,
+                brand::SURFACE_HEADER => 0x132823,
+                brand::SURFACE_PANEL => 0x1C372F,
+                brand::SURFACE_CARD => 0x24483B,
+                brand::SURFACE_RAISED => 0x30604D,
+                brand::SURFACE_SELECTED => 0x376E58,
+                brand::SURFACE_BUTTON => 0x2A5143,
+                brand::BORDER => 0x4C816D,
                 _ => color,
             },
         }
@@ -14099,6 +14172,10 @@ mod tests {
             UiTheme::Sunset,
             UiTheme::Aurora,
             UiTheme::Oled,
+            UiTheme::Indigo,
+            UiTheme::Glacier,
+            UiTheme::Ember,
+            UiTheme::Mint,
         ] {
             let preferences = UiPreferences {
                 language: UiLanguage::Spanish,
@@ -14173,9 +14250,17 @@ mod tests {
         assert_eq!(UiTheme::Graphite.next(), UiTheme::Sunset);
         assert_eq!(UiTheme::Sunset.next(), UiTheme::Aurora);
         assert_eq!(UiTheme::Aurora.next(), UiTheme::Oled);
-        assert_eq!(UiTheme::Oled.next(), UiTheme::Aceris);
+        assert_eq!(UiTheme::Oled.next(), UiTheme::Indigo);
+        assert_eq!(UiTheme::Indigo.next(), UiTheme::Glacier);
+        assert_eq!(UiTheme::Glacier.next(), UiTheme::Ember);
+        assert_eq!(UiTheme::Ember.next(), UiTheme::Mint);
+        assert_eq!(UiTheme::Mint.next(), UiTheme::Aceris);
         assert_eq!(UiTheme::Aurora.id(), "aurora");
         assert_eq!(UiTheme::Oled.id(), "oled");
+        assert_eq!(UiTheme::Indigo.id(), "indigo");
+        assert_eq!(UiTheme::Glacier.id(), "glacier");
+        assert_eq!(UiTheme::Ember.id(), "ember");
+        assert_eq!(UiTheme::Mint.id(), "mint");
     }
 
     #[test]
