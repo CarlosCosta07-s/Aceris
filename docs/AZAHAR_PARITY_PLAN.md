@@ -20,7 +20,7 @@ Não permitido:
 
 ## Situação observada no Aceris
 
-Base: leitura do `main` até o commit `3003fb0` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
+Base: leitura do `main` até o commit `08cb3fb` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
 
 - **Loader:** há parser NCSD/CCI, NCCH, ExeFS/RomFS e CIA em escopos diferentes. O caminho de boot CIA/NCCH sem crypto está implementado para conteúdo NoCrypto; o carregamento comercial criptografado com chaves fornecidas pelo usuário, a verificação completa de assinaturas e a instalação persistente/gestão de updates e DLC ainda não estão fechados.
 - **Homebrew real:** o Lua Player Plus Cookie Clicker em CIA NoCrypto executou código ARM11, leu RomFS, enviou trabalho GSP/PICA e produziu uma imagem guest-driven na tela superior no ensaio de 24–25/11. A tela inferior continuou preta; `csndInit()` passou após HLE inicial de `csnd:SND`, mas `Sound.init` ainda falhou em uma etapa interna do runtime. O ensaio de centenas de quadros foi da ordem de 2–3 quadros/s, não gameplay. O CIA de teste continua fora do Git e da CI.
