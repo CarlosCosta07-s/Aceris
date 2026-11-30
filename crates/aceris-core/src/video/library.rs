@@ -11211,15 +11211,27 @@ mod tests {
 
         let mut smdh = vec![0u8; SMDH_FILE_SIZE];
         smdh[..4].copy_from_slice(b"SMDH");
+        for (index, unit) in "Aceris Homebrew".encode_utf16().enumerate() {
+            let offset = 0x08 + index * 2;
+            smdh[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        for (index, unit) in "OpenAI Test Studio".encode_utf16().enumerate() {
+            let offset = 0x08 + 0x180 + index * 2;
+            smdh[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
+        }
         smdh[0x24C0..0x24C2].copy_from_slice(&0xF800u16.to_le_bytes());
         fs::write(dir.join("homebrew.smdh"), smdh).unwrap();
 
         library.reload();
         assert_eq!(library.smdh_icons.len(), 1);
+        assert_eq!(library.smdh_titles.len(), 1);
         let scanned_game_path = &library.entries.first().unwrap().path;
         let icon = library.smdh_icons.get(scanned_game_path).unwrap();
         assert_eq!((icon.width, icon.height), (48, 48));
         assert_eq!(&icon.pixels_rgba8[..4], &[255, 0, 0, 255]);
+        let title = library.smdh_titles.get(scanned_game_path).unwrap();
+        assert_eq!(title.short_description, "Aceris Homebrew");
+        assert_eq!(title.publisher, "OpenAI Test Studio");
 
         fs::remove_dir_all(dir).unwrap();
     }
