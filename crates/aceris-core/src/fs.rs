@@ -1,9 +1,10 @@
 //! Backing store for the HLE `fs:USER` service.
 //!
-//! Only the application's own RomFS (archive ID 3) is served, as the raw NCCH
-//! RomFS region including its IVFC header, which is what libctru's `romfsInit`
-//! reads. SD card, save data, extdata and system archives are not implemented.
-//! Retail NCCH decryption is not performed: the RomFS must be cleartext.
+//! Only the application's own RomFS (archive ID 3) is served. The loader
+//! supplies a bounded Level 3 view after validating the NCCH RomFS superblock
+//! and IVFC chain; when caller-owned keys are available, NCCH AES-CTR and CIA
+//! AES-CBC decryption happen before this module receives the reader. SD card,
+//! save data, extdata and system archives use separate, partial backends.
 
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
