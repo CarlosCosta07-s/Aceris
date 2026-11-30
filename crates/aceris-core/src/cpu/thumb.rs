@@ -18,7 +18,7 @@ const PC_OFFSET: u32 = 4;
 const THUMB_DECODE_CACHE_ENTRIES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ThumbFastOp {
+pub(super) enum ThumbFastOp {
     Generic,
     ShiftImmediate {
         kind: ShiftKind,
@@ -73,7 +73,7 @@ impl ThumbDecodeCache {
     }
 
     #[inline]
-    fn lookup(&mut self, encoding: u16) -> ThumbFastOp {
+    pub(super) fn lookup(&mut self, encoding: u16) -> ThumbFastOp {
         let slot = Self::slot(encoding);
         let entry = self.entries[slot];
         if entry.encoding == encoding {
@@ -140,8 +140,26 @@ impl Arm11Core {
         let Ok(encoding) = u16::try_from(half) else {
             return self.execute_thumb(bus, half);
         };
-        match self.thumb_decode_cache.lookup(encoding) {
-            ThumbFastOp::Generic => self.execute_thumb(bus, u32::from(encoding)),
+        let operation = self.thumb_decode_cache.lookup(encoding);
+        if operation == ThumbFastOp::Generic {
+            return self.execute_thumb(bus, u32::from(encoding));
+        }
+        self.execute_thumb_fast_decoded(operation)
+    }
+
+    /// Executes an operation previously decoded from an immutable Thumb block.
+    ///
+    /// Generic instructions are deliberately rejected here: only the bounded
+    /// block compiler may decide whether an operation is safe to cache.
+    #[inline]
+    pub(super) fn execute_thumb_fast_decoded(
+        &mut self,
+        operation: ThumbFastOp,
+    ) -> Result<StepEvent> {
+        match operation {
+            ThumbFastOp::Generic => Err(Error::Unimplemented(
+                "generic Thumb instruction passed to fast decoded executor",
+            )),
             ThumbFastOp::ShiftImmediate {
                 kind,
                 amount,
