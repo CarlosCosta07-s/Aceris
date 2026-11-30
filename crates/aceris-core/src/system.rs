@@ -3343,9 +3343,10 @@ impl System {
 
     /// Handles `dsp::DSP` requests.
     ///
-    /// Command IDs and request/response words follow libctru's `dsp.c`. LoadComponent
-    /// reports success without running firmware; the audio engine in
-    /// [`crate::dsp`] implements pipe 2, DSP RAM and mixing. Unverified on
+    /// Command IDs and request/response words follow public DSP service
+    /// documentation. LoadComponent validates the caller-supplied DSP1 image
+    /// and maps selected segments into the HLE DSP RAM; DSP instructions and
+    /// the RSA signature are not executed or authenticated. Unverified on
     /// hardware and against retail games.
     fn dispatch_dsp_request(&mut self, message: IpcMessage<'_>) -> Result<Vec<u32>> {
         let raw_header = message.header().raw();
@@ -3442,7 +3443,64 @@ impl System {
                 Ok(vec![0x000F_0080, 0, readable as u32])
             }
             0x11 => {
+                const MAX_DSP_FIRMWARE_SIZE_BYTES: usize = 4 * 1024 * 1024;
+                let size = param(0) as usize;
+                let Some((capacity, address)) = translation_buffer(&message) else {
+                    return Ok(vec![0x0011_0082, RESULT_INVALID_ENUM, 0]);
+                };
+                if size == 0 || size > MAX_DSP_FIRMWARE_SIZE_BYTES || size > capacity {
+                    let result = if size > capacity {
+                        RESULT_INVALID_ADDRESS
+                    } else {
+                        RESULT_INVALID_ENUM
+                    };
+                    let mut response =
+                        vec![0x0011_0082, result, u32::from(self.dsp.component_loaded)];
+                    response.extend_from_slice(message.translation_words());
+                    return Ok(response);
+                }
+                let mut firmware = Vec::new();
+                if firmware.try_reserve_exact(size).is_err() {
+                    return Ok(vec![0x0011_0082, RESULT_OUT_OF_MEMORY, 0]);
+                }
+                firmware.resize(size, 0);
+                let session = self
+                    .ncsd_session
+                    .as_mut()
+                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
+                if session.read_memory_bytes(address, &mut firmware).is_err() {
+                    let mut response =
+                        vec![0x0011_0082, RESULT_INVALID_ADDRESS, u32::from(self.dsp.component_loaded)];
+                    response.extend_from_slice(message.translation_words());
+                    return Ok(response);
+                }
+
                 self.ensure_dsp_engine()?;
+                let load_result = self
+                    .dsp
+                    .engine
+                    .as_mut()
+                    .ok_or(Error::Unimplemented("DSP engine is unavailable"))?
+                    .load_component(&firmware, param(1) as u16, param(2) as u16);
+                if load_result.is_err() {
+                    let mut response =
+                        vec![0x0011_0082, RESULT_INVALID_ENUM, u32::from(self.dsp.component_loaded)];
+                    response.extend_from_slice(message.translation_words());
+                    return Ok(response);
+                }
+
+                let backing = self
+                    .dsp
+                    .engine
+                    .as_ref()
+                    .ok_or(Error::Unimplemented("DSP engine is unavailable"))?
+                    .ram()
+                    .clone();
+                let session = self
+                    .ncsd_session
+                    .as_mut()
+                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
+                session.invalidate_shared_backing_cache(&backing)?;
                 self.dsp.component_loaded = true;
                 self.signal_dsp_semaphore()?;
                 let mut response = vec![0x0011_0082, 0, 1];
@@ -11154,6 +11212,24 @@ mod tests {
         hasher.finalize()
     }
 
+    fn dsp_firmware_fixture() -> Vec<u8> {
+        const PAYLOAD: [u8; 8] = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80];
+        let size = 0x300 + PAYLOAD.len();
+        let mut image = vec![0u8; size];
+        image[0x100..0x104].copy_from_slice(b"DSP1");
+        write_u32(&mut image, 0x104, size as u32);
+        image[0x108..0x10A].copy_from_slice(&0x00FFu16.to_le_bytes());
+        image[0x10E] = 1;
+        let record = 0x120;
+        write_u32(&mut image, record, 0x300);
+        write_u32(&mut image, record + 4, 0x20);
+        write_u32(&mut image, record + 8, PAYLOAD.len() as u32);
+        image[record + 15] = 0;
+        image[record + 16..record + 48].copy_from_slice(&sha256_digest(&PAYLOAD));
+        image[0x300..].copy_from_slice(&PAYLOAD);
+        image
+    }
+
     fn clear_ncsd_cartridge_fixture() -> Vec<u8> {
         const PARTITION_OFFSET: usize = 0x4000;
         const PARTITION_SIZE: usize = 0x8000;
@@ -13624,16 +13700,31 @@ mod tests {
             [0x0001_0080, 0, 0]
         );
 
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let firmware = dsp_firmware_fixture();
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(scratch, &firmware)
+            .unwrap();
+        let size = firmware.len() as u32;
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
             &[
                 0x0011_00C2,
-                0x100,
+                size,
                 0xFF,
                 0xFF,
-                (0x100 << 4) | 10,
-                0x0800_0000,
+                (size << 4) | 10,
+                scratch,
             ],
         );
         run_one_ipc_svc(&mut system);
@@ -13734,10 +13825,18 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0015_0040, 0]
         );
+        let firmware = dsp_firmware_fixture();
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(scratch, &firmware)
+            .unwrap();
+        let size = firmware.len() as u32;
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
-            &[0x0011_00C2, 0x100, 0xFF, 0xFF, (0x100 << 4) | 10, scratch],
+            &[0x0011_00C2, size, 0xFF, 0xFF, (size << 4) | 10, scratch],
         );
         run_one_ipc_svc(&mut system);
         assert_eq!(
