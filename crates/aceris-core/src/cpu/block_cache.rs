@@ -10,6 +10,7 @@ use super::ir::IrInstruction;
 #[cfg(test)]
 use super::ir::IrOperation;
 use crate::memory::{Bus, ImmutableCodeLocation};
+#[cfg(test)]
 use aceris_common::Result;
 
 const CACHE_ENTRIES: usize = 256;
