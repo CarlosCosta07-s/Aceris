@@ -577,6 +577,15 @@ struct CsndAudio {
 /// Longest CSND backlog kept when no frontend drains audio (about 0.5 s).
 const CSND_MAX_QUEUED_SAMPLES: usize = 32_768;
 
+/// Rounds the guest-requested CSND shared-memory size to a page boundary.
+/// Returns None rather than overflowing when the guest supplies an invalid size.
+fn csnd_shared_memory_size(requested: u32) -> Option<u32> {
+    requested
+        .max(0x1000)
+        .checked_add(0x0FFF)
+        .map(|size| size & !0x0FFF)
+}
+
 /// `APT` signal value asking the application to start running (libctru `APTCMD_WAKEUP`).
 const APT_COMMAND_WAKEUP: u32 = 1;
 /// App ID of the HOME menu, the sender of the first Wakeup.
@@ -3798,7 +3807,9 @@ impl System {
             0x0001_0000 => {
                 // Initialize(size, master, channel, capture, direct-sound offsets).
                 if self.csnd.memory_handle.is_none() {
-                    let size = (param(0).max(0x1000) + 0xFFF) & !0xFFF;
+                    let Some(size) = csnd_shared_memory_size(param(0)) else {
+                        return Ok(vec![0x0001_0040, RESULT_OUT_OF_MEMORY]);
+                    };
                     let session = self
                         .ncsd_session
                         .as_mut()
@@ -14094,6 +14105,16 @@ mod tests {
             instructions as f64 / seconds / 1e6,
             f64::from(frames) / seconds
         );
+    }
+
+    #[test]
+    fn csnd_shared_memory_size_rounding_handles_guest_overflow() {
+        assert_eq!(csnd_shared_memory_size(0), Some(0x1000));
+        assert_eq!(csnd_shared_memory_size(0x1000), Some(0x1000));
+        assert_eq!(csnd_shared_memory_size(0x1001), Some(0x2000));
+        assert_eq!(csnd_shared_memory_size(u32::MAX - 0x0FFF), Some(0xFFFF_F000));
+        assert_eq!(csnd_shared_memory_size(u32::MAX - 0x0FFE), None);
+        assert_eq!(csnd_shared_memory_size(u32::MAX), None);
     }
 
     #[test]
