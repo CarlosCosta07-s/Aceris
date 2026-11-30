@@ -284,22 +284,27 @@ impl SoundChannel {
     }
 
     fn decode_next(&mut self, memory: &dyn SampleMemory) -> i16 {
-        let address = self.block_address.wrapping_add(self.cursor);
+        // A malformed guest buffer must not wrap from the end of the physical
+        // address space back to address zero.
+        let address = self.block_address.checked_add(self.cursor);
         match self.format {
             SampleFormat::Pcm8 => {
-                self.cursor += 1;
-                i16::from(self.window.byte(memory, address) as i8) << 8
+                self.cursor = self.cursor.saturating_add(1);
+                let byte = address.map_or(0, |address| self.window.byte(memory, address));
+                i16::from(byte as i8) << 8
             }
             SampleFormat::Pcm16 => {
-                self.cursor += 2;
-                let low = self.window.byte(memory, address);
-                let high = self.window.byte(memory, address.wrapping_add(1));
+                self.cursor = self.cursor.saturating_add(2);
+                let low = address.map_or(0, |address| self.window.byte(memory, address));
+                let high = address
+                    .and_then(|address| address.checked_add(1))
+                    .map_or(0, |address| self.window.byte(memory, address));
                 i16::from_le_bytes([low, high])
             }
             SampleFormat::ImaAdpcm => {
-                let byte = self.window.byte(memory, address);
+                let byte = address.map_or(0, |address| self.window.byte(memory, address));
                 let nibble = if self.upper_nibble {
-                    self.cursor += 1;
+                    self.cursor = self.cursor.saturating_add(1);
                     byte >> 4
                 } else {
                     byte & 0xF
@@ -1125,6 +1130,38 @@ mod tests {
         channel.predictor = 32_760;
         channel.step_index = 88;
         assert_eq!(channel.decode_ima(0x07), i16::MAX);
+    }
+
+    #[test]
+    fn pcm8_sample_address_overflow_never_wraps_to_low_memory() {
+        let memory = FlatMemory {
+            base: 0,
+            bytes: vec![0x7F; 8],
+        };
+        let mut channel = SoundChannel::default();
+        channel.format = SampleFormat::Pcm8;
+        channel.block_address = u32::MAX - 1;
+        channel.block_size = 4;
+
+        for _ in 0..4 {
+            assert_eq!(channel.decode_next(&memory), 0);
+        }
+        assert_eq!(channel.cursor, 4);
+    }
+
+    #[test]
+    fn pcm16_second_sample_byte_overflow_does_not_wrap() {
+        let memory = FlatMemory {
+            base: 0,
+            bytes: vec![0x7F; 2],
+        };
+        let mut channel = SoundChannel::default();
+        channel.format = SampleFormat::Pcm16;
+        channel.block_address = u32::MAX;
+        channel.block_size = 2;
+
+        assert_eq!(channel.decode_next(&memory), 0);
+        assert_eq!(channel.cursor, 2);
     }
 
     #[test]

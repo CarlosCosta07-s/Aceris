@@ -3168,3 +3168,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Aplicado aos writes de reset/publicação dos estados de canais e unidades de captura. Se o offset configurado pelo guest exceder o domínio de 32 bits, o write é omitido com segurança em vez de fazer wrap para o início do bloco.
 - Testes novos cobrem `first_offset = u32::MAX`, reset do estado de canal, reset do estado de captura e publicação com offsets próximos do limite. Os estados funcionais de áudio continuam separados desta proteção de endereçamento.
 - Ainda depende de CI para confirmar formatação, build e testes em desktop/Android. Nenhum dado de jogo ou firmware foi usado.
+
+
+## CSND — limites de endereços na leitura de amostras (30/11/2026, ChatGPT)
+
+- `SoundChannel::decode_next` calcula `block_address + cursor` com `checked_add`; o segundo byte de PCM16 também é validado antes da leitura.
+- Os cursores PCM avançam com saturação. Um endereço que exceda o domínio de 32 bits produz zero em vez de fazer wraparound para o início do espaço físico.
+- Testes sintéticos `pcm8_sample_address_overflow_never_wraps_to_low_memory` e `pcm16_second_sample_byte_overflow_does_not_wrap` cobrem o estouro do endereço base + cursor e do segundo byte PCM16.
+- Esta proteção não altera o formato válido de áudio nem prova compatibilidade em hardware ou jogos comerciais. A CI do commit ainda precisa concluir.
+- Nenhuma ROM, firmware ou amostra derivada de jogo foi usada.
