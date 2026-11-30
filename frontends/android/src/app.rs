@@ -323,8 +323,9 @@ impl AndroidWallpaper {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             let frame = if extension.eq_ignore_ascii_case("rgba") {
-                let metadata = fs::metadata(&path)
-                    .map_err(|error| format!("não foi possível inspecionar {}: {error}", path.display()))?;
+                let metadata = fs::metadata(&path).map_err(|error| {
+                    format!("não foi possível inspecionar {}: {error}", path.display())
+                })?;
                 if metadata.len() != expected_bytes as u64 {
                     return Err(format!(
                         "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
