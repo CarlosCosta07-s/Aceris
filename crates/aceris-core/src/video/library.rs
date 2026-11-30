@@ -4002,12 +4002,10 @@ impl Library {
         }
 
         if self.page == LibraryPage::Settings {
-            if let Some(section) = ui::settings::section_index_at(x, y) {
-                self.select_settings_section(match section {
-                    0 => SettingsSection::Library,
-                    1 => SettingsSection::Performance,
-                    _ => SettingsSection::Controls,
-                });
+            if let Some(section_index) = ui::settings::section_index_at(x, y) {
+                if let Some(section) = SettingsSection::ALL.get(section_index).copied() {
+                    self.select_settings_section(section);
+                }
                 return ClickResult::Ignored;
             }
         }
@@ -4169,6 +4167,37 @@ impl Library {
                                 self.cycle_virtual_controls_size_from_settings();
                             } else if (492.0..704.0).contains(&x) {
                                 self.cycle_virtual_controls_preset_from_settings();
+                            }
+                        }
+                    }
+                    SettingsSection::Personalization => {
+                        let column = if (48.0..362.0).contains(&x) {
+                            Some(0)
+                        } else if (378.0..692.0).contains(&x) {
+                            Some(1)
+                        } else {
+                            None
+                        };
+                        let row = if (220.0..296.0).contains(&y) {
+                            Some(0)
+                        } else if (310.0..386.0).contains(&y) {
+                            Some(1)
+                        } else if (400.0..476.0).contains(&y) {
+                            Some(2)
+                        } else {
+                            None
+                        };
+                        if let (Some(column), Some(row)) = (column, row) {
+                            let index = row * 2 + column;
+                            self.settings_control_selected = index;
+                            match index {
+                                0 => self.cycle_ui_language(),
+                                1 => self.cycle_ui_theme(),
+                                2 => self.toggle_ui_motion(),
+                                3 => self.toggle_ui_wallpaper(),
+                                4 => self.request_custom_wallpaper_picker(),
+                                5 => self.cycle_ui_typeface(),
+                                _ => {}
                             }
                         }
                     }
@@ -8488,14 +8517,14 @@ impl Library {
                 brand::TEXT_MUTED,
             );
 
-            let settings_sections = [
-                SettingsSection::Library,
-                SettingsSection::Performance,
-                SettingsSection::Controls,
-            ];
-            for (index, section) in settings_sections.into_iter().enumerate() {
+            for (index, section) in SettingsSection::ALL.into_iter().enumerate() {
                 let x = ui::settings::tab_x(index);
                 let selected = self.settings_section == section;
+                let tab_text_scale = if section == SettingsSection::Personalization {
+                    small_scale
+                } else {
+                    text_scale
+                };
                 responsive_panel(
                     frame,
                     width,
@@ -8517,7 +8546,7 @@ impl Library {
                     height,
                     x + ui::settings::TAB_WIDTH * 0.5,
                     ui::settings::TAB_TEXT_Y,
-                    text_scale,
+                    tab_text_scale,
                     section.label(),
                     if selected {
                         brand::TEXT
@@ -9102,6 +9131,127 @@ impl Library {
                             small_scale,
                             "As opções aparecem nos frontends com suporte a toque.",
                             brand::TEXT_MUTED,
+                        );
+                    }
+                }
+                SettingsSection::Personalization => {
+                    let options = [
+                        (
+                            0,
+                            48.0,
+                            220.0,
+                            self.ui_text("IDIOMA", "LANGUAGE", "IDIOMA"),
+                            self.ui_text(
+                                "Idioma dos menus e avisos",
+                                "Menus and messages",
+                                "Idioma de menús y mensajes",
+                            ),
+                            self.ui_preferences.language.label().to_string(),
+                        ),
+                        (
+                            1,
+                            378.0,
+                            220.0,
+                            self.ui_text("TEMA", "THEME", "TEMA"),
+                            self.ui_text(
+                                "Paleta de cores do launcher",
+                                "Launcher color palette",
+                                "Paleta de colores del launcher",
+                            ),
+                            self.ui_preferences.theme.label().to_string(),
+                        ),
+                        (
+                            2,
+                            48.0,
+                            310.0,
+                            self.ui_text("MOVIMENTO", "MOTION", "MOVIMIENTO"),
+                            self.ui_text(
+                                "Animações suaves do fundo",
+                                "Subtle background animation",
+                                "Animación sutil del fondo",
+                            ),
+                            if self.ui_preferences.motion_enabled {
+                                self.ui_text("ATIVADO", "ON", "ACTIVADO")
+                            } else {
+                                self.ui_text("DESATIVADO", "OFF", "DESACTIVADO")
+                            }
+                            .to_string(),
+                        ),
+                        (
+                            3,
+                            378.0,
+                            310.0,
+                            self.ui_text(
+                                "PAPEL DE PAREDE",
+                                "WALLPAPER",
+                                "FONDO DE PANTALLA",
+                            ),
+                            self.ui_text(
+                                "Degradê ou fundo personalizado",
+                                "Gradient or custom background",
+                                "Degradado o fondo personalizado",
+                            ),
+                            if self.ui_preferences.wallpaper_enabled {
+                                self.ui_text("ATIVO", "ON", "ACTIVO")
+                            } else {
+                                self.ui_text("DESATIVADO", "OFF", "DESACTIVADO")
+                            }
+                            .to_string(),
+                        ),
+                        (
+                            4,
+                            48.0,
+                            400.0,
+                            self.ui_text(
+                                "FUNDO PERSONALIZADO",
+                                "CUSTOM BACKGROUND",
+                                "FONDO PERSONALIZADO",
+                            ),
+                            self.ui_text(
+                                "Imagens e quadros RGBA",
+                                "Images and RGBA frames",
+                                "Imágenes y fotogramas RGBA",
+                            ),
+                            if self.custom_wallpaper_directory.is_some() {
+                                self.ui_text("PERSONALIZADO", "CUSTOM", "PERSONALIZADO")
+                            } else if self.custom_wallpaper_picker_available {
+                                self.ui_text("ESCOLHER", "SELECT", "SELECCIONAR")
+                            } else {
+                                self.ui_text("INDISPONÍVEL", "UNAVAILABLE", "NO DISPONIBLE")
+                            }
+                            .to_string(),
+                        ),
+                        (
+                            5,
+                            378.0,
+                            400.0,
+                            self.ui_text("TIPOGRAFIA", "TYPEFACE", "TIPOGRAFÍA"),
+                            self.ui_text(
+                                "Fonte dos menus e textos",
+                                "Menu and interface font",
+                                "Fuente de menús e interfaz",
+                            ),
+                            self.ui_preferences.typeface.label().to_string(),
+                        ),
+                    ];
+                    for (index, x, y, title, description, value) in options {
+                        render_console_setting_option(
+                            frame,
+                            width,
+                            height,
+                            scale,
+                            x,
+                            y,
+                            314.0,
+                            76.0,
+                            title,
+                            description,
+                            &value,
+                            self.settings_controls_focused
+                                && self.settings_control_selected == index,
+                            text_scale.min(2),
+                            small_scale,
+                            1.0,
                         );
                     }
                 }
@@ -13303,6 +13453,36 @@ mod tests {
         library.activate_settings_selection(1000, 600);
         assert_ne!(library.virtual_controls_size_percent, previous_size);
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn landscape_settings_exposes_and_activates_personalization() {
+        let dir = std::env::temp_dir().join(format!(
+            "aceris-landscape-personalization-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut library = Library::new(Vec::new(), dir.display().to_string());
+        library.select_page(LibraryPage::Settings);
+        let previous_language = library.ui_preferences.language;
+
+        assert_eq!(
+            library.click_responsive(630, 150, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.settings_section, SettingsSection::Personalization);
+
+        assert_eq!(
+            library.click_responsive(200, 256, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert_ne!(library.ui_preferences.language, previous_language);
+
+        let frame = library.render_responsive(1000, 600);
+        assert_eq!(frame.len(), 1000 * 600 * 4);
         fs::remove_dir_all(dir).unwrap();
     }
 
