@@ -257,7 +257,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
             ("wallpaper", "false") if wallpaper_enabled.is_none() => {
                 wallpaper_enabled = Some(false)
-            },
+            }
             _ => return UiPreferences::default(),
         }
     }
