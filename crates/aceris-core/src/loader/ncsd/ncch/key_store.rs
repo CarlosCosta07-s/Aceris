@@ -149,7 +149,10 @@ impl fmt::Display for NcchKeyStoreError {
                 write!(formatter, "AES keyslot {slot:#04x} is outside 0x00..0x3F")
             }
             Self::MissingKeyX(slot) => {
-                write!(formatter, "caller-supplied KeyX for AES keyslot {slot:#04x} is missing")
+                write!(
+                    formatter,
+                    "caller-supplied KeyX for AES keyslot {slot:#04x} is missing"
+                )
             }
             Self::MissingSeedDatabase => {
                 formatter.write_str("Seed Crypto requires a caller-provided SEEDDB")
@@ -170,8 +173,8 @@ mod tests {
 
     const PROGRAM_ID: u64 = 0x0004_0000_1234_5678;
     const SIGNATURE_KEY_Y: [u8; 16] = [
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+        0x0F,
     ];
 
     fn make_header(crypto_method: u8, flags_7: u8, seed: Option<[u8; 16]>) -> NcchHeader {
@@ -184,8 +187,7 @@ mod tests {
         bytes[0x18B] = crypto_method;
         bytes[0x18F] = flags_7;
         if let Some(seed) = seed {
-            let verification =
-                crypto::content_lock_seed_verification_hash(seed, PROGRAM_ID);
+            let verification = crypto::content_lock_seed_verification_hash(seed, PROGRAM_ID);
             bytes[0x114..0x118].copy_from_slice(&verification.to_le_bytes());
         }
         NcchHeader::parse(&bytes, 0x1_0000).unwrap()
@@ -194,11 +196,9 @@ mod tests {
     fn one_seed_database(title_id: u64, seed: [u8; 16]) -> SeedDatabase {
         let mut bytes = vec![0; super::super::seeddb::MIN_FILE_SIZE];
         bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
-        bytes[super::super::seeddb::TITLE_IDS_OFFSET
-            ..super::super::seeddb::TITLE_IDS_OFFSET + 8]
+        bytes[super::super::seeddb::TITLE_IDS_OFFSET..super::super::seeddb::TITLE_IDS_OFFSET + 8]
             .copy_from_slice(&title_id.to_le_bytes());
-        bytes[super::super::seeddb::SEEDS_OFFSET
-            ..super::super::seeddb::SEEDS_OFFSET + 16]
+        bytes[super::super::seeddb::SEEDS_OFFSET..super::super::seeddb::SEEDS_OFFSET + 16]
             .copy_from_slice(&seed);
         SeedDatabase::parse(&bytes).unwrap()
     }
