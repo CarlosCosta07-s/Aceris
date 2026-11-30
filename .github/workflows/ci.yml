@@ -86,14 +86,16 @@ jobs:
 
           if [[ -n "$base_sha" && ! "$base_sha" =~ ^0+$ ]]; then
             git fetch --no-tags --depth=1 origin "$base_sha"
-            changed_sources="$(git diff --name-only -z "$base_sha" "$GITHUB_SHA" -- '*.rs')"
+            git diff --name-only -z "$base_sha" "$GITHUB_SHA" -- '*.rs' |
+              while IFS= read -r -d '' source; do
+                rustfmt --edition 2024 --check "$source"
+              done
           else
-            changed_sources="$(git diff-tree --no-commit-id --name-only -r -z "$GITHUB_SHA" -- '*.rs')"
+            git diff-tree --no-commit-id --name-only -r -z "$GITHUB_SHA" -- '*.rs' |
+              while IFS= read -r -d '' source; do
+                rustfmt --edition 2024 --check "$source"
+              done
           fi
-
-          while IFS= read -r -d '' source; do
-            rustfmt --edition 2024 --check "$source"
-          done <<< "$changed_sources"
       - run: cargo build --locked --workspace
       - name: Test the native graphics backend without a physical GPU
         run: cargo test --locked -p aceris-graphics
