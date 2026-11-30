@@ -2365,7 +2365,14 @@ impl Library {
         self.touch_keyboard_open = false;
         if self.custom_wallpaper_picker_available {
             self.custom_wallpaper_picker_requested = true;
-            self.status = Some("SELECIONE UMA PASTA COM QUADROS RGBA 400×480".to_string());
+            self.status = Some(
+                self.ui_text(
+                    "SELECIONE UMA PASTA COM IMAGENS PNG/JPG/WEBP OU QUADROS RGBA",
+                    "SELECT A FOLDER WITH PNG/JPG/WEBP IMAGES OR RAW RGBA FRAMES",
+                    "SELECCIONA UNA CARPETA CON IMÁGENES PNG/JPG/WEBP O FOTOGRAMAS RGBA",
+                )
+                .to_string(),
+            );
         } else {
             self.status = Some(
                 "A SELEÇÃO DE PAPEL DE PAREDE PERSONALIZADO AINDA NÃO ESTÁ DISPONÍVEL NESTA PLATAFORMA"
@@ -7715,9 +7722,9 @@ impl Library {
                         "FONDO PERSONALIZADO",
                     ),
                     self.ui_text(
-                        "Pasta com quadros RGBA 400×480",
-                        "Folder with 400×480 RGBA frames",
-                        "Carpeta con fotogramas RGBA 400×480",
+                        "Imagens PNG/JPG/WebP ou quadros RGBA",
+                        "PNG/JPEG/WebP images or RGBA frames",
+                        "Imágenes PNG/JPEG/WebP o fotogramas RGBA",
                     ),
                     if self.custom_wallpaper_picker_available {
                         if self.custom_wallpaper_directory.is_some() {
