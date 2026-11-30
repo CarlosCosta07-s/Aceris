@@ -77,21 +77,22 @@ else
   fail=1
 fi
 
-GAMES_DIR=$(aceris_log | sed -n 's/^.*Games directory: //p' | tail -n 1 | tr -d '\r')
-case "$GAMES_DIR" in
-  */games)
-    if adb shell "test -d \"$GAMES_DIR\""; then
-      echo "App-reported games directory exists: $GAMES_DIR"
-    else
-      echo "::error::App-reported games directory does not exist: $GAMES_DIR"
+if wait_for_log_marker "Games directory ready:" 15; then
+  GAMES_DIR=$(aceris_log | sed -n 's/^.*Games directory ready: //p' | tail -n 1 | tr -d '\r')
+  case "$GAMES_DIR" in
+    */games)
+      echo "Aceris confirmed its games directory: $GAMES_DIR"
+      ;;
+    *)
+      echo "::error::Aceris confirmed an unexpected games directory: ${GAMES_DIR:-marker not found}"
       fail=1
-    fi
-    ;;
-  *)
-    echo "::error::Aceris did not report a valid games directory: ${GAMES_DIR:-marker not found}"
-    fail=1
-    ;;
-esac
+      ;;
+  esac
+else
+  DIRECTORY_ERROR=$(aceris_log | grep -E "Games directory (unavailable|is not a directory):" | tail -n 1 || true)
+  echo "::error::Aceris did not confirm a usable games directory. ${DIRECTORY_ERROR}"
+  fail=1
+fi
 
 echo "=== logcat (Aceris / crash related)"
 adb logcat -d | grep -E "Aceris|aceris|AndroidRuntime|FATAL|linker|ActivityManager.*(org.aceris|died)|#[0-9]{2} pc" | tail -300

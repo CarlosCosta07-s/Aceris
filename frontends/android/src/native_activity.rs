@@ -1033,8 +1033,20 @@ unsafe fn games_directory(activity: &NativeActivity) -> PathBuf {
         .or_else(|| from(activity.internal_data_path))
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp/aceris"));
     let games = base.join("games");
-    // Best effort: the library simply shows an empty list if this fails.
-    let _ = std::fs::create_dir_all(&games);
+    match std::fs::create_dir_all(&games).and_then(|()| std::fs::metadata(&games)) {
+        Ok(metadata) if metadata.is_dir() => android_log(
+            ANDROID_LOG_INFO,
+            &format!("Games directory ready: {}", games.display()),
+        ),
+        Ok(_) => android_log(
+            ANDROID_LOG_ERROR,
+            &format!("Games directory is not a directory: {}", games.display()),
+        ),
+        Err(error) => android_log(
+            ANDROID_LOG_ERROR,
+            &format!("Games directory unavailable: {} ({error})", games.display()),
+        ),
+    }
     games
 }
 

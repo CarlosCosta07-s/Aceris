@@ -3150,3 +3150,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Corrigido `.github/scripts/android-emulator-diag.sh` para extrair o caminho da mensagem `Games directory:` e verificar se esse diretório existe. Nenhum caminho de armazenamento do produto foi alterado.
 - Atualizado `docs/ANDROID_STARTUP_DIAGNOSTICS.md` para registrar que o diagnóstico verifica a pasta app-specific, não a pasta pública antiga.
 - API 30 e API 34 passaram na mesma execução; API 36 passou por boot, primeiro frame e estado de permissão antes da asserção incorreta. A nova versão do script ainda precisa ser validada por uma nova execução do workflow.
+
+
+## Diagnóstico Android API 30 — validar a pasta pelo processo do app (30/11/2026, ChatGPT)
+
+- Após corrigir a asserção da pasta pública, API 36 e API 34 passaram. API 30 também apresentou primeiro frame e estado Shared storage access: granted, mas a checagem adb shell test -d sobre /storage/emulated/0/Android/data/org.aceris.emulator/files/games retornou falso.
+- O resultado do usuário shell não prova que o processo org.aceris.emulator não conseguiu acessar seu diretório app-specific; portanto, a asserção era inconclusiva em versões que restringem a enumeração de Android/data.
+- frontends/android/src/native_activity.rs::games_directory agora registra Games directory ready: somente depois de create_dir_all e metadata.is_dir bem-sucedidos no próprio processo do aplicativo; falhas emitem mensagem de erro com o caminho e a causa.
+- .github/scripts/android-emulator-diag.sh valida esse marcador app-side depois do relançamento com acesso concedido, sem depender do acesso externo do usuário shell. O teste deve ser revalidado nas APIs 30, 34 e 36.
+- Esta instrumentação não muda a escolha do caminho de armazenamento nem a interface; apenas torna observável o resultado real da criação/validação feita pelo Aceris.
