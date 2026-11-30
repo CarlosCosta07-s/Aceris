@@ -870,34 +870,7 @@ impl<R: Read + Seek> CiaDecryptedContentNcchReader<'_, R> {
         crate::loader::ncsd::ncch::romfs::RomFsError,
     > {
         let header = self.header.clone();
-        let Some(region) = header.romfs else {
-            return Ok(None);
-        };
-
-        let mut decrypted_region = header
-            .open_decrypted_region_reader(self, NcchCtrRegion::RomFs, romfs_key)
-            .map_err(|error| {
-                crate::loader::ncsd::ncch::romfs::RomFsError::ReaderFailure(error.to_string())
-            })?
-            .ok_or_else(|| {
-                crate::loader::ncsd::ncch::romfs::RomFsError::ReaderFailure(
-                    "NCCH RomFS region disappeared from validated header".to_owned(),
-                )
-            })?;
-
-        verify_decrypted_romfs_superblock_hash(
-            &mut decrypted_region,
-            &header.romfs_superblock_hash,
-            region.hash_region_size_bytes,
-        )?;
-
-        let ivfc = crate::loader::ncsd::ncch::romfs::IvfcHeader::parse_reader(
-            &mut decrypted_region,
-            region.size_bytes,
-        )?;
-        ivfc.verify_integrity_reader(&mut decrypted_region, region.size_bytes)?;
-        ivfc.open_level3_reader(decrypted_region, region.size_bytes)
-            .map(Some)
+        header.open_decrypted_verified_romfs_level3_reader(self, romfs_key)
     }
 
     /// Opens a verified RomFS view with indexed, path-based file access.
