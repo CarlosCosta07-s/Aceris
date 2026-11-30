@@ -13,33 +13,136 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Writable archive families (archive IDs from public 3dbrew tables).
+///
+/// Extdata archives carry the identity taken from their binary archive path,
+/// so two titles' extdata never share a host directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArchiveKind {
     SaveData,
-    ExtSaveData,
+    /// ExtSaveData (archive 6, also reached as BOSS extdata 0x12345678),
+    /// keyed by media type and the 64-bit extdata ID.
+    ExtSaveData {
+        media: u8,
+        id: u64,
+    },
+    /// SharedExtSaveData (archive 7, NAND), keyed by the 64-bit extdata ID.
+    SharedExtSaveData {
+        id: u64,
+    },
     SystemSaveData,
     Sdmc,
 }
 
+/// Archive ID of ExtSaveData.
+pub const ARCHIVE_EXT_SAVE_DATA: u32 = 6;
+/// Archive ID of SharedExtSaveData.
+pub const ARCHIVE_SHARED_EXT_SAVE_DATA: u32 = 7;
+/// Archive ID of BOSS extdata (the title's extdata seen by the BOSS module).
+pub const ARCHIVE_BOSS_EXT_SAVE_DATA: u32 = 0x1234_5678;
+
 impl ArchiveKind {
-    /// Maps an `OpenArchive` archive ID to a kind (`None` for unsupported IDs).
+    /// Maps an archive ID that needs no archive path to a kind (`None` for
+    /// unsupported IDs and for extdata, which needs [`Self::from_id_and_path`]).
     pub fn from_id(id: u32) -> Option<Self> {
         match id {
             4 => Some(Self::SaveData),
-            6 | 0x8000_0006 => Some(Self::ExtSaveData),
             8 | 0x8000_0008 => Some(Self::SystemSaveData),
-            9 | 0x1234_567B | 0x1234_567C => Some(Self::Sdmc),
+            // 9 = SDMC, 0xA = SDMC write-only.
+            9 | 0xA => Some(Self::Sdmc),
             _ => None,
         }
     }
 
-    fn directory_name(self) -> &'static str {
-        match self {
-            Self::SaveData => "savedata",
-            Self::ExtSaveData => "extdata",
-            Self::SystemSaveData => "systemsavedata",
-            Self::Sdmc => "sdmc",
+    /// Whether this archive ID selects extdata (which needs a binary path).
+    pub fn is_extdata_id(id: u32) -> bool {
+        matches!(
+            id,
+            ARCHIVE_EXT_SAVE_DATA
+                | 0x8000_0006
+                | ARCHIVE_SHARED_EXT_SAVE_DATA
+                | ARCHIVE_BOSS_EXT_SAVE_DATA
+        )
+    }
+
+    /// Maps an archive ID plus its binary archive path to a kind.
+    ///
+    /// Extdata paths are 12 bytes: media type, extdata ID low word, extdata ID
+    /// high word (all little-endian `u32`). Other archives ignore the path.
+    pub fn from_id_and_path(id: u32, path: &[u8]) -> Option<Self> {
+        if !Self::is_extdata_id(id) {
+            return Self::from_id(id);
         }
+        let word = |index: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(
+                path.get(index * 4..index * 4 + 4)?.try_into().ok()?,
+            ))
+        };
+        let media = word(0)?;
+        let extdata_id = u64::from(word(1)?) | (u64::from(word(2)?) << 32);
+        if id == ARCHIVE_SHARED_EXT_SAVE_DATA {
+            Some(Self::SharedExtSaveData { id: extdata_id })
+        } else {
+            Some(Self::ExtSaveData {
+                media: u8::try_from(media).ok()?,
+                id: extdata_id,
+            })
+        }
+    }
+
+    /// Whether the archive must be formatted/created by the guest before it
+    /// can be opened (save data and extdata), rather than existing implicitly.
+    pub fn requires_creation(self) -> bool {
+        matches!(
+            self,
+            Self::SaveData | Self::ExtSaveData { .. } | Self::SharedExtSaveData { .. }
+        )
+    }
+
+    /// Host directory of the archive, relative to the storage root.
+    fn relative_directory(self) -> PathBuf {
+        match self {
+            Self::SaveData => PathBuf::from("savedata"),
+            Self::ExtSaveData { media, id } => PathBuf::from("extdata")
+                .join(format!("{media:02x}"))
+                .join(format!("{:08x}", (id >> 32) as u32))
+                .join(format!("{:08x}", id as u32)),
+            Self::SharedExtSaveData { id } => PathBuf::from("sharedextdata")
+                .join(format!("{:08x}", (id >> 32) as u32))
+                .join(format!("{:08x}", id as u32)),
+            Self::SystemSaveData => PathBuf::from("systemsavedata"),
+            Self::Sdmc => PathBuf::from("sdmc"),
+        }
+    }
+}
+
+/// Format parameters recorded when save data or extdata is created, returned
+/// by `GetFormatInfo`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FormatInfo {
+    pub total_size: u32,
+    pub directories: u32,
+    pub files: u32,
+    pub duplicate_data: bool,
+}
+
+impl FormatInfo {
+    fn encode(self) -> [u8; 13] {
+        let mut bytes = [0u8; 13];
+        bytes[0..4].copy_from_slice(&self.total_size.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.directories.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.files.to_le_bytes());
+        bytes[12] = u8::from(self.duplicate_data);
+        bytes
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let word = |i: usize| Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?));
+        Some(Self {
+            total_size: word(0)?,
+            directories: word(4)?,
+            files: word(8)?,
+            duplicate_data: *bytes.get(12)? != 0,
+        })
     }
 }
 
@@ -86,14 +189,75 @@ impl Storage {
         &self.root
     }
 
+    fn archive_directory(&self, kind: ArchiveKind) -> PathBuf {
+        self.root.join(kind.relative_directory())
+    }
+
+    /// Host file holding the archive's [`FormatInfo`], kept beside (not
+    /// inside) the archive directory so the guest never sees it.
+    fn format_info_path(&self, kind: ArchiveKind) -> PathBuf {
+        let mut path = self.archive_directory(kind).into_os_string();
+        path.push(".format");
+        PathBuf::from(path)
+    }
+
+    /// Whether the archive's directory exists (it was formatted or created).
+    pub fn archive_exists(&self, kind: ArchiveKind) -> bool {
+        self.archive_directory(kind).is_dir()
+    }
+
     /// Creates the archive directory if needed.
     pub fn ensure_archive(&self, kind: ArchiveKind) -> Result<(), StorageError> {
-        fs::create_dir_all(self.root.join(kind.directory_name()))?;
+        fs::create_dir_all(self.archive_directory(kind))?;
         Ok(())
     }
 
+    /// Formats the archive: any previous contents are erased, the directory is
+    /// recreated empty and `info` is recorded for `GetFormatInfo`.
+    pub fn format_archive(&self, kind: ArchiveKind, info: FormatInfo) -> Result<(), StorageError> {
+        let directory = self.archive_directory(kind);
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
+        }
+        fs::create_dir_all(&directory)?;
+        fs::write(self.format_info_path(kind), info.encode())?;
+        Ok(())
+    }
+
+    /// Creates the archive (like [`Self::format_archive`]) but fails with
+    /// [`StorageError::AlreadyExists`] if it already exists.
+    pub fn create_archive(&self, kind: ArchiveKind, info: FormatInfo) -> Result<(), StorageError> {
+        if self.archive_exists(kind) {
+            return Err(StorageError::AlreadyExists);
+        }
+        self.format_archive(kind, info)
+    }
+
+    /// Deletes the archive and its format record.
+    pub fn delete_archive(&self, kind: ArchiveKind) -> Result<(), StorageError> {
+        let directory = self.archive_directory(kind);
+        if !directory.is_dir() {
+            return Err(StorageError::NotFound);
+        }
+        fs::remove_dir_all(directory)?;
+        let _ = fs::remove_file(self.format_info_path(kind));
+        Ok(())
+    }
+
+    /// The recorded format parameters (`NotFound` if the archive does not
+    /// exist; defaults if it exists without a record, e.g. an older layout).
+    pub fn format_info(&self, kind: ArchiveKind) -> Result<FormatInfo, StorageError> {
+        if !self.archive_exists(kind) {
+            return Err(StorageError::NotFound);
+        }
+        Ok(fs::read(self.format_info_path(kind))
+            .ok()
+            .and_then(|bytes| FormatInfo::decode(&bytes))
+            .unwrap_or_default())
+    }
+
     fn resolve(&self, kind: ArchiveKind, path: &str) -> Result<PathBuf, StorageError> {
-        let mut resolved = self.root.join(kind.directory_name());
+        let mut resolved = self.archive_directory(kind);
         // Split on '/' only: the host's own separators ('\\' and drive or stream
         // markers such as ':') are rejected rather than interpreted.
         for part in path.split('/') {
@@ -229,11 +393,72 @@ mod tests {
     fn archive_ids_map_to_kinds() {
         assert_eq!(ArchiveKind::from_id(4), Some(ArchiveKind::SaveData));
         assert_eq!(ArchiveKind::from_id(9), Some(ArchiveKind::Sdmc));
-        assert_eq!(
-            ArchiveKind::from_id(0x8000_0006),
-            Some(ArchiveKind::ExtSaveData)
-        );
         assert_eq!(ArchiveKind::from_id(3), None, "RomFS is not host storage");
+        assert_eq!(ArchiveKind::from_id(0x1234_567B), None, "not SDMC");
+        assert_eq!(ArchiveKind::from_id(6), None, "extdata needs its path");
+        let mut path = Vec::new();
+        for word in [1u32, 0x0000_1234, 0x0000_0000] {
+            path.extend_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(
+            ArchiveKind::from_id_and_path(6, &path),
+            Some(ArchiveKind::ExtSaveData {
+                media: 1,
+                id: 0x1234
+            })
+        );
+        assert_eq!(
+            ArchiveKind::from_id_and_path(7, &path),
+            Some(ArchiveKind::SharedExtSaveData { id: 0x1234 })
+        );
+        assert_eq!(ArchiveKind::from_id_and_path(6, &path[..8]), None);
+        assert_eq!(
+            ArchiveKind::from_id_and_path(4, &[]),
+            Some(ArchiveKind::SaveData)
+        );
+    }
+
+    #[test]
+    fn extdata_ids_do_not_collide_and_format_info_round_trips() {
+        let storage = temp_storage("extdata");
+        let a = ArchiveKind::ExtSaveData {
+            media: 1,
+            id: 0x1111,
+        };
+        let b = ArchiveKind::ExtSaveData {
+            media: 1,
+            id: 0x2222,
+        };
+        assert!(!storage.archive_exists(a));
+        assert!(matches!(
+            storage.format_info(a),
+            Err(StorageError::NotFound)
+        ));
+        let info = FormatInfo {
+            total_size: 0x1000,
+            directories: 3,
+            files: 7,
+            duplicate_data: true,
+        };
+        storage.create_archive(a, info).unwrap();
+        assert!(matches!(
+            storage.create_archive(a, info),
+            Err(StorageError::AlreadyExists)
+        ));
+        assert!(!storage.archive_exists(b));
+        storage.create_file(a, "/only-in-a", 1).unwrap();
+        storage.create_archive(b, FormatInfo::default()).unwrap();
+        assert!(storage.read_directory(b, "/").unwrap().is_empty());
+        assert_eq!(storage.format_info(a).unwrap(), info);
+        // Formatting erases the previous contents.
+        storage.format_archive(a, FormatInfo::default()).unwrap();
+        assert!(storage.read_directory(a, "/").unwrap().is_empty());
+        storage.delete_archive(a).unwrap();
+        assert!(!storage.archive_exists(a));
+        assert!(matches!(
+            storage.delete_archive(a),
+            Err(StorageError::NotFound)
+        ));
     }
 
     #[test]

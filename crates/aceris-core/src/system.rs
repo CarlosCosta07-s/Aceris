@@ -391,6 +391,9 @@ const FS_RESULT_ALREADY_EXISTS: u32 = 0xC820_44BE;
 const FS_RESULT_INVALID_PATH: u32 = 0xC8E0_4702;
 const FS_RESULT_NOT_EMPTY: u32 = 0xC820_44B1;
 const FS_RESULT_WRITE_FAILED: u32 = 0xC860_478A;
+/// FS result when save data has not been formatted yet (public error table:
+/// description 340, summary InvalidState, level Status).
+const FS_RESULT_NOT_FORMATTED: u32 = 0xC8A0_4554;
 
 fn fs_storage_result(error: &crate::storage::StorageError) -> u32 {
     use crate::storage::StorageError;
@@ -2596,6 +2599,13 @@ impl System {
         const IS_SDMC_WRITABLE: u32 = 0x0818_0000;
         const FORMAT_SAVE_DATA: u32 = 0x084C_0242;
         const CREATE_EXT_SAVE_DATA: u32 = 0x0851_0242;
+        const DELETE_EXT_SAVE_DATA: u32 = 0x0852_0100;
+        const GET_FORMAT_INFO: u32 = 0x0845_00C2;
+        const GET_SDMC_ARCHIVE_RESOURCE: u32 = 0x0814_0000;
+        const GET_NAND_ARCHIVE_RESOURCE: u32 = 0x0815_0000;
+        const GET_ARCHIVE_RESOURCE: u32 = 0x0849_0040;
+        const CREATE_SYSTEM_SAVE_DATA: u32 = 0x0856_0240;
+        const DELETE_SYSTEM_SAVE_DATA: u32 = 0x0857_0080;
         const ARCHIVE_ROMFS: u32 = 3;
         const PATH_EMPTY: u32 = 1;
         // libctru opens the application RomFS with a 12-byte binary file path.
@@ -2656,21 +2666,85 @@ impl System {
             IS_SDMC_DETECTED | IS_SDMC_WRITABLE => {
                 Ok(vec![command | 0x80, 0, u32::from(self.storage.is_some())])
             }
-            FORMAT_SAVE_DATA | CREATE_EXT_SAVE_DATA => {
-                let kind = if raw_header == FORMAT_SAVE_DATA {
-                    ArchiveKind::SaveData
-                } else {
-                    ArchiveKind::ExtSaveData
+            // FormatSaveData(archive id, path, blocks, directories, files,
+            // directory buckets, file buckets, duplicate data).
+            FORMAT_SAVE_DATA => {
+                let info = crate::storage::FormatInfo {
+                    total_size: param(3).saturating_mul(512),
+                    directories: param(4),
+                    files: param(5),
+                    duplicate_data: param(8) & 0xFF != 0,
                 };
-                match self
-                    .storage
-                    .as_ref()
-                    .map(|storage| storage.ensure_archive(kind))
-                {
-                    Some(Ok(())) => Ok(ok),
-                    Some(Err(error)) => Ok(storage_error(error)),
-                    None => Ok(reply_error(RESULT_FS_NOT_FOUND)),
+                let Some(storage) = self.storage.as_ref() else {
+                    return Ok(reply_error(RESULT_FS_NOT_FOUND));
+                };
+                Ok(storage
+                    .format_archive(ArchiveKind::SaveData, info)
+                    .map_or_else(storage_error, |()| ok))
+            }
+            // CreateExtSaveData(ExtSaveDataInfo[4 words], directories, files,
+            // size limit u64, SMDH size, SMDH buffer). NAND media holds shared
+            // extdata; any other media is the title's extdata.
+            CREATE_EXT_SAVE_DATA | DELETE_EXT_SAVE_DATA => {
+                let media = (param(0) & 0xFF) as u8;
+                let id = u64::from(param(1)) | (u64::from(param(2)) << 32);
+                let kind = if media == 0 {
+                    ArchiveKind::SharedExtSaveData { id }
+                } else {
+                    ArchiveKind::ExtSaveData { media, id }
+                };
+                let Some(storage) = self.storage.as_ref() else {
+                    return Ok(reply_error(RESULT_FS_NOT_FOUND));
+                };
+                let result = if raw_header == CREATE_EXT_SAVE_DATA {
+                    storage.create_archive(
+                        kind,
+                        crate::storage::FormatInfo {
+                            total_size: param(6),
+                            directories: param(4),
+                            files: param(5),
+                            duplicate_data: false,
+                        },
+                    )
+                } else {
+                    storage.delete_archive(kind)
+                };
+                Ok(result.map_or_else(storage_error, |()| ok))
+            }
+            CREATE_SYSTEM_SAVE_DATA | DELETE_SYSTEM_SAVE_DATA => Ok(ok),
+            // GetFormatInfo(archive id, path) -> total size, directories,
+            // files, duplicate data.
+            GET_FORMAT_INFO => {
+                let Some(kind) = self.fs_archive_kind(&message, param(0), param(1), 0) else {
+                    return Ok(vec![0x0845_0140, RESULT_FS_NOT_FOUND, 0, 0, 0, 0]);
+                };
+                let Some(storage) = self.storage.as_ref() else {
+                    return Ok(vec![0x0845_0140, RESULT_FS_NOT_FOUND, 0, 0, 0, 0]);
+                };
+                match storage.format_info(kind) {
+                    Ok(info) => Ok(vec![
+                        0x0845_0140,
+                        0,
+                        info.total_size,
+                        info.directories,
+                        info.files,
+                        u32::from(info.duplicate_data),
+                    ]),
+                    Err(error) => {
+                        let code = match (error, kind) {
+                            (StorageError::NotFound, ArchiveKind::SaveData) => {
+                                FS_RESULT_NOT_FORMATTED
+                            }
+                            (error, _) => fs_storage_result(&error),
+                        };
+                        Ok(vec![0x0845_0140, code, 0, 0, 0, 0])
+                    }
                 }
+            }
+            // Sector size, cluster size, capacity and free space in clusters
+            // (a roomy 1 GiB card with 768 MiB free).
+            GET_SDMC_ARCHIVE_RESOURCE | GET_NAND_ARCHIVE_RESOURCE | GET_ARCHIVE_RESOURCE => {
+                Ok(vec![command | 0x140, 0, 0x200, 0x8000, 0x8000, 0x6000])
             }
             OPEN_ARCHIVE => {
                 let archive_id = param(0);
@@ -2682,13 +2756,12 @@ impl System {
                         (ROMFS_ARCHIVE_HANDLE >> 32) as u32,
                     ]);
                 }
-                let (Some(kind), Some(storage)) =
-                    (ArchiveKind::from_id(archive_id), self.storage.as_ref())
-                else {
+                let kind = self.fs_archive_kind(&message, archive_id, param(1), 0);
+                let (Some(kind), Some(storage)) = (kind, self.storage.as_ref()) else {
                     return Ok(reply_error(RESULT_FS_NOT_FOUND));
                 };
-                if let Err(error) = storage.ensure_archive(kind) {
-                    return Ok(storage_error(error));
+                if let Err(code) = Self::fs_prepare_archive(storage, kind) {
+                    return Ok(reply_error(code));
                 }
                 self.fs_state.next_archive += 1;
                 let handle = 0x0000_0002_0000_0000 | self.fs_state.next_archive;
@@ -2712,7 +2785,13 @@ impl System {
                     let archive = if param(1) == ARCHIVE_ROMFS {
                         Some(None)
                     } else {
-                        ArchiveKind::from_id(param(1)).map(Some)
+                        let kind = self.fs_archive_kind(&message, param(1), param(2), 0);
+                        if let (Some(kind), Some(storage)) = (kind, self.storage.as_ref()) {
+                            if let Err(code) = Self::fs_prepare_archive(storage, kind) {
+                                return Ok(vec![0x0803_0040, code]);
+                            }
+                        }
+                        kind.map(Some)
                     };
                     (archive, param(4), param(6))
                 } else {
@@ -2859,26 +2938,52 @@ impl System {
         }
     }
 
-    /// Reads the (last) path static buffer of a request and decodes it.
-    fn fs_guest_path(
+    /// Resolves an archive ID and its (binary) archive path, read from the
+    /// `buffer_index`-th static buffer, to a host archive.
+    fn fs_archive_kind(
         &mut self,
         message: &IpcMessage<'_>,
+        archive_id: u32,
         path_type: u32,
-        last: bool,
-    ) -> Option<String> {
-        self.fs_guest_path_at(message, path_type, if last { usize::MAX } else { 0 })
+        buffer_index: usize,
+    ) -> Option<crate::storage::ArchiveKind> {
+        use crate::storage::ArchiveKind;
+        if !ArchiveKind::is_extdata_id(archive_id) {
+            return ArchiveKind::from_id(archive_id);
+        }
+        if path_type != 2 {
+            return None;
+        }
+        let bytes = self.fs_static_buffer_bytes(message, buffer_index)?;
+        ArchiveKind::from_id_and_path(archive_id, &bytes)
     }
 
-    /// Decodes the `index`-th path static buffer (`usize::MAX` = the last one).
-    fn fs_guest_path_at(
+    /// Opens an archive's host directory: save data and extdata must have been
+    /// formatted/created first, other archives are created on demand.
+    fn fs_prepare_archive(
+        storage: &crate::storage::Storage,
+        kind: crate::storage::ArchiveKind,
+    ) -> std::result::Result<(), u32> {
+        use crate::storage::ArchiveKind;
+        if kind.requires_creation() && !storage.archive_exists(kind) {
+            return Err(if kind == ArchiveKind::SaveData {
+                FS_RESULT_NOT_FORMATTED
+            } else {
+                RESULT_FS_NOT_FOUND
+            });
+        }
+        storage
+            .ensure_archive(kind)
+            .map_err(|error| fs_storage_result(&error))
+    }
+
+    /// Raw bytes of the `index`-th static buffer of a request (`usize::MAX` =
+    /// the last one), capped at 0x400 bytes.
+    fn fs_static_buffer_bytes(
         &mut self,
         message: &IpcMessage<'_>,
-        path_type: u32,
         index: usize,
-    ) -> Option<String> {
-        if path_type == 1 {
-            return Some(String::new());
-        }
+    ) -> Option<Vec<u8>> {
         let translations = message.translation_parameters().ok()?;
         let buffers: Vec<(u32, u32)> = translations
             .iter()
@@ -2904,6 +3009,30 @@ impl System {
             .as_mut()?
             .read_memory_bytes(address, &mut bytes)
             .ok()?;
+        Some(bytes)
+    }
+
+    /// Reads the (last) path static buffer of a request and decodes it.
+    fn fs_guest_path(
+        &mut self,
+        message: &IpcMessage<'_>,
+        path_type: u32,
+        last: bool,
+    ) -> Option<String> {
+        self.fs_guest_path_at(message, path_type, if last { usize::MAX } else { 0 })
+    }
+
+    /// Decodes the `index`-th path static buffer (`usize::MAX` = the last one).
+    fn fs_guest_path_at(
+        &mut self,
+        message: &IpcMessage<'_>,
+        path_type: u32,
+        index: usize,
+    ) -> Option<String> {
+        if path_type == 1 {
+            return Some(String::new());
+        }
+        let bytes = self.fs_static_buffer_bytes(message, index)?;
         match path_type {
             3 => {
                 let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
@@ -14384,6 +14513,95 @@ mod tests {
     }
 
     #[test]
+    fn fs_user_extdata_must_be_created_and_is_keyed_by_its_id() {
+        let root = std::env::temp_dir().join(format!("aceris-extdata-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(17)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        system.set_storage_root(&root);
+        let fs = open_hle_service(&mut system, b"fs:USER");
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        // Binary extdata path: media 1 (SD), extdata ID 0x0000_0000_0000_1234.
+        let mut path = Vec::new();
+        for word in [1u32, 0x1234, 0] {
+            path.extend_from_slice(&word.to_le_bytes());
+        }
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(scratch, &path)
+            .unwrap();
+        let open_extdata = [0x080C_00C2, 6, 2, 12, (12 << 14) | 2, scratch];
+
+        let reply = write_tls_ipc_request(&mut system, fs, &open_extdata);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x080C_0040, RESULT_FS_NOT_FOUND]
+        );
+
+        // CreateExtSaveData(info: media 1, id 0x1234; 2 dirs, 3 files, 0x10000 bytes).
+        let create = [0x0851_0242, 1, 0x1234, 0, 0, 2, 3, 0x10000, 0, 0, 0, 0];
+        let reply = write_tls_ipc_request(&mut system, fs, &create);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0851_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, fs, &create);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0851_0040, FS_RESULT_ALREADY_EXISTS]
+        );
+
+        let reply = write_tls_ipc_request(&mut system, fs, &open_extdata);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            &read_tls_ipc_response(&mut system, reply, 2),
+            &[0x080C_00C0, 0]
+        );
+        assert!(root.join("extdata/01/00000000/00001234").is_dir());
+
+        let reply = write_tls_ipc_request(
+            &mut system,
+            fs,
+            &[0x0845_00C2, 6, 2, 12, (12 << 14) | 2, scratch],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 6),
+            [0x0845_0140, 0, 0x10000, 2, 3, 0]
+        );
+
+        let reply = write_tls_ipc_request(&mut system, fs, &[0x0814_0000]);
+        run_one_ipc_svc(&mut system);
+        let resource = read_tls_ipc_response(&mut system, reply, 6);
+        assert_eq!(&resource[..3], &[0x0814_0140, 0, 0x200]);
+
+        let reply = write_tls_ipc_request(&mut system, fs, &[0x0852_0100, 1, 0x1234, 0, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0852_0040, 0]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn fs_user_save_data_files_round_trip_through_host_storage() {
         let root = std::env::temp_dir().join(format!("aceris-fs-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -14417,12 +14635,56 @@ mod tests {
         put(&mut system, scratch + 0x100, b"ABCD");
         put(&mut system, scratch + 0x180, b"/\0");
 
-        // OpenArchive(SaveData, empty path).
+        // Unformatted save data refuses to open, like a fresh cartridge.
+        let open_save = [0x080C_00C2, 4, 1, 1, path_descriptor(1), scratch + 0x180];
+        let reply = write_tls_ipc_request(&mut system, fs, &open_save);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x080C_0040, FS_RESULT_NOT_FORMATTED]
+        );
+        let get_format_info = [0x0845_00C2, 4, 1, 1, path_descriptor(1), scratch + 0x180];
+        let reply = write_tls_ipc_request(&mut system, fs, &get_format_info);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2)[1],
+            FS_RESULT_NOT_FORMATTED
+        );
+
+        // FormatSaveData(SaveData, empty path, 0x80 blocks, 4 dirs, 8 files,
+        // buckets, duplicate data).
         let reply = write_tls_ipc_request(
             &mut system,
             fs,
-            &[0x080C_00C2, 4, 1, 1, path_descriptor(1), scratch + 0x180],
+            &[
+                0x084C_0242,
+                4,
+                1,
+                1,
+                0x80,
+                4,
+                8,
+                4,
+                8,
+                1,
+                path_descriptor(1),
+                scratch + 0x180,
+            ],
         );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x084C_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, fs, &get_format_info);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 6),
+            [0x0845_0140, 0, 0x80 * 512, 4, 8, 1]
+        );
+
+        // OpenArchive(SaveData, empty path).
+        let reply = write_tls_ipc_request(&mut system, fs, &open_save);
         run_one_ipc_svc(&mut system);
         let response = read_tls_ipc_response(&mut system, reply, 4);
         assert_eq!(&response[..2], &[0x080C_00C0, 0]);
