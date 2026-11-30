@@ -513,11 +513,16 @@ fn profile_cpu_thumb(
     precise_cpu.cpsr.set_thumb(true);
     let precise_started = Instant::now();
     for _ in 0..iterations {
-        match precise_cpu.step(&mut precise_memory)
+        match precise_cpu
+            .step(&mut precise_memory)
             .map_err(|error| format!("Thumb precise profile instruction failed: {error}"))?
         {
             StepEvent::Executed => {}
-            event => return Err(format!("Thumb precise profile stopped unexpectedly: {event:?}")),
+            event => {
+                return Err(format!(
+                    "Thumb precise profile stopped unexpectedly: {event:?}"
+                ));
+            }
         }
     }
     let precise_elapsed = precise_started.elapsed();
@@ -526,7 +531,8 @@ fn profile_cpu_thumb(
     fast_cpu.regs[15] = CODE_BASE;
     fast_cpu.cpsr.set_thumb(true);
     let fast_started = Instant::now();
-    let (executed, exit) = fast_cpu.run_fast(&mut fast_memory, iterations as u64)
+    let (executed, exit) = fast_cpu
+        .run_fast(&mut fast_memory, iterations as u64)
         .map_err(|error| format!("Thumb fast profile failed: {error}"))?;
     let fast_elapsed = fast_started.elapsed();
 
@@ -735,8 +741,8 @@ fn run_component_profile_once() -> Result<(), String> {
         ITERATIONS as u64,
         thumb_fast_elapsed,
     );
-    let thumb_throughput_ratio =
-        thumb_precise_elapsed.as_secs_f64() / thumb_fast_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
+    let thumb_throughput_ratio = thumb_precise_elapsed.as_secs_f64()
+        / thumb_fast_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     println!("Thumb fast/precise throughput ratio: {thumb_throughput_ratio:.2}x");
     let pica_elapsed = profile_pica_commands(PICA_COMMAND_LISTS)?;
     print_operation_rate(
