@@ -56,6 +56,9 @@ pub enum NcchCryptoError {
     RegionOffsetTooLarge(u64),
     CounterOffsetOverflow,
     CounterRangeOverflow,
+    MissingContentLockSeed,
+    ContentLockSeedMismatch { expected: u32, actual: u32 },
+    FixedCryptoKeyUnsupported,
 }
 
 impl std::fmt::Display for NcchCryptoError {
@@ -75,6 +78,16 @@ impl std::fmt::Display for NcchCryptoError {
             Self::CounterOffsetOverflow => write!(f, "AES-CTR counter offset overflows"),
             Self::CounterRangeOverflow => {
                 write!(f, "AES-CTR request exceeds the 128-bit counter range")
+            }
+            Self::MissingContentLockSeed => {
+                write!(f, "NCCH requires a caller-supplied title content-lock seed")
+            }
+            Self::ContentLockSeedMismatch { expected, actual } => write!(
+                f,
+                "NCCH content-lock seed verification mismatch: header {expected:#010x}, computed {actual:#010x}"
+            ),
+            Self::FixedCryptoKeyUnsupported => {
+                write!(f, "NCCH FixedCryptoKey content requires an explicit caller-supplied fixed key")
             }
         }
     }
@@ -141,6 +154,34 @@ pub fn content_lock_seed_verification_hash(seed: [u8; 16], program_id: u64) -> u
     )
 }
 
+/// AES normal keys derived for the two NCCH encryption groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NcchKeys {
+    /// Key for the extended header, ExeFS header, icon and banner files.
+    pub menu_info: [u8; AES_BLOCK_SIZE],
+    /// Key for ExeFS program files and the RomFS region.
+    pub content: [u8; AES_BLOCK_SIZE],
+}
+
+/// Derives both NCCH AES normal keys from user-supplied KeyX values.
+///
+/// `menu_info_key_x` is the KeyX for slot 0x2C. `content_key_x` belongs to
+/// the keyslot selected by NCCH flag byte 3. The caller must resolve that
+/// slot using `content_keyslot`; for crypto method 0x00, both slots are
+/// 0x2C and both arguments must contain the same KeyX.
+///
+/// This function does not contain, discover, persist or download console keys.
+pub fn derive_ncch_keys(
+    signature_key_y: [u8; 16],
+    menu_info_key_x: [u8; 16],
+    content_key_x: [u8; 16],
+    content_key_y: [u8; 16],
+) -> NcchKeys {
+    NcchKeys {
+        menu_info: derive_normal_key(menu_info_key_x, signature_key_y),
+        content: derive_normal_key(content_key_x, content_key_y),
+    }
+}
 /// Builds the initial AES-CTR value for an NCCH encrypted region.
 ///
 /// NCCH versions 0 and 2 use the reversed partition ID in the high 64 bits
@@ -884,6 +925,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn derives_both_ncch_normal_keys_from_caller_supplied_key_x_values() {
+        let signature_key_y = hex("000102030405060708090a0b0c0d0e0f");
+        let menu_key_x = hex("101112131415161718191a1b1c1d1e1f");
+        let content_key_x = hex("202122232425262728292a2b2c2d2e2f");
+        let content_key_y = hex("303132333435363738393a3b3c3d3e3f");
+        let keys = derive_ncch_keys(
+            signature_key_y,
+            menu_key_x,
+            content_key_x,
+            content_key_y,
+        );
+        assert_eq!(keys.menu_info, derive_normal_key(menu_key_x, signature_key_y));
+        assert_eq!(keys.content, derive_normal_key(content_key_x, content_key_y));
+        assert_ne!(keys.menu_info, keys.content);
+    }
     #[test]
     fn seed_crypto_derives_secondary_key_y_from_primary_key_y_and_seed() {
         let primary_key_y = hex("101112131415161718191a1b1c1d1e1f");
