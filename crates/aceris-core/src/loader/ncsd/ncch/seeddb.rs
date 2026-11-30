@@ -114,10 +114,16 @@ impl fmt::Display for SeedDatabaseError {
                 write!(formatter, "unsupported SEEDDB version {version}")
             }
             Self::EntryCountOutOfRange(count) => {
-                write!(formatter, "SEEDDB entry count {count} exceeds {MAX_ENTRIES}")
+                write!(
+                    formatter,
+                    "SEEDDB entry count {count} exceeds {MAX_ENTRIES}"
+                )
             }
             Self::DuplicateTitleId(title_id) => {
-                write!(formatter, "SEEDDB contains duplicate title ID {title_id:#018x}")
+                write!(
+                    formatter,
+                    "SEEDDB contains duplicate title ID {title_id:#018x}"
+                )
             }
         }
     }
