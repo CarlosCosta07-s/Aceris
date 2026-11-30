@@ -1276,7 +1276,7 @@ fn verify_decrypted_romfs_superblock_hash<R: Read + Seek>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::loader::ncsd::ncch::crypto::{Aes128, Aes128Ctr, NcchCtrRegion};
     use std::io::Cursor;
@@ -2143,6 +2143,13 @@ mod tests {
             ncch,
         }
     }
+
+    pub(crate) fn encrypted_romfs_fixture_for_system(
+    ) -> (Vec<u8>, [u8; AES_BLOCK_SIZE], [u8; AES_BLOCK_SIZE]) {
+        let fixture = make_encrypted_romfs_cia(false, false);
+        (fixture.cia, fixture.cia_title_key, fixture.romfs_key)
+    }
+
 
     #[test]
     fn opens_path_indexed_romfs_from_a_tmd_verified_clear_cia_content() {
