@@ -255,7 +255,9 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
-            ("wallpaper", "false") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(false),
+            ("wallpaper", "false") if wallpaper_enabled.is_none() => {
+                wallpaper_enabled = Some(false)
+            },
             _ => return UiPreferences::default(),
         }
     }
