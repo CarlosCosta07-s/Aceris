@@ -13084,8 +13084,10 @@ mod tests {
         let key_store = ncch::key_store::NcchKeyStore::default();
 
         assert_eq!(
-            system.load_ncsd_with_key_store(std::io::Cursor::new(image.clone()), &key_store,),
-            Ok(ImageFormat::Ncsd)
+            system
+                .load_ncsd_with_key_store(std::io::Cursor::new(image.clone()), &key_store,)
+                .unwrap(),
+            ImageFormat::Ncsd
         );
         assert!(system.ncsd_session.is_some());
         assert!(
@@ -13739,7 +13741,7 @@ mod tests {
         let mut guest_program = [0u8; 8];
         system
             .ncsd_session
-            .as_ref()
+            .as_mut()
             .unwrap()
             .read_memory_bytes(crate::dsp::DSP_RAM_GUEST_BASE + 0x40, &mut guest_program)
             .unwrap();
