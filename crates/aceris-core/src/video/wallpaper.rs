@@ -52,8 +52,7 @@ pub fn load_image_frame(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("wallpaper {} has empty dimensions", path.display()));
     }
 
-    let normalized = image::imageops::resize_to_fill(
-        &decoded,
+    let normalized = decoded.resize_to_fill(
         WIDTH as u32,
         HEIGHT as u32,
         FilterType::Lanczos3,
