@@ -14112,7 +14112,10 @@ mod tests {
         assert_eq!(csnd_shared_memory_size(0), Some(0x1000));
         assert_eq!(csnd_shared_memory_size(0x1000), Some(0x1000));
         assert_eq!(csnd_shared_memory_size(0x1001), Some(0x2000));
-        assert_eq!(csnd_shared_memory_size(u32::MAX - 0x0FFF), Some(0xFFFF_F000));
+        assert_eq!(
+            csnd_shared_memory_size(u32::MAX - 0x0FFF),
+            Some(0xFFFF_F000)
+        );
         assert_eq!(csnd_shared_memory_size(u32::MAX - 0x0FFE), None);
         assert_eq!(csnd_shared_memory_size(u32::MAX), None);
     }
