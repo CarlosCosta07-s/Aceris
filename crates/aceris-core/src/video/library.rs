@@ -14008,15 +14008,17 @@ mod tests {
     fn ui_preferences_round_trip_language_theme_and_motion() {
         let directory =
             std::env::temp_dir().join(format!("aceris-ui-prefs-{}", std::process::id()));
-        let preferences = UiPreferences {
-            language: UiLanguage::Spanish,
-            theme: UiTheme::Ocean,
-            motion_enabled: false,
-            wallpaper_enabled: false,
-            typeface: font::Typeface::AcerisPixel,
-        };
-        save_ui_preferences(&directory, preferences).unwrap();
-        assert_eq!(load_ui_preferences(&directory), preferences);
+        for theme in [UiTheme::Ocean, UiTheme::Graphite, UiTheme::Sunset] {
+            let preferences = UiPreferences {
+                language: UiLanguage::Spanish,
+                theme,
+                motion_enabled: false,
+                wallpaper_enabled: false,
+                typeface: font::Typeface::AcerisPixel,
+            };
+            save_ui_preferences(&directory, preferences).unwrap();
+            assert_eq!(load_ui_preferences(&directory), preferences);
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -14072,7 +14074,9 @@ mod tests {
         assert_eq!(UiTheme::Aceris.next(), UiTheme::Midnight);
         assert_eq!(UiTheme::Midnight.next(), UiTheme::Ocean);
         assert_eq!(UiTheme::Ocean.next(), UiTheme::Forest);
-        assert_eq!(UiTheme::Forest.next(), UiTheme::Aceris);
+        assert_eq!(UiTheme::Forest.next(), UiTheme::Graphite);
+        assert_eq!(UiTheme::Graphite.next(), UiTheme::Sunset);
+        assert_eq!(UiTheme::Sunset.next(), UiTheme::Aceris);
     }
 
     #[test]
