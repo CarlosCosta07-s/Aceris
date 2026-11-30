@@ -677,6 +677,49 @@ impl NcchHeader {
         Ok(Some(()))
     }
 
+    /// Opens an encrypted RomFS only after verifying the NCCH superblock and IVFC hashes.
+    ///
+    /// The supplied reader starts at NCCH byte zero. The AES-CTR content key is
+    /// applied to the declared RomFS range before the superblock and IVFC
+    /// integrity checks. The returned reader exposes only Level 3 bytes and
+    /// owns the supplied source. It does not verify the NCCH RSA signature.
+    pub fn open_decrypted_verified_romfs_level3_reader<R: Read + Seek>(
+        &self,
+        reader: R,
+        content_key: [u8; crypto::AES_BLOCK_SIZE],
+    ) -> Result<
+        Option<
+            romfs::RomFsLevel3Reader<
+                romfs::RomFsRangeReader<crypto::NcchCtrReader<R>>,
+            >,
+        >,
+        romfs::RomFsError,
+    > {
+        let Some(region) = self.romfs else {
+            return Ok(None);
+        };
+
+        let mut decrypted_region = self
+            .open_decrypted_region_reader(reader, crypto::NcchCtrRegion::RomFs, content_key)
+            .map_err(|error| romfs::RomFsError::ReaderFailure(error.to_string()))?
+            .ok_or_else(|| {
+                romfs::RomFsError::ReaderFailure(
+                    "NCCH RomFS region disappeared from validated header".to_owned(),
+                )
+            })?;
+
+        verify_romfs_superblock_hash(
+            &mut decrypted_region,
+            &self.romfs_superblock_hash,
+            region.hash_region_size_bytes,
+        )?;
+
+        let ivfc = romfs::IvfcHeader::parse_reader(&mut decrypted_region, region.size_bytes)?;
+        ivfc.verify_integrity_reader(&mut decrypted_region, region.size_bytes)?;
+        ivfc.open_level3_reader(decrypted_region, region.size_bytes)
+            .map(Some)
+    }
+
     /// Opens the RomFS Level 3 filesystem only after all NCCH and IVFC hashes pass.
     ///
     /// The reader must expose cleartext NCCH bytes from offset zero. This checks
