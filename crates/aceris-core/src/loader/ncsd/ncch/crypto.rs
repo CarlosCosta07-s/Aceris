@@ -107,6 +107,40 @@ pub fn derive_normal_key(key_x: [u8; 16], key_y: [u8; 16]) -> [u8; 16] {
         .to_be_bytes()
 }
 
+/// Derives the NCCH secondary KeyY for a title protected by Seed Crypto.
+///
+/// The title seed is supplied by the caller (normally from that user's
+/// SEEDDB). The seed is combined with the primary KeyY from the NCCH
+/// signature; the result is the KeyY input to the selected content keyslot.
+pub fn derive_seeded_key_y(primary_key_y: [u8; 16], seed: [u8; 16]) -> [u8; 16] {
+    let mut input = [0u8; 32];
+    input[..16].copy_from_slice(&primary_key_y);
+    input[16..].copy_from_slice(&seed);
+    let digest = super::romfs::sha256::Sha256::digest(&input)
+        .expect("a 32-byte Seed Crypto input always fits SHA-256");
+    digest[..16]
+        .try_into()
+        .expect("the first half of a SHA-256 digest is 16 bytes")
+}
+
+/// Computes the NCCH content-lock-seed verification word.
+///
+/// The NCCH header stores this word at offset 0x114. The hash input is the
+/// 16-byte title seed followed by the NCCH Program ID in little-endian form.
+/// This verification word is not the derived secondary KeyY.
+pub fn content_lock_seed_verification_hash(seed: [u8; 16], program_id: u64) -> u32 {
+    let mut input = [0u8; 24];
+    input[..16].copy_from_slice(&seed);
+    input[16..].copy_from_slice(&program_id.to_le_bytes());
+    let digest = super::romfs::sha256::Sha256::digest(&input)
+        .expect("a 24-byte seed-verification input always fits SHA-256");
+    u32::from_le_bytes(
+        digest[..4]
+            .try_into()
+            .expect("the first word of a SHA-256 digest is four bytes"),
+    )
+}
+
 /// Builds the initial AES-CTR value for an NCCH encrypted region.
 ///
 /// NCCH versions 0 and 2 use the reversed partition ID in the high 64 bits
@@ -847,6 +881,25 @@ mod tests {
         assert_eq!(
             derive_normal_key(key_x, key_y),
             hex("c3aed410c30fd21f56387e822f2ba348")
+        );
+    }
+
+    #[test]
+    fn seed_crypto_derives_secondary_key_y_from_primary_key_y_and_seed() {
+        let primary_key_y = hex("101112131415161718191a1b1c1d1e1f");
+        let seed = hex("000102030405060708090a0b0c0d0e0f");
+        assert_eq!(
+            derive_seeded_key_y(primary_key_y, seed),
+            hex("ca3ef70dce268f98be9ee506f6855b10")
+        );
+    }
+
+    #[test]
+    fn content_lock_seed_verification_uses_seed_then_little_endian_program_id() {
+        let seed = hex("000102030405060708090a0b0c0d0e0f");
+        assert_eq!(
+            content_lock_seed_verification_hash(seed, 0x0004_0000_0012_3400),
+            0x249C_9295
         );
     }
 
