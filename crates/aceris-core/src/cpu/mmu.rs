@@ -4008,10 +4008,9 @@ pub(super) mod tests {
     fn translated_thumb_block_probe_does_not_latch_a_future_page_fault() {
         let (mut cpu, mut memory) = machine();
         // The test is about speculative translation of the *next* page, not
-        // AP/XN policy. Use a manager domain for the one mapped code page so
-        // the current instruction is unambiguously executable.
-        cpu.cp15.write(true, 0, 3, 0, 0, 0b11).unwrap();
-        set_l1(&mut memory, 0, COARSE | domain(0));
+        // AP/XN policy. Domain 1 is already configured as manager by machine(),
+        // so the current instruction is unambiguously executable.
+        set_l1(&mut memory, 0, COARSE | domain(1));
         memory
             .write32(L2, SMALL | SMALL_AP_RW_ALL | (1 << 6))
             .expect("map the final guest page as executable normal memory");
