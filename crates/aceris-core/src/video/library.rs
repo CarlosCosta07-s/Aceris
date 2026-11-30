@@ -1257,6 +1257,7 @@ impl Library {
         let mut library = Self::new(entries, fallback_directory.display().to_string());
         library.scan_config = scan_config;
         library.scan_settings_directory = settings_directory.to_path_buf();
+        library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
@@ -7206,7 +7207,7 @@ impl Library {
                     340.0,
                     vertical(182.0),
                     620.0,
-                    vertical(68.0),
+                    vertical(56.0),
                     self.ui_text(
                         "IDIOMA DA INTERFACE",
                         "INTERFACE LANGUAGE",
@@ -7231,7 +7232,7 @@ impl Library {
                     340.0,
                     vertical(246.0),
                     620.0,
-                    vertical(68.0),
+                    vertical(56.0),
                     self.ui_text("TEMA DO SISTEMA", "SYSTEM THEME", "TEMA DEL SISTEMA"),
                     self.ui_text(
                         "Paleta de cores do launcher",
@@ -7252,7 +7253,7 @@ impl Library {
                     340.0,
                     vertical(310.0),
                     620.0,
-                    vertical(68.0),
+                    vertical(56.0),
                     self.ui_text(
                         "EFEITOS DE MOVIMENTO",
                         "MOTION EFFECTS",
@@ -7281,7 +7282,7 @@ impl Library {
                     340.0,
                     vertical(374.0),
                     620.0,
-                    vertical(68.0),
+                    vertical(56.0),
                     self.ui_text("PAPEL DE PAREDE", "WALLPAPER", "FONDO DE PANTALLA"),
                     self.ui_text(
                         "Use o degradê Aceris ou uma superfície lisa",
@@ -7318,7 +7319,7 @@ impl Library {
                         "Fuente usada en los menús y el launcher",
                     ),
                     self.ui_preferences.typeface.label(),
-                    self.settings_controls_focused && self.settings_control_selected == 4,
+                    self.settings_controls_focused && self.settings_control_selected == 5,
                     body_scale,
                     label_scale,
                     vertical_scale,
