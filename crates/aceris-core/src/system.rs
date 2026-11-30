@@ -3363,7 +3363,7 @@ impl System {
         let ok = vec![command | 0x40, 0];
         let parameters = message.normal_parameters();
         let param = |index: usize| parameters.get(index).copied().unwrap_or(0);
-        let translation_buffer = |message: &IpcMessage<'_>| {
+        let mapped_buffer = |message: &IpcMessage<'_>| {
             message.translation_parameters().ok().and_then(|items| {
                 items.iter().find_map(|item| match item {
                     crate::loader::ncsd::session::ipc::IpcTranslationParameter::MappedBuffer {
@@ -3371,6 +3371,21 @@ impl System {
                         source_address,
                         ..
                     } => Some((*size_bytes as usize, *source_address)),
+                    _ => None,
+                })
+            })
+        };
+        let static_buffer = |message: &IpcMessage<'_>, buffer_index: u8| {
+            message.translation_parameters().ok().and_then(|items| {
+                items.iter().find_map(|item| match item {
+                    crate::loader::ncsd::session::ipc::IpcTranslationParameter::StaticBuffer {
+                        buffer_index: actual_index,
+                        size_bytes,
+                        source_address,
+                        ..
+                    } if *actual_index == buffer_index => {
+                        Some((*size_bytes as usize, *source_address))
+                    }
                     _ => None,
                 })
             })
@@ -3398,10 +3413,19 @@ impl System {
             0x0D => {
                 self.ensure_dsp_engine()?;
                 let (pipe, size) = (param(0), param(1) as usize);
-                let Some((capacity, address)) = translation_buffer(&message) else {
+                // libctru's WriteProcessPipe request carries a type-1 static
+                // buffer in translation slot 1, not a temporary mapping.
+                let Some((capacity, address)) = static_buffer(&message, 1) else {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
                 };
-                let mut data = vec![0u8; size.min(capacity)];
+                if size > capacity {
+                    return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
+                }
+                let mut data = Vec::new();
+                if data.try_reserve_exact(size).is_err() {
+                    return Ok(vec![command | 0x40, RESULT_OUT_OF_MEMORY]);
+                }
+                data.resize(size, 0);
                 let session = self
                     .ncsd_session
                     .as_mut()
@@ -3422,14 +3446,22 @@ impl System {
             0x0E | 0x10 => {
                 self.ensure_dsp_engine()?;
                 let (pipe, size) = (param(0), param(2) as usize);
-                let Some((capacity, address)) = translation_buffer(&message) else {
+                // ReadPipe/ReadPipeIfPossible use caller TLS static-buffer slot 0.
+                let Some((capacity, address)) = self
+                    .ncsd_session
+                    .as_mut()
+                    .and_then(|session| session.current_thread_static_buffer(0))
+                else {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
                 };
+                if size > capacity as usize {
+                    return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
+                }
                 let data = self
                     .dsp
                     .engine
                     .as_mut()
-                    .map(|engine| engine.read_pipe(pipe, size.min(capacity)))
+                    .map(|engine| engine.read_pipe(pipe, size))
                     .unwrap_or_default();
                 let session = self
                     .ncsd_session
@@ -3438,9 +3470,9 @@ impl System {
                 if !data.is_empty() && session.write_memory_bytes(address, &data).is_err() {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
                 }
-                let mut response = vec![command | 0x82, 0, data.len() as u32];
-                response.extend_from_slice(message.translation_words());
-                Ok(response)
+                // The static buffer lives in the caller's TLS; it is not echoed
+                // as an IPC translation descriptor in the response.
+                Ok(vec![command | 0x80, 0, data.len() as u32])
             }
             0x0F => {
                 self.ensure_dsp_engine()?;
@@ -3454,7 +3486,7 @@ impl System {
             0x11 => {
                 const MAX_DSP_FIRMWARE_SIZE_BYTES: usize = 4 * 1024 * 1024;
                 let size = param(0) as usize;
-                let Some((capacity, address)) = translation_buffer(&message) else {
+                let Some((capacity, address)) = mapped_buffer(&message) else {
                     return Ok(vec![0x0011_0082, RESULT_INVALID_ENUM, 0]);
                 };
                 if size == 0 || size > MAX_DSP_FIRMWARE_SIZE_BYTES || size > capacity {
@@ -6556,6 +6588,19 @@ mod tests {
         }
         assert!(session.set_current_register(0, session_handle));
         buffer
+    }
+
+    /// Mirrors libctru's getThreadStaticBuffers() pair at TLS + 0x180.
+    fn write_tls_static_buffer(system: &mut System, index: u8, size: u32, address: u32) {
+        let session = system
+            .ncsd_session
+            .as_mut()
+            .expect("test process is loaded");
+        let tls = session.current_tls_address().expect("main thread has TLS");
+        let entry = tls + 0x180 + u32::from(index) * 8;
+        let descriptor = (size << 14) | (u32::from(index) << 10) | 2;
+        session.write_memory_u32(entry, descriptor).unwrap();
+        session.write_memory_u32(entry + 4, address).unwrap();
     }
 
     /// Lets the synthetic ARM11 guest author a one-word GSP IPC request
@@ -13922,10 +13967,11 @@ mod tests {
             .unwrap()
             .write_memory_bytes(scratch, &[0, 0, 0, 0])
             .unwrap();
+        let write_pipe_descriptor = (4 << 14) | (1 << 10) | 2;
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
-            &[0x000D_0082, 2, 4, (4 << 4) | 10, scratch],
+            &[0x000D_0082, 2, 4, write_pipe_descriptor, scratch],
         );
         run_one_ipc_svc(&mut system);
         assert_eq!(
@@ -13949,26 +13995,30 @@ mod tests {
             [0x000F_0080, 0, 32]
         );
         let count_buffer = scratch + 0x40;
-        let reply = write_tls_ipc_request(
-            &mut system,
-            dsp,
-            &[0x0010_00C2, 2, 0, 2, (2 << 4) | 12, count_buffer],
+        // The static-buffer descriptor and pointer are stored in the caller's
+        // TLS table; ReadPipeIfPossible itself carries no translation words.
+        write_tls_static_buffer(&mut system, 0, 2, count_buffer);
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_mut()
+                .unwrap()
+                .current_thread_static_buffer(0),
+            Some((2, count_buffer))
         );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
-            &read_tls_ipc_response(&mut system, reply, 3)[..3],
-            &[0x0010_0082, 0, 2]
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0010_0080, 0, 2]
         );
         let address_buffer = scratch + 0x80;
-        let reply = write_tls_ipc_request(
-            &mut system,
-            dsp,
-            &[0x0010_00C2, 2, 0, 30, (30 << 4) | 12, address_buffer],
-        );
+        write_tls_static_buffer(&mut system, 0, 30, address_buffer);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
-            &read_tls_ipc_response(&mut system, reply, 3)[..3],
-            &[0x0010_0082, 0, 30]
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0010_0080, 0, 30]
         );
         let session = system.ncsd_session.as_mut().unwrap();
         let mut bytes = [0u8; 2];
