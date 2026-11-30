@@ -482,6 +482,18 @@ fn write_bytes(block: &mut [u8], offset: u32, bytes: &[u8]) {
     }
 }
 
+/// Computes an indexed state-entry offset without allowing guest-controlled
+/// base offsets or index arithmetic to wrap around the 32-bit shared block.
+fn checked_indexed_offset(
+    base: u32,
+    index: usize,
+    stride: usize,
+    field_offset: usize,
+) -> Option<u32> {
+    let displacement = index.checked_mul(stride)?.checked_add(field_offset)?;
+    base.checked_add(u32::try_from(displacement).ok()?)
+}
+
 fn split_volume(value: u32) -> [i32; 2] {
     [
         i32::from(value as u16).min(FULL_VOLUME),
@@ -533,7 +545,10 @@ impl SoundUnit {
         let mut executed = 0usize;
         while offset != u32::from(COMMAND_LIST_END) {
             let start = offset as usize;
-            if start + COMMAND_SIZE > block.len() || executed >= limit {
+            let Some(command_end) = start.checked_add(COMMAND_SIZE) else {
+                break;
+            };
+            if command_end > block.len() || executed >= limit {
                 break;
             }
             let next = read_u16(block, start).unwrap_or(COMMAND_LIST_END);
@@ -547,8 +562,10 @@ impl SoundUnit {
             offset = u32::from(next);
         }
         let first = first_offset as usize;
-        if first + COMMAND_SIZE <= block.len() {
-            block[first + 4] = 1;
+        if let Some(command_end) = first.checked_add(COMMAND_SIZE) {
+            if command_end <= block.len() {
+                block[first + 4] = 1;
+            }
         }
         self.commands_executed += executed as u64;
         executed
@@ -689,12 +706,12 @@ impl SoundUnit {
             _ => {}
         }
         if reset_state_entry {
-            let slot = (client.channel_mask & ((1u32 << index) - 1)).count_ones();
-            write_bytes(
-                block,
-                client.channel_state_offset + slot * CHANNEL_STATE_SIZE as u32 + 8,
-                &0u32.to_le_bytes(),
-            );
+            let slot = (client.channel_mask & ((1u32 << index) - 1)).count_ones() as usize;
+            if let Some(offset) =
+                checked_indexed_offset(client.channel_state_offset, slot, CHANNEL_STATE_SIZE, 8)
+            {
+                write_bytes(block, offset, &0u32.to_le_bytes());
+            }
         }
     }
 
@@ -756,11 +773,11 @@ impl SoundUnit {
             _ => {}
         }
         if reset_state_entry {
-            write_bytes(
-                block,
-                client.capture_state_offset + (unit * CAPTURE_STATE_SIZE) as u32 + 4,
-                &0u32.to_le_bytes(),
-            );
+            if let Some(offset) =
+                checked_indexed_offset(client.capture_state_offset, unit, CAPTURE_STATE_SIZE, 4)
+            {
+                write_bytes(block, offset, &0u32.to_le_bytes());
+            }
         }
     }
 
@@ -784,22 +801,22 @@ impl SoundUnit {
             entry[0] = u8::from(channel.is_playing());
             entry[4..6].copy_from_slice(&(adpcm as u16).to_le_bytes());
             entry[6] = ((adpcm >> 16) & 0x7F) as u8;
-            write_bytes(
-                block,
-                client.channel_state_offset + slot * CHANNEL_STATE_SIZE as u32,
-                &entry,
-            );
+            if let Some(offset) =
+                checked_indexed_offset(client.channel_state_offset, slot as usize, CHANNEL_STATE_SIZE, 0)
+            {
+                write_bytes(block, offset, &entry);
+            }
             slot += 1;
         }
         for unit in 0..CAPTURE_UNIT_COUNT {
             if client.capture_mask & (1 << unit) == 0 {
                 continue;
             }
-            write_bytes(
-                block,
-                client.capture_state_offset + (unit * CAPTURE_STATE_SIZE) as u32,
-                &[0u8; CAPTURE_STATE_SIZE],
-            );
+            if let Some(offset) =
+                checked_indexed_offset(client.capture_state_offset, unit, CAPTURE_STATE_SIZE, 0)
+            {
+                write_bytes(block, offset, &[0u8; CAPTURE_STATE_SIZE]);
+            }
         }
     }
 
@@ -1200,6 +1217,87 @@ mod tests {
         put_command(&mut block, 0, 0, 0x300, [0; 6]);
         assert_eq!(unit.execute_command_list(&mut block, 0, &client()), 2);
         assert_eq!(unit.execute_command_list(&mut block, 0x30, &client()), 0);
+    }
+
+    #[test]
+    fn guest_command_list_offset_near_u32_max_is_rejected() {
+        let mut unit = SoundUnit::new();
+        let mut block = vec![0xA5; COMMAND_SIZE];
+        let before = block.clone();
+
+        assert_eq!(
+            unit.execute_command_list(&mut block, u32::MAX, &client()),
+            0
+        );
+        assert_eq!(block, before);
+        assert_eq!(unit.commands_executed(), 0);
+    }
+
+    #[test]
+    fn guest_state_offsets_near_u32_max_never_wrap_into_shared_block() {
+        // Channel ConfigureAddress writes the reset counter at state slot + 8.
+        let mut unit = SoundUnit::new();
+        let mut channel_client = client();
+        channel_client.channel_mask = 1 << 9;
+        channel_client.channel_state_offset = u32::MAX - 4;
+        let mut channel_block = vec![0xA5; 0x400];
+        put_command(
+            &mut channel_block,
+            0,
+            COMMAND_LIST_END,
+            0x00A,
+            [9, BASE, 8, 0, 0, 0],
+        );
+        let before_channel = channel_block.clone();
+        assert_eq!(
+            unit.execute_command_list(&mut channel_block, 0, &channel_client),
+            1
+        );
+        assert_eq!(&channel_block[5..32], &before_channel[5..32]);
+
+        // Capture address setup resets the capture-state counter at slot + 4.
+        let mut capture_client = client();
+        capture_client.capture_mask = 1 << 1;
+        capture_client.capture_state_offset = u32::MAX - 4;
+        let mut capture_block = vec![0xA5; 0x400];
+        put_command(
+            &mut capture_block,
+            0,
+            COMMAND_LIST_END,
+            0x105,
+            [1, BASE, 0x40, 0, 0, 0],
+        );
+        let before_capture = capture_block.clone();
+        assert_eq!(
+            unit.execute_command_list(&mut capture_block, 0, &capture_client),
+            1
+        );
+        assert_eq!(&capture_block[5..32], &before_capture[5..32]);
+        assert_eq!(unit.captures[1].address, BASE);
+        assert_eq!(unit.captures[1].size, 0x40);
+
+        // UpdateState has two channel slots and two capture slots; later slots
+        // would wrap into the front of the command block with unchecked adds.
+        let mut update_client = client();
+        update_client.channel_mask = (1 << 8) | (1 << 9);
+        update_client.capture_mask = 0b11;
+        update_client.channel_state_offset = u32::MAX - 4;
+        update_client.capture_state_offset = u32::MAX - 4;
+        let mut update_block = vec![0xA5; 0x400];
+        put_command(
+            &mut update_block,
+            0,
+            COMMAND_LIST_END,
+            0x300,
+            [0; 6],
+        );
+        let before_update = update_block.clone();
+        assert_eq!(
+            unit.execute_command_list(&mut update_block, 0, &update_client),
+            1
+        );
+        assert_eq!(&update_block[..4], &before_update[..4]);
+        assert_eq!(&update_block[5..32], &before_update[5..32]);
     }
 
     #[test]

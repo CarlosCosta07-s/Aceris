@@ -3159,3 +3159,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - frontends/android/src/native_activity.rs::games_directory agora registra Games directory ready: somente depois de create_dir_all e metadata.is_dir bem-sucedidos no próprio processo do aplicativo; falhas emitem mensagem de erro com o caminho e a causa.
 - .github/scripts/android-emulator-diag.sh valida esse marcador app-side depois do relançamento com acesso concedido, sem depender do acesso externo do usuário shell. O teste deve ser revalidado nas APIs 30, 34 e 36.
 - Esta instrumentação não muda a escolha do caminho de armazenamento nem a interface; apenas torna observável o resultado real da criação/validação feita pelo Aceris.
+
+
+## CSND — offsets guest e aritmética de listas sem wraparound (30/11/2026, ChatGPT)
+
+- `SoundUnit::execute_command_list` agora valida o fim de cada comando e do marcador `finished` com `usize::checked_add`, rejeitando offsets do guest cujo intervalo não pode ser representado ou não cabe no bloco.
+- Criado `checked_indexed_offset` para calcular endereço base + índice × stride + deslocamento de campo com multiplicação, conversão e soma verificadas.
+- Aplicado aos writes de reset/publicação dos estados de canais e unidades de captura. Se o offset configurado pelo guest exceder o domínio de 32 bits, o write é omitido com segurança em vez de fazer wrap para o início do bloco.
+- Testes novos cobrem `first_offset = u32::MAX`, reset do estado de canal, reset do estado de captura e publicação com offsets próximos do limite. Os estados funcionais de áudio continuam separados desta proteção de endereçamento.
+- Ainda depende de CI para confirmar formatação, build e testes em desktop/Android. Nenhum dado de jogo ou firmware foi usado.
