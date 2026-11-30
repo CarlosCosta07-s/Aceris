@@ -241,16 +241,11 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
 
             // A restrained circular boot halo gives the mark a console-like
             // presence without borrowing another platform's logo or artwork.
-            let halo_distance = (length((p.0 - cx, p.1 - (ground - 340.0 * k)))
-                - 420.0 * k)
-                .abs()
-                - (2.0 * k).max(1.0);
+            let halo_distance =
+                (length((p.0 - cx, p.1 - (ground - 340.0 * k))) - 420.0 * k).abs()
+                    - (2.0 * k).max(1.0);
             let halo_reveal = (f / 58.0).clamp(0.0, 1.0) * fade_out;
-            over(
-                &mut px,
-                text,
-                coverage(halo_distance) * halo_reveal * 0.075,
-            );
+            over(&mut px, text, coverage(halo_distance) * halo_reveal * 0.075);
 
             // The fruit's landing sends out two soft ripples. Their timing is
             // tied to the squash-and-stretch impacts so the logo feels like a
@@ -264,8 +259,7 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
                     let progress = (f - start) / duration;
                     let eased = 1.0 - (1.0 - progress).powi(2);
                     let radius = (initial_radius + travel * eased) * k;
-                    let distance =
-                        (length((p.0 - cx, p.1 - (ground + 3.0 * k))) - radius).abs();
+                    let distance = (length((p.0 - cx, p.1 - (ground + 3.0 * k))) - radius).abs();
                     let stroke = coverage(distance - (2.2 * k).max(0.8));
                     let opacity = (1.0 - progress).powi(2) * strength;
                     over(&mut px, color, stroke * opacity);
