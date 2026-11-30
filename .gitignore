@@ -19,6 +19,8 @@ frontends/android/**/jniLibs/
 *.log
 
 # Never commit game images, firmware or keys
+**/.aceris/sysdata/
+**/aes_keys.txt
 *.3ds
 *.cci
 *.cxi
