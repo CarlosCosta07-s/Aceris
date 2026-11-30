@@ -87,7 +87,10 @@ impl std::fmt::Display for NcchCryptoError {
                 "NCCH content-lock seed verification mismatch: header {expected:#010x}, computed {actual:#010x}"
             ),
             Self::FixedCryptoKeyUnsupported => {
-                write!(f, "NCCH FixedCryptoKey content requires an explicit caller-supplied fixed key")
+                write!(
+                    f,
+                    "NCCH FixedCryptoKey content requires an explicit caller-supplied fixed key"
+                )
             }
         }
     }
@@ -931,14 +934,15 @@ mod tests {
         let menu_key_x = hex("101112131415161718191a1b1c1d1e1f");
         let content_key_x = hex("202122232425262728292a2b2c2d2e2f");
         let content_key_y = hex("303132333435363738393a3b3c3d3e3f");
-        let keys = derive_ncch_keys(
-            signature_key_y,
-            menu_key_x,
-            content_key_x,
-            content_key_y,
+        let keys = derive_ncch_keys(signature_key_y, menu_key_x, content_key_x, content_key_y);
+        assert_eq!(
+            keys.menu_info,
+            derive_normal_key(menu_key_x, signature_key_y)
         );
-        assert_eq!(keys.menu_info, derive_normal_key(menu_key_x, signature_key_y));
-        assert_eq!(keys.content, derive_normal_key(content_key_x, content_key_y));
+        assert_eq!(
+            keys.content,
+            derive_normal_key(content_key_x, content_key_y)
+        );
         assert_ne!(keys.menu_info, keys.content);
     }
     #[test]
