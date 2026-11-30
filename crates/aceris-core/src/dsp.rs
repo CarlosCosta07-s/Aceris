@@ -45,7 +45,7 @@ const DSP_FIRMWARE_MAX_SEGMENTS: usize = 10;
 const DSP_FIRMWARE_SPECIAL_SEGMENT_SIZE: usize = 0x214;
 const DSP_PROGRAM_RAM_SIZE: usize = 0x40000;
 const DSP_DATA_RAM_OFFSET: usize = 0x40000;
-const DSP_DATA_RAM_SIZE: usize = 0x20000;
+const DSP_DATA_RAM_SIZE: usize = 0x40000;
 const DSP_RAM_BANK_SIZE: usize = 0x8000;
 
 /// A malformed or unsupported caller-supplied DSP1 firmware image.
@@ -139,7 +139,7 @@ fn dsp_firmware_u32(bytes: &[u8], offset: usize) -> u32 {
 }
 
 /// Converts a firmware word address into the DSP RAM byte range described by
-/// the public DSP1 format. The special program-memory type has a smaller range.
+/// the public DSP1 format. Segment types 1 and 2 restrict the start address.
 fn dsp_firmware_destination(
     memory_type: u8,
     start_address_words: u32,
@@ -147,7 +147,7 @@ fn dsp_firmware_destination(
 ) -> Result<(usize, usize), DspFirmwareError> {
     let (base, region_size, maximum_words) = match memory_type {
         0 => (0, DSP_PROGRAM_RAM_SIZE, 0x20000u32),
-        1 => (0, 0x20000usize, 0x10000u32),
+        1 => (0, DSP_PROGRAM_RAM_SIZE, 0x10000u32),
         2 => (DSP_DATA_RAM_OFFSET, DSP_DATA_RAM_SIZE, 0x10000u32),
         other => return Err(DspFirmwareError::InvalidSegmentType(other)),
     };
@@ -1396,6 +1396,31 @@ mod tests {
         assert!(dsp.ram().read_bytes(DSP_DATA_RAM_OFFSET + 0x20, &mut data));
         assert_eq!(program, [0; 8]);
         assert_eq!(data, [0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x17, 0x28]);
+    }
+
+    #[test]
+    fn load_component_can_cross_into_the_upper_data_ram_banks() {
+        let mut dsp = Dsp::new().unwrap();
+        let mut firmware = dsp_firmware_fixture();
+        let data_offset = DSP_FIRMWARE_HEADER_SIZE + 8;
+        let data_record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET + DSP_FIRMWARE_SEGMENT_RECORD_SIZE;
+        let data = [0x91, 0x82, 0x73, 0x64, 0x55, 0x46, 0x37, 0x28];
+
+        firmware[0x108..0x10A].copy_from_slice(&0x1801u16.to_le_bytes());
+        firmware[data_record + 4..data_record + 8]
+            .copy_from_slice(&0xFFFFu32.to_le_bytes());
+        firmware[data_offset..data_offset + data.len()].copy_from_slice(&data);
+        let hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&data).unwrap();
+        firmware[data_record + 16..data_record + 48].copy_from_slice(&hash);
+
+        // A final segment may begin at the highest valid word address and
+        // continue into the next 0x8000-byte data bank.
+        dsp.load_component(&firmware, 1, 0x18).unwrap();
+        let mut loaded = [0u8; 8];
+        assert!(dsp
+            .ram()
+            .read_bytes(DSP_DATA_RAM_OFFSET + 0x1FFFE, &mut loaded));
+        assert_eq!(loaded, data);
     }
 
     #[test]
