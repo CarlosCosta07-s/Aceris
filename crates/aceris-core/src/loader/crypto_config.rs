@@ -14,9 +14,9 @@ use std::{
 };
 
 use crate::loader::{
-    cia::{TicketCommonKeyStore, TicketKeyError},
+    cia::TicketCommonKeyStore,
     ncsd::ncch::{
-        key_store::{NcchKeyStore, NcchKeyStoreError},
+        key_store::NcchKeyStore,
         seeddb::{SeedDatabase, SeedDatabaseError},
     },
 };
@@ -277,10 +277,6 @@ pub enum UserCryptoConfigError {
         field: String,
     },
     SeedDatabase(SeedDatabaseError),
-    #[allow(dead_code)]
-    NcchKeyStore(NcchKeyStoreError),
-    #[allow(dead_code)]
-    TicketKey(TicketKeyError),
 }
 
 impl fmt::Display for UserCryptoConfigError {
@@ -309,8 +305,6 @@ impl fmt::Display for UserCryptoConfigError {
                 write!(formatter, "duplicate key entry {field} on line {line}")
             }
             Self::SeedDatabase(error) => write!(formatter, "could not parse user SEEDDB: {error}"),
-            Self::NcchKeyStore(error) => write!(formatter, "invalid NCCH key configuration: {error}"),
-            Self::TicketKey(error) => write!(formatter, "invalid ticket key configuration: {error}"),
         }
     }
 }
