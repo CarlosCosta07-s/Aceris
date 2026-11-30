@@ -36,9 +36,16 @@ A presença de um CIA na biblioteca **não significa instalação persistente, g
 
 ### Política de criptografia
 
-O fluxo normal de lançamento, usado pela biblioteca tanto no desktop quanto no Android, aceita somente imagens descriptografadas. NCSD (`.3ds`/`.cci`) precisa apresentar NCCH NoCrypto; CIA precisa ter o conteúdo de boot sem criptografia externa e o NCCH com NoCrypto. Arquivos criptografados são recusados antes de iniciar o processo, com uma mensagem que informa a política. Isso segue o comportamento atual documentado pelo Azahar: o usuário prepara uma cópia descriptografada a partir do próprio console.
+O caminho normal de lançamento agora aceita material criptográfico fornecido pelo próprio usuário. Desktop e Android leem os arquivos opcionais abaixo, sem alterá-los, em `<diretório de dados dos jogos>/.aceris/sysdata/`:
 
-O núcleo ainda mantém rotinas de baixo nível com chaves explícitas para testes e pesquisa de formatos; elas não fazem parte do fluxo de lançamento da biblioteca nem representam suporte de produto a jogos criptografados. O Aceris não descobre, incorpora ou persiste chaves. O carregamento direto de CIA também não equivale à instalação persistente de títulos do Azahar.
+- `aes_keys.txt`: entradas `slot0xNNKeyX` para os keyslots NCCH e `common0` a `common5` para as KeyY comuns dos tickets. `slot0x3DKeyX` também alimenta o store de chaves comuns do CIA.
+- `seeddb.bin`: banco de seeds por Title ID, usado somente quando o NCCH declara Seed Crypto.
+
+O carregador Rust valida o texto/hexadecimal, rejeita entradas duplicadas e slots fora da faixa, interpreta a SEEDDB e mantém o material nos stores em memória durante a abertura. O diretório pode ficar vazio: NoCrypto NCSD/CIA e 3DSX continuam funcionando sem chaves. Se um arquivo presente estiver ilegível ou malformado, a abertura apresenta diagnóstico em vez de ignorá-lo silenciosamente. Os valores das chaves não são escritos nos logs ou na saída Debug.
+
+Para NCSD/CCI, o loader resolve os keyslots NCCH. Para CIA, resolve separadamente a criptografia externa AES-CBC do conteúdo selecionado pelo TMD e a criptografia interna AES-CTR do NCCH. Isso permite preparar o processo guest a partir de conteúdo criptografado quando os dados necessários foram fornecidos pelo usuário; ainda não significa que qualquer título comercial esteja validado. Não há instalação persistente de CIA, gestão de updates/DLC ou suporte a ROM Bundles.
+
+Aceris não descobre, incorpora, baixa, gera nem distribui chaves ou seeds. Não coloque `aes_keys.txt`, `seeddb.bin`, tickets, certificados ou qualquer material secreto no Git, CI, issues ou releases. O carregamento direto de CIA também não equivale à instalação persistente de títulos.
 
 ### Apresentação e gráficos
 
