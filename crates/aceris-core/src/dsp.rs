@@ -601,13 +601,30 @@ impl Dsp {
         }
     }
 
-    /// Reads up to `max` bytes from a pipe.
-    pub fn read_pipe(&mut self, pipe: u32, max: usize) -> Vec<u8> {
+    /// Returns up to `max` bytes from a pipe without consuming them.
+    ///
+    /// Services can validate and write the guest destination before committing
+    /// the read, so a bad guest pointer cannot silently discard pipe data.
+    pub fn peek_pipe(&self, pipe: u32, max: usize) -> Vec<u8> {
         if pipe != AUDIO_PIPE {
             return Vec::new();
         }
-        let count = max.min(self.pipe2.len());
-        self.pipe2.drain(..count).collect()
+        self.pipe2.iter().take(max).copied().collect()
+    }
+
+    /// Removes up to `count` bytes from a pipe after the caller commits them.
+    pub fn consume_pipe(&mut self, pipe: u32, count: usize) {
+        if pipe == AUDIO_PIPE {
+            let count = count.min(self.pipe2.len());
+            let _ = self.pipe2.drain(..count);
+        }
+    }
+
+    /// Reads up to `max` bytes from a pipe.
+    pub fn read_pipe(&mut self, pipe: u32, max: usize) -> Vec<u8> {
+        let data = self.peek_pipe(pipe, max);
+        self.consume_pipe(pipe, data.len());
+        data
     }
 
     /// Advances virtual time and returns how many DSP frames are due.
