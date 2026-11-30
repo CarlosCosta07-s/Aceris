@@ -1202,12 +1202,15 @@ impl Pica200 {
 
     /// Returns one uploaded geometry-shader float4 constant register.
     pub fn geometry_shader_uniform(&self, index: usize) -> Option<[f32; 4]> {
-        self.geometry_shader_uniforms.get(index).copied().filter(|_| {
-            self.geometry_shader_uniforms_uploaded
-                .get(index)
-                .copied()
-                .unwrap_or(false)
-        })
+        self.geometry_shader_uniforms
+            .get(index)
+            .copied()
+            .filter(|_| {
+                self.geometry_shader_uniforms_uploaded
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
+            })
     }
 
     /// Returns whether the guest finalized the current geometry-shader program upload.
@@ -1733,8 +1736,7 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.geometry_shader_code[index] = self.registers[usize::from(id)];
             self.geometry_shader_code_uploaded[index] = true;
-            self.registers[index_register] =
-                ((index + 1) % GSH_CODE_TRANSFER_WORDS) as u32;
+            self.registers[index_register] = ((index + 1) % GSH_CODE_TRANSFER_WORDS) as u32;
             self.geometry_shader_program_ready = false;
             return;
         }
@@ -1755,8 +1757,7 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.geometry_shader_operand_descriptors[index] = self.registers[usize::from(id)];
             self.geometry_shader_operand_descriptors_uploaded[index] = true;
-            self.registers[index_register] =
-                ((index + 1) % GSH_OPDESC_TRANSFER_WORDS) as u32;
+            self.registers[index_register] = ((index + 1) % GSH_OPDESC_TRANSFER_WORDS) as u32;
             return;
         }
 
@@ -2037,7 +2038,8 @@ impl Pica200 {
         self.geometry_shader_code.fill(0);
         self.geometry_shader_code_uploaded.fill(false);
         self.geometry_shader_operand_descriptors.fill(0);
-        self.geometry_shader_operand_descriptors_uploaded.fill(false);
+        self.geometry_shader_operand_descriptors_uploaded
+            .fill(false);
         self.geometry_shader_uniforms.fill([0.0; 4]);
         self.geometry_shader_uniforms_uploaded.fill(false);
         self.pending_geometry_uniform_words.clear();
