@@ -40,12 +40,17 @@ else
 fi
 
 echo "=== storage access state"
-if aceris_log | grep -q "Shared storage access: missing"; then
-  echo "Aceris correctly detected that shared-storage access is missing."
-elif aceris_log | grep -q "Shared storage access: granted"; then
-  echo "Shared-storage access was already granted."
+if wait_for_log_marker "Shared storage access:" 15; then
+  if aceris_log | grep -q "Shared storage access: missing"; then
+    echo "Aceris correctly detected that shared-storage access is missing."
+  elif aceris_log | grep -q "Shared storage access: granted"; then
+    echo "Shared-storage access was already granted."
+  else
+    echo "::error::Aceris reported an unknown shared-storage access state"
+    fail=1
+  fi
 else
-  echo "::error::Aceris did not report its shared-storage access state"
+  echo "::error::Aceris did not report its shared-storage access state within 15 seconds"
   fail=1
 fi
 
