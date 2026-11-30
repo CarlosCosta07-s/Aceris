@@ -196,3 +196,15 @@ O Aceris expõe os dois campos por meio de PicaShadowState e preserva os valores
 | 0x04B | coeficiente 3 | float1.7.16 |
 
 PicaClipPlaneState expõe a habilitação e os quatro coeficientes como valores brutos de 24 bits. O estado é capturado, mas a equação ainda não é aplicada ao clipping dos triângulos pelo rasterizador.
+
+
+## Transformação de profundidade e modo Z/W
+
+| Registrador | Campos | Contrato | Estado no Aceris |
+|---|---|---|---|
+| `0x04C` `GPUREG_DEPTHMAP_TRANSFORM_ENABLE` | bit 0 | Habilita a transformação de profundidade | Implementado; quando desabilitado, ignora os registradores de escala e offset |
+| `0x04D` `GPUREG_DEPTHMAP_SCALE` | float24 | Escala de `z/w` | Aplicada somente quando `0x04C.bit0 = 1` |
+| `0x04E` `GPUREG_DEPTHMAP_OFFSET` | float24 | Offset após a escala | Aplicado somente quando `0x04C.bit0 = 1` |
+| `0x06D` `GPUREG_DEPTHMAP_MODE` | bit 0 | 0 = W-buffer; 1 = Z-buffer | Implementado separadamente do enable da transformação |
+
+Quando a transformação está desabilitada, a regra documentada é `depth = -z/w`; o modelo usa escala efetiva `-1.0` e offset `0.0`. O modo W aplica depois o fator de `w` do espaço de clip, enquanto o modo Z mantém o valor transformado. O nome legado `REG_DEPTHMAP_ENABLE` permanece como alias de compatibilidade para o seletor Z/W em `0x06D`; o registrador de enable real é `REG_DEPTHMAP_TRANSFORM_ENABLE` em `0x04C`.

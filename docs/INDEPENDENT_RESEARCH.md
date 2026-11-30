@@ -724,3 +724,16 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 **Limitações abertas:** `affinity_mask()` é somente decodificado/exposto; não é usado para selecionar ou restringir CPUs. O caminho `processor_id = -1` também não consulta a máscara ainda. As regras de compatibilidade entre ideal processor, affinity mask, AccessDesc e processador disponível devem ser completadas junto do scheduler multicore e da validação integral do ExHeader/AccessDesc. O código não declara suporte a CPUs 1–3, MPCore guest ou agendamento inter-core.
 
 **Regra de independência:** somente formato público, offsets, bitfields e contrato SVC foram confrontados. O parser, a passagem de metadados, a integração do SVC e os testes do Aceris foram implementados independentemente em Rust; nenhum código de Azahar/libctru foi copiado.
+
+
+## PICA200 — separação entre depth transform e modo Z/W (30/11/2026)
+
+**Problema encontrado:** o decode anterior tratava `0x06D` como seletor Z/W e sempre aplicava os valores de escala/offset. Isso ignorava o enable independente da transformação.
+
+**Referência independente:** 3dbrew, [GPU/Internal Registers](https://www.3dbrew.org/wiki/GPU/Internal_Registers), consultado em 30/11/2026. A tabela identifica `GPUREG_DEPTHMAP_TRANSFORM_ENABLE` em `0x04C`, escala em `0x04D`, offset em `0x04E`, e descreve a regra sem transformação como `depth = -z/w`. A mesma documentação distingue o modo Z/W: W-buffer multiplica o resultado por clip-space `w`; Z-buffer mantém o valor transformado.
+
+**Implementação Aceris:** `Pica200::depth_state()` agora lê o bit 0 de `0x04C` separadamente. Quando está desligado, retorna escala efetiva `-1.0` e offset `0.0`, sem consumir os registradores programados; quando ligado, decodifica os dois float24. O bit 0 de `0x06D` continua selecionando W/Z. `REG_DEPTHMAP_ENABLE` foi preservado como alias compatível para `REG_DEPTHMAP_MODE`.
+
+**Regressão adicionada:** `decodes_guest_depth_transform_enable_and_z_w_modes` cobre a transformação desabilitada, habilitada e novamente desabilitada, além da seleção independente entre W-buffer e Z-buffer.
+
+**Limites:** a regressão é sintética. Ainda é necessário comparar cenas com transformação ativa/inativa em hardware 3DS e validar o comportamento em títulos reais; isso não conclui o rasterizador PICA nem o backend GPU host.

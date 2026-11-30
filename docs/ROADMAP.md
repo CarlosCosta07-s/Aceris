@@ -593,3 +593,12 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [ ] Integrar ideal processor/affinity com validação integral do AccessDesc e com a disponibilidade real de processadores por classe de processo, sem assumir que CPUs 1–3 são executáveis no build atual.
 - [ ] Implementar scheduling multi-core, GIC/inter-core, afinidade e políticas New 3DS somente como subsistema conjunto; não simular múltiplos cores mapeando-os para CPU 0.
 - [ ] Validar em homebrew e hardware/firmware legítimo. A CI confirma apenas o parser e o modelo single-core sintético.
+
+
+## PICA200 — depth transform independente do modo Z/W (30/11/2026)
+
+- [x] Decodificar `GPUREG_DEPTHMAP_TRANSFORM_ENABLE` em `0x04C` separadamente do seletor W/Z em `0x06D`.
+- [x] Ignorar escala/offset programados quando a transformação está desabilitada e aplicar a regra efetiva `depth = -z/w`.
+- [x] Preservar o nome legado `REG_DEPTHMAP_ENABLE` como alias de compatibilidade; exportar os nomes explícitos dos dois registradores.
+- [x] Adicionar regressão sintética para enable/disable e alternância W-buffer/Z-buffer.
+- [ ] Validar cenas equivalentes em hardware e jogos reais. Esta correção não significa que GAS, Shadow, todos os tipos de textura, geometria avançada ou renderização PICA acelerada por GPU host estejam concluídos.

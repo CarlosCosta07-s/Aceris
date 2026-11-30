@@ -37,14 +37,18 @@ pub const REG_VIEWPORT_INV_HEIGHT: u16 = 0x044;
 pub const REG_FRAGOP_CLIP: u16 = 0x047;
 /// First coefficient register for the float1.7.16 fragment clipping plane.
 pub const REG_FRAGOP_CLIP_DATA0: u16 = 0x048;
+/// GPUREG_DEPTHMAP_TRANSFORM_ENABLE: bit 0 enables the scale/offset transform.
+pub const REG_DEPTHMAP_TRANSFORM_ENABLE: u16 = 0x04C;
 /// PICA normalized-depth scale, encoded as float24.
 pub const REG_DEPTHMAP_SCALE: u16 = 0x04D;
 /// PICA normalized-depth offset, encoded as float24.
 pub const REG_DEPTHMAP_OFFSET: u16 = 0x04E;
 /// PICA viewport origin; signed 10-bit X and Y fields.
 pub const REG_VIEWPORT_XY: u16 = 0x068;
-/// PICA depth-buffer control: the current model treats bit 0 as Z (1) / W (0).
-pub const REG_DEPTHMAP_ENABLE: u16 = 0x06D;
+/// GPUREG_DEPTHMAP_MODE: bit 0 selects Z buffering (1) or W buffering (0).
+pub const REG_DEPTHMAP_MODE: u16 = 0x06D;
+/// Legacy name retained for the Z/W mode register; range-transform enable is 0x04C.
+pub const REG_DEPTHMAP_ENABLE: u16 = REG_DEPTHMAP_MODE;
 /// GPUREG_FACECULLING_CONFIG: bits 0..1 select the culling mode.
 pub const REG_FACECULLING_CONFIG: u16 = 0x040;
 /// GPUREG_SCISSORTEST_MODE: bits 0..1 select disabled/exclude/include.
@@ -456,7 +460,7 @@ pub struct PicaViewportState {
     pub inverse_height_raw: u32,
 }
 
-/// PICA's depth interpolation mode selected by GPUREG_DEPTHMAP_ENABLE.
+/// PICA's depth interpolation mode selected by GPUREG_DEPTHMAP_MODE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PicaDepthBuffering {
     WBuffer,
@@ -510,9 +514,11 @@ pub struct PicaDepthTestState {
 /// Decoded guest controls for PICA depth range mapping and interpolation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PicaDepthState {
-    /// Float24 depth-range scale applied to interpolated Z/W.
+    /// Effective depth-range scale. When transform enable (0x04C) is clear,
+    /// this is -1.0 and the guest scale register is ignored.
     pub scale: f32,
-    /// Float24 depth-range offset added after scaling Z/W.
+    /// Effective depth-range offset. When transform enable (0x04C) is clear,
+    /// this is 0.0 and the guest offset register is ignored.
     pub offset: f32,
     /// Z/W selection from register 0x06D.
     pub buffering: PicaDepthBuffering,
@@ -1065,13 +1071,27 @@ impl Pica200 {
 
     /// Decodes the live guest depth-map registers.
     ///
-    /// The scale and offset are float24 values. Bit zero of the mode register
-    /// selects Z buffering when set and W buffering when clear.
+    /// The scale/offset transform has its own enable register (0x04C). When
+    /// disabled, the effective mapping is depth = -z/w, represented by scale
+    /// -1.0 and offset 0.0. Register 0x06D independently selects Z or W buffering.
     pub fn depth_state(&self) -> PicaDepthState {
-        let mode = self.register(REG_DEPTHMAP_ENABLE).unwrap_or(0);
+        let transform_enabled = self
+            .register(REG_DEPTHMAP_TRANSFORM_ENABLE)
+            .unwrap_or(0)
+            & 1
+            != 0;
+        let mode = self.register(REG_DEPTHMAP_MODE).unwrap_or(0);
+        let (scale, offset) = if transform_enabled {
+            (
+                Float24::from_bits(self.register(REG_DEPTHMAP_SCALE).unwrap_or(0)).to_f32(),
+                Float24::from_bits(self.register(REG_DEPTHMAP_OFFSET).unwrap_or(0)).to_f32(),
+            )
+        } else {
+            (-1.0, 0.0)
+        };
         PicaDepthState {
-            scale: Float24::from_bits(self.register(REG_DEPTHMAP_SCALE).unwrap_or(0)).to_f32(),
-            offset: Float24::from_bits(self.register(REG_DEPTHMAP_OFFSET).unwrap_or(0)).to_f32(),
+            scale,
+            offset,
             buffering: if mode & 1 == 0 {
                 PicaDepthBuffering::WBuffer
             } else {
@@ -2846,12 +2866,23 @@ mod tests {
     }
 
     #[test]
-    fn decodes_guest_z_and_w_depth_modes_and_float24_mapping() {
+    fn decodes_guest_depth_transform_enable_and_z_w_modes() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_DEPTHMAP_SCALE, 0x003E_0000).unwrap(); // 0.5
         gpu.write_register(REG_DEPTHMAP_OFFSET, 0x003E_0000)
             .unwrap(); // 0.5
 
+        // Disabled transform ignores the programmed scale and offset.
+        assert_eq!(
+            gpu.depth_state(),
+            PicaDepthState {
+                scale: -1.0,
+                offset: 0.0,
+                buffering: PicaDepthBuffering::WBuffer,
+            }
+        );
+
+        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 1).unwrap();
         assert_eq!(
             gpu.depth_state(),
             PicaDepthState {
@@ -2861,12 +2892,22 @@ mod tests {
             }
         );
 
-        gpu.write_register(REG_DEPTHMAP_ENABLE, 1).unwrap();
+        gpu.write_register(REG_DEPTHMAP_MODE, 1).unwrap();
         assert_eq!(
             gpu.depth_state(),
             PicaDepthState {
                 scale: 0.5,
                 offset: 0.5,
+                buffering: PicaDepthBuffering::ZBuffer,
+            }
+        );
+
+        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 0).unwrap();
+        assert_eq!(
+            gpu.depth_state(),
+            PicaDepthState {
+                scale: -1.0,
+                offset: 0.0,
                 buffering: PicaDepthBuffering::ZBuffer,
             }
         );
