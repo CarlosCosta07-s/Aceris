@@ -16,11 +16,11 @@ pub mod crypto;
 pub mod exefs;
 /// Parser for the 0x400-byte NCCH extended header.
 pub mod extended_header;
+/// Caller-supplied KeyX values and SEEDDB for NCCH key derivation.
+pub mod key_store;
 /// Structural RomFS IVFC and Level 3 header parser.
 pub mod romfs;
 pub mod seeddb;
-/// Caller-supplied KeyX values and SEEDDB for NCCH key derivation.
-pub mod key_store;
 /// Service-name permissions from the NCCH Access Control Info.
 pub mod service_access;
 
