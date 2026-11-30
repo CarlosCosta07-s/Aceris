@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aceris_core::video::library::{HEIGHT, WIDTH};
+use aceris_core::video::{library::{HEIGHT, WIDTH}, wallpaper};
 
 const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
 const MAX_FRAMES: usize = 120;
@@ -41,7 +41,11 @@ impl Sequence {
                     && path
                         .extension()
                         .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("rgba"))
+                        .is_some_and(|ext| {
+                            ["rgba", "png", "jpg", "jpeg", "webp"]
+                                .iter()
+                                .any(|supported| ext.eq_ignore_ascii_case(supported))
+                        })
             })
             .collect();
         paths.sort_by_key(|path| {
@@ -64,11 +68,28 @@ impl Sequence {
 
         let mut frames = Vec::with_capacity(paths.len());
         for path in paths {
-            let frame = fs::read(&path)
-                .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default();
+            let frame = if extension.eq_ignore_ascii_case("rgba") {
+                let metadata = fs::metadata(&path)
+                    .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+                if metadata.len() != FRAME_BYTES as u64 {
+                    return Err(format!(
+                        "{} has {} bytes; a 400x480 RGBA8 frame must have {FRAME_BYTES}",
+                        path.display(),
+                        metadata.len()
+                    ));
+                }
+                fs::read(&path)
+                    .map_err(|error| format!("could not read {}: {error}", path.display()))?
+            } else {
+                wallpaper::load_image_frame(&path)?
+            };
             if frame.len() != FRAME_BYTES {
                 return Err(format!(
-                    "{} has {} bytes; a 400x480 RGBA8 frame must have {FRAME_BYTES}",
+                    "{} decoded to {} bytes; a 400x480 RGBA8 frame must have {FRAME_BYTES}",
                     path.display(),
                     frame.len()
                 ));

@@ -11,6 +11,7 @@ pub mod layout_preferences;
 mod lcd;
 pub mod library;
 pub mod png;
+pub mod wallpaper;
 mod present;
 pub mod quick_menu;
 pub use lcd::{

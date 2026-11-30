@@ -22,6 +22,7 @@ use aceris_core::video::frontend::{
 };
 use aceris_core::video::layout_preferences::{ScreenLayoutPreferences, ScreenLayoutProfile};
 use aceris_core::video::library::{self, ClickResult, Library, VirtualControlEditScope};
+use aceris_core::video::wallpaper;
 use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
@@ -288,7 +289,11 @@ impl AndroidWallpaper {
                     && path
                         .extension()
                         .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("rgba"))
+                        .is_some_and(|extension| {
+                            ["rgba", "png", "jpg", "jpeg", "webp"]
+                                .iter()
+                                .any(|supported| extension.eq_ignore_ascii_case(supported))
+                        })
             })
             .collect();
         paths.sort_by_key(|path| {
@@ -309,11 +314,29 @@ impl AndroidWallpaper {
         let expected_bytes = library::WIDTH * library::HEIGHT * 4;
         let mut frames = Vec::with_capacity(paths.len());
         for path in paths {
-            let frame = fs::read(&path)
-                .map_err(|error| format!("não foi possível ler {}: {error}", path.display()))?;
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default();
+            let frame = if extension.eq_ignore_ascii_case("rgba") {
+                let metadata = fs::metadata(&path)
+                    .map_err(|error| format!("não foi possível inspecionar {}: {error}", path.display()))?;
+                if metadata.len() != expected_bytes as u64 {
+                    return Err(format!(
+                        "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
+                        path.display(),
+                        metadata.len(),
+                        expected_bytes
+                    ));
+                }
+                fs::read(&path)
+                    .map_err(|error| format!("não foi possível ler {}: {error}", path.display()))?
+            } else {
+                wallpaper::load_image_frame(&path)?
+            };
             if frame.len() != expected_bytes {
                 return Err(format!(
-                    "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
+                    "{} decodificou {} bytes; um quadro RGBA 400×480 precisa ter {}",
                     path.display(),
                     frame.len(),
                     expected_bytes
@@ -5146,6 +5169,33 @@ mod tests {
         assert_eq!(wallpaper.frame_at(0).unwrap()[0], 24);
         assert_eq!(wallpaper.frame_at(3).unwrap()[0], 96);
         assert_eq!(wallpaper.frame_at(6).unwrap()[0], 24);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_wallpaper_sequence_decodes_png_frames_for_static_or_animated_wallpapers() {
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-android-wallpaper-png-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+
+        let first = [240, 30, 40, 255].repeat(4);
+        let second = [20, 80, 230, 255].repeat(4);
+        let first_png = aceris_core::video::png::encode_rgba8(2, 2, &first).unwrap();
+        let second_png = aceris_core::video::png::encode_rgba8(2, 2, &second).unwrap();
+        fs::write(directory.join("frame_000.png"), first_png).unwrap();
+        fs::write(directory.join("frame_001.png"), second_png).unwrap();
+
+        let wallpaper = AndroidWallpaper::load(&directory, AndroidWallpaper::FPS).unwrap();
+        assert_eq!(
+            wallpaper.frame_at(0).unwrap().len(),
+            library::WIDTH * library::HEIGHT * 4
+        );
+        assert_eq!(&wallpaper.frame_at(0).unwrap()[..4], &[240, 30, 40, 255]);
+        assert_eq!(&wallpaper.frame_at(3).unwrap()[..4], &[20, 80, 230, 255]);
 
         fs::remove_dir_all(directory).unwrap();
     }
