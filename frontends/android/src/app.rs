@@ -319,8 +319,12 @@ impl AndroidWallpaper {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             let frame = if extension.eq_ignore_ascii_case("rgba") {
-                let metadata = fs::metadata(&path)
-                    .map_err(|error| format!("não foi possível inspecionar {}: {error}", path.display()))?;
+                let metadata = fs::metadata(&path).map_err(|error| {
+                    format!(
+                        "não foi possível inspecionar {}: {error}",
+                        path.display()
+                    )
+                })?;
                 if metadata.len() != expected_bytes as u64 {
                     return Err(format!(
                         "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
@@ -5190,12 +5194,13 @@ mod tests {
         fs::write(directory.join("frame_001.png"), second_png).unwrap();
 
         let wallpaper = AndroidWallpaper::load(&directory, AndroidWallpaper::FPS).unwrap();
+        let first_frame = wallpaper.frame_at(0).unwrap();
+        assert_eq!(first_frame.len(), library::WIDTH * library::HEIGHT * 4);
+        assert_eq!(&first_frame[..4], &[240, 30, 40, 255]);
         assert_eq!(
-            wallpaper.frame_at(0).unwrap().len(),
-            library::WIDTH * library::HEIGHT * 4
+            &wallpaper.frame_at(3).unwrap()[..4],
+            &[20, 80, 230, 255]
         );
-        assert_eq!(&wallpaper.frame_at(0).unwrap()[..4], &[240, 30, 40, 255]);
-        assert_eq!(&wallpaper.frame_at(3).unwrap()[..4], &[20, 80, 230, 255]);
 
         fs::remove_dir_all(directory).unwrap();
     }
@@ -5214,5 +5219,4 @@ mod tests {
 
         fs::remove_dir_all(directory).unwrap();
     }
-
 }
