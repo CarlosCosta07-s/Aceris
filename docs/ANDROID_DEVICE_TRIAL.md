@@ -31,13 +31,17 @@ O frontend Android atual procura os jogos na pasta `games` dentro do diretório 
 /storage/emulated/0/Android/data/org.aceris.emulator/files/games/
 ```
 
-Crie a pasta `games` e coloque diretamente nela um arquivo que você tenha direito de usar, com extensão `.3ds`, `.cci`, `.cia` ou `.3dsx`. A NativeActivity usa a biblioteca compartilhada do Aceris, cujo scanner já lista os quatro formatos; a extensão é apenas um filtro de nome e não valida o conteúdo. O carregamento normal atual aceita `.3ds`/`.cci` NCSD sem criptografia, `.cia` cujo conteúdo de boot esteja em claro e cujo NCCH use NoCrypto, e `.3dsx` homebrew. O fluxo normal segue uma política de arquivos descriptografados: NCSD/CIA criptografados podem aparecer na biblioteca, mas serão recusados ao iniciar. O Aceris não pede nem instala arquivos de chaves. Para testar um título comercial, use uma cópia descriptografada que você tenha preparado a partir do seu próprio console. O pacote não inclui jogos, firmware, chaves, ROMs ou dados extraídos.
+Crie a pasta `games` e coloque diretamente nela um arquivo que você tenha direito de usar, com extensão `.3ds`, `.cci`, `.cia` ou `.3dsx`. A NativeActivity usa a biblioteca compartilhada do Aceris, cujo scanner já lista os quatro formatos; a extensão é apenas um filtro de nome e não valida o conteúdo. O carregador agora aceita material criptográfico local opcional para NCSD/CCI e CIA. Para configurá-lo, crie `games/.aceris/sysdata/` e coloque ali o seu `aes_keys.txt` e, quando necessário, `seeddb.bin` obtidos legalmente do seu próprio dispositivo. O Aceris lê apenas os campos KeyX por slot, `common0`–`common5` e a SEEDDB; não gera nem distribui esses arquivos, e não os inclui no pacote.
 
-O frontend atual ainda não oferece um seletor SAF de arquivos dentro do app. Se o gerenciador de arquivos do Android bloquear o acesso a `Android/data`, conecte o telefone a um computador com ADB e use:
+Com o diretório de chaves ausente, NoCrypto NCSD/CIA e 3DSX continuam funcionando. Com dados de chave válidos, o loader pode tentar descriptografar NCSD/CIA, mas ainda não existe compatibilidade comercial confirmada: o teste deve registrar o resultado real e as falhas. Instalação persistente de CIA, updates/DLC e ROM Bundles não estão implementados. Nunca copie chaves, seeds, tickets, firmware ou jogos para o GitHub/CI.
+
+O frontend Android ainda não oferece um seletor SAF para os arquivos de configuração. Se o gerenciador de arquivos do Android bloquear o acesso a `Android/data`, conecte o telefone a um computador com ADB e use:
 
 ```sh
-adb shell mkdir -p /sdcard/Android/data/org.aceris.emulator/files/games
+adb shell mkdir -p /sdcard/Android/data/org.aceris.emulator/files/games/.aceris/sysdata
 adb push "SEU_ARQUIVO.3ds" /sdcard/Android/data/org.aceris.emulator/files/games/
+adb push "aes_keys.txt" /sdcard/Android/data/org.aceris.emulator/files/games/.aceris/sysdata/
+adb push "seeddb.bin" /sdcard/Android/data/org.aceris.emulator/files/games/.aceris/sysdata/
 ```
 
 Substitua `SEU_ARQUIVO.3ds` pelo caminho do seu arquivo local. Você também pode copiar `.cci`, `.cia` ou `.3dsx`; todos aparecem na biblioteca. Para um primeiro teste de execução sem configurar chaves, prefira um NCSD `.3ds`/`.cci` sem criptografia ou um CIA de conteúdo claro com NCCH NoCrypto. Um CIA ou NCSD criptografado poderá ser listado, mas será recusado pelo lançamento normal. O Aceris segue uma política de conteúdo descriptografado e não possui configuração de chaves de usuário. Não renomeie a extensão para contornar validação. Não envie o arquivo de jogo nem chaves ao GitHub ou ao workflow.
