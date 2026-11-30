@@ -264,7 +264,7 @@ fn save_custom_wallpaper_directory(
                     "custom wallpaper path is not valid UTF-8",
                 )
             })?;
-            if path.contains(['\\n', '\\r']) {
+            if path.contains('\n') || path.contains('\r') {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "custom wallpaper path contains a line break",
