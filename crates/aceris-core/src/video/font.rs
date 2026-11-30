@@ -113,10 +113,7 @@ fn inter_glyph(character: char, pixels: u16) -> Option<Arc<CachedGlyph>> {
 }
 
 fn inter_pixel_size(scale: usize) -> u16 {
-    scale
-        .max(1)
-        .saturating_mul(10)
-        .clamp(8, 160) as u16
+    scale.max(1).saturating_mul(10).clamp(8, 160) as u16
 }
 
 fn measure_inter_text(text: &str, scale: usize, weight: TextWeight) -> Option<usize> {
@@ -153,10 +150,9 @@ fn blend_coverage_pixel(
     let alpha = u32::from(coverage);
     let inverse = 255 - alpha;
     for channel in 0..3 {
-        canvas[at + channel] = ((u32::from(color[channel]) * alpha
-            + u32::from(canvas[at + channel]) * inverse
-            + 127)
-            / 255) as u8;
+        canvas[at + channel] =
+            ((u32::from(color[channel]) * alpha + u32::from(canvas[at + channel]) * inverse + 127)
+                / 255) as u8;
     }
     canvas[at + 3] = 255;
 }
@@ -188,7 +184,9 @@ fn draw_inter_text(
 
     for character in text.chars() {
         if let Some(left) = previous {
-            cursor_x += font.horizontal_kern(left, character, px_size).unwrap_or(0.0);
+            cursor_x += font
+                .horizontal_kern(left, character, px_size)
+                .unwrap_or(0.0);
         }
         let Some(glyph) = inter_glyph(character, pixels) else {
             cursor_x += font.metrics(character, px_size).advance_width;
@@ -832,9 +830,7 @@ mod tests {
                 "Inter should include the UI character {character:?}"
             );
         }
-        assert!(
-            measure_inter_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0
-        );
+        assert!(measure_inter_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0);
     }
 
     #[test]

@@ -261,9 +261,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("wallpaper", "false") if wallpaper_enabled.is_none() => {
                 wallpaper_enabled = Some(false)
             }
-            ("font", "inter") if typeface.is_none() => {
-                typeface = Some(font::Typeface::Inter)
-            }
+            ("font", "inter") if typeface.is_none() => typeface = Some(font::Typeface::Inter),
             ("font", "aceris-pixel") if typeface.is_none() => {
                 typeface = Some(font::Typeface::AcerisPixel)
             }
