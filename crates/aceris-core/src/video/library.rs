@@ -209,6 +209,7 @@ struct UiPreferences {
     language: UiLanguage,
     theme: UiTheme,
     motion_enabled: bool,
+    wallpaper_enabled: bool,
 }
 impl Default for UiPreferences {
     fn default() -> Self {
@@ -216,6 +217,7 @@ impl Default for UiPreferences {
             language: UiLanguage::PortugueseBr,
             theme: UiTheme::Aceris,
             motion_enabled: true,
+            wallpaper_enabled: true,
         }
     }
 }
@@ -235,6 +237,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
     let mut language = None;
     let mut theme = None;
     let mut motion_enabled = None;
+    let mut wallpaper_enabled = None;
     for line in lines {
         let Some((key, value)) = line.split_once('=') else {
             return UiPreferences::default();
@@ -251,15 +254,18 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("theme", "forest") if theme.is_none() => theme = Some(UiTheme::Forest),
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
+            ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
+            ("wallpaper", "false") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(false),
             _ => return UiPreferences::default(),
         }
     }
 
-    match (language, theme, motion_enabled) {
-        (Some(language), Some(theme), Some(motion_enabled)) => UiPreferences {
+    match (language, theme, motion_enabled, wallpaper_enabled) {
+        (Some(language), Some(theme), Some(motion_enabled), Some(wallpaper_enabled)) => UiPreferences {
             language,
             theme,
             motion_enabled,
+            wallpaper_enabled,
         },
         _ => UiPreferences::default(),
     }
@@ -268,10 +274,11 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
 fn save_ui_preferences(directory: &Path, preferences: UiPreferences) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
     let contents = format!(
-        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\n",
+        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\nwallpaper={}\n",
         preferences.language.id(),
         preferences.theme.id(),
         preferences.motion_enabled,
+        preferences.wallpaper_enabled,
     );
     fs::write(directory.join(UI_PREFERENCES_FILE), contents)
 }
@@ -2233,6 +2240,12 @@ impl Library {
         self.update_ui_preferences(preferences);
     }
 
+    fn toggle_ui_wallpaper(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.wallpaper_enabled = !preferences.wallpaper_enabled;
+        self.update_ui_preferences(preferences);
+    }
+
     fn render_ambient_background(
         &self,
         frame: &mut [u8],
@@ -2265,6 +2278,43 @@ impl Library {
         }
     }
 
+    fn render_console_background(
+        &self,
+        frame: &mut [u8],
+        width: u32,
+        height: u32,
+        scale: f32,
+        logical_height: f32,
+    ) {
+        if self.ui_preferences.wallpaper_enabled {
+            responsive_vertical_gradient(
+                frame,
+                width as usize,
+                height as usize,
+                0.0,
+                0.0,
+                1000.0,
+                logical_height,
+                scale,
+                self.theme_color(brand::PURPLE_LIGHT),
+                self.theme_color(brand::SURFACE_BASE),
+            );
+        } else {
+            responsive_fill(
+                frame,
+                width as usize,
+                height as usize,
+                0.0,
+                0.0,
+                1000.0,
+                logical_height,
+                scale,
+                self.theme_color(brand::SURFACE_BASE),
+            );
+        }
+        self.render_ambient_background(frame, width, height, scale, logical_height);
+    }
+
     /// Returns focus to the Settings category row when a controller presses Back.
     pub fn return_settings_focus_to_tabs(&mut self) -> bool {
         if self.page == LibraryPage::Settings && self.settings_controls_focused {
@@ -2280,7 +2330,7 @@ impl Library {
             SettingsSection::Performance => 1,
             SettingsSection::Controls if self.touch_keyboard_enabled => 3,
             SettingsSection::Controls => 0,
-            SettingsSection::Personalization => 2,
+            SettingsSection::Personalization => 3,
         }
     }
 
@@ -2333,7 +2383,7 @@ impl Library {
                         self.settings_control_selected -= 1;
                     }
                 } else {
-                    self.settings_control_selected = (self.settings_control_selected + 1).min(2);
+                    self.settings_control_selected = (self.settings_control_selected + 1).min(3);
                 }
             }
         }
@@ -2365,6 +2415,7 @@ impl Library {
                 0 => self.cycle_ui_language(),
                 1 => self.cycle_ui_theme(),
                 2 => self.toggle_ui_motion(),
+                3 => self.toggle_ui_wallpaper(),
                 _ => {}
             },
         }
@@ -5232,19 +5283,7 @@ impl Library {
         let home_entries = self.home_entries();
         let center_x = (ui::home::SIDEBAR_WIDTH + 1000.0) * 0.5;
 
-        responsive_vertical_gradient(
-            frame,
-            width as usize,
-            height as usize,
-            0.0,
-            0.0,
-            1000.0,
-            logical_height,
-            scale,
-            self.theme_color(brand::PURPLE_LIGHT),
-            self.theme_color(brand::SURFACE_BASE),
-        );
-        self.render_ambient_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height);
         responsive_fill(
             frame,
             width as usize,
@@ -5703,19 +5742,7 @@ impl Library {
             .max(1.0) as usize;
         let visible_items = visible_rows * ui::library::GRID_COLUMNS;
 
-        responsive_vertical_gradient(
-            frame,
-            width as usize,
-            height as usize,
-            0.0,
-            0.0,
-            1000.0,
-            logical_height,
-            scale,
-            self.theme_color(brand::PURPLE_LIGHT),
-            self.theme_color(brand::SURFACE_BASE),
-        );
-        self.render_ambient_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height);
         render_console_sidebar(
             frame,
             width,
@@ -6332,19 +6359,7 @@ impl Library {
         let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale * vertical_scale);
         let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
 
-        responsive_vertical_gradient(
-            frame,
-            width as usize,
-            height as usize,
-            0.0,
-            0.0,
-            1000.0,
-            logical_height,
-            scale,
-            self.theme_color(brand::PURPLE_LIGHT),
-            self.theme_color(brand::SURFACE_BASE),
-        );
-        self.render_ambient_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height);
         render_console_sidebar(
             frame,
             width,
@@ -7006,6 +7021,35 @@ impl Library {
                     label_scale,
                     vertical_scale,
                 );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    vertical(454.0),
+                    620.0,
+                    vertical(68.0),
+                    self.ui_text("PAPEL DE PAREDE", "WALLPAPER", "FONDO DE PANTALLA"),
+                    self.ui_text(
+                        "Use o degradê Aceris ou uma superfície lisa",
+                        "Use the Aceris gradient or a plain surface",
+                        "Usa el degradado de Aceris o un fondo liso",
+                    ),
+                    if self.ui_preferences.wallpaper_enabled {
+                        self.ui_text("DEGRADÊ ACERIS", "ACERIS GRADIENT", "DEGRADADO ACERIS")
+                    } else {
+                        self.ui_text(
+                            "SEM PAPEL DE PAREDE",
+                            "NO WALLPAPER",
+                            "SIN FONDO DE PANTALLA",
+                        )
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 3,
+                    body_scale,
+                    label_scale,
+                    vertical_scale,
+                );
             }
         }
 
@@ -7153,6 +7197,8 @@ impl Library {
                     self.cycle_ui_theme();
                 } else if (374.0..442.0).contains(&y) {
                     self.toggle_ui_motion();
+                } else if (454.0..522.0).contains(&y) {
+                    self.toggle_ui_wallpaper();
                 }
             }
         }
@@ -13375,6 +13421,7 @@ mod tests {
             language: UiLanguage::Spanish,
             theme: UiTheme::Ocean,
             motion_enabled: false,
+            wallpaper_enabled: false,
         };
         save_ui_preferences(&directory, preferences).unwrap();
         assert_eq!(load_ui_preferences(&directory), preferences);
