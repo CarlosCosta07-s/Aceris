@@ -5976,19 +5976,43 @@ impl Library {
         );
 
         if let Some(entry) = self.selected_entry() {
-            // Give the selected title a larger visual anchor and a separate
-            // information column, leaving the horizontal game shelf primary.
-            let hero_x = ui::home::SIDEBAR_WIDTH + 54.0;
+            // The selected game gets a dedicated identity panel, with its
+            // original title wrapped rather than silently shortened.
+            let hero_x = ui::home::SIDEBAR_WIDTH + 20.0;
             let hero_width = 176.0;
-            let hero_height = 160.0;
-            let info_center_x = (hero_x + hero_width + 1000.0) * 0.5;
+            let hero_height = 148.0;
+            let details_x = hero_x + hero_width + 20.0;
+            let details_width = (1000.0 - details_x - 24.0).max(1.0);
+            let info_center_x = details_x + details_width * 0.5;
+            responsive_panel(
+                frame,
+                width,
+                height,
+                details_x,
+                18.0,
+                details_width,
+                148.0,
+                scale,
+                self.theme_color(brand::SURFACE_PANEL),
+            );
+            responsive_fill(
+                frame,
+                width as usize,
+                height as usize,
+                details_x,
+                30.0,
+                3.0,
+                124.0,
+                scale,
+                brand::ACCENT_RED_LIGHT,
+            );
             render_cover_art(
                 frame,
                 width,
                 height,
                 scale,
                 hero_x,
-                16.0,
+                18.0,
                 hero_width,
                 hero_height,
                 entry,
@@ -6000,19 +6024,22 @@ impl Library {
                 width,
                 height,
                 info_center_x,
-                52.0,
+                42.0,
                 label_scale,
                 self.ui_text("JOGO SELECIONADO", "SELECTED GAME", "JUEGO SELECCIONADO"),
                 brand::TEXT_MUTED,
             );
-            responsive_text_centered(
+            responsive_text_wrapped_centered(
                 frame,
                 width,
                 height,
                 info_center_x,
-                84.0,
-                title_scale,
-                &truncate(&entry.title, 34),
+                67.0,
+                title_scale.min(3),
+                &entry.title,
+                (details_width - 44.0).max(1.0),
+                2,
+                29.0,
                 brand::TEXT,
             );
             let extension = entry
@@ -6032,7 +6059,7 @@ impl Library {
                 width,
                 height,
                 info_center_x,
-                119.0,
+                140.0,
                 label_scale,
                 &format!(
                     "3DS  ·  .{}  ·  {}",
@@ -11839,7 +11866,7 @@ fn render_console_game_card(
         x + 5.0,
         y + 5.0,
         card_width - 10.0,
-        (card_height - 50.0).max(120.0),
+        (card_height - 72.0).max(100.0),
         entry,
         cover_image,
         small_scale,
@@ -11897,20 +11924,23 @@ fn render_console_game_card(
         width as usize,
         height as usize,
         x + 8.0,
-        y + card_height - 40.0,
+        y + card_height - 66.0,
         card_width - 16.0,
         1.0,
         scale,
         brand::BORDER,
     );
-    responsive_text_centered(
+    responsive_text_wrapped_centered(
         frame,
         width,
         height,
         x + card_width * 0.5,
-        y + card_height - 32.0,
-        title_scale.max(small_scale).min(3),
-        &truncate(&entry.title, 22),
+        y + card_height - 59.0,
+        title_scale.max(small_scale).min(2),
+        &entry.title,
+        card_width - 24.0,
+        2,
+        15.0,
         brand::TEXT,
     );
     let extension = entry
@@ -11923,7 +11953,7 @@ fn render_console_game_card(
         width,
         height,
         x + card_width * 0.5,
-        y + card_height - 16.0,
+        y + card_height - 17.0,
         small_scale,
         &format!(".{}", extension.to_ascii_uppercase()),
         if selected {
@@ -12276,6 +12306,120 @@ fn responsive_text(
         brand::rgb(color),
         weight,
     );
+}
+
+/// Fits text into a small number of lines using the active font's real metrics.
+fn wrap_text_to_width(
+    text: &str,
+    max_width: usize,
+    text_scale: usize,
+    weight: font::TextWeight,
+    max_lines: usize,
+) -> Vec<String> {
+    let max_width = max_width.max(1);
+    let max_lines = max_lines.max(1);
+    let measure = |value: &str| font::measure_text_with_weight(value, text_scale, weight);
+    let mut lines = Vec::with_capacity(max_lines);
+    let mut current = String::new();
+    let mut overflow = false;
+
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        if measure(&candidate) <= max_width {
+            current = candidate;
+            continue;
+        }
+
+        if !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+            if lines.len() >= max_lines {
+                overflow = true;
+                break;
+            }
+        }
+
+        if measure(word) <= max_width {
+            current = word.to_owned();
+        } else {
+            current = truncate_text_to_width(word, max_width, text_scale, weight);
+            overflow = true;
+            break;
+        }
+    }
+
+    if !current.is_empty() && lines.len() < max_lines {
+        lines.push(current);
+    }
+    if overflow {
+        if let Some(last) = lines.last_mut() {
+            *last = truncate_text_to_width(last, max_width, text_scale, weight);
+        }
+    }
+    lines
+}
+
+/// Truncates at a glyph boundary and keeps an ellipsis inside the measured width.
+fn truncate_text_to_width(
+    text: &str,
+    max_width: usize,
+    text_scale: usize,
+    weight: font::TextWeight,
+) -> String {
+    let max_width = max_width.max(1);
+    let mut fitted = String::new();
+    for character in text.chars() {
+        let candidate = format!("{fitted}{character}…");
+        if font::measure_text_with_weight(&candidate, text_scale, weight) > max_width {
+            break;
+        }
+        fitted.push(character);
+    }
+    format!("{fitted}…")
+}
+
+/// Draws text centred on a logical X coordinate in up to a fixed number of lines.
+#[allow(clippy::too_many_arguments)]
+fn responsive_text_wrapped_centered(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    center_x: f32,
+    y: f32,
+    text_scale: usize,
+    text: &str,
+    max_logical_width: f32,
+    max_lines: usize,
+    line_step: f32,
+    color: u32,
+) -> usize {
+    let Some((_, ui_scale, _, _)) = responsive_metrics(width, height) else {
+        return 0;
+    };
+    let text_scale = text_scale.max(1);
+    let weight = if text_scale >= 2 {
+        font::TextWeight::Semibold
+    } else {
+        font::TextWeight::Regular
+    };
+    let max_width = (max_logical_width * ui_scale).floor().max(1.0) as usize;
+    let lines = wrap_text_to_width(text, max_width, text_scale, weight, max_lines);
+    for (index, line) in lines.iter().enumerate() {
+        responsive_text_centered(
+            frame,
+            width,
+            height,
+            center_x,
+            y + index as f32 * line_step,
+            text_scale,
+            line,
+            color,
+        );
+    }
+    lines.len()
 }
 
 /// Draws text centred on a logical X coordinate, accounting for the UI scale.
@@ -14420,6 +14564,39 @@ mod tests {
         assert_eq!(portrait.len(), 400 * 800 * 4);
         assert_eq!(landscape.len(), 1000 * 600 * 4);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn home_titles_wrap_to_two_lines_without_exceeding_the_available_width() {
+        let title = "Pokémon Ultra Sun Special Edition";
+        let width = 150;
+        let lines = wrap_text_to_width(
+            title,
+            width,
+            2,
+            font::TextWeight::Semibold,
+            2,
+        );
+        assert!(!lines.is_empty());
+        assert!(lines.len() <= 2);
+        assert!(lines.iter().all(|line| {
+            font::measure_text_with_weight(
+                line,
+                2,
+                font::TextWeight::Semibold
+            ) <= width
+        }));
+        assert!(lines.last().unwrap().ends_with('…'));
+
+        let short_title = "Pokémon Sun";
+        let short_lines = wrap_text_to_width(
+            short_title,
+            240,
+            2,
+            font::TextWeight::Semibold,
+            2,
+        );
+        assert_eq!(short_lines, vec![short_title.to_string()]);
     }
 
     #[test]
