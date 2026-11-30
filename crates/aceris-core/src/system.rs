@@ -12476,6 +12476,47 @@ mod tests {
     }
 
     #[test]
+    fn load_ncsd_with_key_store_keeps_nocrypto_boot_keyless() {
+        let image = ipc_svc_ncsd_cartridge_fixture(1);
+        let mut system = System::new();
+        let key_store = ncch::key_store::NcchKeyStore::default();
+
+        assert_eq!(
+            system.load_ncsd_with_key_store(
+                std::io::Cursor::new(image.clone()),
+                &key_store,
+            ),
+            Ok(ImageFormat::Ncsd)
+        );
+        assert!(system.ncsd_session.is_some());
+        assert!(
+            !system
+                .attach_ncsd_romfs_with_key_store(
+                    std::io::Cursor::new(image),
+                    &key_store,
+                )
+                .unwrap()
+        );
+        assert!(system.romfs.is_none());
+    }
+
+    #[test]
+    fn encrypted_ncsd_key_store_path_fails_clearly_when_key_x_is_missing() {
+        let mut image = ipc_svc_ncsd_cartridge_fixture(1);
+        // Clear NCCH flag byte 7's NoCrypto bit in partition zero.
+        image[0x4000 + 0x18F] &= !0x04;
+        let mut system = System::new();
+        let error = system
+            .load_ncsd_with_key_store(
+                std::io::Cursor::new(image),
+                &ncch::key_store::NcchKeyStore::default(),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("KeyX"));
+        assert!(system.ncsd_session.is_none());
+    }
+
+    #[test]
     fn attach_ncsd_romfs_reports_missing_region_without_serving_a_romfs() {
         let mut system = System::new();
         let image = ipc_svc_ncsd_cartridge_fixture(1);
