@@ -12388,8 +12388,7 @@ fn truncate_text_to_width(
     weight: font::TextWeight,
 ) -> String {
     let max_width = max_width.max(1);
-    if text.ends_with('…')
-        && font::measure_text_with_weight(text, text_scale, weight) <= max_width
+    if text.ends_with('…') && font::measure_text_with_weight(text, text_scale, weight) <= max_width
     {
         return text.to_owned();
     }
