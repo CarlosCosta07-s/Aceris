@@ -325,6 +325,10 @@ pub struct System {
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
     /// `y2r:u` YUV->RGB converter state.
     y2r: crate::services::y2r::Y2r,
+    /// Events handed out by offline stub services, keyed by service/purpose.
+    stub_events: std::collections::BTreeMap<&'static str, u32>,
+    /// State of the deterministic `ps:ps` random generator.
+    ps_random_state: u64,
     /// Configuration savegame served by cfg:u/cfg:s/cfg:i. It survives game
     /// loads, like the console's system save data.
     config_savegame: crate::services::cfg::ConfigSavegame,
@@ -459,11 +463,11 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("ir:USER", StubKind::Unsupported),
     ("y2r:u", StubKind::Y2r),
     ("ldr:ro", StubKind::Unsupported),
-    ("cecd:u", StubKind::Unsupported),
+    ("cecd:u", StubKind::Cecd),
     ("boss:U", StubKind::Unsupported),
     ("boss:P", StubKind::Unsupported),
     ("act:u", StubKind::Unsupported),
-    ("mic:u", StubKind::Unsupported),
+    ("mic:u", StubKind::Mic),
     ("news:u", StubKind::Unsupported),
     ("nim:aoc", StubKind::Unsupported),
     ("nim:u", StubKind::Unsupported),
@@ -477,13 +481,13 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("dlp:CLNT", StubKind::Unsupported),
     ("dlp:FKCL", StubKind::Unsupported),
     ("qtm:u", StubKind::Unsupported),
-    ("ps:ps", StubKind::Unsupported),
+    ("ps:ps", StubKind::Ps),
     ("ptm:play", StubKind::Unsupported),
     ("ptm:gets", StubKind::Unsupported),
     ("ptm:sets", StubKind::Unsupported),
     ("mvd:STD", StubKind::Unsupported),
     ("pxi:dev", StubKind::Unsupported),
-    ("err:f", StubKind::Unsupported),
+    ("err:f", StubKind::ErrF),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -500,12 +504,28 @@ enum StubKind {
     Frd,
     /// `y2r:u`: YUV->RGB conversion for video playback.
     Y2r,
+    /// `cecd:u`: StreetPass box; no messages, change event never fires.
+    Cecd,
+    /// `mic:u`: sampling accepted; the shared buffer stays silent.
+    Mic,
+    /// `ps:ps`: random bytes and device identifiers.
+    Ps,
+    /// `err:f`: fatal error reports are recorded in the unhandled log.
+    ErrF,
     /// `am:u`: the session opens (libctru `amInit`), but no title-management
     /// command is modelled; real requests are recorded as unimplemented.
     Am,
 }
 
 const RESULT_GSP_RENDERING_RIGHT_BUSY: u32 = 0xC840_2BF0;
+
+/// Normal words (result included) in a lenient reply to an unimplemented command.
+const LENIENT_REPLY_WORDS: u32 = 8;
+
+/// Result returned by ac GetConnectResult while Aceris stays offline
+/// (summary "not supported", module AC; the exact code a console returns
+/// without a network is not verified).
+const RESULT_AC_NOT_CONNECTED: u32 = 0xE0A0_9D2E;
 /// Result returned by GX commands that require rendering rights.
 const RESULT_GSP_NO_RIGHT: u32 = 0xD820_2A06;
 
@@ -803,6 +823,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.cpu = Arm11Core::new();
@@ -844,6 +865,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         Ok(ImageFormat::ThreeDsx)
@@ -981,6 +1003,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
@@ -1088,6 +1111,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -1202,6 +1226,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -1484,6 +1509,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -3478,20 +3504,256 @@ impl System {
             StubKind::Unsupported => None,
             StubKind::Ndm => self.dispatch_ndm_request(message),
             StubKind::PtmSysm => Self::dispatch_ptm_sysm_request(message),
-            StubKind::Ac => match command >> 16 {
-                0x01 | 0x40 => Some(ok),
-                0x0D => Some(vec![command | 0x80, 0, 0]), // GetWifiStatus: not connected
-                _ => None,
-            },
+            StubKind::Ac => self.dispatch_ac_request(&message),
             StubKind::Am => None,
-            StubKind::Y2r => self.dispatch_y2r_request(&message),
-            StubKind::Frd => match command >> 16 {
-                0x01 | 0x02 => Some(vec![command | 0x80, 0, 0]), // HasLoggedIn / IsOnline
+            StubKind::Cecd => match command >> 16 {
+                // GetCecStateAbbreviated: idle.
+                0x0E => Some(vec![command | 0x80, 0, 1]),
+                // GetCecInfoEventHandle / GetChangeStateEventHandle.
+                0x0F | 0x10 => self
+                    .stub_event(if command >> 16 == 0x0F {
+                        "cecd:info"
+                    } else {
+                        "cecd:state"
+                    })
+                    .map(|event| vec![command | 0x42, 0, 0, event]),
+                // Open/Read/Write message box files: the box does not exist.
+                0x01..=0x0D => Some(vec![command | 0x40, RESULT_FS_NOT_FOUND]),
                 _ => None,
             },
+            StubKind::Mic => match command >> 16 {
+                // MapSharedMem, UnmapSharedMem, StartSampling, AdjustSampling,
+                // StopSampling, SetGain, SetPower, SetIirFilter, SetClamp,
+                // SetAllowShellClosed, SetClientVersion.
+                0x01..=0x05 | 0x08 | 0x0A | 0x0C | 0x0D | 0x0E | 0x10 => {
+                    if command >> 16 == 0x08 {
+                        Some(vec![command | 0x80, 0, 0]) // IsSampling: no
+                    } else {
+                        Some(ok)
+                    }
+                }
+                0x06 => self
+                    .stub_event("mic:buffer_full")
+                    .map(|event| vec![0x0006_0042, 0, 0, event]),
+                0x09 => Some(vec![command | 0x80, 0, 0x27]), // GetGain
+                0x0B => Some(vec![command | 0x80, 0, 1]),    // GetPower
+                0x0F => Some(vec![command | 0x80, 0, 0]),    // GetClamp
+                _ => None,
+            },
+            StubKind::Ps => self.dispatch_ps_request(&message),
+            StubKind::ErrF => {
+                // ThrowFatalError(FatalErrorInfo): type, revision, result code, ...
+                let parameters = message.normal_parameters();
+                let word = |index: usize| parameters.get(index).copied().unwrap_or(0);
+                self.unhandled.insert(format!(
+                    "err:f fatal error reported: type {} result {:#010X} pc {:#010X}",
+                    word(0) & 0xFF,
+                    word(1),
+                    word(2)
+                ));
+                Some(ok)
+            }
+            StubKind::Y2r => self.dispatch_y2r_request(&message),
+            StubKind::Frd => self.dispatch_frd_request(&message),
         };
         reply
             .unwrap_or_else(|| self.unimplemented_command(name, raw_header, RESULT_INVALID_COMMAND))
+    }
+
+    /// An event owned by a stub service, created on first use.
+    fn stub_event(&mut self, key: &'static str) -> Option<u32> {
+        if let Some(event) = self.stub_events.get(key) {
+            return Some(*event);
+        }
+        let event = self
+            .ncsd_session
+            .as_mut()?
+            .create_event_handle(crate::loader::ncsd::session::kernel::EventResetType::OneShot)
+            .ok()?;
+        self.stub_events.insert(key, event);
+        Some(event)
+    }
+
+    /// Handles passed in a request's translation section.
+    fn request_handles(message: &IpcMessage<'_>) -> Vec<u32> {
+        message
+            .translation_parameters()
+            .map(|items| {
+                items
+                    .iter()
+                    .flat_map(|item| match item {
+                        crate::loader::ncsd::session::ipc::IpcTranslationParameter::Handles {
+                            handles,
+                            requests_process_id: false,
+                            ..
+                        } => handles.to_vec(),
+                        _ => Vec::new(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Signals every event passed in the request (ac's async completions).
+    fn signal_request_events(&mut self, message: &IpcMessage<'_>) {
+        let handles = Self::request_handles(message);
+        if let Some(session) = self.ncsd_session.as_mut() {
+            for handle in handles {
+                let _ = session.signal_event_handle(handle);
+            }
+        }
+    }
+
+    /// Writes `bytes` into the caller's receiving static buffer `index` and
+    /// returns the (descriptor, address) pair for the reply.
+    fn reply_static_buffer(&mut self, index: u32, bytes: &[u8]) -> Option<(u32, u32)> {
+        let session = self.ncsd_session.as_mut()?;
+        let tls = session.current_tls_address()?;
+        let descriptor = session.read_memory_u32(tls + 0x180 + index * 8).ok()?;
+        let address = session.read_memory_u32(tls + 0x184 + index * 8).ok()?;
+        let capacity = (descriptor >> 14) as usize;
+        let size = bytes.len().min(capacity);
+        session.write_memory_bytes(address, &bytes[..size]).ok()?;
+        Some((((size as u32) << 14) | (index << 10) | 2, address))
+    }
+
+    /// `ac:u`/`ac:i`: the console has no network connection. Asynchronous
+    /// connects complete immediately (their event is signalled) and report
+    /// failure, so games show their offline path instead of waiting.
+    fn dispatch_ac_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        let ok = vec![(command << 16) | 0x40, 0];
+        let value = |value: u32| vec![(command << 16) | 0x80, 0, value];
+        Some(match command {
+            // CreateDefaultConfig / SetRequestEulaVersion return a 0x200-byte config.
+            0x01 | 0x2D => {
+                let (descriptor, address) = self.reply_static_buffer(0, &[0u8; 0x200])?;
+                vec![(command << 16) | 0x42, 0, descriptor, address]
+            }
+            // ConnectAsync / CloseAsync: complete now.
+            0x04 | 0x08 => {
+                self.signal_request_events(message);
+                ok
+            }
+            0x05 => vec![0x0005_0040, RESULT_AC_NOT_CONNECTED], // GetConnectResult
+            0x09 => ok,                                         // GetCloseResult
+            0x0A => value(0),                                   // GetLastErrorCode
+            0x0C => value(0),                                   // GetStatus: disconnected
+            0x0D => value(0),                                   // GetWifiStatus: none
+            0x27 => value(0),                                   // GetInfraPriority
+            0x30 | 0x40 => ok, // RegisterDisconnectEvent / SetClientVersion
+            0x3E => value(0),  // IsConnected: no
+            _ => return None,
+        })
+    }
+
+    /// `frd:u`/`frd:a`: a local account that is never logged in.
+    fn dispatch_frd_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        let ok = vec![(command << 16) | 0x40, 0];
+        let value = |value: u32| vec![(command << 16) | 0x80, 0, value];
+        Some(match command {
+            0x01 | 0x02 => value(0), // HasLoggedIn / IsOnline
+            // GetMyFriendKey: principal id, padding, local friend code (none).
+            0x05 => vec![0x0005_0140, 0, 0, 0, 0, 0],
+            // GetMyPreference: public mode, show game name, show history.
+            0x06 => vec![0x0006_0100, 0, 0, 0, 0],
+            // GetMyProfile: region, country, area, language, platform.
+            0x07 => {
+                let profile = [
+                    crate::services::CFG_REGION_USA,
+                    self.config_savegame.country(),
+                    0,
+                    self.config_savegame.language(),
+                    2,
+                    0,
+                    0,
+                    0,
+                ];
+                vec![
+                    0x0007_00C0,
+                    0,
+                    u32::from_le_bytes(profile[..4].try_into().unwrap()),
+                    u32::from_le_bytes(profile[4..].try_into().unwrap()),
+                ]
+            }
+            // GetMyPresence: 0x12C bytes, all empty.
+            0x08 => {
+                let (descriptor, address) = self.reply_static_buffer(0, &[0u8; 0x12C])?;
+                vec![0x0008_0042, 0, descriptor, address]
+            }
+            // GetMyScreenName: the console user name, 11 UTF-16 units.
+            0x09 => {
+                let mut bytes = [0u8; 0x18];
+                for (index, unit) in self
+                    .config_savegame
+                    .username()
+                    .encode_utf16()
+                    .take(10)
+                    .enumerate()
+                {
+                    bytes[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+                }
+                let mut reply = vec![0x0009_01C0, 0];
+                reply.extend(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|word| u32::from_le_bytes(word.try_into().unwrap())),
+                );
+                reply
+            }
+            0x0B => value(1), // GetMyLocalAccountId
+            // GetFriendKeyList(offset, max): no friends.
+            0x11 => {
+                let (descriptor, address) = self.reply_static_buffer(0, &[])?;
+                vec![0x0011_0082, 0, 0, descriptor, address]
+            }
+            // Login(event): completes immediately, offline.
+            0x03 => {
+                self.signal_request_events(message);
+                ok
+            }
+            0x32 => ok, // SetClientSdkVersion
+            _ => return None,
+        })
+    }
+
+    /// `ps:ps`: random bytes and fixed device identifiers.
+    fn dispatch_ps_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        let parameters = message.normal_parameters();
+        let param = |index: usize| parameters.get(index).copied().unwrap_or(0);
+        Some(match command {
+            // GenerateRandomBytes(size, mapped buffer).
+            0x0D => {
+                let (size, address) = Self::first_mapped_buffer(message)?;
+                let size = param(0).min(size).min(0x1_0000) as usize;
+                if self.ps_random_state == 0 {
+                    self.ps_random_state = 0x9E37_79B9_7F4A_7C15;
+                }
+                let mut bytes = Vec::with_capacity(size);
+                while bytes.len() < size {
+                    // xorshift64*
+                    let mut x = self.ps_random_state;
+                    x ^= x >> 12;
+                    x ^= x << 25;
+                    x ^= x >> 27;
+                    self.ps_random_state = x;
+                    bytes.extend(x.wrapping_mul(0x2545_F491_4F6C_DD1D).to_le_bytes());
+                }
+                bytes.truncate(size);
+                let session = self.ncsd_session.as_mut()?;
+                if session.write_memory_bytes(address, &bytes).is_err() {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ADDRESS]);
+                }
+                vec![0x000D_0040, 0]
+            }
+            // GetLocalFriendCodeSeed: u64.
+            0x0A => vec![0x000A_00C0, 0, 0xACE1_5000, 0x0000_0001],
+            // GetDeviceId.
+            0x0B => vec![0x000B_0080, 0, 0xACE1_5001],
+            _ => return None,
+        })
     }
 
     /// Handles `y2r:u` (command IDs from 3dbrew "Y2R Services").
@@ -3761,7 +4023,11 @@ impl System {
             self.unhandled.insert(format!(
                 "{service} command 0x{raw_header:08X} (answered success)"
             ));
-            vec![command | 0x40, 0]
+            // Success plus zeroed output words, so callers that read fields
+            // after the result see zeros instead of their own request words.
+            let mut reply = vec![command | (LENIENT_REPLY_WORDS << 6), 0];
+            reply.resize(1 + LENIENT_REPLY_WORDS as usize, 0);
+            reply
         } else {
             self.unhandled
                 .insert(format!("{service} command 0x{raw_header:08X}"));
@@ -7833,6 +8099,9 @@ mod tests {
             b"xtst:S",
             b"ir:rst",
             b"y2r:u",
+            b"ps:ps",
+            b"err:f",
+            b"mic:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -8488,7 +8757,7 @@ mod tests {
         system.set_lenient_unimplemented_commands(true);
         assert_eq!(
             system.dispatch_stub_request(index, message),
-            vec![0x0001_0040, 0]
+            vec![0x0001_0200, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         assert!(
             system
@@ -14945,6 +15214,145 @@ mod tests {
             "{:?}",
             system.unhandled_requests()
         );
+    }
+
+    #[test]
+    fn offline_network_services_answer_coherently() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(40)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let mut ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
+            let handle = open_hle_service(system, service);
+            let reply = write_tls_ipc_request(system, handle, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+
+        // ac: ConnectAsync completes at once (event signalled) and fails.
+        let event = system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .create_event_handle(crate::loader::ncsd::session::kernel::EventResetType::OneShot)
+            .unwrap();
+        let connect = [
+            0x0004_0006,
+            0x20,
+            0,
+            0,
+            event,
+            (0x200 << 14) | (1 << 10) | 2,
+            scratch,
+        ];
+        assert_eq!(ask(&mut system, b"ac:u", &connect, 2), [0x0004_0040, 0]);
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(event),
+            Some(true)
+        );
+        assert_eq!(
+            ask(&mut system, b"ac:u", &[0x0005_0002, 0x20, 0], 2),
+            [0x0005_0040, RESULT_AC_NOT_CONNECTED]
+        );
+        assert_eq!(
+            ask(&mut system, b"ac:u", &[0x000C_0000], 3),
+            [0x000C_0080, 0, 0]
+        );
+
+        // frd: offline account whose screen name is the console user name.
+        assert_eq!(
+            ask(&mut system, b"frd:u", &[0x0001_0000], 3),
+            [0x0001_0080, 0, 0]
+        );
+        let name = ask(&mut system, b"frd:u", &[0x0009_0000], 8);
+        assert_eq!(name[0], 0x0009_01C0);
+        assert_eq!(name[2], u32::from(b'A') | (u32::from(b'c') << 16));
+
+        // ps:ps: random bytes fill the mapped buffer.
+        assert_eq!(
+            ask(
+                &mut system,
+                b"ps:ps",
+                &[0x000D_0042, 16, (16 << 4) | 12, scratch],
+                2
+            ),
+            [0x000D_0040, 0]
+        );
+        let mut random = [0u8; 16];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(scratch, &mut random)
+            .unwrap();
+        assert!(random.iter().any(|byte| *byte != 0));
+
+        // mic: sampling is accepted; err:f reports land in the log.
+        assert_eq!(
+            ask(&mut system, b"mic:u", &[0x0008_0000], 3),
+            [0x0008_0080, 0, 0]
+        );
+        assert_eq!(
+            ask(
+                &mut system,
+                b"err:f",
+                &[
+                    0x0001_0800,
+                    3,
+                    0xD900_1234,
+                    0x0010_0000,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                2
+            ),
+            [0x0001_0040, 0]
+        );
+        let log = system.unhandled_requests();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].contains("0xD9001234"));
     }
 
     #[test]
