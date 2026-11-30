@@ -8,6 +8,8 @@ use aceris_common::{Error, Result};
 use std::{fs::File, io::Read, path::Path};
 
 pub mod cia;
+/// Importer for caller-provided AES keys and title seeds.
+pub mod crypto_config;
 pub mod ncsd;
 /// Parser and RGB565 icon decoder for 3DS SMDH title metadata.
 pub mod smdh;
