@@ -628,6 +628,31 @@ impl Arm11ProcessSession {
             .map(|core| core.cp15().tpidruro())
     }
 
+    /// Returns the caller-side capacity and address pair in a TLS static-buffer slot.
+    ///
+    /// The slot starts with an IPC static-buffer descriptor and is followed by
+    /// the guest address supplied by the caller. Both the descriptor type and
+    /// its encoded index are checked before the address is exposed to an HLE service.
+    pub fn current_thread_static_buffer(&mut self, buffer_index: u8) -> Option<(u32, u32)> {
+        let tls_address = self.current_tls_address()?;
+        let entry_address = self
+            .address_space
+            .thread_local_static_buffer_descriptor_address(tls_address, buffer_index)?;
+        let descriptor = self.read_memory_u32(entry_address).ok()?;
+        let address = self
+            .read_memory_u32(entry_address.checked_add(4)?)
+            .ok()?;
+
+        if (descriptor >> 1) & 0x7 != 1
+            || descriptor & 0x0000_03F1 != 0
+            || (descriptor >> 10) & 0x0F != u32::from(buffer_index)
+        {
+            return None;
+        }
+
+        Some((descriptor >> 14, address))
+    }
+
     /// Copies the active thread's ARM11 register bank for a host-side SVC bridge.
     pub fn current_registers(&self) -> Option<[u32; 16]> {
         self.scheduler.current_core().map(|core| core.regs)
