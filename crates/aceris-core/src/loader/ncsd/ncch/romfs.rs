@@ -712,6 +712,14 @@ impl<R: Read + Seek> RomFsLevel3Reader<R> {
             .read_exact(&mut bytes)
             .map_err(|_| RomFsError::InvalidLevel3Header("header is truncated"))?;
         let header = Level3Header::parse(&bytes, level3_size_bytes)?;
+        let actual = inner
+            .seek(SeekFrom::Start(0))
+            .map_err(|error| RomFsError::ReaderFailure(error.to_string()))?;
+        if actual != 0 {
+            return Err(RomFsError::ReaderFailure(
+                "reader did not rewind to Level 3 offset zero".to_owned(),
+            ));
+        }
 
         Ok(Self {
             inner,
@@ -1054,6 +1062,57 @@ impl<R: Read + Seek> RomFsLevel3Reader<R> {
             .read_exact(&mut bytes)
             .map_err(|error| RomFsError::ReaderFailure(error.to_string()))?;
         Ok(u32::from_le_bytes(bytes))
+    }
+}
+
+impl<R: Read + Seek> Read for RomFsLevel3Reader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+
+        let position = self.inner.stream_position()?;
+        if position >= self.level3_size_bytes {
+            return Ok(0);
+        }
+        let remaining = self.level3_size_bytes - position;
+        let readable = buffer
+            .len()
+            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        self.inner.read(&mut buffer[..readable])
+    }
+}
+
+impl<R: Read + Seek> Seek for RomFsLevel3Reader<R> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let current = self.inner.stream_position()?;
+        let target = match from {
+            SeekFrom::Start(offset) => i128::from(offset),
+            SeekFrom::Current(offset) => i128::from(current) + i128::from(offset),
+            SeekFrom::End(offset) => i128::from(self.level3_size_bytes) + i128::from(offset),
+        };
+
+        if !(0..=i128::from(self.level3_size_bytes)).contains(&target) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek is outside the RomFS Level 3 image",
+            ));
+        }
+
+        let target = u64::try_from(target).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid RomFS Level 3 image position",
+            )
+        })?;
+        let actual = self.inner.seek(SeekFrom::Start(target))?;
+        if actual != target {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "underlying reader did not seek to the requested Level 3 position",
+            ));
+        }
+        Ok(target)
     }
 }
 
@@ -2004,6 +2063,27 @@ mod tests {
 
         data[0x6E..0x73].copy_from_slice(b"HELLO");
         data
+    }
+
+    #[test]
+    fn level3_reader_exposes_bounded_read_and_seek_from_image_start() {
+        let image = valid_level3_image();
+        let expected = image.clone();
+        let mut reader = RomFsLevel3Reader::new(Cursor::new(image), 0x80).unwrap();
+
+        let mut header = [0u8; LEVEL3_HEADER_SIZE];
+        reader.read_exact(&mut header).unwrap();
+        assert_eq!(header.as_slice(), &expected[..LEVEL3_HEADER_SIZE]);
+
+        assert_eq!(reader.seek(SeekFrom::End(-5)).unwrap(), 0x7B);
+        let mut tail = [0u8; 16];
+        assert_eq!(reader.read(&mut tail).unwrap(), 5);
+        assert_eq!(&tail[..5], &expected[0x7B..0x80]);
+        assert_eq!(reader.read(&mut tail).unwrap(), 0);
+        assert_eq!(
+            reader.seek(SeekFrom::Start(0x81)).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     fn valid_nested_level3_image() -> Vec<u8> {
