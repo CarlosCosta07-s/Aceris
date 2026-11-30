@@ -260,12 +260,12 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
         }
     }
 
-    match (language, theme, motion_enabled, wallpaper_enabled) {
-        (Some(language), Some(theme), Some(motion_enabled), Some(wallpaper_enabled)) => UiPreferences {
+    match (language, theme, motion_enabled) {
+        (Some(language), Some(theme), Some(motion_enabled)) => UiPreferences {
             language,
             theme,
             motion_enabled,
-            wallpaper_enabled,
+            wallpaper_enabled: wallpaper_enabled.unwrap_or(true),
         },
         _ => UiPreferences::default(),
     }
@@ -13425,6 +13425,29 @@ mod tests {
         };
         save_ui_preferences(&directory, preferences).unwrap();
         assert_eq!(load_ui_preferences(&directory), preferences);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn older_ui_preferences_keep_their_values_and_default_to_gradient() {
+        let directory = std::env::temp_dir().join(format!("aceris-ui-prefs-old-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(UI_PREFERENCES_FILE),
+            format!(
+                "{UI_PREFERENCES_MAGIC}\\nlanguage=en\\ntheme=ocean\\nmotion=false\\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            load_ui_preferences(&directory),
+            UiPreferences {
+                language: UiLanguage::English,
+                theme: UiTheme::Ocean,
+                motion_enabled: false,
+                wallpaper_enabled: true,
+            }
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
