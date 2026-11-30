@@ -302,7 +302,7 @@ impl AndroidWallpaper {
                 .unwrap_or_default()
         });
         if paths.is_empty() {
-            return Err("a pasta precisa conter ao menos um quadro .rgba 400×480".to_string());
+            return Err("a pasta precisa conter imagens PNG/JPEG/WebP ou quadros .rgba 400×480".to_string());
         }
         if paths.len() > Self::MAX_FRAMES {
             return Err(format!(
