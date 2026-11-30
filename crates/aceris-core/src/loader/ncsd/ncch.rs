@@ -28,6 +28,7 @@ const CONTENT_SIZE_OFFSET: usize = 0x104;
 const PARTITION_ID_OFFSET: usize = 0x108;
 const MAKER_CODE_OFFSET: usize = 0x110;
 const VERSION_OFFSET: usize = 0x112;
+const CONTENT_LOCK_SEED_VERIFICATION_OFFSET: usize = 0x114;
 const PROGRAM_ID_OFFSET: usize = 0x118;
 const LOGO_HASH_OFFSET: usize = 0x130;
 const PRODUCT_CODE_OFFSET: usize = 0x150;
@@ -161,6 +162,10 @@ pub struct NcchHeader {
     pub partition_id: [u8; 8],
     pub maker_code: [u8; 2],
     pub version: u16,
+    /// First 16 bytes of the NCCH RSA signature, used as the primary KeyY.
+    pub signature_key_y: [u8; 16],
+    /// Seed-verification word stored at NCCH offset 0x114.
+    pub content_lock_seed_verification: u32,
     pub program_id: u64,
     pub product_code: [u8; 16],
     pub extended_header_size: u32,
@@ -311,6 +316,13 @@ impl NcchHeader {
                 .ok_or(NcchError::InvalidHeader("maker code is truncated"))?,
             version: read_u16_le(data, VERSION_OFFSET)
                 .ok_or(NcchError::InvalidHeader("version field is truncated"))?,
+            signature_key_y: read_array::<16>(data, 0)
+                .ok_or(NcchError::InvalidHeader("NCCH signature is truncated"))?,
+            content_lock_seed_verification: read_u32_le(
+                data,
+                CONTENT_LOCK_SEED_VERIFICATION_OFFSET,
+            )
+            .ok_or(NcchError::InvalidHeader("content-lock seed verification field is truncated"))?,
             program_id: read_u64_le(data, PROGRAM_ID_OFFSET)
                 .ok_or(NcchError::InvalidHeader("program ID is truncated"))?,
             product_code: read_array::<16>(data, PRODUCT_CODE_OFFSET)
@@ -528,6 +540,51 @@ impl NcchHeader {
     /// KeyX material or decrypt the content.
     pub fn content_keyslot(&self) -> Result<u8, crypto::NcchCryptoError> {
         crypto::content_keyslot(self.flags[3])
+    }
+
+    /// Returns whether this NCCH requires a title-unique content-lock seed.
+    pub const fn requires_content_lock_seed(&self) -> bool {
+        self.flags[7] & 0x20 != 0
+    }
+
+    /// Derives the menu-info and content AES normal keys using caller-supplied
+    /// KeyX material and, when required, the caller-supplied title seed.
+    ///
+    /// The menu KeyX belongs to slot 0x2C. The content KeyX must belong to the
+    /// slot selected by [content_keyslot]. When the crypto method selects
+    /// slot 0x2C, pass the same KeyX for both arguments. FixedCryptoKey debug
+    /// content is rejected because Aceris does not embed fixed debug keys.
+    pub fn derive_ncch_keys(
+        &self,
+        menu_info_key_x: [u8; crypto::AES_BLOCK_SIZE],
+        content_key_x: [u8; crypto::AES_BLOCK_SIZE],
+        seed: Option<[u8; crypto::AES_BLOCK_SIZE]>,
+    ) -> Result<crypto::NcchKeys, crypto::NcchCryptoError> {
+        if self.flags[7] & 0x01 != 0 {
+            return Err(crypto::NcchCryptoError::FixedCryptoKeyUnsupported);
+        }
+
+        let content_key_y = if self.requires_content_lock_seed() {
+            let seed = seed.ok_or(crypto::NcchCryptoError::MissingContentLockSeed)?;
+            let actual =
+                crypto::content_lock_seed_verification_hash(seed, self.program_id);
+            if actual != self.content_lock_seed_verification {
+                return Err(crypto::NcchCryptoError::ContentLockSeedMismatch {
+                    expected: self.content_lock_seed_verification,
+                    actual,
+                });
+            }
+            crypto::derive_seeded_key_y(self.signature_key_y, seed)
+        } else {
+            self.signature_key_y
+        };
+
+        Ok(crypto::derive_ncch_keys(
+            self.signature_key_y,
+            menu_info_key_x,
+            content_key_x,
+            content_key_y,
+        ))
     }
 
     /// Returns the two low-order content-form bits from NCCH flag byte 5.
@@ -1318,6 +1375,89 @@ mod tests {
             Ok([
                 0x31, 0x30, 0x53, 0x49, 0x52, 0x45, 0x43, 0x41, 0x03, 0, 0, 0, 0, 0, 0, 0,
             ])
+        );
+    }
+
+    #[test]
+    fn derives_ncch_menu_and_content_keys_from_header_and_user_key_x_values() {
+        let mut bytes = valid_header();
+        bytes[..16].copy_from_slice(&[
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+            0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+        ]);
+        bytes[FLAGS_OFFSET + 7] = 0;
+        let parsed = NcchHeader::parse(&bytes, 0x1_0000).unwrap();
+        let menu_key_x = [0x11; 16];
+        let content_key_x = [0x22; 16];
+        let keys = parsed
+            .derive_ncch_keys(menu_key_x, content_key_x, None)
+            .unwrap();
+        assert_eq!(
+            keys.menu_info,
+            crypto::derive_normal_key(menu_key_x, parsed.signature_key_y)
+        );
+        assert_eq!(
+            keys.content,
+            crypto::derive_normal_key(content_key_x, parsed.signature_key_y)
+        );
+    }
+
+    #[test]
+    fn seed_crypto_requires_and_verifies_title_seed_before_deriving_content_key() {
+        let seed = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+            0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+        ];
+        let mut bytes = valid_header();
+        bytes[..16].copy_from_slice(&[
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+        ]);
+        bytes[FLAGS_OFFSET + 7] = 0x20;
+        let program_id = u64::from_le_bytes(
+            bytes[PROGRAM_ID_OFFSET..PROGRAM_ID_OFFSET + 8]
+                .try_into()
+                .unwrap(),
+        );
+        write_u32(
+            &mut bytes,
+            CONTENT_LOCK_SEED_VERIFICATION_OFFSET,
+            crypto::content_lock_seed_verification_hash(seed, program_id),
+        );
+
+        let parsed = NcchHeader::parse(&bytes, 0x1_0000).unwrap();
+        assert!(parsed.requires_content_lock_seed());
+        assert_eq!(
+            parsed.derive_ncch_keys([0x31; 16], [0x42; 16], None),
+            Err(crypto::NcchCryptoError::MissingContentLockSeed)
+        );
+        assert!(matches!(
+            parsed.derive_ncch_keys([0x31; 16], [0x42; 16], Some([0xFF; 16])),
+            Err(crypto::NcchCryptoError::ContentLockSeedMismatch { .. })
+        ));
+
+        let keys = parsed
+            .derive_ncch_keys([0x31; 16], [0x42; 16], Some(seed))
+            .unwrap();
+        let seeded_key_y = crypto::derive_seeded_key_y(parsed.signature_key_y, seed);
+        assert_eq!(
+            keys.content,
+            crypto::derive_normal_key([0x42; 16], seeded_key_y)
+        );
+        assert_eq!(
+            keys.menu_info,
+            crypto::derive_normal_key([0x31; 16], parsed.signature_key_y)
+        );
+    }
+
+    #[test]
+    fn fixed_crypto_key_content_is_not_mistaken_for_a_retail_scrambled_key() {
+        let mut bytes = valid_header();
+        bytes[FLAGS_OFFSET + 7] = 0x01;
+        let parsed = NcchHeader::parse(&bytes, 0x1_0000).unwrap();
+        assert_eq!(
+            parsed.derive_ncch_keys([0; 16], [0; 16], None),
+            Err(crypto::NcchCryptoError::FixedCryptoKeyUnsupported)
         );
     }
 
