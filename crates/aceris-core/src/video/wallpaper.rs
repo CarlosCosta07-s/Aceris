@@ -86,12 +86,13 @@ pub fn load_cover_art(path: &Path) -> Option<(u16, u16, Vec<u8>)> {
         return None;
     }
 
-    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_COVER_DIMENSION);
     limits.max_image_height = Some(MAX_COVER_DIMENSION);
     limits.max_alloc = Some(MAX_COVER_PIXELS * 4);
-    let decoded = reader.limits(limits).decode().ok()?;
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
 
     let (width, height) = decoded.dimensions();
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_COVER_PIXELS {
