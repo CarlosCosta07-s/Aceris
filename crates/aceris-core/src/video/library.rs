@@ -7,7 +7,7 @@ use super::font;
 use super::frontend::{VirtualControlPositions, VirtualControlPreset};
 use crate::game_identity::GameIdentity;
 use crate::loader::ncsd::NcsdImageReader;
-use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhIcon};
+use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhApplicationTitle, SmdhIcon};
 use crate::loader::threedsx::ThreeDsxImage;
 use aceris_common::{brand, ui};
 use std::collections::HashMap;
@@ -202,6 +202,8 @@ pub enum VirtualControlEditScope {
 pub struct Library {
     entries: Vec<Entry>,
     smdh_icons: HashMap<PathBuf, SmdhIcon>,
+    /// Localized SMDH title metadata, loaded alongside icons and never during rendering.
+    smdh_titles: HashMap<PathBuf, SmdhApplicationTitle>,
     selected: usize,
     first_visible: usize,
     directory_label: String,
@@ -868,39 +870,46 @@ fn scan_path_identity(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Loads SMDH icons once when the library is built/refreshed.
-/// 3DSX uses sidecar or embedded metadata; NCSD images use the verified ExeFS
-/// icon from a NoCrypto program partition. Rendering never performs disk I/O.
-fn load_smdh_icon_cache(entries: &[Entry]) -> HashMap<PathBuf, SmdhIcon> {
+/// Loads SMDH artwork and localized title metadata once when the library is
+/// built or refreshed. Rendering never performs disk I/O.
+fn load_smdh_caches(
+    entries: &[Entry],
+) -> (
+    HashMap<PathBuf, SmdhIcon>,
+    HashMap<PathBuf, SmdhApplicationTitle>,
+) {
     let mut icons = HashMap::new();
+    let mut titles = HashMap::new();
     for entry in entries {
         let extension = entry
             .path
             .extension()
             .and_then(|extension| extension.to_str());
-        let icon = match extension {
+        let metadata = match extension {
             Some(extension) if extension.eq_ignore_ascii_case("3dsx") => {
-                load_3dsx_smdh_icon(&entry.path)
+                load_3dsx_smdh(&entry.path)
             }
             Some(extension)
                 if extension.eq_ignore_ascii_case("3ds")
                     || extension.eq_ignore_ascii_case("cci") =>
             {
-                load_ncsd_smdh_icon(&entry.path)
+                load_ncsd_smdh(&entry.path)
             }
             _ => None,
         };
-        if let Some(icon) = icon {
-            icons.insert(entry.path.clone(), icon);
+        if let Some(metadata) = metadata {
+            if let Some(title) = metadata.first_available_title() {
+                titles.insert(entry.path.clone(), title.clone());
+            }
+            icons.insert(entry.path.clone(), metadata.large_icon);
         }
     }
-    icons
+    (icons, titles)
 }
 
-/// Extracts the standard ExeFS icon only from a cleartext NCCH program.
-/// The ExeFS superblock and selected file digest are verified by the loader
-/// before SMDH bytes are decoded; encrypted images are intentionally skipped.
-fn load_ncsd_smdh_icon(path: &Path) -> Option<SmdhIcon> {
+/// Extracts and validates SMDH from the standard ExeFS icon of a cleartext
+/// NCCH program. Encrypted images are intentionally skipped.
+fn load_ncsd_smdh(path: &Path) -> Option<Smdh> {
     let image = NcsdImageReader::open(File::open(path).ok()?).ok()?;
     let program = image.open_primary_ncch().ok()?;
     if !program.header().declares_no_crypto() {
@@ -910,10 +919,10 @@ fn load_ncsd_smdh_icon(path: &Path) -> Option<SmdhIcon> {
     let mut icon_file = program.open_verified_exefs_file_reader("icon").ok()??;
     let mut bytes = vec![0; SMDH_FILE_SIZE];
     icon_file.read_exact(&mut bytes).ok()?;
-    Smdh::parse(&bytes).ok().map(|metadata| metadata.large_icon)
+    Smdh::parse(&bytes).ok()
 }
 
-fn load_3dsx_smdh_icon(path: &Path) -> Option<SmdhIcon> {
+fn load_3dsx_smdh(path: &Path) -> Option<Smdh> {
     for extension in ["smdh", "SMDH"] {
         let sidecar = path.with_extension(extension);
         let Ok(mut file) = File::open(sidecar) else {
@@ -922,18 +931,14 @@ fn load_3dsx_smdh_icon(path: &Path) -> Option<SmdhIcon> {
         let mut bytes = vec![0; SMDH_FILE_SIZE];
         if file.read_exact(&mut bytes).is_ok() {
             if let Ok(metadata) = Smdh::parse(&bytes) {
-                return Some(metadata.large_icon);
+                return Some(metadata);
             }
         }
     }
 
     let mut file = File::open(path).ok()?;
     let image = ThreeDsxImage::parse_reader(&mut file).ok()?;
-    image
-        .read_smdh(&mut file)
-        .ok()
-        .flatten()
-        .map(|metadata| metadata.large_icon)
+    image.read_smdh(&mut file).ok().flatten()
 }
 
 impl Library {
@@ -956,7 +961,7 @@ impl Library {
         }
 
         let favorites = favorite_ids.into_iter().collect();
-        let smdh_icons = load_smdh_icon_cache(&entries);
+        let (smdh_icons, smdh_titles) = load_smdh_caches(&entries);
         let performance_mode = load_performance_mode(&settings_directory);
         let gamepad_deadzone_percent = load_gamepad_deadzone_percent(&settings_directory);
         let virtual_controls_visible = load_virtual_controls_visible(&settings_directory);
@@ -969,6 +974,7 @@ impl Library {
         Self {
             entries,
             smdh_icons,
+            smdh_titles,
             selected: 0,
             first_visible: 0,
             directory_label,
@@ -2341,7 +2347,7 @@ impl Library {
     /// Re-scans every configured game folder without restarting the application.
     pub fn reload(&mut self) {
         self.entries = scan_games_from_config(&self.scan_config);
-        self.smdh_icons = load_smdh_icon_cache(&self.entries);
+        (self.smdh_icons, self.smdh_titles) = load_smdh_caches(&self.entries);
         self.selected = 0;
         self.first_visible = 0;
         self.status = Some(format!(
@@ -8435,7 +8441,14 @@ impl Library {
                         ui::library::DETAILS_CENTER_X,
                         ui::library::details_title_y(logical_height),
                         text_scale,
-                        &truncate(&entry.title, 24),
+                        &truncate(
+                            self.smdh_titles
+                                .get(&entry.path)
+                                .map(|metadata| metadata.short_description.as_str())
+                                .filter(|title| !title.is_empty())
+                                .unwrap_or(&entry.title),
+                            24,
+                        ),
                         brand::TEXT,
                     );
                     let extension = entry
@@ -8466,6 +8479,24 @@ impl Library {
                             brand::TEXT_MUTED
                         },
                     );
+
+                    if let Some(publisher) = self
+                        .smdh_titles
+                        .get(&entry.path)
+                        .map(|metadata| metadata.publisher.trim())
+                        .filter(|publisher| !publisher.is_empty())
+                    {
+                        responsive_text_centered(
+                            frame,
+                            width,
+                            height,
+                            ui::library::DETAILS_CENTER_X,
+                            ui::library::details_metadata_y(logical_height) + 11.0,
+                            small_scale,
+                            &truncate(&format!("EDITORA · {publisher}"), 34),
+                            brand::TEXT_MUTED,
+                        );
+                    }
                 } else {
                     responsive_folder_icon(
                         frame,
