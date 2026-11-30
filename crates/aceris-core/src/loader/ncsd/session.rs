@@ -639,9 +639,7 @@ impl Arm11ProcessSession {
             .address_space
             .thread_local_static_buffer_descriptor_address(tls_address, buffer_index)?;
         let descriptor = self.read_memory_u32(entry_address).ok()?;
-        let address = self
-            .read_memory_u32(entry_address.checked_add(4)?)
-            .ok()?;
+        let address = self.read_memory_u32(entry_address.checked_add(4)?).ok()?;
 
         if (descriptor >> 1) & 0x7 != 1
             || descriptor & 0x0000_03F1 != 0
