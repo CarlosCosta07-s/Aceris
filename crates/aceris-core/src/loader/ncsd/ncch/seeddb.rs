@@ -18,7 +18,7 @@ pub const SEEDS_OFFSET: usize = 0x4E80;
 /// Minimum size of a complete fixed-capacity system SEEDDB.
 pub const MIN_FILE_SIZE: usize = SEEDS_OFFSET + MAX_ENTRIES * 16;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SeedDatabase {
     entries: BTreeMap<u64, [u8; 16]>,
 }
