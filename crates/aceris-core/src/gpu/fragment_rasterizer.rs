@@ -794,9 +794,10 @@ fn validate_state(state: PicaFragmentRasterState) -> Result<(), PicaFragmentRast
             return Err(PicaFragmentRasterError::InvalidDepthMap);
         }
     }
-    if state.pica_clip_plane.is_some_and(|coefficients| {
-        coefficients.iter().any(|value| !value.is_finite())
-    }) {
+    if state
+        .pica_clip_plane
+        .is_some_and(|coefficients| coefficients.iter().any(|value| !value.is_finite()))
+    {
         return Err(PicaFragmentRasterError::InvalidClipPlane);
     }
     Ok(())
