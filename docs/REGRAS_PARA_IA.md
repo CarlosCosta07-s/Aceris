@@ -63,9 +63,9 @@ Estas regras são obrigatórias para qualquer IA, agente automatizado ou colabor
 Carlos Costa é o mantenedor e a autoridade final sobre escopo, prioridades e exceções. Somente uma autorização explícita dele pode abrir uma exceção a estas regras. Nenhuma IA pode conceder essa autorização por conta própria.
 
 
-### 7.1 Autorizações vigentes
+### 7.1 Autorizações registradas
 
-- **26/11/2026 — autorização total ao Claude.** Carlos Costa autorizou Claude a desenvolver qualquer parte do código do Aceris, independentemente da IA que a tenha produzido, para executar a lista de trabalho: (1) consistência das regras, (2) kernel ARM11, (3) estágios pendentes da PICA200, (4) CSND e áudio, (5) desempenho, (6) validação em Android físico e (7) testes com outros homebrews. É uma exceção explícita à seção 1 dentro desse escopo. Todas as demais regras continuam valendo: somente `main`, produto em Rust, autoria própria, consulta a código open source apenas como referência (seção 5) e proteção de conteúdo.
+- **26/11/2026 — autorização histórica ao Claude (não vigente).** Carlos Costa autorizou Claude a desenvolver qualquer parte do código do Aceris, independentemente da IA que a tenha produzido, para executar a lista de trabalho: (1) consistência das regras, (2) kernel ARM11, (3) estágios pendentes da PICA200, (4) CSND e áudio, (5) desempenho, (6) validação em Android físico e (7) testes com outros homebrews. **Esta autorização foi superada pela regra do mantenedor de 27/11/2026**, registrada no início deste arquivo: a manutenção passou a ser exclusivamente do ChatGPT e nenhum outro agente deve ser envolvido. A autorização de 26/11 permanece aqui apenas como histórico e não constitui permissão operacional atual.
 
 ## 8. Precedência e estado do projeto
 
