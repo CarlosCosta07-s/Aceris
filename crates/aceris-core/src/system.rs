@@ -13968,6 +13968,17 @@ mod tests {
             .write_memory_bytes(scratch, &[0, 0, 0, 0])
             .unwrap();
         let write_pipe_descriptor = (4 << 14) | (1 << 10) | 2;
+        // An oversized request must be rejected before the pipe sees the data.
+        let reply = write_tls_ipc_request(
+            &mut system,
+            dsp,
+            &[0x000D_0082, 2, 5, write_pipe_descriptor, scratch],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x000D_0040, RESULT_INVALID_ADDRESS]
+        );
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
@@ -14005,6 +14016,13 @@ mod tests {
                 .unwrap()
                 .current_thread_static_buffer(0),
             Some((2, count_buffer))
+        );
+        // A too-small output buffer must not consume the pending pipe bytes.
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0010_0040, RESULT_INVALID_ADDRESS]
         );
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
         run_one_ipc_svc(&mut system);
