@@ -90,7 +90,7 @@ mod tests {
             220, 40, 50, 255, 220, 40, 50, 255,
             220, 40, 50, 255, 220, 40, 50, 255,
         ];
-        let png = super::super::png::encode_rgba8(2, 2, &rgba).unwrap();
+        let png = super::png::encode_rgba8(2, 2, &rgba).unwrap();
         let path = directory.join("still.png");
         fs::write(&path, png).unwrap();
 
