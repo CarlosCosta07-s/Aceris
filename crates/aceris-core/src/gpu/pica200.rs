@@ -617,6 +617,24 @@ pub const REG_GSH_ATTRIBUTES_PERMUTATION_HIGH: u16 = 0x28C;
 pub const REG_GSH_OUTMAP_MASK: u16 = 0x28D;
 /// Geometry shader program upload completion register.
 pub const REG_GSH_CODETRANSFER_END: u16 = 0x28F;
+/// Geometry shader float-uniform index/transfer-mode register.
+pub const REG_GSH_FLOATUNIFORM_INDEX: u16 = 0x290;
+/// First of eight geometry shader float-uniform data FIFO registers.
+pub const REG_GSH_FLOATUNIFORM_DATA0: u16 = 0x291;
+/// Geometry shader instruction upload index register.
+pub const REG_GSH_CODETRANSFER_INDEX: u16 = 0x29B;
+/// First of eight geometry shader instruction upload FIFO registers.
+pub const REG_GSH_CODETRANSFER_DATA0: u16 = 0x29C;
+/// Geometry shader operand-descriptor upload index register.
+pub const REG_GSH_OPDESCS_INDEX: u16 = 0x2A5;
+/// First of eight geometry shader operand-descriptor upload FIFO registers.
+pub const REG_GSH_OPDESCS_DATA0: u16 = 0x2A6;
+/// 12-bit address space exposed by the geometry shader instruction index.
+pub const GSH_CODE_TRANSFER_WORDS: usize = 0x1000;
+/// 12-bit address space exposed by the geometry shader operand descriptor index.
+pub const GSH_OPDESC_TRANSFER_WORDS: usize = 0x1000;
+/// Number of float4 constant registers available to the geometry shader.
+pub const GSH_FLOAT_UNIFORM_COUNT: usize = 96;
 /// Vertex shader boolean constants b0-b15.
 pub const REG_VSH_BOOLUNIFORM: u16 = 0x2B0;
 /// Vertex shader integer constant i0; i1-i3 occupy the next three registers.
@@ -777,6 +795,14 @@ pub struct Pica200 {
     vertex_shader_uniforms_uploaded: [bool; VSH_FLOAT_UNIFORM_COUNT],
     pending_uniform_words: Vec<u32>,
     vertex_shader_program_ready: bool,
+    geometry_shader_code: [u32; GSH_CODE_TRANSFER_WORDS],
+    geometry_shader_code_uploaded: [bool; GSH_CODE_TRANSFER_WORDS],
+    geometry_shader_operand_descriptors: [u32; GSH_OPDESC_TRANSFER_WORDS],
+    geometry_shader_operand_descriptors_uploaded: [bool; GSH_OPDESC_TRANSFER_WORDS],
+    geometry_shader_uniforms: [[f32; 4]; GSH_FLOAT_UNIFORM_COUNT],
+    geometry_shader_uniforms_uploaded: [bool; GSH_FLOAT_UNIFORM_COUNT],
+    pending_geometry_uniform_words: Vec<u32>,
+    geometry_shader_program_ready: bool,
     pending_draws: Vec<PicaDrawRequest>,
     draws_triggered: u64,
     draws_dropped: u64,
@@ -806,6 +832,14 @@ impl Default for Pica200 {
             vertex_shader_uniforms_uploaded: [false; VSH_FLOAT_UNIFORM_COUNT],
             pending_uniform_words: Vec::with_capacity(4),
             vertex_shader_program_ready: false,
+            geometry_shader_code: [0; GSH_CODE_TRANSFER_WORDS],
+            geometry_shader_code_uploaded: [false; GSH_CODE_TRANSFER_WORDS],
+            geometry_shader_operand_descriptors: [0; GSH_OPDESC_TRANSFER_WORDS],
+            geometry_shader_operand_descriptors_uploaded: [false; GSH_OPDESC_TRANSFER_WORDS],
+            geometry_shader_uniforms: [[0.0; 4]; GSH_FLOAT_UNIFORM_COUNT],
+            geometry_shader_uniforms_uploaded: [false; GSH_FLOAT_UNIFORM_COUNT],
+            pending_geometry_uniform_words: Vec::with_capacity(4),
+            geometry_shader_program_ready: false,
             pending_draws: Vec::new(),
             draws_triggered: 0,
             draws_dropped: 0,
@@ -1143,6 +1177,49 @@ impl Pica200 {
     }
 
     /// Decodes the independent geometry-shader input, entry-point and output registers.
+    /// Returns one uploaded geometry-shader instruction word.
+    pub fn geometry_shader_instruction(&self, index: usize) -> Option<u32> {
+        self.geometry_shader_code.get(index).copied().filter(|_| {
+            self.geometry_shader_code_uploaded
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+        })
+    }
+
+    /// Returns one uploaded geometry-shader operand descriptor word.
+    pub fn geometry_shader_operand_descriptor(&self, index: usize) -> Option<u32> {
+        self.geometry_shader_operand_descriptors
+            .get(index)
+            .copied()
+            .filter(|_| {
+                self.geometry_shader_operand_descriptors_uploaded
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false)
+            })
+    }
+
+    /// Returns one uploaded geometry-shader float4 constant register.
+    pub fn geometry_shader_uniform(&self, index: usize) -> Option<[f32; 4]> {
+        self.geometry_shader_uniforms.get(index).copied().filter(|_| {
+            self.geometry_shader_uniforms_uploaded
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+        })
+    }
+
+    /// Returns whether the guest finalized the current geometry-shader program upload.
+    pub const fn geometry_shader_program_ready(&self) -> bool {
+        self.geometry_shader_program_ready
+    }
+
+    /// Number of geometry-shader uniform transfer words waiting for a complete vector.
+    pub fn pending_geometry_shader_uniform_words(&self) -> usize {
+        self.pending_geometry_uniform_words.len()
+    }
+
     pub fn geometry_shader_config(&self) -> PicaGeometryShaderConfig {
         let input = self.register(REG_GSH_INPUTBUFFER_CONFIG).unwrap_or(0);
         PicaGeometryShaderConfig {
@@ -1285,6 +1362,7 @@ impl Pica200 {
         *register = value;
         self.apply_fixed_attribute_register_write(id);
         self.apply_vertex_shader_register_write(id);
+        self.apply_geometry_shader_register_write(id);
         self.apply_lookup_register_write(id, 0xF);
         self.apply_draw_trigger_register_write(id, 0xF);
         self.register_writes = self.register_writes.saturating_add(1);
@@ -1643,6 +1721,88 @@ impl Pica200 {
         }
     }
 
+    fn apply_geometry_shader_register_write(&mut self, id: u16) {
+        if id == REG_GSH_CODETRANSFER_INDEX {
+            self.registers[usize::from(id)] &= 0x0FFF;
+            return;
+        }
+
+        let code_end = REG_GSH_CODETRANSFER_DATA0 + 7;
+        if (REG_GSH_CODETRANSFER_DATA0..=code_end).contains(&id) {
+            let index_register = usize::from(REG_GSH_CODETRANSFER_INDEX);
+            let index = (self.registers[index_register] & 0x0FFF) as usize;
+            self.geometry_shader_code[index] = self.registers[usize::from(id)];
+            self.geometry_shader_code_uploaded[index] = true;
+            self.registers[index_register] =
+                ((index + 1) % GSH_CODE_TRANSFER_WORDS) as u32;
+            self.geometry_shader_program_ready = false;
+            return;
+        }
+
+        if id == REG_GSH_CODETRANSFER_END {
+            self.geometry_shader_program_ready = self.registers[usize::from(id)] != 0;
+            return;
+        }
+
+        if id == REG_GSH_OPDESCS_INDEX {
+            self.registers[usize::from(id)] &= 0x0FFF;
+            return;
+        }
+
+        let descriptor_end = REG_GSH_OPDESCS_DATA0 + 7;
+        if (REG_GSH_OPDESCS_DATA0..=descriptor_end).contains(&id) {
+            let index_register = usize::from(REG_GSH_OPDESCS_INDEX);
+            let index = (self.registers[index_register] & 0x0FFF) as usize;
+            self.geometry_shader_operand_descriptors[index] = self.registers[usize::from(id)];
+            self.geometry_shader_operand_descriptors_uploaded[index] = true;
+            self.registers[index_register] =
+                ((index + 1) % GSH_OPDESC_TRANSFER_WORDS) as u32;
+            return;
+        }
+
+        if id == REG_GSH_FLOATUNIFORM_INDEX {
+            self.registers[usize::from(id)] &= 0x8000_00FF;
+            self.pending_geometry_uniform_words.clear();
+            return;
+        }
+
+        let uniform_data_end = REG_GSH_FLOATUNIFORM_DATA0 + 7;
+        if (REG_GSH_FLOATUNIFORM_DATA0..=uniform_data_end).contains(&id) {
+            let index_register = usize::from(REG_GSH_FLOATUNIFORM_INDEX);
+            let index_value = self.registers[index_register];
+            let float32_mode = index_value & 0x8000_0000 != 0;
+            self.pending_geometry_uniform_words
+                .push(self.registers[usize::from(id)]);
+            let words_per_uniform = if float32_mode { 4 } else { 3 };
+
+            if self.pending_geometry_uniform_words.len() == words_per_uniform {
+                let index = (index_value & 0xFF) as usize;
+                if index < GSH_FLOAT_UNIFORM_COUNT {
+                    self.geometry_shader_uniforms[index] = if float32_mode {
+                        [
+                            f32::from_bits(self.pending_geometry_uniform_words[3]),
+                            f32::from_bits(self.pending_geometry_uniform_words[2]),
+                            f32::from_bits(self.pending_geometry_uniform_words[1]),
+                            f32::from_bits(self.pending_geometry_uniform_words[0]),
+                        ]
+                    } else {
+                        FixedVertexAttribute::from_register_words(
+                            self.pending_geometry_uniform_words[0],
+                            self.pending_geometry_uniform_words[1],
+                            self.pending_geometry_uniform_words[2],
+                        )
+                        .to_numeric()
+                        .components
+                    };
+                    self.geometry_shader_uniforms_uploaded[index] = true;
+                }
+                self.pending_geometry_uniform_words.clear();
+                let next_index = (index_value & 0xFF).saturating_add(1);
+                self.registers[index_register] = (index_value & 0x8000_0000) | next_index;
+            }
+        }
+    }
+
     /// Parses and executes a PICA200 command list from little-endian words.
     ///
     /// A command is an initial parameter, a header, then the extra parameters
@@ -1742,6 +1902,7 @@ impl Pica200 {
                 apply_byte_mask(&mut self.registers[register as usize], value, byte_mask);
                 self.apply_fixed_attribute_register_write(register as u16);
                 self.apply_vertex_shader_register_write(register as u16);
+                self.apply_geometry_shader_register_write(register as u16);
                 self.apply_lookup_register_write(register as u16, byte_mask);
                 match observer.as_deref_mut() {
                     Some(on_draw) => {
@@ -1873,6 +2034,14 @@ impl Pica200 {
         self.vertex_shader_uniforms_uploaded.fill(false);
         self.pending_uniform_words.clear();
         self.vertex_shader_program_ready = false;
+        self.geometry_shader_code.fill(0);
+        self.geometry_shader_code_uploaded.fill(false);
+        self.geometry_shader_operand_descriptors.fill(0);
+        self.geometry_shader_operand_descriptors_uploaded.fill(false);
+        self.geometry_shader_uniforms.fill([0.0; 4]);
+        self.geometry_shader_uniforms_uploaded.fill(false);
+        self.pending_geometry_uniform_words.clear();
+        self.geometry_shader_program_ready = false;
         self.pending_draws.clear();
         self.draws_triggered = 0;
         self.draws_dropped = 0;
@@ -2802,6 +2971,79 @@ mod tests {
         assert_eq!(config.input_register_for_attribute(8), Some(8));
         assert_eq!(config.input_register_for_attribute(11), Some(0xB));
         assert_eq!(config.input_register_for_attribute(12), None);
+    }
+
+    #[test]
+    fn geometry_shader_code_and_operand_descriptor_uploads_use_independent_fifos() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0x0FFF).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0, 0x1122_3344).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0 + 7, 0x5566_7788)
+            .unwrap();
+
+        assert_eq!(
+            gpu.geometry_shader_instruction(GSH_CODE_TRANSFER_WORDS - 1),
+            Some(0x1122_3344)
+        );
+        assert_eq!(gpu.geometry_shader_instruction(0), Some(0x5566_7788));
+        assert_eq!(gpu.register(REG_GSH_CODETRANSFER_INDEX), Some(1));
+        assert!(!gpu.geometry_shader_program_ready());
+
+        gpu.write_register(REG_GSH_CODETRANSFER_END, 1).unwrap();
+        assert!(gpu.geometry_shader_program_ready());
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 8).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0 + 3, 0xAABB_CCDD)
+            .unwrap();
+        assert!(!gpu.geometry_shader_program_ready());
+        assert_eq!(gpu.geometry_shader_instruction(8), Some(0xAABB_CCDD));
+
+        gpu.write_register(REG_GSH_OPDESCS_INDEX, 0x0FFF).unwrap();
+        gpu.write_register(REG_GSH_OPDESCS_DATA0, 0x1020_3040).unwrap();
+        gpu.write_register(REG_GSH_OPDESCS_DATA0 + 7, 0x5060_7080)
+            .unwrap();
+        assert_eq!(
+            gpu.geometry_shader_operand_descriptor(GSH_OPDESC_TRANSFER_WORDS - 1),
+            Some(0x1020_3040)
+        );
+        assert_eq!(gpu.geometry_shader_operand_descriptor(0), Some(0x5060_7080));
+        assert_eq!(gpu.register(REG_GSH_OPDESCS_INDEX), Some(1));
+
+        gpu.reset();
+        assert_eq!(gpu.geometry_shader_instruction(0), None);
+        assert_eq!(gpu.geometry_shader_operand_descriptor(0), None);
+        assert!(!gpu.geometry_shader_program_ready());
+    }
+
+    #[test]
+    fn geometry_shader_float_uniform_fifo_decodes_float24_and_float32_vectors() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_INDEX, 5).unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0, 0x4100_0040)
+            .unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + 1, 0x0000_4000)
+            .unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + 2, 0x003F_0000)
+            .unwrap();
+
+        assert_eq!(gpu.geometry_shader_uniform(5), Some([1.0, 2.0, 2.0, 4.0]));
+        assert_eq!(gpu.pending_geometry_shader_uniform_words(), 0);
+        assert_eq!(gpu.register(REG_GSH_FLOATUNIFORM_INDEX), Some(6));
+
+        gpu.write_register(REG_GSH_FLOATUNIFORM_INDEX, 0x8000_0009)
+            .unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0, 4.0f32.to_bits())
+            .unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + 1, 3.0f32.to_bits())
+            .unwrap();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + 2, 2.0f32.to_bits())
+            .unwrap();
+        assert_eq!(gpu.pending_geometry_shader_uniform_words(), 3);
+        gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + 3, 1.0f32.to_bits())
+            .unwrap();
+
+        assert_eq!(gpu.geometry_shader_uniform(9), Some([1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(gpu.pending_geometry_shader_uniform_words(), 0);
+        assert_eq!(gpu.register(REG_GSH_FLOATUNIFORM_INDEX), Some(0x8000_000A));
     }
 
     #[test]
