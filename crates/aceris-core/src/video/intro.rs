@@ -229,6 +229,23 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
     let shine_active = (SHINE_START..=SHINE_END).contains(&f);
     let shine_pos = -420.0 + shine_t * 840.0;
 
+    // Original isometric prism framing the Aceris fruit: a restrained nod to
+    // the tactile, geometric language of classic and modern consoles without
+    // reproducing any console logo or proprietary silhouette.
+    let prism_center = (cx, ground - 340.0 * k);
+    let prism_spin = (f * 0.022).sin();
+    let prism_width = 270.0 * k;
+    let prism_height = 285.0 * k;
+    let prism_sway = prism_spin * 38.0 * k;
+    let prism_top = (cx + prism_sway, prism_center.1 - prism_height);
+    let prism_upper_left = (cx - prism_width, prism_center.1 - prism_height * 0.5);
+    let prism_upper_right = (cx + prism_width, prism_center.1 - prism_height * 0.5);
+    let prism_center_vertex = (cx - prism_sway * 0.25, prism_center.1);
+    let prism_lower_left = (cx - prism_width, prism_center.1 + prism_height * 0.5);
+    let prism_lower_right = (cx + prism_width, prism_center.1 + prism_height * 0.5);
+    let prism_bottom = (cx - prism_sway, prism_center.1 + prism_height);
+    let prism_reveal = (f / 48.0).clamp(0.0, 1.0) * fade_out;
+
     for y in 0..height {
         for x in 0..width {
             let p = (x as f32 + 0.5, y as f32 + 0.5);
@@ -245,6 +262,26 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
                 - (2.0 * k).max(1.0);
             let halo_reveal = (f / 58.0).clamp(0.0, 1.0) * fade_out;
             over(&mut px, text, coverage(halo_distance) * halo_reveal * 0.075);
+
+            // Fine isometric edges rotate slowly behind the fruit and wordmark.
+            // Keeping their luminance low preserves the logo as the focal point.
+            let prism_width_px = (2.0 * k).max(0.8);
+            let prism_edge = segment(p, prism_top, prism_upper_left, prism_width_px)
+                .min(segment(p, prism_top, prism_upper_right, prism_width_px))
+                .min(segment(p, prism_upper_left, prism_lower_left, prism_width_px))
+                .min(segment(p, prism_upper_right, prism_lower_right, prism_width_px))
+                .min(segment(p, prism_lower_left, prism_bottom, prism_width_px))
+                .min(segment(p, prism_lower_right, prism_bottom, prism_width_px))
+                .min(segment(p, prism_top, prism_center_vertex, prism_width_px))
+                .min(segment(p, prism_upper_left, prism_center_vertex, prism_width_px))
+                .min(segment(p, prism_upper_right, prism_center_vertex, prism_width_px))
+                .min(segment(p, prism_center_vertex, prism_bottom, prism_width_px));
+            let prism_color = mix(green_light, text, 0.52);
+            over(
+                &mut px,
+                prism_color,
+                coverage(prism_edge) * prism_reveal * 0.14,
+            );
 
             // The fruit's landing sends out two soft ripples. Their timing is
             // tied to the squash-and-stretch impacts so the logo feels like a
