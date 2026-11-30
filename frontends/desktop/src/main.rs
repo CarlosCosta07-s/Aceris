@@ -13,7 +13,10 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
-    loaded_image::{LoadedImageIdentity, load_executable_file_with_identity},
+    loaded_image::{
+        LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config,
+    },
+    loader::crypto_config::UserCryptoConfig,
     video::{
         DualScreenDisplay,
         frontend::{ScreenLayoutMode, screen_layout_canvas_size},
@@ -201,6 +204,7 @@ fn env_fast_memory() -> bool {
 fn load_game(
     system: &mut System,
     game: &Path,
+    settings_directory: &Path,
     fast_memory: bool,
 ) -> Result<LoadedImageIdentity, String> {
     system.set_storage_root(storage_dir_for(game));
@@ -210,7 +214,9 @@ fn load_game(
     if fast_memory {
         println!("Performance mode: fast memory enabled");
     }
-    let loaded = load_executable_file_with_identity(system, game)
+    let crypto = UserCryptoConfig::load_from_user_directory(settings_directory)
+        .map_err(|err| format!("could not load user decryption material: {err}"))?;
+    let loaded = load_executable_file_with_identity_and_crypto_config(system, game, &crypto)
         .map_err(|err| format!("could not prepare {}: {err}", game.display()))?;
 
     println!(
@@ -547,6 +553,7 @@ fn run_windowed(
         let _active_image_identity = match load_game(
             system,
             &path,
+            &settings_directory,
             library.performance_mode() || env_fast_memory(),
         ) {
             Ok(identity) => identity,
