@@ -4006,6 +4006,54 @@ pub(super) mod tests {
         assert_eq!(bus.tlb_generation, bus.tlb.generation);
     }
 
+    #[test]
+    fn translated_thumb_fast_loop_reuses_immutable_code_blocks() {
+        const PROGRAM: [u16; 4] = [
+            0x2001, // MOVS r0, #1
+            0x3001, // ADDS r0, #1
+            0x2880, // CMP r0, #0x80
+            0xE7FB, // Branch back to the first instruction
+        ];
+
+        fn prepared_machine(program: &[u16]) -> (Arm11Core, ImmutableCodeBus) {
+            let (mut cpu, mut memory) = machine();
+            set_l1(&mut memory, 0, SECTION | SECTION_AP_RW_ALL | (1 << 12));
+            for (index, instruction) in program.iter().copied().enumerate() {
+                Bus::write16(&mut memory, (index as u32) * 2, instruction).unwrap();
+            }
+            cpu.regs[15] = 0;
+            cpu.cpsr.set_thumb(true);
+            let code_size = (program.len() * 2) as u32;
+            (
+                cpu,
+                ImmutableCodeBus {
+                    memory,
+                    code_size,
+                    backing_id: 0x5448_554D_42,
+                },
+            )
+        }
+
+        let (mut precise_cpu, mut precise_bus) = prepared_machine(&PROGRAM);
+        let (mut fast_cpu, mut fast_bus) = prepared_machine(&PROGRAM);
+
+        for _ in 0..32 {
+            assert_eq!(precise_cpu.step(&mut precise_bus).unwrap(), StepEvent::Executed);
+        }
+
+        let (executed, exit) = fast_cpu.run_fast(&mut fast_bus, 32).unwrap();
+        assert_eq!(executed, 32);
+        assert_eq!(exit, FastRunExit::Budget);
+        assert_eq!(fast_cpu.regs, precise_cpu.regs);
+        assert_eq!(fast_cpu.cpsr, precise_cpu.cpsr);
+        assert_eq!(fast_cpu.pc(), precise_cpu.pc());
+
+        let stats = fast_cpu.thumb_block_cache_stats();
+        assert_eq!(stats.compiled_blocks, 1);
+        assert_eq!(stats.compiled_instructions, 3);
+        assert!(stats.hits > 0);
+    }
+
     /// Compares precise single-step execution with the translated batch loop.
     /// Run with:
     /// cargo test --release -p aceris-core --lib translated_fast_dispatch_throughput -- --ignored --nocapture
