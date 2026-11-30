@@ -14,6 +14,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
+use aceris_core::loader::crypto_config::UserCryptoConfig;
 use aceris_core::video::font;
 use aceris_core::video::frontend::{
     self, ORIENTATION_AUTO, ScreenLayout, ScreenLayoutMode, ScreenRect, compute_screen_layout,
@@ -25,7 +26,6 @@ use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
 };
-use aceris_core::loader::crypto_config::UserCryptoConfig;
 use aceris_core::{System, loaded_image::LoadedImageIdentity};
 
 const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
@@ -2642,8 +2642,9 @@ impl App {
             Ok(crypto) => crypto,
             Err(error) => {
                 self.leave_game();
-                self.library
-                    .set_status(format!("Não foi possível ler as chaves do usuário: {error}"));
+                self.library.set_status(format!(
+                    "Não foi possível ler as chaves do usuário: {error}"
+                ));
                 return;
             }
         };
@@ -3036,9 +3037,12 @@ impl App {
         let crypto = match UserCryptoConfig::load_from_user_directory(&settings_directory) {
             Ok(crypto) => crypto,
             Err(error) => {
-                app_log_info(&format!("GAME_LOAD_FAILED stage=crypto_config error={error}"));
-                self.library
-                    .set_status(format!("Não foi possível ler as chaves do usuário: {error}"));
+                app_log_info(&format!(
+                    "GAME_LOAD_FAILED stage=crypto_config error={error}"
+                ));
+                self.library.set_status(format!(
+                    "Não foi possível ler as chaves do usuário: {error}"
+                ));
                 return;
             }
         };

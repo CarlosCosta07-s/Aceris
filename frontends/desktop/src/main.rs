@@ -13,9 +13,7 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
-    loaded_image::{
-        LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config,
-    },
+    loaded_image::{LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config},
     loader::crypto_config::UserCryptoConfig,
     video::{
         DualScreenDisplay,
