@@ -13,7 +13,7 @@ use std::{
 
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
-    cpu::{Arm11Core, FastRunExit, StepEvent},
+    cpu::{Arm11Core, FastRunExit, StepEvent, ThumbBlockCacheStats},
     gpu::{
         DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, REG_DEPTHMAP_ENABLE,
         REG_SCISSORTEST_MODE, REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, RasterVertex,
@@ -22,7 +22,7 @@ use aceris_core::{
     loader::{
         ImageFormat, cia::TicketCommonKeyStore, identify_file, ncsd::session::ipc::IpcMessage,
     },
-    memory::{Bus, FlatMemory},
+    memory::{Bus, FlatMemory, ImmutableCodeLocation},
     system::SystemFrameReport,
 };
 
@@ -46,6 +46,54 @@ struct Tap {
     y: i32,
     frame: usize,
     hold_frames: usize,
+}
+
+/// Flat test memory that certifies one immutable Thumb text range for block profiling.
+struct ImmutableThumbTextMemory {
+    memory: FlatMemory,
+    base: u32,
+    size: u32,
+    backing_id: u64,
+}
+
+impl ImmutableThumbTextMemory {
+    fn new(base: u32, size: u32) -> Self {
+        Self {
+            memory: FlatMemory::new(base, size as usize),
+            base,
+            size,
+            backing_id: 1,
+        }
+    }
+}
+
+impl Bus for ImmutableThumbTextMemory {
+    fn read8(&mut self, address: u32) -> aceris_common::Result<u8> {
+        Bus::read8(&mut self.memory, address)
+    }
+
+    fn write8(&mut self, address: u32, value: u8) -> aceris_common::Result<()> {
+        Bus::write8(&mut self.memory, address, value)
+    }
+
+    fn immutable_instruction_location(
+        &mut self,
+        address: u32,
+        size: u32,
+    ) -> Option<ImmutableCodeLocation> {
+        if size == 0 {
+            return None;
+        }
+        let offset = address.checked_sub(self.base)?;
+        let end = offset.checked_add(size)?;
+        if end > self.size {
+            return None;
+        }
+        Some(ImmutableCodeLocation {
+            backing_id: self.backing_id,
+            offset: u64::from(offset),
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -492,14 +540,14 @@ fn profile_cpu(iterations: usize) -> Result<(), String> {
 
 fn profile_cpu_thumb(
     iterations: usize,
-) -> Result<(std::time::Duration, std::time::Duration), String> {
+) -> Result<(std::time::Duration, std::time::Duration, ThumbBlockCacheStats), String> {
     const CODE_BASE: u32 = 0x2000;
     // MOVS r0,#1; ADDS r0,#1; CMP r0,#0x80; B back to CODE_BASE.
     // Both timed paths execute this exact repeating guest loop.
     const INSTRUCTIONS: [u16; 4] = [0x2001, 0x3001, 0x2880, 0xE7FB];
     let code_bytes = (INSTRUCTIONS.len() * 2) as u32;
-    let mut precise_memory = FlatMemory::new(CODE_BASE, code_bytes as usize);
-    let mut fast_memory = FlatMemory::new(CODE_BASE, code_bytes as usize);
+    let mut precise_memory = ImmutableThumbTextMemory::new(CODE_BASE, code_bytes);
+    let mut fast_memory = ImmutableThumbTextMemory::new(CODE_BASE, code_bytes);
     for (index, instruction) in INSTRUCTIONS.iter().copied().enumerate() {
         let address = CODE_BASE + (index as u32 * 2);
         Bus::write16(&mut precise_memory, address, instruction)
@@ -556,7 +604,8 @@ fn profile_cpu_thumb(
 
     black_box((precise_cpu.regs, precise_cpu.cpsr.0, precise_cpu.pc()));
     black_box((fast_cpu.regs, fast_cpu.cpsr.0, fast_cpu.pc()));
-    Ok((precise_elapsed, fast_elapsed))
+    let block_stats = fast_cpu.thumb_block_cache_stats();
+    Ok((precise_elapsed, fast_elapsed, block_stats))
 }
 
 fn profile_pica_commands(command_lists: usize) -> Result<std::time::Duration, String> {
@@ -730,7 +779,8 @@ fn run_component_profile_once() -> Result<(), String> {
     println!("IPC messages: {ITERATIONS}");
     println!();
     profile_cpu(ITERATIONS)?;
-    let (thumb_precise_elapsed, thumb_fast_elapsed) = profile_cpu_thumb(ITERATIONS)?;
+    let (thumb_precise_elapsed, thumb_fast_elapsed, thumb_block_stats) =
+        profile_cpu_thumb(ITERATIONS)?;
     print_operation_rate(
         "ARM11 precise step (Thumb mix)",
         ITERATIONS as u64,
@@ -744,6 +794,13 @@ fn run_component_profile_once() -> Result<(), String> {
     let thumb_throughput_ratio = thumb_precise_elapsed.as_secs_f64()
         / thumb_fast_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     println!("Thumb fast/precise throughput ratio: {thumb_throughput_ratio:.2}x");
+    println!(
+        "Thumb block cache: {} hits / {} lookups, {} blocks, {} instructions compiled",
+        thumb_block_stats.hits,
+        thumb_block_stats.lookups,
+        thumb_block_stats.compiled_blocks,
+        thumb_block_stats.compiled_instructions
+    );
     let pica_elapsed = profile_pica_commands(PICA_COMMAND_LISTS)?;
     print_operation_rate(
         "PICA command lists (4 registers)",
@@ -1100,9 +1157,12 @@ mod tests {
 
     #[test]
     fn thumb_profile_checks_fast_dispatch_against_precise_execution() {
-        let (precise, fast) = profile_cpu_thumb(16_384).unwrap();
+        let (precise, fast, stats) = profile_cpu_thumb(16_384).unwrap();
         assert!(!precise.is_zero());
         assert!(!fast.is_zero());
+        assert!(stats.compiled_blocks > 0);
+        assert!(stats.hits > 0);
+        assert!(stats.compiled_instructions > 0);
     }
 
     #[test]
