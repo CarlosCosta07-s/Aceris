@@ -2286,6 +2286,9 @@ fn run(options: RunOptions) -> ExitCode {
     let games_dir = options.games_dir.clone().unwrap_or_else(default_games_dir);
     let settings_directory = games_dir.join(".aceris");
     let mut system = System::new();
+    // Retail titles: unimplemented service commands answer success (and are
+    // still logged) unless ACERIS_STRICT_HLE is set for debugging.
+    system.set_lenient_unimplemented_commands(env::var_os("ACERIS_STRICT_HLE").is_none());
     if env::var_os("ACERIS_NO_GPU").is_none() {
         system.enable_guest_gpu_rendering();
     }

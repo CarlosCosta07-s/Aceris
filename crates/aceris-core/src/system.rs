@@ -164,7 +164,7 @@ const GSP_FRAMEBUFFER_INFO_NEW_DATA: u8 = 1;
 /// gsp::Gpu is handled separately because it carries per-client rendering state.
 fn hle_service_kind(service_name: &[u8]) -> Option<ServiceSessionKind> {
     match service_name {
-        b"hid:USER" => Some(ServiceSessionKind::Hid),
+        b"hid:USER" | b"hid:SPVR" => Some(ServiceSessionKind::Hid),
         b"cfg:u" | b"cfg:i" | b"cfg:s" => Some(ServiceSessionKind::Cfg),
         b"APT:U" | b"APT:S" | b"APT:A" | b"apt:U" => Some(ServiceSessionKind::Apt),
         b"fs:USER" => Some(ServiceSessionKind::Fs),
@@ -316,6 +316,10 @@ pub struct System {
     ndm: NdmService,
     /// Services and commands the guest asked for that are not implemented.
     unhandled: std::collections::BTreeSet<String>,
+    /// Answer unimplemented commands with success (see `unimplemented_command`).
+    lenient_unimplemented: bool,
+    /// srv: notification semaphore, subscriptions and pending notification IDs.
+    srv_notifications: SrvNotifications,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -389,14 +393,68 @@ const RESULT_SRV_STRING_SIZE_MISMATCH: u32 = 0xD8E0_6407;
 const RESULT_SRV_SERVICE_ACCESS_DENIED: u32 = 0xD8E0_6406;
 /// Result for a command a stub service does not implement (public tables; unverified).
 const RESULT_INVALID_COMMAND: u32 = 0xD900_182F;
+/// Pending notification IDs a process may hold before publishing fails.
+const SRV_MAX_PENDING_NOTIFICATIONS: usize = 16;
+
+/// srv: notification state of the single emulated application process
+/// (EnableNotification / Subscribe / PublishToSubscriber / ReceiveNotification).
+#[derive(Clone, Debug, Default)]
+struct SrvNotifications {
+    semaphore: Option<u32>,
+    subscribed: std::collections::BTreeSet<u32>,
+    pending: std::collections::VecDeque<u32>,
+}
+
+/// Result when a non-blocking `srv:GetServiceHandle` names a service that is
+/// not registered yet (public srv error tables; not hardware-verified).
+const RESULT_SRV_SERVICE_NOT_REGISTERED: u32 = 0xD040_6401;
 /// Minimal HLE services: name and the command policy used by each endpoint.
-const STUB_SERVICES: [(&str, StubKind); 6] = [
+///
+/// Besides the modelled stubs, this lists the system services that retail
+/// titles open during start-up (cross-checked against the service modules a
+/// mature HLE emulator registers). Opening them must succeed: an unknown name
+/// would otherwise park the requesting thread forever in GetServiceHandle.
+const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("gsp::Lcd", StubKind::Unsupported),
     ("ndm:u", StubKind::Ndm),
     ("ptm:sysm", StubKind::PtmSysm),
     ("ac:u", StubKind::Ac),
     ("frd:u", StubKind::Frd),
     ("am:u", StubKind::Am),
+    ("ac:i", StubKind::Ac),
+    ("frd:a", StubKind::Frd),
+    ("am:net", StubKind::Am),
+    ("am:app", StubKind::Am),
+    ("ir:rst", StubKind::Unsupported),
+    ("ir:u", StubKind::Unsupported),
+    ("ir:USER", StubKind::Unsupported),
+    ("y2r:u", StubKind::Unsupported),
+    ("ldr:ro", StubKind::Unsupported),
+    ("cecd:u", StubKind::Unsupported),
+    ("boss:U", StubKind::Unsupported),
+    ("boss:P", StubKind::Unsupported),
+    ("act:u", StubKind::Unsupported),
+    ("mic:u", StubKind::Unsupported),
+    ("news:u", StubKind::Unsupported),
+    ("nim:aoc", StubKind::Unsupported),
+    ("nim:u", StubKind::Unsupported),
+    ("cam:u", StubKind::Unsupported),
+    ("nfc:u", StubKind::Unsupported),
+    ("soc:U", StubKind::Unsupported),
+    ("ssl:C", StubKind::Unsupported),
+    ("http:C", StubKind::Unsupported),
+    ("nwm::UDS", StubKind::Unsupported),
+    ("dlp:SRVR", StubKind::Unsupported),
+    ("dlp:CLNT", StubKind::Unsupported),
+    ("dlp:FKCL", StubKind::Unsupported),
+    ("qtm:u", StubKind::Unsupported),
+    ("ps:ps", StubKind::Unsupported),
+    ("ptm:play", StubKind::Unsupported),
+    ("ptm:gets", StubKind::Unsupported),
+    ("ptm:sets", StubKind::Unsupported),
+    ("mvd:STD", StubKind::Unsupported),
+    ("pxi:dev", StubKind::Unsupported),
+    ("err:f", StubKind::Unsupported),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -705,6 +763,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         self.cpu = Arm11Core::new();
         Ok(format)
@@ -740,6 +799,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         Ok(ImageFormat::ThreeDsx)
     }
@@ -871,6 +931,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
         // whatever the previous game had attached.
@@ -972,6 +1033,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1080,6 +1142,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1356,6 +1419,7 @@ impl System {
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
+        self.srv_notifications = SrvNotifications::default();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Ncsd)
@@ -1904,7 +1968,7 @@ impl System {
             ServiceSessionKind::Cfg => self.dispatch_cfg_request(message)?,
             ServiceSessionKind::Apt => self.dispatch_apt_request(message)?,
             ServiceSessionKind::Fs => self.dispatch_fs_request(message)?,
-            ServiceSessionKind::Ptm => Self::dispatch_ptm_request(message),
+            ServiceSessionKind::Ptm => self.dispatch_ptm_request(message),
             ServiceSessionKind::Dsp => self.dispatch_dsp_request(message)?,
             ServiceSessionKind::Csnd => self.dispatch_csnd_request(message)?,
             ServiceSessionKind::FsRomFsFile => self.dispatch_fs_file_request(message)?,
@@ -2091,6 +2155,11 @@ impl System {
         const SRV_UNREGISTER_SERVICE_HEADER: u32 = 0x0004_00C0;
         const SRV_GET_SERVICE_HANDLE_HEADER: u32 = 0x0005_0100;
         const SRV_IS_SERVICE_REGISTERED_HEADER: u32 = 0x000E_00C0;
+        const SRV_ENABLE_NOTIFICATION_HEADER: u32 = 0x0002_0000;
+        const SRV_SUBSCRIBE_HEADER: u32 = 0x0009_0040;
+        const SRV_UNSUBSCRIBE_HEADER: u32 = 0x000A_0040;
+        const SRV_RECEIVE_NOTIFICATION_HEADER: u32 = 0x000B_0000;
+        const SRV_PUBLISH_TO_SUBSCRIBER_HEADER: u32 = 0x000C_0080;
 
         let raw_header = message.header().raw();
         match raw_header {
@@ -2316,6 +2385,15 @@ impl System {
                     }
                 }
 
+                // Flags bit 0 asks for an immediate answer instead of waiting
+                // for the service to be registered.
+                if parameters[3] & 1 != 0 {
+                    self.unhandled.insert(format!(
+                        "srv:GetServiceHandle({}) not registered (non-blocking request)",
+                        String::from_utf8_lossy(service_name)
+                    ));
+                    return Ok(vec![0x0005_0040, RESULT_SRV_SERVICE_NOT_REGISTERED]);
+                }
                 let wait_result = self
                     .ncsd_session
                     .as_mut()
@@ -2330,6 +2408,47 @@ impl System {
                     service_name: requested_name,
                 });
                 Ok(Vec::new())
+            }
+            SRV_ENABLE_NOTIFICATION_HEADER => {
+                let semaphore = match self.srv_notifications.semaphore {
+                    Some(handle) => handle,
+                    None => {
+                        let created = self
+                            .ncsd_session
+                            .as_mut()
+                            .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?
+                            .create_semaphore_handle(0, SRV_MAX_PENDING_NOTIFICATIONS as i32);
+                        match created {
+                            Ok(handle) => {
+                                self.srv_notifications.semaphore = Some(handle);
+                                handle
+                            }
+                            Err(_) => return Ok(vec![0x0002_0040, RESULT_OUT_OF_MEMORY]),
+                        }
+                    }
+                };
+                Ok(vec![0x0002_0042, 0, 0, semaphore])
+            }
+            SRV_SUBSCRIBE_HEADER | SRV_UNSUBSCRIBE_HEADER => {
+                let id = message.normal_parameters().first().copied().unwrap_or(0);
+                if raw_header == SRV_SUBSCRIBE_HEADER {
+                    self.srv_notifications.subscribed.insert(id);
+                } else {
+                    self.srv_notifications.subscribed.remove(&id);
+                    self.srv_notifications
+                        .pending
+                        .retain(|pending| *pending != id);
+                }
+                Ok(vec![raw_header & 0xFFFF_0000 | 0x40, 0])
+            }
+            SRV_RECEIVE_NOTIFICATION_HEADER => {
+                let id = self.srv_notifications.pending.pop_front().unwrap_or(0);
+                Ok(vec![0x000B_0080, 0, id])
+            }
+            SRV_PUBLISH_TO_SUBSCRIBER_HEADER => {
+                let id = message.normal_parameters().first().copied().unwrap_or(0);
+                self.publish_srv_notification(id);
+                Ok(vec![0x000C_0040, 0])
             }
             SRV_IS_SERVICE_REGISTERED_HEADER => {
                 let registered = self
@@ -2392,7 +2511,9 @@ impl System {
                 let is_registered = registered_port || hle_service_is_registered(service_name);
                 Ok(vec![0x000E_0080, 0, u32::from(is_registered)])
             }
-            _ => Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, RESULT_INVALID_ENUM]),
+            _ => {
+                Ok(self.unimplemented_command("srv:", message.header().raw(), RESULT_INVALID_ENUM))
+            }
         }
     }
 
@@ -2680,7 +2801,11 @@ impl System {
                     Err(_) => Ok(reply_error(RESULT_OUT_OF_MEMORY)),
                 }
             }
-            _ => Ok(reply_error(RESULT_INVALID_ENUM)),
+            _ => Ok(self.unimplemented_command(
+                "fs:USER",
+                message.header().raw(),
+                RESULT_INVALID_ENUM,
+            )),
         }
     }
 
@@ -2854,7 +2979,11 @@ impl System {
                 self.fs_state.files.remove(&handle);
                 Ok(ok)
             }
-            _ => Ok(reply_error(RESULT_INVALID_ENUM)),
+            _ => Ok(self.unimplemented_command(
+                "fs:USER file",
+                message.header().raw(),
+                RESULT_INVALID_ENUM,
+            )),
         }
     }
 
@@ -2916,7 +3045,11 @@ impl System {
                 self.fs_state.directories.remove(&handle);
                 Ok(vec![0x0802_0040, 0])
             }
-            _ => Ok(reply_error(RESULT_INVALID_ENUM)),
+            _ => Ok(self.unimplemented_command(
+                "fs:USER directory",
+                message.header().raw(),
+                RESULT_INVALID_ENUM,
+            )),
         }
     }
 
@@ -3097,11 +3230,68 @@ impl System {
                 _ => None,
             },
         };
-        reply.unwrap_or_else(|| {
+        reply
+            .unwrap_or_else(|| self.unimplemented_command(name, raw_header, RESULT_INVALID_COMMAND))
+    }
+
+    /// Queues a srv: notification for the process if it subscribed to `id`
+    /// and signals its notification semaphore. Returns whether it was queued.
+    pub fn publish_srv_notification(&mut self, id: u32) -> bool {
+        if !self.srv_notifications.subscribed.contains(&id)
+            || self.srv_notifications.pending.len() >= SRV_MAX_PENDING_NOTIFICATIONS
+        {
+            return false;
+        }
+        let Some(semaphore) = self.srv_notifications.semaphore else {
+            return false;
+        };
+        self.srv_notifications.pending.push_back(id);
+        if let Some(session) = self.ncsd_session.as_mut() {
+            if session.release_semaphore_handle(semaphore, 1).is_err() {
+                self.srv_notifications.pending.pop_back();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Reply for a command this HLE does not implement.
+    ///
+    /// The request is always recorded in [`Self::unhandled_requests`]. In the
+    /// strict default the guest receives `strict_code`; in lenient mode (what
+    /// frontends enable for retail titles) it receives success with no output
+    /// words, matching the behaviour of mature HLE emulators: the retail SDK
+    /// tends to treat an unexpected error as fatal, while a quiet success lets
+    /// start-up continue.
+    fn unimplemented_command(
+        &mut self,
+        service: &str,
+        raw_header: u32,
+        strict_code: u32,
+    ) -> Vec<u32> {
+        let command = raw_header & 0xFFFF_0000;
+        if self.lenient_unimplemented {
+            self.unhandled.insert(format!(
+                "{service} command 0x{raw_header:08X} (answered success)"
+            ));
+            vec![command | 0x40, 0]
+        } else {
             self.unhandled
-                .insert(format!("{name} command 0x{raw_header:08X}"));
-            vec![command | 0x40, RESULT_INVALID_COMMAND]
-        })
+                .insert(format!("{service} command 0x{raw_header:08X}"));
+            vec![command | 0x40, strict_code]
+        }
+    }
+
+    /// Answers unimplemented service commands with success instead of an error
+    /// (they are still listed in [`Self::unhandled_requests`]). Frontends enable
+    /// this for retail titles; tests keep the strict default.
+    pub fn set_lenient_unimplemented_commands(&mut self, lenient: bool) {
+        self.lenient_unimplemented = lenient;
+    }
+
+    /// Whether unimplemented commands are answered with success.
+    pub fn lenient_unimplemented_commands(&self) -> bool {
+        self.lenient_unimplemented
     }
 
     /// Service lookups and commands the guest could not complete or that this HLE does not implement.
@@ -3180,7 +3370,11 @@ impl System {
                 }
                 Ok(vec![0x0802_0082, 0, bytes.len() as u32])
             }
-            _ => Ok(reply_error(RESULT_INVALID_ENUM)),
+            _ => Ok(self.unimplemented_command(
+                "fs:USER RomFS file",
+                message.header().raw(),
+                RESULT_INVALID_ENUM,
+            )),
         }
     }
 
@@ -3239,7 +3433,7 @@ impl System {
                 0,
                 u32::from(crate::services::CFG_MODEL_3DS),
             ]),
-            _ => Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, RESULT_INVALID_ENUM]),
+            _ => Ok(self.unimplemented_command("cfg", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
 
@@ -3609,7 +3803,11 @@ impl System {
                 Ok(ok)
             }
             0x1F => Ok(vec![0x001F_0080, 0, 0]), // GetHeadphoneStatus: not inserted
-            _ => Ok(vec![command | 0x40, RESULT_INVALID_ENUM]),
+            _ => Ok(self.unimplemented_command(
+                "dsp::DSP",
+                message.header().raw(),
+                RESULT_INVALID_ENUM,
+            )),
         }
     }
 
@@ -3628,7 +3826,7 @@ impl System {
     /// Handles `ptm:u` status queries with fixed defaults (adapter plugged in,
     /// shell open, full battery). Command IDs are from 3dbrew; the response
     /// shape (result + one byte) and value meanings are not hardware-verified.
-    fn dispatch_ptm_request(message: IpcMessage<'_>) -> Vec<u32> {
+    fn dispatch_ptm_request(&mut self, message: IpcMessage<'_>) -> Vec<u32> {
         let raw_header = message.header().raw();
         let value = match raw_header {
             0x0005_0000 => Some(0), // GetAdapterState: not charging
@@ -3640,7 +3838,7 @@ impl System {
         };
         match value {
             Some(value) => vec![raw_header | 0x80, 0, value],
-            None => vec![(raw_header & 0xFFFF_0000) | 0x40, RESULT_INVALID_ENUM],
+            None => self.unimplemented_command("ptm:u", raw_header, RESULT_INVALID_ENUM),
         }
     }
 
@@ -3820,7 +4018,7 @@ impl System {
             }
             IS_REGISTERED => Ok(vec![0x0009_0080, 0, 1]),
             INQUIRE_NOTIFICATION => Ok(vec![0x000B_0080, 0, 0]),
-            _ => Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, RESULT_INVALID_ENUM]),
+            _ => Ok(self.unimplemented_command("APT", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
 
@@ -3941,7 +4139,11 @@ impl System {
                 self.csnd_audio.unit.reset_channels();
                 Ok(ok)
             }
-            _ => Ok(vec![command | 0x40, RESULT_INVALID_COMMAND]),
+            _ => Ok(self.unimplemented_command(
+                "csnd:SND",
+                message.header().raw(),
+                RESULT_INVALID_COMMAND,
+            )),
         }
     }
 
@@ -4076,7 +4278,7 @@ impl System {
                 Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, 0])
             }
             GET_GYROSCOPE_RAW_TO_DPS => Ok(vec![0x0015_0080, 0, 14.375f32.to_bits()]),
-            _ => Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, RESULT_INVALID_ENUM]),
+            _ => Ok(self.unimplemented_command("hid", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
 
@@ -6543,7 +6745,7 @@ mod tests {
             b"ptm:sysm",
             b"ac:u",
             b"frd:u",
-            b"http:C",
+            b"xtst:S",
             b"ir:rst",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
@@ -7036,8 +7238,8 @@ mod tests {
             [0x000E_0080, 0, 1]
         );
 
-        // http:C is authorized by this fixture but has no HLE endpoint.
-        let reply = write_tls_ipc_request(&mut system, service_manager, &query(b"http:C"));
+        // xtst:S is authorized by this fixture but has no HLE endpoint.
+        let reply = write_tls_ipc_request(&mut system, service_manager, &query(b"xtst:S"));
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
@@ -7108,6 +7310,147 @@ mod tests {
         assert!(system.unhandled_requests().is_empty());
     }
 
+    fn srv_test_system() -> (System, u32, ThreadId) {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(2)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let service_manager = {
+            let session = system.ncsd_session.as_mut().unwrap();
+            let handle = session.create_service_manager_session().unwrap();
+            session.register_service_manager_client(handle).unwrap();
+            handle
+        };
+        let thread = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_thread_id()
+            .unwrap();
+        (system, service_manager, thread)
+    }
+
+    fn srv_get_service_handle_words(name: &[u8], flags: u32) -> [u32; 5] {
+        let mut padded = [0u8; 8];
+        padded[..name.len()].copy_from_slice(name);
+        [
+            0x0005_0100,
+            u32::from_le_bytes(padded[..4].try_into().unwrap()),
+            u32::from_le_bytes(padded[4..].try_into().unwrap()),
+            name.len() as u32,
+            flags,
+        ]
+    }
+
+    #[test]
+    fn non_blocking_get_service_handle_reports_unregistered_services_immediately() {
+        let (mut system, srv, thread) = srv_test_system();
+        let words = srv_get_service_handle_words(b"xtst:S", 1);
+        let reply = system
+            .dispatch_service_manager_request(thread, srv, IpcMessage::decode(&words).unwrap())
+            .unwrap();
+        assert_eq!(reply, vec![0x0005_0040, RESULT_SRV_SERVICE_NOT_REGISTERED]);
+        assert!(system.pending_service_lookups.is_empty());
+        assert!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .current_thread_id()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn retail_boot_services_open_instead_of_parking_the_thread() {
+        let (mut system, srv, thread) = srv_test_system();
+        let words = srv_get_service_handle_words(b"ir:rst", 0);
+        let reply = system
+            .dispatch_service_manager_request(thread, srv, IpcMessage::decode(&words).unwrap())
+            .unwrap();
+        assert_eq!(&reply[..3], &[0x0005_0042, 0, 0]);
+        assert!(system.pending_service_lookups.is_empty());
+        for name in [
+            "ir:rst", "y2r:u", "ldr:ro", "cecd:u", "boss:U", "act:u", "mic:u", "news:u", "nim:aoc",
+            "cam:u", "nfc:u", "soc:U", "ssl:C", "http:C", "qtm:u", "ps:ps", "mvd:STD", "err:f",
+        ] {
+            assert!(
+                hle_service_is_registered(name.as_bytes()),
+                "{name} has an endpoint"
+            );
+        }
+        assert_eq!(hle_service_kind(b"hid:SPVR"), Some(ServiceSessionKind::Hid));
+    }
+
+    #[test]
+    fn unimplemented_commands_are_strict_by_default_and_succeed_in_lenient_mode() {
+        let mut system = System::new();
+        let index = STUB_SERVICES
+            .iter()
+            .position(|(name, _)| *name == "y2r:u")
+            .unwrap() as u8;
+        let words = [0x0001_0040u32, 7];
+        let message = IpcMessage::decode(&words).unwrap();
+        assert_eq!(
+            system.dispatch_stub_request(index, message),
+            vec![0x0001_0040, RESULT_INVALID_COMMAND]
+        );
+        system.set_lenient_unimplemented_commands(true);
+        assert_eq!(
+            system.dispatch_stub_request(index, message),
+            vec![0x0001_0040, 0]
+        );
+        assert!(
+            system
+                .unhandled_requests()
+                .iter()
+                .any(|entry| entry.contains("y2r:u") && entry.contains("answered success"))
+        );
+    }
+
+    #[test]
+    fn srv_notifications_deliver_published_ids_to_subscribers() {
+        let (mut system, srv, thread) = srv_test_system();
+        let mut call = |system: &mut System, words: &[u32]| {
+            system
+                .dispatch_service_manager_request(thread, srv, IpcMessage::decode(words).unwrap())
+                .unwrap()
+        };
+        let enabled = call(&mut system, &[0x0002_0000]);
+        assert_eq!(&enabled[..3], &[0x0002_0042, 0, 0]);
+        let semaphore = enabled[3];
+        assert_ne!(semaphore, 0);
+        // A second EnableNotification returns the same semaphore.
+        assert_eq!(call(&mut system, &[0x0002_0000])[3], semaphore);
+
+        assert!(
+            !system.publish_srv_notification(0x100),
+            "not subscribed yet"
+        );
+        assert_eq!(
+            call(&mut system, &[0x0009_0040, 0x100]),
+            vec![0x0009_0040, 0]
+        );
+        assert_eq!(
+            call(&mut system, &[0x000C_0080, 0x100, 0]),
+            vec![0x000C_0040, 0]
+        );
+        assert_eq!(
+            call(&mut system, &[0x000B_0000]),
+            vec![0x000B_0080, 0, 0x100]
+        );
+        assert_eq!(call(&mut system, &[0x000B_0000]), vec![0x000B_0080, 0, 0]);
+        assert_eq!(
+            call(&mut system, &[0x000A_0040, 0x100]),
+            vec![0x000A_0040, 0]
+        );
+        assert!(!system.publish_srv_notification(0x100));
+    }
+
     #[test]
     fn service_manager_registers_ports_wakes_pending_lookups_and_releases_slots() {
         let mut system = System::new();
@@ -7126,7 +7469,7 @@ mod tests {
         };
 
         let mut padded_name = [0u8; 8];
-        padded_name[..6].copy_from_slice(b"http:C");
+        padded_name[..6].copy_from_slice(b"xtst:S");
         let words = [
             0x0005_0100,
             u32::from_le_bytes(padded_name[..4].try_into().unwrap()),
@@ -7143,7 +7486,7 @@ mod tests {
             .unwrap();
         let request = IpcMessage::decode(&words).unwrap();
 
-        // http:C is ACL-authorized in this fixture but is not yet registered.
+        // xtst:S is ACL-authorized in this fixture but is not yet registered.
         // GetServiceHandle must suspend the guest thread rather than return an
         // immediate "not registered" error.
         let deferred = system
@@ -7260,7 +7603,7 @@ mod tests {
         };
 
         let mut name = [0u8; 8];
-        name[..6].copy_from_slice(b"http:C");
+        name[..6].copy_from_slice(b"xtst:S");
         let word0 = u32::from_le_bytes(name[..4].try_into().unwrap());
         let word1 = u32::from_le_bytes(name[4..].try_into().unwrap());
         let request_thread = system

@@ -825,6 +825,30 @@ impl Arm11ProcessSession {
         self.kernel_objects.insert_event(reset_type)
     }
 
+    /// Creates a semaphore handle for an HLE service (e.g. srv notifications).
+    pub fn create_semaphore_handle(
+        &mut self,
+        initial_count: i32,
+        maximum_count: i32,
+    ) -> std::result::Result<u32, KernelHandleError> {
+        self.kernel_objects
+            .insert_semaphore(initial_count, maximum_count)
+    }
+
+    /// Releases one or more units of an HLE-owned semaphore, waking waiters.
+    pub fn release_semaphore_handle(
+        &mut self,
+        handle: u32,
+        release_count: u32,
+    ) -> std::result::Result<(), KernelHandleError> {
+        let awakened = self
+            .kernel_objects
+            .release_semaphore(handle, release_count)?;
+        self.wake_synchronization_waiters(awakened);
+        self.service_wait_all_waiters();
+        Ok(())
+    }
+
     /// Returns service-session metadata for a guest-visible handle.
     pub fn service_session_kind(&self, handle: u32) -> Option<ServiceSessionKind> {
         self.kernel_objects.service_session(handle)

@@ -2836,6 +2836,7 @@ impl App {
         };
         let mut system = System::new();
         system.enable_guest_gpu_rendering();
+        system.set_lenient_unimplemented_commands(true);
         if self.library.performance_mode() {
             if let Err(error) = system.set_fast_memory(true) {
                 self.library
@@ -3295,6 +3296,7 @@ impl App {
             system_started.elapsed().as_millis()
         ));
         system.enable_guest_gpu_rendering();
+        system.set_lenient_unimplemented_commands(true);
         if self.library.performance_mode() {
             // Opt-in "Desempenho" mode chosen in Settings; never a default.
             if let Err(error) = system.set_fast_memory(true) {
