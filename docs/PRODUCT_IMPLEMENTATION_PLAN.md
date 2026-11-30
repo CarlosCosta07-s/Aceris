@@ -104,7 +104,7 @@ Projeto da fronteira de leitura e seleção de pastas: [FILE_SOURCE_ARCHITECTURE
 - [ ] Completar região, código de produto, versão/revisão e tipo de conteúdo na identidade/metadados apresentados ao usuário.
 - [ ] Definir fallback estável para homebrew ou arquivos sem Title ID validado; 3DSX atualmente retorna identidade desconhecida.
 - [x] Os overrides de layout usam GameIdentity/Title ID, nunca nome do arquivo; conteúdos sem identidade herdam o perfil global.
-- [ ] Implementar página de detalhes com título, formato, caminho/URI, identificadores conhecidos, estado de validação, ações e mensagens.
+- [~] Painel lateral da biblioteca mostra formato/estado e, quando SMDH é validado, usa o título oficial e apresenta a editora. O carregamento é feito no cache da biblioteca, sem I/O durante renderização; faltam página completa, caminho/URI, Title ID, estado de validação detalhado e metadados para conteúdo criptografado.
 - [ ] Permitir arte/capa local escolhida pelo usuário e fallback sem capa.
 - [ ] Manter capa e metadados como dados auxiliares: sua ausência nunca deve impedir a inicialização.
 - [ ] Registrar última execução e tempo de jogo somente quando a medição for confiável; separar tempo de sessão de tempo estimado.
