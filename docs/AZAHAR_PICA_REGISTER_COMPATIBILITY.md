@@ -212,3 +212,12 @@ A sequência e os campos foram comparados com a referência de rasterização po
 | `0x06D` `GPUREG_DEPTHMAP_MODE` | bit 0 | 0 = W-buffer; 1 = Z-buffer | Implementado separadamente do enable da transformação |
 
 Quando a transformação está desabilitada, a regra documentada é `depth = -z/w`; o modelo usa escala efetiva `-1.0` e offset `0.0`. O modo W aplica depois o fator de `w` do espaço de clip, enquanto o modo Z mantém o valor transformado. O nome legado `REG_DEPTHMAP_ENABLE` permanece como alias de compatibilidade para o seletor Z/W em `0x06D`; o registrador de enable real é `REG_DEPTHMAP_TRANSFORM_ENABLE` em `0x04C`.
+
+
+## Geometry Shader e Primitive Engine — decodificação inicial
+
+O mapa de registradores público documenta o controle do estágio geométrico em `0x229`, o seletor de configuração compartilhada/independente em `0x244`, os controles auxiliares em `0x252–0x254` e os modos de primitiva em `0x25E`. A configuração independente do Geometry Shader fica em `0x289–0x28F`: número de atributos de entrada, ponto de entrada, permutação de atributos, máscara de saída e sinalização de fim de upload. <Cite refs={["turn896277view1","turn732465view1","turn896277view2"]}/>
+
+O Aceris agora expõe esses campos em `PicaGeometryStageState` e `PicaGeometryShaderConfig`, incluindo a resolução do mapa de atributos para os registradores `v0–v15`. Isso é apenas decodificação e captura de estado: **ainda não executa o Geometry Shader nem interpreta `EMIT/SETEMIT`**. A próxima etapa é separar o armazenamento de programa/uniformes do GSH e construir o emissor de primitivas, mantendo o vertex shader existente intacto.
+
+A arquitetura de referência do Azahar separa o buffer de entrada do GS, a configuração do banco de saída e a emissão dos vértices ao primitive assembler. O Aceris utilizará esse comportamento como referência, com implementação própria em Rust; nenhum fonte C++ do Azahar foi incorporado. <Cite refs={["turn905236search6","turn905236search3"]}/>

@@ -9,7 +9,7 @@ use std::fmt;
 use super::DepthFunction;
 use super::draw::{
     MAX_PENDING_DRAW_REQUESTS, PicaCommandListRunError, PicaDrawKind, PicaDrawRequest,
-    REG_DRAWARRAYS, REG_DRAWELEMENTS,
+    PicaPrimitiveMode, REG_DRAWARRAYS, REG_DRAWELEMENTS, REG_PRIMITIVE_CONFIG,
 };
 use super::texture::REG_TEXUNIT_CONFIG;
 
@@ -451,6 +451,57 @@ impl PicaClipPlaneState {
     }
 }
 
+/// Decoded high-level state of the PICA primitive/geometry stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicaGeometryStageState {
+    /// The documented active encoding is 2; other values remain distinguishable.
+    pub geometry_stage_mode_raw: u8,
+    pub geometry_shader_enabled: bool,
+    pub geometry_shader_configuration_enabled: bool,
+    pub subdivision_enabled: bool,
+    pub triangle_elements_requested: bool,
+    pub draw_arrays_indicator: bool,
+    pub triangle_elements_active: bool,
+    pub primitive_mode: PicaPrimitiveMode,
+    /// Number of output-map registers emitted by each vertex shader invocation.
+    pub vertex_shader_output_attribute_count: u8,
+    pub geometry_misc0_raw: u32,
+    pub subdivision_type_raw: u8,
+}
+
+/// Decoded input/output routing for the PICA geometry shader unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicaGeometryShaderConfig {
+    /// Number of guest attributes in the geometry shader input buffer (1..=16).
+    pub input_attribute_count: u8,
+    /// Raw input-to-uniform selector; nonzero routes inputs through the uniform bank.
+    pub input_to_uniform_raw: u8,
+    /// 0x08 selects geometry-shader mode; 0xA0 selects vertex-shader mode.
+    pub shader_mode_raw: u8,
+    pub entry_point: u16,
+    pub input_attribute_register_map_low: u32,
+    pub input_attribute_register_map_high: u32,
+    pub output_register_mask: u16,
+    pub program_upload_complete: bool,
+}
+
+impl PicaGeometryShaderConfig {
+    /// True only when the shader unit's mode field contains the documented GS value.
+    pub const fn is_geometry_shader_mode(self) -> bool {
+        self.shader_mode_raw == 0x08
+    }
+
+    /// Resolves one guest input attribute to its v0..v15 register.
+    pub fn input_register_for_attribute(self, attribute: usize) -> Option<u8> {
+        if attribute >= usize::from(self.input_attribute_count) || attribute >= 16 {
+            return None;
+        }
+        let permutation = (u64::from(self.input_attribute_register_map_high) << 32)
+            | u64::from(self.input_attribute_register_map_low);
+        Some(((permutation >> (attribute * 4)) & 0xF) as u8)
+    }
+}
+
 /// Decoded viewport data written by the guest through PICA registers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PicaViewportState {
@@ -539,6 +590,33 @@ fn sign_extend_10(value: u32) -> i32 {
 pub const REG_COLOR_OPERATION: u16 = 0x100;
 /// First documented geometry-state register.
 pub const REG_ATTRIBUTE_BUFFERS: u16 = 0x200;
+/// Geometry-stage activation, triangle-element and subdivision controls.
+pub const REG_GEOSTAGE_CONFIG: u16 = 0x229;
+/// Selects whether the geometry shader uses its own setup or the vertex setup.
+pub const REG_VSH_COM_MODE: u16 = 0x244;
+/// Number of vertex-shader output attributes (minus one).
+pub const REG_VSH_OUTMAP_TOTAL1: u16 = 0x24A;
+/// Miscellaneous geometry-stage mode flags.
+pub const REG_GSH_MISC0: u16 = 0x252;
+/// Geometry-stage array/immediate input selector and triangle-element state.
+pub const REG_GEOSTAGE_CONFIG2: u16 = 0x253;
+/// Geometry-stage subdivision algorithm selector.
+pub const REG_GSH_MISC1: u16 = 0x254;
+/// Geometry shader boolean constants b0-b15.
+pub const REG_GSH_BOOLUNIFORM: u16 = 0x280;
+/// First geometry shader integer constant i0.
+pub const REG_GSH_INTUNIFORM_I0: u16 = 0x281;
+/// Geometry shader input attribute count and shader-mode selector.
+pub const REG_GSH_INPUTBUFFER_CONFIG: u16 = 0x289;
+/// Geometry shader instruction entry point.
+pub const REG_GSH_ENTRYPOINT: u16 = 0x28A;
+/// Low and high halves of the geometry shader input-to-register map.
+pub const REG_GSH_ATTRIBUTES_PERMUTATION_LOW: u16 = 0x28B;
+pub const REG_GSH_ATTRIBUTES_PERMUTATION_HIGH: u16 = 0x28C;
+/// Geometry shader output-register mask.
+pub const REG_GSH_OUTMAP_MASK: u16 = 0x28D;
+/// Geometry shader program upload completion register.
+pub const REG_GSH_CODETRANSFER_END: u16 = 0x28F;
 /// Vertex shader boolean constants b0-b15.
 pub const REG_VSH_BOOLUNIFORM: u16 = 0x2B0;
 /// Vertex shader integer constant i0; i1-i3 occupy the next three registers.
@@ -1039,6 +1117,53 @@ impl Pica200 {
                     .unwrap_or(0)
                     & 0x00FF_FFFF
             }),
+        }
+    }
+
+    /// Decodes the current primitive/geometry stage controls without executing a shader.
+    pub fn geometry_stage_state(&self) -> PicaGeometryStageState {
+        let geometry = self.register(REG_GEOSTAGE_CONFIG).unwrap_or(0);
+        let geometry2 = self.register(REG_GEOSTAGE_CONFIG2).unwrap_or(0);
+        let primitive = self.register(REG_PRIMITIVE_CONFIG).unwrap_or(0);
+        let mode = (geometry & 0x3) as u8;
+        PicaGeometryStageState {
+            geometry_stage_mode_raw: mode,
+            geometry_shader_enabled: mode == 2,
+            geometry_shader_configuration_enabled: self
+                .register(REG_VSH_COM_MODE)
+                .unwrap_or(0)
+                & 1
+                != 0,
+            subdivision_enabled: geometry & (1 << 31) != 0,
+            triangle_elements_requested: geometry & (1 << 8) != 0,
+            draw_arrays_indicator: geometry2 & 1 != 0,
+            triangle_elements_active: geometry2 & (1 << 8) != 0,
+            primitive_mode: PicaPrimitiveMode::from_register(primitive),
+            vertex_shader_output_attribute_count: ((primitive & 0xF) + 1) as u8,
+            geometry_misc0_raw: self.register(REG_GSH_MISC0).unwrap_or(0),
+            subdivision_type_raw: (self.register(REG_GSH_MISC1).unwrap_or(0) & 0x1F) as u8,
+        }
+    }
+
+    /// Decodes the independent geometry-shader input, entry-point and output registers.
+    pub fn geometry_shader_config(&self) -> PicaGeometryShaderConfig {
+        let input = self.register(REG_GSH_INPUTBUFFER_CONFIG).unwrap_or(0);
+        PicaGeometryShaderConfig {
+            input_attribute_count: ((input & 0xF) + 1) as u8,
+            input_to_uniform_raw: ((input >> 8) & 0xFF) as u8,
+            shader_mode_raw: (input >> 24) as u8,
+            entry_point: self.register(REG_GSH_ENTRYPOINT).unwrap_or(0) as u16,
+            input_attribute_register_map_low: self
+                .register(REG_GSH_ATTRIBUTES_PERMUTATION_LOW)
+                .unwrap_or(0),
+            input_attribute_register_map_high: self
+                .register(REG_GSH_ATTRIBUTES_PERMUTATION_HIGH)
+                .unwrap_or(0),
+            output_register_mask: self.register(REG_GSH_OUTMAP_MASK).unwrap_or(0) as u16,
+            program_upload_complete: self
+                .register(REG_GSH_CODETRANSFER_END)
+                .unwrap_or(0)
+                != 0,
         }
     }
 
@@ -2620,6 +2745,69 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(gpu.clip_plane_state().coefficients(), [1.0, -1.0, 0.5, 2.0]);
+    }
+
+    #[test]
+    fn geometry_stage_registers_decode_activation_subdivision_and_topology() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GEOSTAGE_CONFIG, 2 | (1 << 8) | (1 << 31))
+            .unwrap();
+        gpu.write_register(REG_VSH_COM_MODE, 1).unwrap();
+        gpu.write_register(REG_GEOSTAGE_CONFIG2, 1 | (1 << 8))
+            .unwrap();
+        gpu.write_register(REG_PRIMITIVE_CONFIG, 5 | (2 << 8))
+            .unwrap();
+        gpu.write_register(REG_GSH_MISC0, 0x0100_4302).unwrap();
+        gpu.write_register(REG_GSH_MISC1, 3).unwrap();
+
+        assert_eq!(
+            gpu.geometry_stage_state(),
+            PicaGeometryStageState {
+                geometry_stage_mode_raw: 2,
+                geometry_shader_enabled: true,
+                geometry_shader_configuration_enabled: true,
+                subdivision_enabled: true,
+                triangle_elements_requested: true,
+                draw_arrays_indicator: true,
+                triangle_elements_active: true,
+                primitive_mode: PicaPrimitiveMode::TriangleFan,
+                vertex_shader_output_attribute_count: 6,
+                geometry_misc0_raw: 0x0100_4302,
+                subdivision_type_raw: 3,
+            }
+        );
+
+        gpu.write_register(REG_GEOSTAGE_CONFIG, 1).unwrap();
+        assert!(!gpu.geometry_stage_state().geometry_shader_enabled);
+        assert_eq!(gpu.geometry_stage_state().geometry_stage_mode_raw, 1);
+    }
+
+    #[test]
+    fn geometry_shader_registers_decode_input_routing_and_output_mask() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 11 | (0x2A << 8) | (0x08 << 24))
+            .unwrap();
+        gpu.write_register(REG_GSH_ENTRYPOINT, 0x1234_5678).unwrap();
+        gpu.write_register(REG_GSH_ATTRIBUTES_PERMUTATION_LOW, 0x7654_3210)
+            .unwrap();
+        gpu.write_register(REG_GSH_ATTRIBUTES_PERMUTATION_HIGH, 0xFEDC_BA98)
+            .unwrap();
+        gpu.write_register(REG_GSH_OUTMAP_MASK, 0xA55A).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_END, 1).unwrap();
+
+        let config = gpu.geometry_shader_config();
+        assert_eq!(config.input_attribute_count, 12);
+        assert_eq!(config.input_to_uniform_raw, 0x2A);
+        assert_eq!(config.shader_mode_raw, 0x08);
+        assert!(config.is_geometry_shader_mode());
+        assert_eq!(config.entry_point, 0x5678);
+        assert_eq!(config.output_register_mask, 0xA55A);
+        assert!(config.program_upload_complete);
+        assert_eq!(config.input_register_for_attribute(0), Some(0));
+        assert_eq!(config.input_register_for_attribute(7), Some(7));
+        assert_eq!(config.input_register_for_attribute(8), Some(8));
+        assert_eq!(config.input_register_for_attribute(11), Some(0xB));
+        assert_eq!(config.input_register_for_attribute(12), None);
     }
 
     #[test]
