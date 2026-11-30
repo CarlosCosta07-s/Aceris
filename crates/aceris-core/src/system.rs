@@ -13734,6 +13734,20 @@ mod tests {
         );
         assert!(system.dsp.component_loaded);
 
+        // The loaded segment must be visible through the guest's mapped DSP RAM,
+        // not only through the host-side audio engine backing.
+        let mut guest_program = [0u8; 8];
+        system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .read_memory_bytes(crate::dsp::DSP_RAM_GUEST_BASE + 0x40, &mut guest_program)
+            .unwrap();
+        assert_eq!(
+            guest_program,
+            [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]
+        );
+
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
@@ -13783,6 +13797,56 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 3),
             [0x000C_0080, 0, 0x1FF5_7FFE]
         );
+    }
+
+    #[test]
+    fn dsp_load_component_rejects_bad_firmware_without_partial_dsp_ram_write() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(13)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
+
+        system.ensure_dsp_engine().unwrap();
+        let engine = system.dsp.engine.as_ref().unwrap();
+        assert!(engine.ram().write_bytes(0x40, &[0xA5; 8]));
+
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let mut firmware = dsp_firmware_fixture();
+        firmware[0x300] ^= 0xFF; // Corrupt segment 0 without changing its recorded digest.
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(scratch, &firmware)
+            .unwrap();
+        let size = firmware.len() as u32;
+
+        let reply = write_tls_ipc_request(
+            &mut system,
+            dsp,
+            &[0x0011_00C2, size, 0xFF, 0xFF, (size << 4) | 10, scratch],
+        );
+        run_one_ipc_svc(&mut system);
+        let response = read_tls_ipc_response(&mut system, reply, 5);
+        assert_eq!(&response[..3], &[0x0011_0082, RESULT_INVALID_ENUM, 0]);
+        assert!(!system.dsp.component_loaded);
+
+        let engine = system.dsp.engine.as_ref().unwrap();
+        let mut preserved = [0u8; 8];
+        assert!(engine.ram().read_bytes(0x40, &mut preserved));
+        assert_eq!(preserved, [0xA5; 8]);
+        assert!(system.unhandled_requests().is_empty());
     }
 
     #[test]

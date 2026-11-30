@@ -1,13 +1,16 @@
 //! High-level emulation of the 3DS audio DSP (`dsp::DSP`).
 //!
-//! There is no DSP firmware: this module models the *shared-memory protocol*
-//! libctru's `ndsp` uses. The guest sees a 0x80000-byte DSP RAM mapped at
-//! `0x1FF00000` holding two banks ("regions") of a `SharedMemory` block. Each
-//! DSP frame (160 stereo samples at about 32728 Hz) the DSP picks the bank with
-//! the newer frame counter, applies the dirty configuration, mixes up to 24
-//! voices (PCM8, PCM16, DSP-ADPCM mono) with linear interpolation, writes the
-//! voice status and the final stereo mix back, and queues the samples for the
-//! frontend.
+//! This module combines an HLE audio engine with the guest-visible DSP RAM
+//! contract. The DSP service's `LoadComponent` path validates a caller-provided
+//! DSP1 segment table and its SHA-256 digests, then copies selected program/data
+//! segments into the mapped 0x80000-byte DSP RAM at `0x1FF00000`. This is not a
+//! DSP instruction interpreter: the DSP1 RSA signature is not verified and the
+//! loaded machine code is not executed. Audio is modelled through the shared
+//! memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
+//! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
+//! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
+//! with linear interpolation, writes voice status and final samples back, and
+//! queues the output for the frontend.
 //!
 //! All layouts come from public documentation and open-source emulators
 //! (Azahar's `shared_memory.h`, libctru's `ndsp`). NOTHING here is verified on
