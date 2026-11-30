@@ -1075,11 +1075,7 @@ impl Pica200 {
     /// disabled, the effective mapping is depth = -z/w, represented by scale
     /// -1.0 and offset 0.0. Register 0x06D independently selects Z or W buffering.
     pub fn depth_state(&self) -> PicaDepthState {
-        let transform_enabled = self
-            .register(REG_DEPTHMAP_TRANSFORM_ENABLE)
-            .unwrap_or(0)
-            & 1
-            != 0;
+        let transform_enabled = self.register(REG_DEPTHMAP_TRANSFORM_ENABLE).unwrap_or(0) & 1 != 0;
         let mode = self.register(REG_DEPTHMAP_MODE).unwrap_or(0);
         let (scale, offset) = if transform_enabled {
             (
@@ -2882,7 +2878,8 @@ mod tests {
             }
         );
 
-        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 1).unwrap();
+        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 1)
+            .unwrap();
         assert_eq!(
             gpu.depth_state(),
             PicaDepthState {
@@ -2902,7 +2899,8 @@ mod tests {
             }
         );
 
-        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 0).unwrap();
+        gpu.write_register(REG_DEPTHMAP_TRANSFORM_ENABLE, 0)
+            .unwrap();
         assert_eq!(
             gpu.depth_state(),
             PicaDepthState {
