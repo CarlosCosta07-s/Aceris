@@ -116,6 +116,26 @@ mod tests {
     }
 
     #[test]
+    fn single_frame_sequence_is_a_static_wallpaper() {
+        let directory =
+            std::env::temp_dir().join(format!("aceris-bg-static-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("still.rgba"),
+            vec![42u8; FRAME_BYTES],
+        )
+        .unwrap();
+
+        let sequence = Sequence::load(&directory, 24).unwrap();
+        for host_frame in 0..120 {
+            assert_eq!(sequence.frame_at(host_frame).unwrap()[0], 42);
+        }
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
     fn sequence_rejects_wrong_sized_frames_and_invalid_rates() {
         let directory = std::env::temp_dir().join(format!("aceris-bg-bad-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
