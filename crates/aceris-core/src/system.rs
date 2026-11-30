@@ -1072,6 +1072,184 @@ impl System {
         self.load_cia_with_keys(File::open(path)?, key_store, menu_info_key, content_key)
     }
 
+    /// Loads CIA boot content with separate caller-owned ticket and NCCH key stores.
+    ///
+    /// If the TMD marks the outer CIA content encrypted, the ticket key store
+    /// supplies the common-key material for AES-CBC and the TMD hash is checked.
+    /// NCCH AES-CTR keys are then derived from the NCCH key store, including
+    /// a title seed when the header requires Seed Crypto.
+    /// Ticket, TMD and NCCH RSA signatures are not verified by this method.
+    pub fn load_cia_with_key_stores<R: Read + Seek>(
+        &mut self,
+        reader: R,
+        ticket_key_store: &TicketCommonKeyStore,
+        ncch_key_store: &ncch::key_store::NcchKeyStore,
+    ) -> Result<ImageFormat> {
+        let mut archive = CiaArchiveReader::open(reader).map_err(|error| {
+            Error::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("could not open CIA archive: {error}"),
+            ))
+        })?;
+        let title_id = archive.title_metadata().title_id;
+        let game_identity = GameIdentity::from_title_id(title_id);
+        let boot_content_index = archive.title_metadata().boot_content_index;
+        let location = archive
+            .content_location(boot_content_index)
+            .ok_or_else(|| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "CIA boot content is not selected by its content-index bitmap",
+                ))
+            })?;
+
+        let address_space = if location.content_type & CONTENT_TYPE_ENCRYPTED != 0 {
+            let ticket = archive.ticket().ok_or_else(|| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "encrypted CIA launch requires a ticket",
+                ))
+            })?;
+            let title_key = ticket_key_store
+                .decrypt_ticket_title_key(ticket)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("could not resolve caller-supplied CIA ticket keys: {error}"),
+                    ))
+                })?;
+            let ncch = archive
+                .open_verified_decrypted_ncch_content_reader(boot_content_index, &title_key)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not decrypt and verify CIA boot content: {error}"),
+                    ))
+                })?
+                .ok_or_else(|| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "CIA boot content is not selected by its content-index bitmap",
+                    ))
+                })?;
+            if ncch.header().program_id != title_id {
+                return Err(Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
+                        ncch.header().program_id
+                    ),
+                )));
+            }
+            let keys = if ncch.header().declares_no_crypto() {
+                ncch::crypto::NcchKeys {
+                    menu_info: [0; AES_BLOCK_SIZE],
+                    content: [0; AES_BLOCK_SIZE],
+                }
+            } else {
+                ncch_key_store.derive_keys(ncch.header()).map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("could not derive NCCH keys for CIA boot content: {error}"),
+                    ))
+                })?
+            };
+            ncch.load_arm11_address_space(keys.menu_info, keys.content)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not prepare ARM11 process from encrypted CIA: {error}"),
+                    ))
+                })?
+        } else {
+            let ncch = archive
+                .open_verified_ncch_content_reader(boot_content_index)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not verify CIA boot content: {error}"),
+                    ))
+                })?
+                .ok_or_else(|| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "CIA boot content is not selected by its content-index bitmap",
+                    ))
+                })?;
+            if ncch.header().program_id != title_id {
+                return Err(Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
+                        ncch.header().program_id
+                    ),
+                )));
+            }
+            let keys = if ncch.header().declares_no_crypto() {
+                ncch::crypto::NcchKeys {
+                    menu_info: [0; AES_BLOCK_SIZE],
+                    content: [0; AES_BLOCK_SIZE],
+                }
+            } else {
+                ncch_key_store.derive_keys(ncch.header()).map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("could not derive NCCH keys for CIA boot content: {error}"),
+                    ))
+                })?
+            };
+            ncch.load_arm11_address_space(keys.menu_info, keys.content)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not prepare ARM11 process from CIA NCCH: {error}"),
+                    ))
+                })?
+        };
+        let mut session = Arm11ProcessSession::from_address_space(address_space);
+
+        self.reset_gpu_linear_memory();
+        session.attach_gpu_services(self.physical_memory.clone(), self.gpu_address_space.clone());
+        session.attach_mpcore_scu(self.mpcore_scu.clone());
+        self.cpu = session.core().clone();
+        self.image = Some(ImageFormat::Cia);
+        map_kernel_shared_pages(&mut session)?;
+        self.ncsd_session = Some(session);
+        self.apply_memory_mode()?;
+        self.romfs = None;
+        self.fs_state = FsState::default();
+        self.unhandled.clear();
+        self.hid = None;
+        self.apt = None;
+        self.dsp = DspService::default();
+        self.csnd = CsndService::default();
+        self.csnd_audio = CsndAudio::default();
+        self.gsp_service = GspServiceRegistry::new();
+        self.gsp_busy_state = GspBusyState::default();
+        self.pending_gsp_acquires.clear();
+        self.pending_service_lookups.clear();
+        self.gsp_early_acquires.clear();
+        self.game_identity = game_identity;
+        Ok(ImageFormat::Cia)
+    }
+
+    /// Opens and launches a CIA using caller-owned ticket and NCCH key stores.
+    pub fn load_cia_file_with_key_stores(
+        &mut self,
+        path: &Path,
+        ticket_key_store: &TicketCommonKeyStore,
+        ncch_key_store: &ncch::key_store::NcchKeyStore,
+    ) -> Result<ImageFormat> {
+        if loader::identify_file(path)? != ImageFormat::Cia {
+            return Err(Error::UnsupportedFormat);
+        }
+
+        self.load_cia_with_key_stores(
+            File::open(path)?,
+            ticket_key_store,
+            ncch_key_store,
+        )
+    }
     /// Inspects and returns the validated public header of an NCSD cartridge.
     ///
     /// This accepts cartridge files commonly named `.3ds` and `.cci`; the
