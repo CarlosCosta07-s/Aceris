@@ -13203,7 +13203,10 @@ mod tests {
             ScanOptions { recursive: true },
         );
         assert_eq!(
-            entries.iter().map(|entry| entry.title.as_str()).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.title.as_str())
+                .collect::<Vec<_>>(),
             ["visible"]
         );
 
