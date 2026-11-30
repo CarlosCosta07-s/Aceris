@@ -13435,7 +13435,7 @@ mod tests {
         fs::write(
             directory.join(UI_PREFERENCES_FILE),
             format!(
-                "{UI_PREFERENCES_MAGIC}\\nlanguage=en\\ntheme=ocean\\nmotion=false\\n"
+                "{UI_PREFERENCES_MAGIC}\nlanguage=en\ntheme=ocean\nmotion=false\n"
             ),
         )
         .unwrap();
