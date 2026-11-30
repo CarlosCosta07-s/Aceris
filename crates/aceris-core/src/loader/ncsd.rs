@@ -484,9 +484,16 @@ impl<R: Read + Seek> NcsdNcchReader<R> {
         self,
         key_store: &ncch::key_store::NcchKeyStore,
     ) -> std::result::Result<PreparedArm11Image, NcsdExecutableLoadError> {
-        let keys = key_store
-            .derive_keys(&self.header)
-            .map_err(NcsdExecutableLoadError::KeyStore)?;
+        let keys = if self.header.declares_no_crypto() {
+            ncch::crypto::NcchKeys {
+                menu_info: [0; ncch::crypto::AES_BLOCK_SIZE],
+                content: [0; ncch::crypto::AES_BLOCK_SIZE],
+            }
+        } else {
+            key_store
+                .derive_keys(&self.header)
+                .map_err(NcsdExecutableLoadError::KeyStore)?
+        };
         self.prepare_arm11_executable_image(keys.menu_info, keys.content)
     }
 
