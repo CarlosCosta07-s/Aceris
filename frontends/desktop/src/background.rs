@@ -1,15 +1,18 @@
 //! Desktop loader for user-provided Aceris animated library backgrounds.
 //!
-//! A sequence is a directory of tightly-packed 400x480 RGBA8 frames named
-//! frame_000.rgba, frame_001.rgba, ... . Every frame is validated before the
-//! library opens, preventing partial animations and invalid reads.
+//! A sequence is a directory of tightly-packed 400x480 RGBA8 frames or
+//! numbered PNG/JPEG/WebP still images. Every frame is normalized and validated
+//! before the library opens, preventing partial animations and invalid reads.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-use aceris_core::video::{library::{HEIGHT, WIDTH}, wallpaper};
+use aceris_core::video::{
+    library::{HEIGHT, WIDTH},
+    wallpaper,
+};
 
 const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
 const MAX_FRAMES: usize = 120;
@@ -55,7 +58,7 @@ impl Sequence {
         });
         if paths.is_empty() {
             return Err(format!(
-                "no .rgba frames found in {}; expected 400x480 RGBA8 frames",
+                "no supported wallpaper frames found in {}; use .rgba, PNG, JPEG or WebP frames",
                 directory.display()
             ));
         }
@@ -73,8 +76,9 @@ impl Sequence {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             let frame = if extension.eq_ignore_ascii_case("rgba") {
-                let metadata = fs::metadata(&path)
-                    .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+                let metadata = fs::metadata(&path).map_err(|error| {
+                    format!("could not inspect {}: {error}", path.display())
+                })?;
                 if metadata.len() != FRAME_BYTES as u64 {
                     return Err(format!(
                         "{} has {} bytes; a 400x480 RGBA8 frame must have {FRAME_BYTES}",
