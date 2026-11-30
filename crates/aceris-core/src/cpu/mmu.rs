@@ -4007,6 +4007,39 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn translated_thumb_block_probe_does_not_latch_a_future_page_fault() {
+        let (mut cpu, mut memory) = machine();
+        set_l1(&mut memory, 0, COARSE | domain(0));
+        memory
+            .write32(L2, SMALL | SMALL_AP_RW_ALL)
+            .expect("map the final guest page");
+        Bus::write16(&mut memory, 0x0FFE, 0x2001).unwrap(); // MOVS r0, #1
+
+        cpu.regs[15] = 0x0FFE;
+        cpu.cpsr.set_thumb(true);
+        let mut bus = ImmutableCodeBus {
+            memory,
+            code_size: 0x1000,
+            backing_id: 0x5448_554D_42,
+        };
+
+        // The compiler probes 0x1000 while constructing a block, but that
+        // unmapped next page must not fault until execution reaches it.
+        let (executed, exit) = cpu.run_fast(&mut bus, 1).unwrap();
+        assert_eq!(executed, 1);
+        assert_eq!(exit, FastRunExit::Budget);
+        assert_eq!(cpu.regs[0], 1);
+        assert_eq!(cpu.pc(), 0x1000);
+        assert!(!cpu.fault_latched);
+        assert!(!cpu.prefetch_fault);
+
+        let next = cpu.run_fast(&mut bus, 1);
+        assert!(next.is_err());
+        assert!(cpu.fault_latched);
+        assert!(cpu.prefetch_fault);
+    }
+
+    #[test]
     fn translated_thumb_fast_loop_reuses_immutable_code_blocks() {
         const PROGRAM: [u16; 4] = [
             0x2001, // MOVS r0, #1
