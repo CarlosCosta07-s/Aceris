@@ -11202,6 +11202,10 @@ mod tests {
         (mixed ^ y).rotate_right(2).to_be_bytes()
     }
 
+    fn test_key_as_hex(key: [u8; 16]) -> String {
+        key.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     fn encrypted_cia_archive_fixture(
         encrypt_ncch_regions: bool,
     ) -> (Vec<u8>, [u8; 16], [u8; 16], [u8; 16]) {
@@ -11391,7 +11395,7 @@ mod tests {
     }
 
     #[test]
-    fn normal_launcher_rejects_outer_encrypted_cia_with_actionable_message() {
+    fn normal_launcher_reports_missing_ticket_key_for_outer_encrypted_cia() {
         let (cia, _, _, _) = encrypted_cia_archive_fixture(false);
         let path = std::env::temp_dir().join(format!(
             "aceris-encrypted-launch-{}.cia",
@@ -11405,15 +11409,16 @@ mod tests {
 
         assert!(matches!(
             error,
-            Error::Unimplemented(message)
-                if message == "Este jogo está criptografado. O Aceris aceita apenas cópias descriptografadas de .3DS, .CCI e .CIA."
+            Error::Io(ref error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("ticket common-key material for index 0 is not configured")
         ));
         assert_eq!(system.image(), None);
         assert!(system.ncsd_session().is_none());
     }
 
     #[test]
-    fn normal_launcher_rejects_clear_cia_with_encrypted_ncch() {
+    fn normal_launcher_reports_missing_ncch_key_for_clear_cia_with_encrypted_ncch() {
         let (cia, _, _) = clear_outer_encrypted_ncch_cia_fixture();
         let path = std::env::temp_dir().join(format!(
             "aceris-clear-outer-encrypted-ncch-{}.cia",
@@ -11427,8 +11432,9 @@ mod tests {
 
         assert!(matches!(
             error,
-            Error::Unimplemented(message)
-                if message == "Este jogo está criptografado. O Aceris aceita apenas cópias descriptografadas de .3DS, .CCI e .CIA."
+            Error::Io(ref error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("caller-supplied KeyX for AES keyslot 0x2c is missing")
         ));
         assert_eq!(system.image(), None);
         assert!(system.ncsd_session().is_none());
@@ -11522,6 +11528,49 @@ mod tests {
             &ncch_keys,
         );
         assert_eq!(result.unwrap(), ImageFormat::Cia);
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
+        let report = system.run_instructions(2).unwrap();
+        assert_eq!(report.instructions_executed, 2);
+        assert_eq!(system.cpu().regs[0], 7);
+        assert_eq!(system.cpu().regs[1], 5);
+    }
+
+    #[test]
+    fn normal_launcher_loads_encrypted_cia_from_user_crypto_config() {
+        let (cia, ticket_normal_key, menu_info_key, content_key) =
+            encrypted_cia_archive_fixture(true);
+        let mut cartridge = clear_ncsd_cartridge_fixture();
+        cartridge[0x4000 + 0x18B] = 0x01;
+        cartridge[0x4000 + 0x18F] &= !0x04;
+        let header = ncch::NcchHeader::parse(&cartridge[0x4000..0x4200], 0x8000).unwrap();
+
+        let common_key_y = [0xA7; AES_BLOCK_SIZE];
+        let ticket_key_x = test_key_x_for_normal_key(ticket_normal_key, common_key_y);
+        let menu_info_key_x =
+            test_key_x_for_normal_key(menu_info_key, header.signature_key_y);
+        let content_key_x =
+            test_key_x_for_normal_key(content_key, header.signature_key_y);
+        let aes_keys = format!(
+            "slot0x3DKeyX={}\\ncommon0={}\\nslot0x2CKeyX={}\\nslot0x25KeyX={}\\n",
+            test_key_as_hex(ticket_key_x),
+            test_key_as_hex(common_key_y),
+            test_key_as_hex(menu_info_key_x),
+            test_key_as_hex(content_key_x),
+        );
+        let crypto = UserCryptoConfig::parse(Some(aes_keys.as_bytes()), None).unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "aceris-user-crypto-launch-{}.cia",
+            std::process::id()
+        ));
+        std::fs::write(&path, cia).unwrap();
+
+        let mut system = System::new();
+        let result = system.load_executable_file_with_crypto_config(&path, &crypto);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(result.unwrap(), ImageFormat::Cia);
+        assert_eq!(system.image(), Some(ImageFormat::Cia));
         assert_eq!(system.cpu().pc(), 0x0010_0000);
         let report = system.run_instructions(2).unwrap();
         assert_eq!(report.instructions_executed, 2);
