@@ -324,7 +324,7 @@ impl SoundChannel {
             delta += step;
         }
         let value = if nibble & 8 != 0 {
-            (i32::from(self.predictor) - delta).max(-0x7FFF)
+            (i32::from(self.predictor) - delta).max(-0x8000)
         } else {
             (i32::from(self.predictor) + delta).min(0x7FFF)
         };
@@ -1112,6 +1112,19 @@ mod tests {
         // ramps from the previous to the current one, so 1000 arrives as the
         // midpoint first and settles one output later.
         assert_eq!(left, vec![0, 0, 0, 0, 500, 1000]);
+    }
+
+    #[test]
+    fn ima_adpcm_predictor_saturates_to_the_full_signed_16_bit_range() {
+        let mut channel = SoundChannel::default();
+        channel.step_index = 88;
+
+        channel.predictor = -32_760;
+        assert_eq!(channel.decode_ima(0x0F), i16::MIN);
+
+        channel.predictor = 32_760;
+        channel.step_index = 88;
+        assert_eq!(channel.decode_ima(0x07), i16::MAX);
     }
 
     #[test]
