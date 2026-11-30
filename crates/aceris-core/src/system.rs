@@ -11660,6 +11660,36 @@ mod tests {
     }
 
     #[test]
+    fn cia_romfs_reopens_and_decrypts_outer_and_ncch_layers_for_fs_user() {
+        let (cia, title_key, romfs_key) =
+            crate::loader::cia::archive::tests::encrypted_romfs_fixture_for_system();
+        let mut archive = CiaArchiveReader::open(std::io::Cursor::new(cia)).unwrap();
+        let location = archive.content_location(0x0311).unwrap();
+        let ncch = archive
+            .open_verified_decrypted_ncch_content_reader(
+                location.content_index,
+                &crate::loader::cia::TitleKey::new(title_key),
+            )
+            .unwrap()
+            .unwrap();
+        let header = ncch.header().clone();
+        drop(ncch);
+
+        let mut region = prepare_cia_romfs_region(
+            archive.into_reader(),
+            location,
+            &header,
+            Some(title_key),
+            romfs_key,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(region.size(), 0x80);
+        assert_eq!(region.read_at(0x6E, 5).unwrap(), b"HELLO");
+    }
+
+    #[test]
     fn normal_launcher_loads_encrypted_cia_from_user_crypto_config() {
         let (cia, ticket_normal_key, menu_info_key, content_key) =
             encrypted_cia_archive_fixture(true);
