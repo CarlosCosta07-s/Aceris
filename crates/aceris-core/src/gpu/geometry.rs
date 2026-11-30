@@ -142,9 +142,8 @@ impl std::fmt::Display for GeometryError {
                     "geometry vertex {index} contains a non-finite position"
                 )
             }
-            Self::InvalidClipPlane => {
-                formatter.write_str("PICA custom clip plane contains an invalid coefficient or distance")
-            }
+            Self::InvalidClipPlane => formatter
+                .write_str("PICA custom clip plane contains an invalid coefficient or distance"),
             Self::ClippedPolygonOverflow => {
                 formatter.write_str("clipped triangle exceeded the supported vertex bound")
             }
@@ -296,7 +295,10 @@ impl GeometryPipeline {
         &self,
         vertices: [GeometryVertex; 3],
     ) -> Result<Vec<[RasterVertex; 3]>, GeometryError> {
-        if self.pica_clip_plane.is_some_and(|values| values.iter().any(|value| !value.is_finite())) {
+        if self
+            .pica_clip_plane
+            .is_some_and(|values| values.iter().any(|value| !value.is_finite()))
+        {
             return Err(GeometryError::InvalidClipPlane);
         }
 
@@ -642,9 +644,12 @@ mod tests {
 
         assert_eq!(output.len(), 2);
         assert!(output.iter().flatten().all(|vertex| vertex.x >= 49.999));
-        assert!(output.iter().flatten().any(|vertex| {
-            vertex.x <= 50.001 && vertex.color[0] > 0 && vertex.color[1] > 0
-        }));
+        assert!(
+            output
+                .iter()
+                .flatten()
+                .any(|vertex| { vertex.x <= 50.001 && vertex.color[0] > 0 && vertex.color[1] > 0 })
+        );
     }
 
     #[test]
@@ -659,8 +664,7 @@ mod tests {
             .unwrap();
         assert!(output.is_empty());
 
-        let invalid = identity_pipeline(32.0, 32.0)
-            .with_pica_clip_plane([f32::NAN, 0.0, 0.0, 0.0]);
+        let invalid = identity_pipeline(32.0, 32.0).with_pica_clip_plane([f32::NAN, 0.0, 0.0, 0.0]);
         assert_eq!(
             invalid.process_triangle([
                 vertex(-0.5, -0.5, 0.0, [255; 4]),

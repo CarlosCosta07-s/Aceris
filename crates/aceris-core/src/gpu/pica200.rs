@@ -1129,10 +1129,7 @@ impl Pica200 {
         PicaGeometryStageState {
             geometry_stage_mode_raw: mode,
             geometry_shader_enabled: mode == 2,
-            geometry_shader_configuration_enabled: self
-                .register(REG_VSH_COM_MODE)
-                .unwrap_or(0)
-                & 1
+            geometry_shader_configuration_enabled: self.register(REG_VSH_COM_MODE).unwrap_or(0) & 1
                 != 0,
             subdivision_enabled: geometry & (1 << 31) != 0,
             triangle_elements_requested: geometry & (1 << 8) != 0,
@@ -1160,10 +1157,7 @@ impl Pica200 {
                 .register(REG_GSH_ATTRIBUTES_PERMUTATION_HIGH)
                 .unwrap_or(0),
             output_register_mask: self.register(REG_GSH_OUTMAP_MASK).unwrap_or(0) as u16,
-            program_upload_complete: self
-                .register(REG_GSH_CODETRANSFER_END)
-                .unwrap_or(0)
-                != 0,
+            program_upload_complete: self.register(REG_GSH_CODETRANSFER_END).unwrap_or(0) != 0,
         }
     }
 
