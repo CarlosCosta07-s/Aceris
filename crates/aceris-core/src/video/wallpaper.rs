@@ -53,7 +53,7 @@ pub fn load_image_frame(path: &Path) -> Result<Vec<u8>, String> {
     }
 
     let normalized = decoded.resize_to_fill(WIDTH as u32, HEIGHT as u32, FilterType::Lanczos3);
-    let pixels = normalized.into_raw();
+    let pixels = normalized.into_rgba8().into_raw();
     let expected = WIDTH
         .checked_mul(HEIGHT)
         .and_then(|pixels| pixels.checked_mul(4))
