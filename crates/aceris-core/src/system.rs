@@ -3457,11 +3457,13 @@ impl System {
                 if size > capacity as usize {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
                 }
+                // Peek first: the guest destination must accept the entire
+                // transfer before bytes are removed from the DSP pipe.
                 let data = self
                     .dsp
                     .engine
-                    .as_mut()
-                    .map(|engine| engine.read_pipe(pipe, size))
+                    .as_ref()
+                    .map(|engine| engine.peek_pipe(pipe, size))
                     .unwrap_or_default();
                 let session = self
                     .ncsd_session
@@ -3469,6 +3471,9 @@ impl System {
                     .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
                 if !data.is_empty() && session.write_memory_bytes(address, &data).is_err() {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
+                }
+                if let Some(engine) = self.dsp.engine.as_mut() {
+                    engine.consume_pipe(pipe, data.len());
                 }
                 // The static buffer lives in the caller's TLS; it is not echoed
                 // as an IPC translation descriptor in the response.
@@ -14023,6 +14028,18 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0010_0040, RESULT_INVALID_ADDRESS]
+        );
+        // A sufficiently large but unmapped output buffer must also preserve them.
+        write_tls_static_buffer(&mut system, 0, 30, 0xF000_0000);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0010_0040, RESULT_INVALID_ADDRESS]
+        );
+        assert_eq!(
+            system.dsp.engine.as_ref().unwrap().pipe_readable(2),
+            32
         );
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
         run_one_ipc_svc(&mut system);
