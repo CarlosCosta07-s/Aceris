@@ -10,6 +10,7 @@ use crate::loader::ncsd::NcsdImageReader;
 use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhApplicationTitle, SmdhIcon};
 use crate::loader::threedsx::ThreeDsxImage;
 use aceris_common::{brand, ui};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
@@ -98,16 +99,23 @@ enum SettingsSection {
     Library,
     Performance,
     Controls,
+    Personalization,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 3] = [Self::Library, Self::Performance, Self::Controls];
+    const ALL: [Self; 4] = [
+        Self::Library,
+        Self::Performance,
+        Self::Controls,
+        Self::Personalization,
+    ];
 
     const fn label(self) -> &'static str {
         match self {
             Self::Library => "BIBLIOTECA",
             Self::Performance => "DESEMPENHO",
             Self::Controls => "CONTROLES",
+            Self::Personalization => "PERSONALIZAÇÃO",
         }
     }
 
@@ -116,6 +124,7 @@ impl SettingsSection {
             Self::Library => "Pastas monitoradas, importação e organização da coleção",
             Self::Performance => "Ajustes de execução e resposta do controle físico",
             Self::Controls => "Visibilidade e aparência dos controles de toque",
+            Self::Personalization => "Idioma, tema e movimento da interface",
         }
     }
 
@@ -127,6 +136,142 @@ impl SettingsSection {
         let next = (current as i32 + delta.signum()).clamp(0, Self::ALL.len() as i32 - 1);
         Self::ALL[next as usize]
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum UiLanguage {
+    #[default]
+    PortugueseBr,
+    English,
+    Spanish,
+}
+impl UiLanguage {
+    const fn next(self) -> Self {
+        match self {
+            Self::PortugueseBr => Self::English,
+            Self::English => Self::Spanish,
+            Self::Spanish => Self::PortugueseBr,
+        }
+    }
+    const fn id(self) -> &'static str {
+        match self {
+            Self::PortugueseBr => "pt-BR",
+            Self::English => "en",
+            Self::Spanish => "es",
+        }
+    }
+    const fn label(self) -> &'static str {
+        match self {
+            Self::PortugueseBr => "Português (Brasil)",
+            Self::English => "English",
+            Self::Spanish => "Español",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum UiTheme {
+    #[default]
+    Aceris,
+    Midnight,
+    Ocean,
+    Forest,
+}
+impl UiTheme {
+    const fn next(self) -> Self {
+        match self {
+            Self::Aceris => Self::Midnight,
+            Self::Midnight => Self::Ocean,
+            Self::Ocean => Self::Forest,
+            Self::Forest => Self::Aceris,
+        }
+    }
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Aceris => "aceris",
+            Self::Midnight => "midnight",
+            Self::Ocean => "ocean",
+            Self::Forest => "forest",
+        }
+    }
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Aceris => "Aceris Original",
+            Self::Midnight => "Aceris Midnight",
+            Self::Ocean => "Aceris Ocean",
+            Self::Forest => "Aceris Forest",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UiPreferences {
+    language: UiLanguage,
+    theme: UiTheme,
+    motion_enabled: bool,
+}
+impl Default for UiPreferences {
+    fn default() -> Self {
+        Self {
+            language: UiLanguage::PortugueseBr,
+            theme: UiTheme::Aceris,
+            motion_enabled: true,
+        }
+    }
+}
+
+const UI_PREFERENCES_FILE: &str = "ui_preferences_v1.txt";
+const UI_PREFERENCES_MAGIC: &str = "ACERIS_UI_PREFERENCES_V1";
+
+fn load_ui_preferences(directory: &Path) -> UiPreferences {
+    let Ok(contents) = fs::read_to_string(directory.join(UI_PREFERENCES_FILE)) else {
+        return UiPreferences::default();
+    };
+    let mut lines = contents.lines();
+    if lines.next() != Some(UI_PREFERENCES_MAGIC) {
+        return UiPreferences::default();
+    }
+
+    let mut language = None;
+    let mut theme = None;
+    let mut motion_enabled = None;
+    for line in lines {
+        let Some((key, value)) = line.split_once('=') else {
+            return UiPreferences::default();
+        };
+        match (key, value) {
+            ("language", "pt-BR") if language.is_none() => language = Some(UiLanguage::PortugueseBr),
+            ("language", "en") if language.is_none() => language = Some(UiLanguage::English),
+            ("language", "es") if language.is_none() => language = Some(UiLanguage::Spanish),
+            ("theme", "aceris") if theme.is_none() => theme = Some(UiTheme::Aceris),
+            ("theme", "midnight") if theme.is_none() => theme = Some(UiTheme::Midnight),
+            ("theme", "ocean") if theme.is_none() => theme = Some(UiTheme::Ocean),
+            ("theme", "forest") if theme.is_none() => theme = Some(UiTheme::Forest),
+            ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
+            ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
+            _ => return UiPreferences::default(),
+        }
+    }
+
+    match (language, theme, motion_enabled) {
+        (Some(language), Some(theme), Some(motion_enabled)) => UiPreferences {
+            language,
+            theme,
+            motion_enabled,
+        },
+        _ => UiPreferences::default(),
+    }
+}
+
+fn save_ui_preferences(directory: &Path, preferences: UiPreferences) -> std::io::Result<()> {
+    fs::create_dir_all(directory)?;
+    let contents = format!(
+        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\n",
+        preferences.language.id(),
+        preferences.theme.id(),
+        preferences.motion_enabled,
+    );
+    fs::write(directory.join(UI_PREFERENCES_FILE), contents)
 }
 
 /// File-name extension filter for the game collection.
@@ -213,6 +358,8 @@ pub struct Library {
     status: Option<String>,
     page: LibraryPage,
     settings_section: SettingsSection,
+    ui_preferences: UiPreferences,
+    animation_frame: Cell<u64>,
     settings_controls_focused: bool,
     settings_control_selected: usize,
     home_focus: HomeFocus,
@@ -971,6 +1118,7 @@ impl Library {
         let global_virtual_control_positions = load_virtual_control_positions(&settings_directory);
         let virtual_control_positions = global_virtual_control_positions;
         let preferences = load_library_preferences(&settings_directory);
+        let ui_preferences = load_ui_preferences(&settings_directory);
         Self {
             entries,
             smdh_icons,
@@ -984,6 +1132,8 @@ impl Library {
             status: None,
             page: LibraryPage::Home,
             settings_section: SettingsSection::Library,
+            ui_preferences,
+            animation_frame: Cell::new(0),
             settings_controls_focused: false,
             settings_control_selected: 0,
             home_focus: HomeFocus::Games,
@@ -1991,6 +2141,123 @@ impl Library {
         self.settings_control_selected = 0;
     }
 
+    fn ui_text(&self, portuguese: &'static str, english: &'static str, spanish: &'static str) -> &'static str {
+        match self.ui_preferences.language {
+            UiLanguage::PortugueseBr => portuguese,
+            UiLanguage::English => english,
+            UiLanguage::Spanish => spanish,
+        }
+    }
+
+    pub fn ui_language(&self) -> &'static str {
+        self.ui_preferences.language.id()
+    }
+
+    pub fn ui_theme(&self) -> &'static str {
+        self.ui_preferences.theme.id()
+    }
+
+    fn theme_color(&self, color: u32) -> u32 {
+        match self.ui_preferences.theme {
+            UiTheme::Aceris => color,
+            UiTheme::Midnight => match color {
+                brand::PURPLE_LIGHT => 0x35394D,
+                brand::SURFACE_BASE => 0x11131E,
+                brand::SURFACE_HEADER => 0x1A1D2B,
+                brand::SURFACE_PANEL => 0x222638,
+                brand::SURFACE_CARD => 0x2A3043,
+                brand::SURFACE_RAISED => 0x353B50,
+                brand::SURFACE_BUTTON => 0x30364A,
+                brand::BORDER => 0x505974,
+                _ => color,
+            },
+            UiTheme::Ocean => match color {
+                brand::PURPLE_LIGHT => 0x24536B,
+                brand::SURFACE_BASE => 0x0A1D2C,
+                brand::SURFACE_HEADER => 0x10283A,
+                brand::SURFACE_PANEL => 0x143348,
+                brand::SURFACE_CARD => 0x1A3C54,
+                brand::SURFACE_RAISED => 0x24516A,
+                brand::SURFACE_BUTTON => 0x1C455D,
+                brand::BORDER => 0x376780,
+                _ => color,
+            },
+            UiTheme::Forest => match color {
+                brand::PURPLE_LIGHT => 0x31543F,
+                brand::SURFACE_BASE => 0x101F18,
+                brand::SURFACE_HEADER => 0x172A20,
+                brand::SURFACE_PANEL => 0x203729,
+                brand::SURFACE_CARD => 0x294632,
+                brand::SURFACE_RAISED => 0x355A40,
+                brand::SURFACE_BUTTON => 0x2E4D37,
+                brand::BORDER => 0x4C7151,
+                _ => color,
+            },
+        }
+    }
+
+    fn update_ui_preferences(&mut self, preferences: UiPreferences) {
+        match save_ui_preferences(&self.scan_settings_directory, preferences) {
+            Ok(()) => {
+                self.ui_preferences = preferences;
+                self.status = None;
+            }
+            Err(error) => {
+                self.status = Some(format!("Não foi possível salvar as preferências: {error}"));
+            }
+        }
+    }
+
+    fn cycle_ui_language(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.language = preferences.language.next();
+        self.update_ui_preferences(preferences);
+    }
+
+    fn cycle_ui_theme(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.theme = preferences.theme.next();
+        self.update_ui_preferences(preferences);
+    }
+
+    fn toggle_ui_motion(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.motion_enabled = !preferences.motion_enabled;
+        self.update_ui_preferences(preferences);
+    }
+
+    fn render_ambient_background(
+        &self,
+        frame: &mut [u8],
+        width: u32,
+        height: u32,
+        scale: f32,
+        logical_height: f32,
+    ) {
+        if !self.ui_preferences.motion_enabled {
+            return;
+        }
+        let phase = (self.animation_frame.get() % 720) as f32 / 720.0;
+        for particle in 0..5 {
+            let offset = (phase + particle as f32 * 0.197).fract();
+            let x = 120.0 + offset * 840.0;
+            let available_height = (logical_height - 112.0).max(1.0);
+            let y = 92.0 + ((particle as f32 * 113.0 + offset * 74.0) % available_height);
+            let radius = 1.4 + (particle % 2) as f32 * 0.5;
+            responsive_circle_outline(
+                frame,
+                width,
+                height,
+                x,
+                y,
+                radius,
+                0.75,
+                scale,
+                self.theme_color(brand::TEXT_SUBTLE),
+            );
+        }
+    }
+
     /// Returns focus to the Settings category row when a controller presses Back.
     pub fn return_settings_focus_to_tabs(&mut self) -> bool {
         if self.page == LibraryPage::Settings && self.settings_controls_focused {
@@ -2006,6 +2273,7 @@ impl Library {
             SettingsSection::Performance => 1,
             SettingsSection::Controls if self.touch_keyboard_enabled => 3,
             SettingsSection::Controls => 0,
+            SettingsSection::Personalization => 2,
         }
     }
 
@@ -2050,6 +2318,17 @@ impl Library {
                     self.settings_control_selected = 1;
                 }
             }
+            SettingsSection::Personalization => {
+                if delta < 0 {
+                    if self.settings_control_selected == 0 {
+                        self.settings_controls_focused = false;
+                    } else {
+                        self.settings_control_selected -= 1;
+                    }
+                } else {
+                    self.settings_control_selected = (self.settings_control_selected + 1).min(2);
+                }
+            }
         }
     }
 
@@ -2075,6 +2354,12 @@ impl Library {
                     as usize;
             }
             SettingsSection::Controls => {}
+            SettingsSection::Personalization => match self.settings_control_selected {
+                0 => self.cycle_ui_language(),
+                1 => self.cycle_ui_theme(),
+                2 => self.toggle_ui_motion(),
+                _ => {}
+            },
         }
     }
 
@@ -2108,6 +2393,9 @@ impl Library {
             (SettingsSection::Controls, 3) if self.touch_keyboard_enabled => {
                 self.cycle_virtual_controls_preset_from_settings()
             }
+            (SettingsSection::Personalization, 0) => self.cycle_ui_language(),
+            (SettingsSection::Personalization, 1) => self.cycle_ui_theme(),
+            (SettingsSection::Personalization, 2) => self.toggle_ui_motion(),
             _ => {}
         }
         ClickResult::Ignored
@@ -3052,7 +3340,8 @@ impl Library {
                             }
                         }
                     }
-                }
+                
+                    _ => {}}
                 return ClickResult::Ignored;
             }
             // The large "Atualizar biblioteca" button exists only on the empty
@@ -3306,7 +3595,8 @@ impl Library {
                             }
                         }
                     }
-                }
+                
+                    _ => {}}
                 ClickResult::Ignored
             }
             LibraryPage::Games
@@ -3464,6 +3754,7 @@ impl Library {
             }
         }
         frame.resize(byte_len, 255);
+        self.animation_frame.set(self.animation_frame.get().wrapping_add(1));
         responsive_fill(
             frame,
             width as usize,
@@ -4411,7 +4702,8 @@ impl Library {
                         );
                     }
                 }
-            }
+            
+                _ => {}}
         } else {
             let count = self.visible_entry_count();
             let count_text = match (self.page, count) {
@@ -4938,9 +5230,10 @@ impl Library {
             1000.0,
             logical_height,
             scale,
-            brand::PURPLE_LIGHT,
-            brand::SURFACE_BASE,
+            self.theme_color(brand::PURPLE_LIGHT),
+            self.theme_color(brand::SURFACE_BASE),
         );
+        self.render_ambient_background(frame, width, height, scale, logical_height);
         responsive_fill(
             frame,
             width as usize,
@@ -4950,7 +5243,7 @@ impl Library {
             ui::home::SIDEBAR_WIDTH,
             logical_height,
             scale,
-            brand::SURFACE_HEADER,
+            self.theme_color(brand::SURFACE_HEADER),
         );
         responsive_fill(
             frame,
@@ -4961,7 +5254,7 @@ impl Library {
             1.0,
             logical_height,
             scale,
-            brand::BORDER,
+            self.theme_color(brand::BORDER),
         );
 
         // Aceris mark at the top of the rail.
@@ -5067,7 +5360,7 @@ impl Library {
                     42.0,
                     scale,
                     21.0,
-                    brand::SURFACE_RAISED,
+                    self.theme_color(brand::SURFACE_RAISED),
                 );
             }
             render_console_nav_icon(
@@ -5098,7 +5391,7 @@ impl Library {
             42.0,
             scale,
             21.0,
-            brand::SURFACE_RAISED,
+            self.theme_color(brand::SURFACE_RAISED),
         );
         render_console_nav_icon(
             frame,
@@ -5141,11 +5434,11 @@ impl Library {
                 .and_then(|value| value.to_str())
                 .unwrap_or("3ds");
             let state = if self.is_recent(entry) {
-                "CONTINUAR JOGANDO"
+                self.ui_text("CONTINUAR JOGANDO", "CONTINUE PLAYING", "SEGUIR JUGANDO")
             } else if self.is_favorite(entry) {
-                "FAVORITO"
+                self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
             } else {
-                "NA BIBLIOTECA"
+                self.ui_text("NA BIBLIOTECA", "IN LIBRARY", "EN LA BIBLIOTECA")
             };
             responsive_text_centered(
                 frame,
@@ -5182,7 +5475,7 @@ impl Library {
                 center_x,
                 105.0,
                 title_scale,
-                "SUA BIBLIOTECA",
+                self.ui_text("SUA BIBLIOTECA", "YOUR LIBRARY", "TU BIBLIOTECA"),
                 brand::TEXT,
             );
             responsive_text_centered(
@@ -5192,7 +5485,7 @@ impl Library {
                 center_x,
                 137.0,
                 body_scale,
-                "Importe uma pasta para começar",
+                self.ui_text("Importe uma pasta para começar", "Add a folder to get started", "Añade una carpeta para comenzar"),
                 brand::TEXT_MUTED,
             );
         }
@@ -5247,14 +5540,14 @@ impl Library {
                 500.0,
                 "A",
                 if home_entries.is_empty() {
-                    "IMPORTAR"
+                    self.ui_text("IMPORTAR", "IMPORT", "IMPORTAR")
                 } else if self
                     .selected_entry()
                     .is_some_and(|entry| self.is_recent(entry))
                 {
-                    "CONTINUAR"
+                    self.ui_text("CONTINUAR", "CONTINUE", "CONTINUAR")
                 } else {
-                    "JOGAR"
+                    self.ui_text("JOGAR", "PLAY", "JUGAR")
                 },
                 0usize,
                 118.0,
@@ -5266,21 +5559,21 @@ impl Library {
                     .selected_entry()
                     .is_some_and(|entry| self.is_favorite(entry))
                 {
-                    "DESFAVORITAR"
+                    self.ui_text("DESFAVORITAR", "REMOVE FAVORITE", "QUITAR FAVORITO")
                 } else {
-                    "FAVORITO"
+                    self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
                 },
                 1usize,
                 132.0,
             ),
-            (788.0, "+", "OPÇÕES", 2usize, 112.0),
+            (788.0, "+", self.ui_text("OPÇÕES", "OPTIONS", "OPCIONES"), 2usize, 112.0),
             (
                 914.0,
                 "−",
                 if self.view_mode == LibraryViewMode::Grid {
-                    "LISTA"
+                    self.ui_text("LISTA", "LIST", "LISTA")
                 } else {
-                    "GRADE"
+                    self.ui_text("GRADE", "GRID", "CUADRÍCULA")
                 },
                 3usize,
                 96.0,
@@ -5398,9 +5691,10 @@ impl Library {
             1000.0,
             logical_height,
             scale,
-            brand::PURPLE_LIGHT,
-            brand::SURFACE_BASE,
+            self.theme_color(brand::PURPLE_LIGHT),
+            self.theme_color(brand::SURFACE_BASE),
         );
+        self.render_ambient_background(frame, width, height, scale, logical_height);
         render_console_sidebar(
             frame,
             width,
@@ -5468,7 +5762,7 @@ impl Library {
                 if self.page == page {
                     brand::ACCENT_RED
                 } else {
-                    brand::SURFACE_CARD
+                    self.theme_color(brand::SURFACE_CARD)
                 },
             );
             responsive_text_centered(
@@ -5495,7 +5789,7 @@ impl Library {
             if self.search_focused {
                 brand::SURFACE_SELECTED
             } else {
-                brand::SURFACE_RAISED
+                self.theme_color(brand::SURFACE_RAISED)
             },
         );
         responsive_circle_outline(
@@ -5549,7 +5843,7 @@ impl Library {
             26.0,
             26.0,
             scale,
-            brand::SURFACE_CARD,
+            self.theme_color(brand::SURFACE_CARD),
         );
         responsive_text_centered(
             frame,
@@ -5570,7 +5864,7 @@ impl Library {
             112.0,
             34.0,
             scale,
-            brand::SURFACE_CARD,
+            self.theme_color(brand::SURFACE_CARD),
         );
         responsive_text_centered(
             frame,
@@ -5594,7 +5888,7 @@ impl Library {
             if self.view_mode == LibraryViewMode::Grid {
                 brand::SURFACE_SELECTED
             } else {
-                brand::SURFACE_CARD
+                self.theme_color(brand::SURFACE_CARD)
             },
         );
         responsive_text_centered(
@@ -5620,7 +5914,7 @@ impl Library {
             110.0,
             34.0,
             scale,
-            brand::SURFACE_CARD,
+            self.theme_color(brand::SURFACE_CARD),
         );
         responsive_text_centered(
             frame,
@@ -5647,7 +5941,7 @@ impl Library {
                 550.0,
                 (command_top - 158.0).max(180.0),
                 scale,
-                brand::SURFACE_PANEL,
+                self.theme_color(brand::SURFACE_PANEL),
             );
             responsive_folder_icon(frame, width, height, 174.0, 266.0, scale);
             let (empty_title, empty_subtitle) = match self.page {
@@ -5749,7 +6043,7 @@ impl Library {
                     if index == self.selected {
                         brand::SURFACE_SELECTED
                     } else {
-                        brand::SURFACE_CARD
+                        self.theme_color(brand::SURFACE_CARD)
                     },
                 );
                 render_cover_art(
@@ -5804,7 +6098,7 @@ impl Library {
             ui::library::DETAILS_PANEL_WIDTH,
             ui::library::details_panel_height(logical_height),
             scale,
-            brand::SURFACE_PANEL,
+            self.theme_color(brand::SURFACE_PANEL),
         );
         if let Some(entry) = selected_entry {
             render_cover_art(
@@ -5876,7 +6170,7 @@ impl Library {
                     ui::library::DETAILS_PANEL_WIDTH - 36.0,
                     1.0,
                     scale,
-                    brand::BORDER,
+                    self.theme_color(brand::BORDER),
                 );
                 render_console_hint(
                     frame,
@@ -6026,9 +6320,10 @@ impl Library {
             1000.0,
             logical_height,
             scale,
-            brand::PURPLE_LIGHT,
-            brand::SURFACE_BASE,
+            self.theme_color(brand::PURPLE_LIGHT),
+            self.theme_color(brand::SURFACE_BASE),
         );
+        self.render_ambient_background(frame, width, height, scale, logical_height);
         render_console_sidebar(
             frame,
             width,
@@ -6046,7 +6341,7 @@ impl Library {
             ui::home::SIDEBAR_WIDTH + 22.0,
             vertical(28.0),
             title_scale,
-            "AJUSTES",
+            self.ui_text("AJUSTES", "SETTINGS", "AJUSTES"),
             brand::TEXT,
         );
         responsive_text(
@@ -6056,7 +6351,7 @@ impl Library {
             ui::home::SIDEBAR_WIDTH + 24.0,
             vertical(55.0),
             label_scale,
-            "Preferências do sistema",
+            self.ui_text("Preferências do sistema", "System preferences", "Preferencias del sistema"),
             brand::TEXT_MUTED,
         );
 
@@ -6069,23 +6364,32 @@ impl Library {
             204.0,
             vertical(390.0),
             scale,
-            brand::SURFACE_PANEL,
+            self.theme_color(brand::SURFACE_PANEL),
         );
         let categories = [
             (
                 SettingsSection::Library,
-                "BIBLIOTECA",
-                "Pastas e organização",
+                self.ui_text("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"),
+                self.ui_text("Pastas e jogos", "Folders and games", "Carpetas y juegos"),
             ),
             (
                 SettingsSection::Performance,
-                "DESEMPENHO",
-                "Execução e controle",
+                self.ui_text("DESEMPENHO", "PERFORMANCE", "RENDIMIENTO"),
+                self.ui_text("Execução e resposta", "Runtime and response", "Ejecución y respuesta"),
             ),
-            (SettingsSection::Controls, "CONTROLES", "Entradas e toque"),
+            (
+                SettingsSection::Controls,
+                self.ui_text("CONTROLES", "CONTROLS", "CONTROLES"),
+                self.ui_text("Entradas e toque", "Input and touch", "Entrada y táctil"),
+            ),
+            (
+                SettingsSection::Personalization,
+                self.ui_text("PERSONALIZAÇÃO", "PERSONALIZATION", "PERSONALIZACIÓN"),
+                self.ui_text("Idioma, tema e efeitos", "Language, theme and effects", "Idioma, tema y efectos"),
+            ),
         ];
         for (index, (section, heading, subtitle)) in categories.into_iter().enumerate() {
-            let y = vertical(158.0 + index as f32 * 86.0);
+            let y = vertical(158.0 + index as f32 * 76.0);
             let selected = self.settings_section == section;
             responsive_panel(
                 frame,
@@ -6094,12 +6398,12 @@ impl Library {
                 108.0,
                 y,
                 180.0,
-                vertical(70.0),
+                vertical(60.0),
                 scale,
                 if selected {
-                    brand::SURFACE_SELECTED
+                    self.theme_color(brand::SURFACE_SELECTED)
                 } else {
-                    brand::SURFACE_CARD
+                    self.theme_color(self.theme_color(brand::SURFACE_CARD))
                 },
             );
             if selected {
@@ -6108,9 +6412,9 @@ impl Library {
                     width as usize,
                     height as usize,
                     108.0,
-                    y + vertical(10.0),
+                    y + vertical(8.0),
                     3.0,
-                    vertical(50.0),
+                    vertical(44.0),
                     scale,
                     brand::ACCENT_RED_LIGHT,
                 );
@@ -6120,21 +6424,17 @@ impl Library {
                 width,
                 height,
                 122.0,
-                y + vertical(22.0),
+                y + vertical(19.0),
                 body_scale,
                 heading,
-                if selected {
-                    brand::TEXT
-                } else {
-                    brand::TEXT_MUTED
-                },
+                if selected { brand::TEXT } else { brand::TEXT_MUTED },
             );
             responsive_text(
                 frame,
                 width,
                 height,
                 122.0,
-                y + vertical(44.0),
+                y + vertical(39.0),
                 label_scale,
                 subtitle,
                 brand::TEXT_MUTED,
@@ -6150,21 +6450,33 @@ impl Library {
             664.0,
             vertical(390.0),
             scale,
-            brand::SURFACE_PANEL,
+            self.theme_color(brand::SURFACE_PANEL),
         );
 
         let (section_title, section_description) = match self.settings_section {
             SettingsSection::Library => (
-                "BIBLIOTECA",
-                "Gerencie as pastas monitoradas e a organização dos jogos.",
+                self.ui_text("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"),
+                self.ui_text("Gerencie as pastas monitoradas e a organização dos jogos.", "Manage scanned folders and organize your games.", "Administra las carpetas supervisadas y organiza tus juegos."),
             ),
             SettingsSection::Performance => (
-                "DESEMPENHO",
+                self.ui_text("DESEMPENHO", "PERFORMANCE", "RENDIMIENTO"),
                 "Ajuste o perfil de execução e a resposta do controle.",
             ),
             SettingsSection::Controls => (
-                "CONTROLES",
-                "Configure os controles virtuais e sua aparência.",
+                self.ui_text("CONTROLES", "CONTROLS", "CONTROLES"),
+                self.ui_text(
+                    "Configure os controles virtuais e sua aparência.",
+                    "Configure virtual controls and their appearance.",
+                    "Configura los controles virtuales y su apariencia.",
+                ),
+            ),
+            SettingsSection::Personalization => (
+                self.ui_text("PERSONALIZAÇÃO", "PERSONALIZATION", "PERSONALIZACIÓN"),
+                self.ui_text(
+                    "Escolha o idioma, o tema visual e os efeitos de movimento.",
+                    "Choose the interface language, visual theme and motion effects.",
+                    "Elige el idioma, el tema visual y los efectos de movimiento.",
+                ),
             ),
         };
         responsive_text(
@@ -6212,7 +6524,7 @@ impl Library {
                     116.0,
                     vertical(34.0),
                     scale,
-                    brand::SURFACE_CARD,
+                    self.theme_color(brand::SURFACE_CARD),
                 );
                 responsive_text_centered(
                     frame,
@@ -6221,7 +6533,7 @@ impl Library {
                     902.0,
                     vertical(171.0),
                     label_scale,
-                    "ATUALIZAR",
+                    self.ui_text("ATUALIZAR", "REFRESH", "ACTUALIZAR"),
                     brand::TEXT,
                 );
 
@@ -6243,7 +6555,7 @@ impl Library {
                         576.0,
                         vertical(28.0),
                         scale,
-                        brand::SURFACE_CARD,
+                        self.theme_color(brand::SURFACE_CARD),
                     );
                     responsive_text(
                         frame,
@@ -6289,7 +6601,7 @@ impl Library {
                         620.0,
                         vertical(24.0),
                         scale,
-                        brand::SURFACE_CARD,
+                        self.theme_color(brand::SURFACE_CARD),
                     );
                     responsive_text(
                         frame,
@@ -6311,8 +6623,8 @@ impl Library {
                     action_y,
                     294.0,
                     58.0,
-                    "IMPORTAR PASTA",
-                    "Adicionar um diretório à biblioteca",
+                    self.ui_text("IMPORTAR PASTA", "ADD FOLDER", "AÑADIR CARPETA"),
+                    self.ui_text("Adicionar um diretório à biblioteca", "Add a folder to your library", "Añadir una carpeta a la biblioteca"),
                     "＋",
                     self.settings_controls_focused && self.settings_control_selected == 0,
                     body_scale,
@@ -6328,8 +6640,8 @@ impl Library {
                     action_y,
                     312.0,
                     58.0,
-                    "BUSCA RECURSIVA",
-                    "Incluir subpastas na leitura",
+                    self.ui_text("BUSCA RECURSIVA", "RECURSIVE SCAN", "BÚSQUEDA RECURSIVA"),
+                    self.ui_text("Incluir subpastas na leitura", "Include subfolders when scanning", "Incluir subcarpetas al buscar"),
                     if self.scan_config.options.recursive {
                         "ATIVA"
                     } else {
@@ -6349,8 +6661,8 @@ impl Library {
                     vertical(465.0),
                     294.0,
                     vertical(58.0),
-                    "VISUALIZAÇÃO",
-                    "Grade ou lista de jogos",
+                    self.ui_text("VISUALIZAÇÃO", "VIEW", "VISTA"),
+                    self.ui_text("Grade ou lista de jogos", "Grid or list of games", "Cuadrícula o lista de juegos"),
                     if self.view_mode == LibraryViewMode::Grid {
                         "GRADE"
                     } else {
@@ -6370,8 +6682,8 @@ impl Library {
                     vertical(465.0),
                     312.0,
                     vertical(58.0),
-                    "ORDENAÇÃO",
-                    "Ordem dos títulos na biblioteca",
+                    self.ui_text("ORDENAÇÃO", "SORT ORDER", "ORDEN"),
+                    self.ui_text("Ordem dos títulos na biblioteca", "Order of titles in the library", "Orden de los títulos en la biblioteca"),
                     if self.sort_descending {
                         "Z–A"
                     } else {
@@ -6393,8 +6705,8 @@ impl Library {
                     vertical(222.0),
                     620.0,
                     vertical(78.0),
-                    "MODO DESEMPENHO",
-                    "Aplica o perfil ao iniciar o próximo jogo",
+                    self.ui_text("MODO DESEMPENHO", "PERFORMANCE MODE", "MODO DE RENDIMIENTO"),
+                    self.ui_text("Aplica o perfil ao iniciar o próximo jogo", "Applies the profile when the next game starts", "Aplica el perfil al iniciar el siguiente juego"),
                     if self.performance_mode {
                         "ATIVADO"
                     } else {
@@ -6414,8 +6726,8 @@ impl Library {
                     vertical(318.0),
                     620.0,
                     vertical(78.0),
-                    "ZONA MORTA DO ANALÓGICO",
-                    "Sensibilidade mínima do controle físico",
+                    self.ui_text("ZONA MORTA DO ANALÓGICO", "ANALOG DEAD ZONE", "ZONA MUERTA DEL ANALÓGICO"),
+                    self.ui_text("Sensibilidade mínima do controle físico", "Minimum physical controller sensitivity", "Sensibilidad mínima del mando físico"),
                     &format!("{}%", self.gamepad_deadzone_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 1,
                     body_scale,
@@ -6429,7 +6741,7 @@ impl Library {
                     344.0,
                     vertical(430.0),
                     label_scale,
-                    "As alterações são salvas automaticamente.",
+                    self.ui_text("As alterações são salvas automaticamente.", "Changes are saved automatically.", "Los cambios se guardan automáticamente."),
                     brand::TEXT_MUTED,
                 );
             }
@@ -6443,8 +6755,8 @@ impl Library {
                     vertical(214.0),
                     620.0,
                     vertical(68.0),
-                    "CONTROLES VIRTUAIS",
-                    "Exibir os botões na tela durante o jogo",
+                    self.ui_text("CONTROLES VIRTUAIS", "VIRTUAL CONTROLS", "CONTROLES VIRTUALES"),
+                    self.ui_text("Exibir os botões na tela durante o jogo", "Show on-screen buttons while playing", "Mostrar botones en pantalla durante el juego"),
                     if !self.touch_keyboard_enabled {
                         "INDISPONÍVEL"
                     } else if self.virtual_controls_visible() {
@@ -6466,8 +6778,8 @@ impl Library {
                     vertical(294.0),
                     620.0,
                     vertical(58.0),
-                    "OPACIDADE",
-                    "Intensidade visual dos controles na tela",
+                    self.ui_text("OPACIDADE", "OPACITY", "OPACIDAD"),
+                    self.ui_text("Intensidade visual dos controles na tela", "Visual intensity of on-screen controls", "Intensidad visual de los controles en pantalla"),
                     &format!("{}%", self.virtual_controls_opacity_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 1,
                     body_scale,
@@ -6483,8 +6795,8 @@ impl Library {
                     vertical(364.0),
                     620.0,
                     vertical(58.0),
-                    "TAMANHO",
-                    "Escala dos botões virtuais",
+                    self.ui_text("TAMANHO", "SIZE", "TAMAÑO"),
+                    self.ui_text("Escala dos botões virtuais", "Virtual button scale", "Escala de los botones virtuales"),
                     &format!("{}%", self.virtual_controls_size_percent()),
                     self.settings_controls_focused && self.settings_control_selected == 2,
                     body_scale,
@@ -6500,8 +6812,8 @@ impl Library {
                     vertical(434.0),
                     620.0,
                     vertical(58.0),
-                    "DISTRIBUIÇÃO",
-                    "Posição dos controles virtuais",
+                    self.ui_text("DISTRIBUIÇÃO", "LAYOUT", "DISTRIBUCIÓN"),
+                    self.ui_text("Posição dos controles virtuais", "Virtual control placement", "Posición de los controles virtuales"),
                     self.virtual_controls_preset().label(),
                     self.settings_controls_focused && self.settings_control_selected == 3,
                     body_scale,
@@ -6510,16 +6822,41 @@ impl Library {
                 );
                 if !self.touch_keyboard_enabled {
                     responsive_text(
-                        frame,
-                        width,
-                        height,
-                        344.0,
-                        vertical(514.0),
-                        label_scale,
-                        "As opções de toque ficam disponíveis no Android.",
+                        frame, width, height, 344.0, vertical(514.0), label_scale,
+                        self.ui_text("As opções de toque ficam disponíveis no Android.", "Touch options are available on Android.", "Las opciones táctiles están disponibles en Android."),
                         brand::TEXT_MUTED,
                     );
                 }
+            }
+            SettingsSection::Personalization => {
+                render_console_setting_option(
+                    frame, width, height, scale, 340.0, vertical(214.0), 620.0, vertical(68.0),
+                    self.ui_text("IDIOMA DA INTERFACE", "INTERFACE LANGUAGE", "IDIOMA DE LA INTERFAZ"),
+                    self.ui_text("Idioma dos menus e avisos do Aceris", "Language used in Aceris menus and messages", "Idioma de los menús y mensajes de Aceris"),
+                    self.ui_preferences.language.label(),
+                    self.settings_controls_focused && self.settings_control_selected == 0,
+                    body_scale, label_scale, vertical_scale,
+                );
+                render_console_setting_option(
+                    frame, width, height, scale, 340.0, vertical(294.0), 620.0, vertical(68.0),
+                    self.ui_text("TEMA DO SISTEMA", "SYSTEM THEME", "TEMA DEL SISTEMA"),
+                    self.ui_text("Paleta de cores do launcher", "Launcher color palette", "Paleta de colores del launcher"),
+                    self.ui_preferences.theme.label(),
+                    self.settings_controls_focused && self.settings_control_selected == 1,
+                    body_scale, label_scale, vertical_scale,
+                );
+                render_console_setting_option(
+                    frame, width, height, scale, 340.0, vertical(374.0), 620.0, vertical(68.0),
+                    self.ui_text("EFEITOS DE MOVIMENTO", "MOTION EFFECTS", "EFECTOS DE MOVIMIENTO"),
+                    self.ui_text("Partículas suaves no fundo da interface", "Subtle particles in the interface background", "Partículas sutiles en el fondo de la interfaz"),
+                    if self.ui_preferences.motion_enabled {
+                        self.ui_text("ATIVADOS", "ON", "ACTIVADOS")
+                    } else {
+                        self.ui_text("DESATIVADOS", "OFF", "DESACTIVADOS")
+                    },
+                    self.settings_controls_focused && self.settings_control_selected == 2,
+                    body_scale, label_scale, vertical_scale,
+                );
             }
         }
 
@@ -6544,7 +6881,7 @@ impl Library {
             1000.0,
             18.0,
             scale,
-            brand::SURFACE_HEADER,
+            self.theme_color(brand::SURFACE_HEADER),
         );
         responsive_text(
             frame,
@@ -6553,7 +6890,7 @@ impl Library {
             ui::home::SIDEBAR_WIDTH + 22.0,
             (logical_height - 13.0).max(0.0),
             label_scale,
-            "ACERIS  |  AJUSTES  |  CONFIGURAÇÕES DO SISTEMA",
+            self.ui_text("ACERIS  |  AJUSTES  |  CONFIGURAÇÕES DO SISTEMA", "ACERIS  |  SETTINGS  |  SYSTEM", "ACERIS  |  AJUSTES  |  SISTEMA"),
             brand::TEXT_MUTED,
         );
 
@@ -6582,15 +6919,14 @@ impl Library {
 
         let vertical_scale = (logical_height / 600.0).clamp(0.68, 1.0);
         let y = y / vertical_scale;
-        if (108.0..300.0).contains(&x) {
-            if (158.0..228.0).contains(&y) {
-                self.select_settings_section(SettingsSection::Library);
-            } else if (244.0..314.0).contains(&y) {
-                self.select_settings_section(SettingsSection::Performance);
-            } else if (330.0..400.0).contains(&y) {
-                self.select_settings_section(SettingsSection::Controls);
+        if (108.0..300.0).contains(&x) && (158.0..462.0).contains(&y) {
+            let index = ((y - 158.0) / 76.0) as usize;
+            if (y - (158.0 + index as f32 * 76.0)) < 60.0 {
+                if let Some(section) = SettingsSection::ALL.get(index).copied() {
+                    self.select_settings_section(section);
+                }
+                return ClickResult::Ignored;
             }
-            return ClickResult::Ignored;
         }
 
         if self.settings_section == SettingsSection::Library
@@ -6652,6 +6988,18 @@ impl Library {
                     self.cycle_virtual_controls_size_from_settings();
                 } else if (434.0..492.0).contains(&y) && (340.0..960.0).contains(&x) {
                     self.cycle_virtual_controls_preset_from_settings();
+                }
+            }
+            SettingsSection::Personalization => {
+                if !(340.0..960.0).contains(&x) {
+                    return ClickResult::Ignored;
+                }
+                if (214.0..282.0).contains(&y) {
+                    self.cycle_ui_language();
+                } else if (294.0..362.0).contains(&y) {
+                    self.cycle_ui_theme();
+                } else if (374.0..442.0).contains(&y) {
+                    self.toggle_ui_motion();
                 }
             }
         }
@@ -7842,7 +8190,8 @@ impl Library {
                         );
                     }
                 }
-            }
+            
+                _ => {}}
         } else {
             let page_title = match self.page {
                 LibraryPage::Games => "JOGOS",
@@ -8278,6 +8627,15 @@ impl Library {
                         "CATEGORIA",
                         "CONTROLES".to_string(),
                         "OPÇÕES DE TOQUE NO ANDROID",
+                    ),
+                    SettingsSection::Personalization => (
+                        "IDIOMA",
+                        self.ui_preferences.language.label().to_string(),
+                        "TEMA",
+                        self.ui_preferences.theme.label().to_string(),
+                        "MOVIMENTO",
+                        if self.ui_preferences.motion_enabled { "ATIVO" } else { "DESATIVADO" }.to_string(),
+                        "PREFERÊNCIAS VISUAIS",
                     ),
                 };
                 let rail_height = (bottom - 160.0).max(250.0);
@@ -12848,6 +13206,27 @@ mod tests {
         assert_eq!(reopened.render_responsive(1000, 600).len(), 1000 * 600 * 4);
         assert_eq!(reopened.render_responsive(400, 800).len(), 400 * 800 * 4);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ui_preferences_round_trip_language_theme_and_motion() {
+        let directory = std::env::temp_dir().join(format!("aceris-ui-prefs-{}", std::process::id()));
+        let preferences = UiPreferences {
+            language: UiLanguage::Spanish,
+            theme: UiTheme::Ocean,
+            motion_enabled: false,
+        };
+        save_ui_preferences(&directory, preferences).unwrap();
+        assert_eq!(load_ui_preferences(&directory), preferences);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ui_theme_presets_cycle() {
+        assert_eq!(UiTheme::Aceris.next(), UiTheme::Midnight);
+        assert_eq!(UiTheme::Midnight.next(), UiTheme::Ocean);
+        assert_eq!(UiTheme::Ocean.next(), UiTheme::Forest);
+        assert_eq!(UiTheme::Forest.next(), UiTheme::Aceris);
     }
 
     #[test]
