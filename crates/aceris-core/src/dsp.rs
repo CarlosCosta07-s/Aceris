@@ -1407,8 +1407,7 @@ mod tests {
         let data = [0x91, 0x82, 0x73, 0x64, 0x55, 0x46, 0x37, 0x28];
 
         firmware[0x108..0x10A].copy_from_slice(&0x1801u16.to_le_bytes());
-        firmware[data_record + 4..data_record + 8]
-            .copy_from_slice(&0xFFFFu32.to_le_bytes());
+        firmware[data_record + 4..data_record + 8].copy_from_slice(&0xFFFFu32.to_le_bytes());
         firmware[data_offset..data_offset + data.len()].copy_from_slice(&data);
         let hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&data).unwrap();
         firmware[data_record + 16..data_record + 48].copy_from_slice(&hash);
@@ -1417,9 +1416,10 @@ mod tests {
         // continue into the next 0x8000-byte data bank.
         dsp.load_component(&firmware, 1, 0x18).unwrap();
         let mut loaded = [0u8; 8];
-        assert!(dsp
-            .ram()
-            .read_bytes(DSP_DATA_RAM_OFFSET + 0x1FFFE, &mut loaded));
+        assert!(
+            dsp.ram()
+                .read_bytes(DSP_DATA_RAM_OFFSET + 0x1FFFE, &mut loaded)
+        );
         assert_eq!(loaded, data);
     }
 
