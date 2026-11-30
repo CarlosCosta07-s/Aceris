@@ -210,6 +210,7 @@ struct UiPreferences {
     theme: UiTheme,
     motion_enabled: bool,
     wallpaper_enabled: bool,
+    typeface: font::Typeface,
 }
 impl Default for UiPreferences {
     fn default() -> Self {
@@ -218,6 +219,7 @@ impl Default for UiPreferences {
             theme: UiTheme::Aceris,
             motion_enabled: true,
             wallpaper_enabled: true,
+            typeface: font::Typeface::Inter,
         }
     }
 }
@@ -238,6 +240,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
     let mut theme = None;
     let mut motion_enabled = None;
     let mut wallpaper_enabled = None;
+    let mut typeface = None;
     for line in lines {
         let Some((key, value)) = line.split_once('=') else {
             return UiPreferences::default();
@@ -258,6 +261,12 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("wallpaper", "false") if wallpaper_enabled.is_none() => {
                 wallpaper_enabled = Some(false)
             }
+            ("font", "inter") if typeface.is_none() => {
+                typeface = Some(font::Typeface::Inter)
+            }
+            ("font", "aceris-pixel") if typeface.is_none() => {
+                typeface = Some(font::Typeface::AcerisPixel)
+            }
             _ => return UiPreferences::default(),
         }
     }
@@ -268,6 +277,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             theme,
             motion_enabled,
             wallpaper_enabled: wallpaper_enabled.unwrap_or(true),
+            typeface: typeface.unwrap_or_default(),
         },
         _ => UiPreferences::default(),
     }
@@ -276,11 +286,12 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
 fn save_ui_preferences(directory: &Path, preferences: UiPreferences) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
     let contents = format!(
-        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\nwallpaper={}\n",
+        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\nwallpaper={}\nfont={}\n",
         preferences.language.id(),
         preferences.theme.id(),
         preferences.motion_enabled,
         preferences.wallpaper_enabled,
+        preferences.typeface.id(),
     );
     fs::write(directory.join(UI_PREFERENCES_FILE), contents)
 }
@@ -1130,6 +1141,7 @@ impl Library {
         let virtual_control_positions = global_virtual_control_positions;
         let preferences = load_library_preferences(&settings_directory);
         let ui_preferences = load_ui_preferences(&settings_directory);
+        font::set_typeface(ui_preferences.typeface);
         Self {
             entries,
             smdh_icons,
@@ -2216,6 +2228,7 @@ impl Library {
         match save_ui_preferences(&self.scan_settings_directory, preferences) {
             Ok(()) => {
                 self.ui_preferences = preferences;
+                font::set_typeface(preferences.typeface);
                 self.status = None;
             }
             Err(error) => {
@@ -2245,6 +2258,12 @@ impl Library {
     fn toggle_ui_wallpaper(&mut self) {
         let mut preferences = self.ui_preferences;
         preferences.wallpaper_enabled = !preferences.wallpaper_enabled;
+        self.update_ui_preferences(preferences);
+    }
+
+    fn cycle_ui_typeface(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.typeface = preferences.typeface.next();
         self.update_ui_preferences(preferences);
     }
 
@@ -2336,7 +2355,7 @@ impl Library {
             SettingsSection::Performance => 1,
             SettingsSection::Controls if self.touch_keyboard_enabled => 3,
             SettingsSection::Controls => 0,
-            SettingsSection::Personalization => 3,
+            SettingsSection::Personalization => 4,
         }
     }
 
@@ -2389,7 +2408,7 @@ impl Library {
                         self.settings_control_selected -= 1;
                     }
                 } else {
-                    self.settings_control_selected = (self.settings_control_selected + 1).min(3);
+                    self.settings_control_selected = (self.settings_control_selected + 1).min(4);
                 }
             }
         }
@@ -2422,6 +2441,7 @@ impl Library {
                 1 => self.cycle_ui_theme(),
                 2 => self.toggle_ui_motion(),
                 3 => self.toggle_ui_wallpaper(),
+                4 => self.cycle_ui_typeface(),
                 _ => {}
             },
         }
@@ -2460,6 +2480,8 @@ impl Library {
             (SettingsSection::Personalization, 0) => self.cycle_ui_language(),
             (SettingsSection::Personalization, 1) => self.cycle_ui_theme(),
             (SettingsSection::Personalization, 2) => self.toggle_ui_motion(),
+            (SettingsSection::Personalization, 3) => self.toggle_ui_wallpaper(),
+            (SettingsSection::Personalization, 4) => self.cycle_ui_typeface(),
             _ => {}
         }
         ClickResult::Ignored
@@ -7155,6 +7177,27 @@ impl Library {
                     label_scale,
                     vertical_scale,
                 );
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    vertical(524.0),
+                    620.0,
+                    vertical(52.0),
+                    self.ui_text("TIPOGRAFIA", "TYPEFACE", "TIPOGRAFÍA"),
+                    self.ui_text(
+                        "Fonte usada nos menus e no launcher",
+                        "Font used by the menus and launcher",
+                        "Fuente usada en los menús y el launcher",
+                    ),
+                    self.ui_preferences.typeface.label(),
+                    self.settings_controls_focused && self.settings_control_selected == 4,
+                    body_scale,
+                    label_scale,
+                    vertical_scale,
+                );
             }
         }
 
@@ -7304,6 +7347,8 @@ impl Library {
                     self.toggle_ui_motion();
                 } else if (454.0..522.0).contains(&y) {
                     self.toggle_ui_wallpaper();
+                } else if (524.0..576.0).contains(&y) {
+                    self.cycle_ui_typeface();
                 }
             }
         }
@@ -13528,6 +13573,7 @@ mod tests {
             theme: UiTheme::Ocean,
             motion_enabled: false,
             wallpaper_enabled: false,
+            typeface: font::Typeface::AcerisPixel,
         };
         save_ui_preferences(&directory, preferences).unwrap();
         assert_eq!(load_ui_preferences(&directory), preferences);
@@ -13551,9 +13597,16 @@ mod tests {
                 theme: UiTheme::Ocean,
                 motion_enabled: false,
                 wallpaper_enabled: true,
+                typeface: font::Typeface::Inter,
             }
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn typeface_presets_cycle_between_inter_and_aceris_pixel() {
+        assert_eq!(font::Typeface::Inter.next(), font::Typeface::AcerisPixel);
+        assert_eq!(font::Typeface::AcerisPixel.next(), font::Typeface::Inter);
     }
 
     #[test]

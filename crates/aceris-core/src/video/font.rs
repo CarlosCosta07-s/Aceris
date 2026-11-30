@@ -5,7 +5,6 @@
 //! the same RGBA surface, so desktop and Android share typography.
 
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicU8, Ordering},
