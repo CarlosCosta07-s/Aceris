@@ -9181,11 +9181,7 @@ impl Library {
                             3,
                             378.0,
                             310.0,
-                            self.ui_text(
-                                "PAPEL DE PAREDE",
-                                "WALLPAPER",
-                                "FONDO DE PANTALLA",
-                            ),
+                            self.ui_text("PAPEL DE PAREDE", "WALLPAPER", "FONDO DE PANTALLA"),
                             self.ui_text(
                                 "Degradê ou fundo personalizado",
                                 "Gradient or custom background",
