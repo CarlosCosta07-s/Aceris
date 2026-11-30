@@ -6096,6 +6096,110 @@ fn map_kernel_shared_pages(session: &mut Arm11ProcessSession) -> Result<()> {
     Ok(())
 }
 
+/// Converts a verified Level 3 reader into the guest-visible RomFS backing.
+fn boxed_romfs_level3_reader<R: Read + Seek + 'static>(
+    reader: Option<ncch::romfs::RomFsLevel3Reader<R>>,
+) -> Option<crate::fs::RomFsRegion> {
+    reader.map(|reader| {
+        let size = reader.len();
+        crate::fs::RomFsRegion::new(Box::new(reader), size)
+    })
+}
+
+/// Reopens the CIA's selected NCCH content as an owned, bounded RomFS stream.
+///
+/// The boot reader has already verified the TMD content digest and NCCH
+/// executable. This second source remains independent of the archive borrow,
+/// removes the outer CIA AES-CBC layer when present, then verifies NCCH
+/// RomFS-superblock and IVFC hashes before exposing Level 3 to fs:USER.
+fn prepare_cia_romfs_region<R: Read + Seek + 'static>(
+    source: R,
+    location: CiaContentLocation,
+    header: &ncch::NcchHeader,
+    title_key: Option<[u8; AES_BLOCK_SIZE]>,
+    content_key: [u8; AES_BLOCK_SIZE],
+) -> Result<Option<crate::fs::RomFsRegion>> {
+    if header.romfs.is_none() {
+        return Ok(None);
+    }
+
+    let content = ncch::romfs::RomFsRangeReader::new(
+        source,
+        location.offset_bytes,
+        location.size_bytes,
+    )
+    .map_err(|error| {
+        Error::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("could not open bounded CIA content for RomFS: {error}"),
+        ))
+    })?;
+
+    let outer_encrypted = location.content_type & CONTENT_TYPE_ENCRYPTED != 0;
+    if outer_encrypted {
+        let title_key = title_key.ok_or_else(|| {
+            Error::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "encrypted CIA RomFS has no resolved title key",
+            ))
+        })?;
+        let clear_content = Aes128CbcReader::new_seekable(
+            content,
+            title_key,
+            cia_content_iv(location.content_index),
+            location.size_bytes,
+        )
+        .map_err(|error| {
+            Error::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("could not decrypt CIA content for RomFS: {error}"),
+            ))
+        })?;
+
+        if header.declares_no_crypto() {
+            let level3 = header
+                .open_verified_romfs_level3_reader(clear_content)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not verify CIA RomFS: {error}"),
+                    ))
+                })?;
+            Ok(boxed_romfs_level3_reader(level3))
+        } else {
+            let level3 = header
+                .open_decrypted_verified_romfs_level3_reader(clear_content, content_key)
+                .map_err(|error| {
+                    Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("could not decrypt and verify NCCH RomFS: {error}"),
+                    ))
+                })?;
+            Ok(boxed_romfs_level3_reader(level3))
+        }
+    } else if header.declares_no_crypto() {
+        let level3 = header
+            .open_verified_romfs_level3_reader(content)
+            .map_err(|error| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not verify CIA RomFS: {error}"),
+                ))
+            })?;
+        Ok(boxed_romfs_level3_reader(level3))
+    } else {
+        let level3 = header
+            .open_decrypted_verified_romfs_level3_reader(content, content_key)
+            .map_err(|error| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not decrypt and verify NCCH RomFS: {error}"),
+                ))
+            })?;
+        Ok(boxed_romfs_level3_reader(level3))
+    }
+}
+
 /// Builds the file `fs:USER` serves for the application RomFS.
 ///
 /// The guest (libctru and Lua Player Plus alike) expects the IVFC wrapper to be
