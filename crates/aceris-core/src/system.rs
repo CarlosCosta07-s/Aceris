@@ -18,7 +18,10 @@ use crate::hid::{
     HID_EVENT_COUNT, HID_SHARED_MEMORY_BLOCK_SIZE, HidSharedMemory, event as hid_event,
 };
 use crate::input::InputState;
-use crate::loader::cia::{CiaArchiveReader, TicketCommonKeyStore, tmd::CONTENT_TYPE_ENCRYPTED};
+use crate::loader::cia::{
+    Aes128CbcReader, CiaArchiveReader, CiaContentLocation, TicketCommonKeyStore,
+    cia_content_iv, tmd::CONTENT_TYPE_ENCRYPTED,
+};
 use crate::loader::crypto_config::UserCryptoConfig;
 use crate::loader::ncsd::ncch::{self, crypto::AES_BLOCK_SIZE};
 use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryStateError};
@@ -1097,7 +1100,7 @@ impl System {
     /// NCCH AES-CTR keys are then derived from the NCCH key store, including
     /// a title seed when the header requires Seed Crypto.
     /// Ticket, TMD and NCCH RSA signatures are not verified by this method.
-    pub fn load_cia_with_key_stores<R: Read + Seek>(
+    pub fn load_cia_with_key_stores<R: Read + Seek + 'static>(
         &mut self,
         reader: R,
         ticket_key_store: &TicketCommonKeyStore,
@@ -1121,120 +1124,137 @@ impl System {
                 ))
             })?;
 
-        let address_space = if location.content_type & CONTENT_TYPE_ENCRYPTED != 0 {
-            let ticket = archive.ticket().ok_or_else(|| {
-                Error::Io(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "encrypted CIA launch requires a ticket",
-                ))
-            })?;
-            let title_key = ticket_key_store
-                .decrypt_ticket_title_key(ticket)
-                .map_err(|error| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("could not resolve caller-supplied CIA ticket keys: {error}"),
-                    ))
-                })?;
-            let ncch = archive
-                .open_verified_decrypted_ncch_content_reader(boot_content_index, &title_key)
-                .map_err(|error| {
+        let (address_space, ncch_header, title_key, content_key) =
+            if location.content_type & CONTENT_TYPE_ENCRYPTED != 0 {
+                let ticket = archive.ticket().ok_or_else(|| {
                     Error::Io(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("could not decrypt and verify CIA boot content: {error}"),
-                    ))
-                })?
-                .ok_or_else(|| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "CIA boot content is not selected by its content-index bitmap",
+                        "encrypted CIA launch requires a ticket",
                     ))
                 })?;
-            if ncch.header().program_id != title_id {
-                return Err(Error::Io(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
-                        ncch.header().program_id
-                    ),
-                )));
-            }
-            let keys = if ncch.header().declares_no_crypto() {
-                ncch::crypto::NcchKeys {
-                    menu_info: [0; AES_BLOCK_SIZE],
-                    content: [0; AES_BLOCK_SIZE],
+                let title_key = ticket_key_store
+                    .decrypt_ticket_title_key(ticket)
+                    .map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("could not resolve caller-supplied CIA ticket keys: {error}"),
+                        ))
+                    })?;
+                let title_key_bytes = *title_key.as_bytes();
+                let ncch = archive
+                    .open_verified_decrypted_ncch_content_reader(boot_content_index, &title_key)
+                    .map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("could not decrypt and verify CIA boot content: {error}"),
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "CIA boot content is not selected by its content-index bitmap",
+                        ))
+                    })?;
+                if ncch.header().program_id != title_id {
+                    return Err(Error::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
+                            ncch.header().program_id
+                        ),
+                    )));
                 }
+                let header = ncch.header().clone();
+                let keys = if header.declares_no_crypto() {
+                    ncch::crypto::NcchKeys {
+                        menu_info: [0; AES_BLOCK_SIZE],
+                        content: [0; AES_BLOCK_SIZE],
+                    }
+                } else {
+                    ncch_key_store.derive_keys(&header).map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("could not derive NCCH keys for CIA boot content: {error}"),
+                        ))
+                    })?
+                };
+                let address_space = ncch
+                    .load_arm11_address_space(keys.menu_info, keys.content)
+                    .map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("could not prepare ARM11 process from encrypted CIA: {error}"),
+                        ))
+                    })?;
+                (address_space, header, Some(title_key_bytes), keys.content)
             } else {
-                ncch_key_store.derive_keys(ncch.header()).map_err(|error| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("could not derive NCCH keys for CIA boot content: {error}"),
-                    ))
-                })?
-            };
-            ncch.load_arm11_address_space(keys.menu_info, keys.content)
-                .map_err(|error| {
-                    Error::Io(io::Error::new(
+                let ncch = archive
+                    .open_verified_ncch_content_reader(boot_content_index)
+                    .map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("could not verify CIA boot content: {error}"),
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "CIA boot content is not selected by its content-index bitmap",
+                        ))
+                    })?;
+                if ncch.header().program_id != title_id {
+                    return Err(Error::Io(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("could not prepare ARM11 process from encrypted CIA: {error}"),
-                    ))
-                })?
-        } else {
-            let ncch = archive
-                .open_verified_ncch_content_reader(boot_content_index)
-                .map_err(|error| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("could not verify CIA boot content: {error}"),
-                    ))
-                })?
-                .ok_or_else(|| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "CIA boot content is not selected by its content-index bitmap",
-                    ))
-                })?;
-            if ncch.header().program_id != title_id {
-                return Err(Error::Io(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
-                        ncch.header().program_id
-                    ),
-                )));
-            }
-            let keys = if ncch.header().declares_no_crypto() {
-                ncch::crypto::NcchKeys {
-                    menu_info: [0; AES_BLOCK_SIZE],
-                    content: [0; AES_BLOCK_SIZE],
+                        format!(
+                            "CIA TMD title ID {title_id:#018x} does not match NCCH program ID {:#018x}",
+                            ncch.header().program_id
+                        ),
+                    )));
                 }
-            } else {
-                ncch_key_store.derive_keys(ncch.header()).map_err(|error| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("could not derive NCCH keys for CIA boot content: {error}"),
-                    ))
-                })?
+                let header = ncch.header().clone();
+                let keys = if header.declares_no_crypto() {
+                    ncch::crypto::NcchKeys {
+                        menu_info: [0; AES_BLOCK_SIZE],
+                        content: [0; AES_BLOCK_SIZE],
+                    }
+                } else {
+                    ncch_key_store.derive_keys(&header).map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("could not derive NCCH keys for CIA boot content: {error}"),
+                        ))
+                    })?
+                };
+                let address_space = ncch
+                    .load_arm11_address_space(keys.menu_info, keys.content)
+                    .map_err(|error| {
+                        Error::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("could not prepare ARM11 process from CIA NCCH: {error}"),
+                        ))
+                    })?;
+                (address_space, header, None, keys.content)
             };
-            ncch.load_arm11_address_space(keys.menu_info, keys.content)
-                .map_err(|error| {
-                    Error::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("could not prepare ARM11 process from CIA NCCH: {error}"),
-                    ))
-                })?
-        };
+
         let mut session = Arm11ProcessSession::from_address_space(address_space);
+        map_kernel_shared_pages(&mut session)?;
+        let archive_source = archive.into_reader();
+        let romfs = prepare_cia_romfs_region(
+            archive_source,
+            location,
+            &ncch_header,
+            title_key,
+            content_key,
+        )?;
 
         self.reset_gpu_linear_memory();
         session.attach_gpu_services(self.physical_memory.clone(), self.gpu_address_space.clone());
         session.attach_mpcore_scu(self.mpcore_scu.clone());
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::Cia);
-        map_kernel_shared_pages(&mut session)?;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
-        self.romfs = None;
+        self.romfs = romfs;
         self.fs_state = FsState::default();
         self.unhandled.clear();
         self.hid = None;
