@@ -35,7 +35,7 @@ Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos int
 | ROM Bundles `.bcxi`, `.bcci`, `.bcia` | Agrupar jogo base e conteúdos adicionais, como updates, DLC e dados de sistema, em um arquivo | **Não disponível:** investigar a especificação pública e desenhar um leitor independente só depois do fluxo de jogo base estar estável. |
 | Compressão e descompressão de conteúdo | Reduzir armazenamento e facilitar distribuição local de conteúdo do próprio usuário | **Não disponível:** não priorizar antes de loader, armazenamento e gestão de conteúdo. |
 | Atalhos para abrir títulos diretamente | Retomar um jogo sem percorrer a biblioteca | **Não disponível:** candidato posterior para Android/desktop, sempre com ciclo de vida e parâmetros seguros. |
-| Ignorar arquivos/pastas ocultos | Evitar varrer dados internos e entradas indesejadas | **Aplicável agora:** Aceris deve manter a varredura restrita aos tipos permitidos e pular dotfiles/dotfolders sem esconder conteúdo legítimo escolhido pelo usuário. |
+| Ignorar arquivos/pastas ocultos | Evitar varrer dados internos e entradas indesejadas | **Implementado em 30/11/2026:** o scanner recursivo ignora arquivos e subpastas cujo nome começa com ponto; uma pasta oculta escolhida explicitamente como raiz continua sendo examinada. Há teste de regressão para os dois comportamentos. |
 
 ### 3.2 Execução e desempenho
 
