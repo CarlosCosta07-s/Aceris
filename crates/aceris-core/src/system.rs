@@ -326,6 +326,10 @@ pub struct System {
     /// Configuration savegame served by cfg:u/cfg:s/cfg:i. It survives game
     /// loads, like the console's system save data.
     config_savegame: crate::services::cfg::ConfigSavegame,
+    /// Memory-block handle of the shared font once APT GetSharedFont mapped it.
+    shared_font_handle: Option<u32>,
+    /// Explicit shared-font file chosen by the frontend (overrides the search).
+    shared_font_path: Option<std::path::PathBuf>,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -413,6 +417,10 @@ struct SrvNotifications {
 
 /// Result when a non-blocking `srv:GetServiceHandle` names a service that is
 /// not registered yet (public srv error tables; not hardware-verified).
+/// APT: the shared font is not available (no user-supplied font file).
+const RESULT_APT_SHARED_FONT_MISSING: u32 = 0xD880_CFF8;
+/// APT: applet id not registered.
+const RESULT_APT_APPLET_NOT_FOUND: u32 = 0xC880_CFFA;
 /// Generic "invalid size" result (permanent, wrong argument, size).
 const RESULT_INVALID_SIZE: u32 = 0xE0E0_1BEC;
 const RESULT_SRV_SERVICE_NOT_REGISTERED: u32 = 0xD040_6401;
@@ -656,6 +664,10 @@ fn csnd_shared_memory_size(requested: u32) -> Option<u32> {
 const APT_COMMAND_WAKEUP: u32 = 1;
 /// App ID of the HOME menu, the sender of the first Wakeup.
 const APT_APP_ID_HOME_MENU: u32 = 0x101;
+/// APT applet id of the running application.
+const APT_APP_ID_APPLICATION: u32 = 0x300;
+/// Signal a library applet sends back when it was cancelled.
+const APT_COMMAND_WAKEUP_BY_CANCEL: u32 = 12;
 
 /// Result of one completed development frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -773,6 +785,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.cpu = Arm11Core::new();
         Ok(format)
@@ -810,6 +823,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         Ok(ImageFormat::ThreeDsx)
     }
@@ -943,6 +957,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
         // whatever the previous game had attached.
@@ -1046,6 +1061,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1156,6 +1172,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1434,6 +1451,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Ncsd)
@@ -3392,6 +3410,59 @@ impl System {
         }
     }
 
+    /// Uses this file as the system shared font instead of searching the
+    /// storage directory (`sysdata/` or its root) for one.
+    pub fn set_shared_font_path(&mut self, path: Option<std::path::PathBuf>) {
+        self.shared_font_path = path;
+    }
+
+    /// Where a user-supplied shared font was found, if anywhere.
+    pub fn shared_font_file(&self) -> Option<std::path::PathBuf> {
+        if let Some(path) = &self.shared_font_path {
+            return path.is_file().then(|| path.clone());
+        }
+        let root = self.storage.as_ref()?.root().to_path_buf();
+        crate::services::shared_font::SHARED_FONT_FILE_NAMES
+            .iter()
+            .flat_map(|name| [root.join("sysdata").join(name), root.join(name)])
+            .find(|path| path.is_file())
+    }
+
+    /// Loads the user's font, builds the shared block and maps it read-only at
+    /// [`crate::services::shared_font::SHARED_FONT_ADDRESS`]. Returns the
+    /// memory-block handle (the same one on later calls).
+    fn map_shared_font(&mut self) -> std::result::Result<u32, String> {
+        use crate::services::shared_font;
+        if let Some(handle) = self.shared_font_handle {
+            return Ok(handle);
+        }
+        let path = self.shared_font_file().ok_or_else(|| {
+            "no shared font; place shared_font.bin or cbf_std.bcfnt(.lz) in sysdata/".to_string()
+        })?;
+        let file = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let region = u32::from(crate::services::CFG_REGION_USA);
+        let block = shared_font::build_shared_font_block(&file, region)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let session = self
+            .ncsd_session
+            .as_mut()
+            .ok_or_else(|| "ARM11 process session is unavailable".to_string())?;
+        let handle = session
+            .create_memory_block(shared_font::SHARED_FONT_SIZE as u32, 1, 1)
+            .map_err(|error| format!("memory block: {error:?}"))?;
+        let backing = session
+            .memory_block_backing(handle)
+            .map_err(|error| format!("memory block: {error:?}"))?;
+        if !backing.write_bytes(0, &block) {
+            return Err("shared font block could not be filled".to_string());
+        }
+        session
+            .map_hle_shared_backing(shared_font::SHARED_FONT_ADDRESS, backing, 1)
+            .map_err(|error| format!("mapping: {error:?}"))?;
+        self.shared_font_handle = Some(handle);
+        Ok(handle)
+    }
+
     /// The configuration savegame games read through `cfg`.
     pub fn config_savegame(&self) -> &crate::services::cfg::ConfigSavegame {
         &self.config_savegame
@@ -4122,6 +4193,140 @@ impl System {
             }
             IS_REGISTERED => Ok(vec![0x0009_0080, 0, 1]),
             INQUIRE_NOTIFICATION => Ok(vec![0x000B_0080, 0, 0]),
+            // GetAppletManInfo(position): position, requested applet, HOME menu,
+            // active applet.
+            0x0005_0040 => Ok(vec![
+                0x0005_0140,
+                0,
+                message.normal_parameters().first().copied().unwrap_or(0) & 0xFF,
+                APT_APP_ID_APPLICATION,
+                APT_APP_ID_HOME_MENU,
+                APT_APP_ID_APPLICATION,
+            ]),
+            // GetAppletInfo(app id): title id, media type, registered, loaded,
+            // attributes. Only the application and HOME menu exist.
+            0x0006_0040 => {
+                let app_id = message.normal_parameters().first().copied().unwrap_or(0);
+                let title_id = match app_id {
+                    APT_APP_ID_APPLICATION => self
+                        .game_identity
+                        .map(|identity| identity.title_id())
+                        .unwrap_or(0),
+                    APT_APP_ID_HOME_MENU => 0x0004_0030_0000_8202,
+                    _ => return Ok(vec![0x0006_0040, RESULT_APT_APPLET_NOT_FOUND]),
+                };
+                Ok(vec![
+                    0x0006_01C0,
+                    0,
+                    title_id as u32,
+                    (title_id >> 32) as u32,
+                    u32::from(app_id == APT_APP_ID_APPLICATION) * 2, // game card / NAND
+                    1,
+                    1,
+                    0,
+                ])
+            }
+            // SendParameter: there are no other applets to receive it.
+            0x000C_0104 => Ok(vec![0x000C_0040, 0]),
+            // CancelParameter(check sender, sender, check receiver, receiver).
+            0x000F_0100 => {
+                let cancelled = self
+                    .apt
+                    .as_mut()
+                    .and_then(|apt| apt.pending_parameter.take())
+                    .is_some();
+                Ok(vec![0x000F_0080, 0, u32::from(cancelled)])
+            }
+            // PreloadLibraryApplet / PrepareToStartLibraryApplet /
+            // FinishPreloadingLibraryApplet / PrepareToStartSystemApplet.
+            0x0016_0040 | 0x0017_0040 | 0x0018_0040 | 0x0019_0040 => {
+                Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, 0])
+            }
+            // StartLibraryApplet(app id, size, handle, input buffer). Library
+            // applets (keyboard, Mii selector, error display) are not emulated:
+            // the applet is reported as cancelled right away and its input is
+            // echoed back, so callers resume instead of waiting forever.
+            0x001E_0084 => {
+                let parameters = message.normal_parameters();
+                let app_id = parameters.first().copied().unwrap_or(0);
+                let size = parameters.get(1).copied().unwrap_or(0).min(0x1000) as usize;
+                let mut data = vec![0; size];
+                if size > 0 {
+                    let address = match message.translation_parameters() {
+                        Ok(translations) => translations.iter().find_map(|parameter| match parameter {
+                            crate::loader::ncsd::session::ipc::IpcTranslationParameter::StaticBuffer {
+                                source_address,
+                                ..
+                            } => Some(*source_address),
+                            _ => None,
+                        }),
+                        Err(_) => None,
+                    };
+                    if let (Some(address), Some(session)) = (address, self.ncsd_session.as_mut()) {
+                        let _ = session.read_memory_bytes(address, &mut data);
+                    }
+                }
+                self.unhandled
+                    .insert(format!("APT library applet {app_id:#05X} (cancelled)"));
+                let Some(apt) = self.apt.as_mut() else {
+                    return Ok(vec![0x001E_0040, RESULT_INVALID_HANDLE]);
+                };
+                apt.pending_parameter = Some(AptParameter {
+                    sender_app_id: app_id,
+                    command: APT_COMMAND_WAKEUP_BY_CANCEL,
+                    data,
+                });
+                let resume = apt.resume_event;
+                if let Some(session) = self.ncsd_session.as_mut() {
+                    let _ = session.signal_event_handle(resume);
+                }
+                Ok(vec![0x001E_0040, 0])
+            }
+            // PrepareToJumpToHomeMenu / JumpToHomeMenu: stay in the application.
+            0x002B_0000 => Ok(vec![0x002B_0040, 0]),
+            0x002C_0044 => Ok(vec![0x002C_0040, 0]),
+            // ReplySleepQuery(app id, reply) / ReplySleepNotificationComplete.
+            0x003E_0080 => Ok(vec![0x003E_0040, 0]),
+            0x003F_0040 => Ok(vec![0x003F_0040, 0]),
+            // GetStartupArgument(size, type): no argument was passed.
+            0x0051_0080 => Ok(vec![0x0051_0042, 0, 0, 2, 0]),
+            // Set/GetScreenCapPostPermission.
+            0x0055_0040 => Ok(vec![0x0055_0040, 0]),
+            0x0056_0000 => Ok(vec![0x0056_0080, 0, 0]),
+            // GetProgramID(process handle).
+            0x0058_0002 => {
+                let title_id = self
+                    .game_identity
+                    .map(|identity| identity.title_id())
+                    .unwrap_or(0);
+                Ok(vec![
+                    0x0058_00C0,
+                    0,
+                    title_id as u32,
+                    (title_id >> 32) as u32,
+                ])
+            }
+            // GetSharedFont: (address, copy-handle descriptor, memory block).
+            0x0044_0000 => match self.map_shared_font() {
+                Ok(handle) => Ok(vec![
+                    0x0044_00C2,
+                    0,
+                    crate::services::shared_font::SHARED_FONT_ADDRESS,
+                    0,
+                    handle,
+                ]),
+                Err(reason) => {
+                    self.unhandled
+                        .insert(format!("APT GetSharedFont: {reason}"));
+                    Ok(vec![0x0044_0040, RESULT_APT_SHARED_FONT_MISSING])
+                }
+            },
+            // GetTargetPlatform: 0 = Old 3DS.
+            0x0101_0000 => Ok(vec![0x0101_0080, 0, 0]),
+            // GetApplicationRunningMode: Old 3DS memory layout.
+            0x0103_0000 => Ok(vec![0x0103_0080, 0, 0]),
+            // IsStandardMemoryLayout.
+            0x0104_0000 => Ok(vec![0x0104_0080, 0, 1]),
             _ => Ok(self.unimplemented_command("APT", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
@@ -14427,6 +14632,164 @@ mod tests {
         );
 
         assert!(system.unhandled_requests().is_empty());
+    }
+
+    #[test]
+    fn apt_library_applets_return_cancelled_and_boot_queries_answer() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(12)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let apt = open_hle_service(&mut system, b"APT:U");
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0002_0080, 0x300, 0]);
+        run_one_ipc_svc(&mut system);
+        let resume = read_tls_ipc_response(&mut system, reply, 5)[4];
+        let tls = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap();
+        let (input, output) = (tls + 0x400, tls + 0x500);
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(input, &[9, 8, 7, 6])
+            .unwrap();
+
+        // StartLibraryApplet(software keyboard, 4 bytes, handle 0, input).
+        let reply = write_tls_ipc_request(
+            &mut system,
+            apt,
+            &[0x001E_0084, 0x401, 4, 0, 0, (4 << 14) | 2, input],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x001E_0040, 0]
+        );
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(resume),
+            Some(true)
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x000D_0080, 0x300, 4]);
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_u32(tls + 0x184, output)
+            .unwrap();
+        run_one_ipc_svc(&mut system);
+        let response = read_tls_ipc_response(&mut system, reply, 5);
+        assert_eq!(response, [0x000D_0104, 0, 0x401, 12, 4]);
+        let mut echoed = [0u8; 4];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(output, &mut echoed)
+            .unwrap();
+        assert_eq!(echoed, [9, 8, 7, 6]);
+        assert!(
+            system
+                .unhandled_requests()
+                .contains(&"APT library applet 0x401 (cancelled)".to_string())
+        );
+
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x003E_0080, 0x300, 1]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x003E_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0104_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0104_0080, 0, 1]
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0006_0040, 0x999]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0006_0040, RESULT_APT_APPLET_NOT_FOUND]
+        );
+    }
+
+    #[test]
+    fn apt_get_shared_font_maps_the_user_font_or_reports_it_missing() {
+        use crate::services::shared_font::{self, SHARED_FONT_ADDRESS};
+        let root = std::env::temp_dir().join(format!("aceris-shared-font-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sysdata")).unwrap();
+
+        let mut system = System::new();
+        system.set_storage_root(&root);
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(12)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let apt = open_hle_service(&mut system, b"APT:U");
+
+        // No font yet: a clear error, recorded for the user.
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0044_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0044_0040, RESULT_APT_SHARED_FONT_MISSING]
+        );
+        assert!(
+            system
+                .unhandled_requests()
+                .iter()
+                .any(|entry| entry.starts_with("APT GetSharedFont: no shared font"))
+        );
+
+        // A compressed font in sysdata/ is decompressed, relocated and mapped.
+        let font = shared_font::tests::synthetic_bcfnt();
+        std::fs::write(
+            root.join("sysdata/cbf_std.bcfnt.lz"),
+            shared_font::tests::lz11_literals(&font),
+        )
+        .unwrap();
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0044_0000]);
+        run_one_ipc_svc(&mut system);
+        let response = read_tls_ipc_response(&mut system, reply, 5);
+        assert_eq!(&response[..4], &[0x0044_00C2, 0, SHARED_FONT_ADDRESS, 0]);
+        let session = system.ncsd_session.as_mut().unwrap();
+        assert_eq!(session.read_memory_u32(SHARED_FONT_ADDRESS).unwrap(), 2);
+        let mut magic = [0u8; 4];
+        session
+            .read_memory_bytes(SHARED_FONT_ADDRESS + 0x80, &mut magic)
+            .unwrap();
+        assert_eq!(&magic, b"CFNU");
+        assert_eq!(
+            session
+                .read_memory_u32(SHARED_FONT_ADDRESS + 0x80 + 0x14 + 0x10)
+                .unwrap(),
+            SHARED_FONT_ADDRESS + 0x80 + 0x48
+        );
+        // The guest maps the returned handle at the returned address.
+        session
+            .map_memory_block(response[4], SHARED_FONT_ADDRESS, 1, 0x1000_0000)
+            .unwrap();
+        // Later calls hand out the same block.
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0044_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(read_tls_ipc_response(&mut system, reply, 5)[4], response[4]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
