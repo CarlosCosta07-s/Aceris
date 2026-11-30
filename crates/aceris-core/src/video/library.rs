@@ -12985,16 +12985,36 @@ mod tests {
         let mut frame = vec![0u8; width as usize * height as usize * 4];
         responsive_text(&mut frame, width, height, 10.0, 10.0, 2, "A", 0xE5173F);
 
-        // Portrait UI scale is 2: the exposed top-left corner at logical
-        // (11, 10) is antialiased at physical (22, 20), while its inner stroke
-        // at physical (24, 20) retains the requested text color.
-        let scaled = (20usize * width as usize + 22) * 4;
-        assert!(frame[scaled] > 0, "scaled glyph edge should remain visible");
-        let solid = (20usize * width as usize + 24) * 4;
-        assert_eq!(&frame[solid..solid + 3], &[0xE5, 0x17, 0x3F]);
+        // Compare against the same font renderer at the expected 2x physical
+        // coordinates. This validates the responsive transform without
+        // assuming a particular glyph edge or whichever typeface is selected.
+        let mut expected = vec![0u8; width as usize * height as usize * 4];
+        font::draw_text_with_weight(
+            &mut expected,
+            width as usize,
+            height as usize,
+            20,
+            20,
+            2,
+            "A",
+            [0xE5, 0x17, 0x3F],
+            font::TextWeight::Semibold,
+        );
+        assert_eq!(frame, expected);
 
-        let unscaled = (10usize * width as usize + 11) * 4;
-        assert_eq!(&frame[unscaled..unscaled + 3], &[0, 0, 0]);
+        let mut unscaled = vec![0u8; width as usize * height as usize * 4];
+        font::draw_text_with_weight(
+            &mut unscaled,
+            width as usize,
+            height as usize,
+            10,
+            10,
+            2,
+            "A",
+            [0xE5, 0x17, 0x3F],
+            font::TextWeight::Semibold,
+        );
+        assert_ne!(frame, unscaled);
     }
 
     #[test]
@@ -14502,7 +14522,7 @@ mod tests {
         library.select_page(LibraryPage::Settings);
 
         // Landscape 1000x600: open the Performance category before changing its options.
-        library.click_responsive(200, 275, 1000, 600);
+        library.click_responsive(292, 150, 1000, 600);
         library.click_responsive(600, 260, 1000, 600);
         assert!(library.performance_mode());
         assert!(Library::from_scan_settings(&settings, &root).performance_mode());
@@ -14711,7 +14731,7 @@ mod tests {
 
         // The relocated section tabs and controls still activate the original actions.
         assert_eq!(
-            library.click_responsive(200, 275, 1000, 600),
+            library.click_responsive(292, 150, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.settings_section, SettingsSection::Performance);
@@ -14745,12 +14765,12 @@ mod tests {
         library.select_page(LibraryPage::Settings);
 
         assert_eq!(library.settings_section, SettingsSection::Library);
-        library.click_responsive(200, 275, 1000, 600);
+        library.click_responsive(292, 150, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Performance);
         library.click_responsive(600, 260, 1000, 600);
         assert!(library.performance_mode());
 
-        library.click_responsive(200, 360, 1000, 600);
+        library.click_responsive(462, 150, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Controls);
         library.set_touch_keyboard_enabled(true);
         library.click_responsive(600, 248, 1000, 600);
@@ -15487,7 +15507,7 @@ mod tests {
         library.select_page(LibraryPage::Settings);
         library.set_touch_keyboard_enabled(true);
         library.set_virtual_controls_visible(true).unwrap();
-        library.click_responsive(200, 360, 1000, 600);
+        library.click_responsive(462, 150, 1000, 600);
         library.click_responsive(600, 248, 1000, 600);
         assert!(!library.virtual_controls_visible());
 
