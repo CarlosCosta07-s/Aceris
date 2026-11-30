@@ -1,6 +1,6 @@
 # Plano de paridade funcional com emuladores 3DS maduros
 
-> Revisão inicial em 23/11/2026. Este documento usa o Azahar como referência de comportamento e de cobertura funcional, não como fonte de implementação. Todo código do Aceris continua original e escrito em Rust.
+> Revisão em 30/11/2026, com referência estável Azahar 2127.1. Este documento usa somente comportamento observável, documentação pública, notas de versão e compatibilidade publicada; não usa código ou estrutura interna do Azahar como fonte de implementação. Todo código do Aceris continua original e escrito em Rust.
 
 ## Objetivo
 
@@ -20,62 +20,63 @@ Não permitido:
 
 ## Situação observada no Aceris
 
-Base: código e documentação do repositório em `main`, snapshot funcional e handoff de 22–23/11/2026.
+Base: leitura do `main` até o commit `3003fb0` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
 
-- O carregador já reconhece 3DSX e caminhos NCSD/CCI e CIA em condições limitadas, incluindo conteúdo NCCH NoCrypto. Instalação persistente e gestão de títulos CIA não estão concluídas.
-- Um homebrew CIA real (Lua Player Plus Cookie Clicker) já executa código ARM11, lê RomFS e submete listas GPU/trocas de buffer. O teste chegou a centenas de quadros sem erro, mas as capturas permanecem pretas e o desempenho observado é de aproximadamente 2 quadros/s com orçamento de 4 milhões de instruções por quadro. Isso não é gameplay validado.
-- O kernel, SVC, sessões, IPC, memória compartilhada, GSP e vários serviços têm implementações parciais. Ainda faltam fluxos completos de scheduler, bloqueio/despertar, IPC e serviços exigidos por jogos.
-- A CPU ARM11 tem ampla cobertura A32/Thumb, MMU/TLB e VFP, mas a auditoria de ISA, coprocessadores e temporização não está encerrada.
-- O PICA200 tem caminhos de geometria e fragmentos em progresso, mas ainda faltam partes importantes: textura procedural ativa (unidade 3), operações gas/shadow, cubemap/projeção, clipping/precisão e validação com cenas de referência.
-- O caminho de áudio/DSP é inicial; o HLE de csnd já passou pela inicialização e reinicialização observadas, mas áudio audível e compatibilidade de jogos não foram comprovados.
-- O estado de entrada do host existe, mas ainda precisa chegar ao guest pelo serviço HID e sua memória compartilhada. Gamepad físico, sensores e microfone também precisam de trabalho.
-- A apresentação de vídeo e os frontends desktop/Android estão incompletos. Build Android ARM64 no CI não significa APK validado em aparelho.
-- Saves, armazenamento de usuário, NAND/SD, instalação de títulos e gestão de conteúdo ainda precisam de integração e testes reais.
+- **Loader:** há parser NCSD/CCI, NCCH, ExeFS/RomFS e CIA em escopos diferentes. O caminho de boot CIA/NCCH sem crypto está implementado para conteúdo NoCrypto; o carregamento comercial criptografado com chaves fornecidas pelo usuário, a verificação completa de assinaturas e a instalação persistente/gestão de updates e DLC ainda não estão fechados.
+- **Homebrew real:** o Lua Player Plus Cookie Clicker em CIA NoCrypto executou código ARM11, leu RomFS, enviou trabalho GSP/PICA e produziu uma imagem guest-driven na tela superior no ensaio de 24–25/11. A tela inferior continuou preta; `csndInit()` passou após HLE inicial de `csnd:SND`, mas `Sound.init` ainda falhou em uma etapa interna do runtime. O ensaio de centenas de quadros foi da ordem de 2–3 quadros/s, não gameplay. O CIA de teste continua fora do Git e da CI.
+- **Nenhum jogo comercial está comprovado como inicializado ou jogável** no estado documentado. O teste de homebrew não autoriza extrapolar compatibilidade para jogos comerciais.
+- **CPU:** ARM11 A32/Thumb, MMU/TLB, cache/write buffer e VFP têm cobertura extensa, mas a auditoria integral da ISA, estados UNDEFINED/UNPREDICTABLE, semântica de alguns coprocessadores e temporização ciclo-a-ciclo não terminou. O cache de blocos Thumb recente tem teste diferencial e microbenchmark sintético; não há ganho de jogo medido.
+- **Kernel/IPC:** muitos SVCs, objetos, scheduler cooperativo e caminho `srv:`/GSP existem. O modelo ainda se concentra em uma sessão/processo de aplicação; faltam processos independentes completos, namespaces de handles, transporte genérico request/reply/receive, transferência arbitrária de handles e ciclo de vida integrado.
+- **Serviços:** `hid:USER`, `cfg:u`, `apt:U`, `fs:USER`, `ptm:u`, `dsp::DSP` e `csnd:SND` têm implementações de escopo limitado. Há memória PAD/touch e filesystem em diretórios host para classes de arquivo, mas falta demonstrar a sequência ponta a ponta exigida por um título comercial. Valores fixos, comandos ausentes e protocolos ainda não validados são riscos.
+- **PICA200:** a referência de software já reúne geometria, fragmentos, texturas 2D/procedurais, TEV, fog, alpha/depth/stencil e blending em diversos caminhos. GAS/shadow, cubemap/projeção, filtros/LOD e layout 32x32 ainda têm lacunas; vários registradores/estágios carecem de validação independente em hardware. `wgpu` OpenGL/Vulkan ainda é presenter das LCDs, não rasterizador PICA.
+- **Áudio:** DSP e CSND têm modelos próprios para reprodução PCM/ADPCM e comandos, mas filtros/captura/efeitos e sincronização são parciais. Não há prova de áudio audível de jogo em desktop ou Android físico.
+- **Entrada:** existe estado host e HLE básico da memória compartilhada HID para PAD/touch. Ainda falta validar polling/press-release em homebrew/jogo real e controle físico multiplataforma; sensores, campos adicionais e serviços relacionados seguem parciais.
+- **Arquivos e saves:** RomFS do aplicativo é legível em caminhos suportados e save/extdata/system-save/SDMC usam diretórios host para operações básicas. Isso não reproduz os formatos, cotas e semântica de armazenamento originais do console; instalação de títulos e persistência comercial ponta a ponta não estão confirmadas.
+- **Frontends:** APK ARM64 pode ser construído e verificado em CI; instalação, execução, pause/resume, recriação de superfície, SAF/permissões e áudio precisam de validação em aparelho. Desktop tem código para as plataformas, mas compilação CI não equivale a ensaio físico completo.
 
 ## Matriz de lacunas por prioridade
 
-### P0 — tornar um jogo visível e controlável
+### P0 — remover os bloqueios em ordem de dependência
 
-1. **Desempenho do ARM11 e do renderizador**
-   - Perfilar separadamente fetch/decodificação/execução ARM, MMU/D-cache, scheduler, PICA200 e cópias de framebuffer.
-   - Usar o mesmo homebrew e o mesmo orçamento de instruções como baseline reproduzível.
-   - Meta: remover gargalos dominantes sem alterar a semântica; medir instruções por segundo e quadros por segundo.
-   - Respeitar o isolamento entre agentes: não modificar caminhos de código atribuídos a outro agente sem autorização explícita.
+1. **Escolher um cenário comercial de referência e tornar o ensaio reproduzível**
+   - O mantenedor fornece localmente um título que tenha direito de usar, o formato/dump próprio e os dados de sistema necessários. Não enviar jogo, firmware, chave ou save ao Git/CI.
+   - Registrar Title ID, região/versão quando identificáveis, formato, requisitos de serviço e resultado por estágio. Usar o mesmo título, build, entrada e orçamento em comparações.
 
-2. **HID de ponta a ponta**
-   - Completar a memória compartilhada HID e o serviço `hid:USER`.
-   - Conectar botões, circle pad e touchscreen já recebidos pelo frontend ao estado que o jogo realmente lê.
-   - Validar press/release, coordenadas, dead zones e polling com homebrew de teste.
+2. **Fechar o caminho de conteúdo**
+   - Validar NCSD/NCCH/ExeFS/RomFS/CIA, hashes, regiões, tamanhos, alinhamentos, identidade do título e erros sem travar o frontend.
+   - Completar decriptação somente com material fornecido explicitamente pelo usuário; não embutir, procurar ou distribuir chaves.
+   - Tratar boot de conteúdo, instalação CIA, updates, DLC e ROM Bundles como capacidades separadas. Instalação/bundles ficam depois do primeiro boot quando um título em arquivo único for suficiente.
 
-3. **GPU PICA200 de ponta a ponta**
-   - Primeiro corrigir a tela preta: provar que command lists, vertex fetch, shader, rasterização, color target, DisplayTransfer e scanout estão ligados ao mesmo backing e à ordem de sincronização correta.
-   - Criar cenas determinísticas próprias para triângulos, texturas, alpha, depth/stencil, blending, scissor, culling e troca de buffers.
-   - Só depois avançar para os recursos de maior complexidade: textura procedural, gas/shadow, cubemap/projeção e layouts tiled especiais.
-   - Não ativar um recurso cujo resultado ainda seja especulativo; manter falha explícita até existir teste confiável.
+3. **Fechar o kernel e o IPC que os títulos exigirem**
+   - Completar SVCs, estados de thread, timeouts, temporizadores, IRQ/GIC e semântica de memória usados pelo cenário.
+   - Implementar processos independentes, namespaces de handles e transporte de sessões/handles quando o trace do título depender de servidores/processos separados.
+   - Manter testes guest-side do request/reply/receive e de COPY/MOVE de handles, com rollback atômico.
 
-4. **Ciclo de vida guest/kernel**
-   - Completar scheduler de threads, estados de espera, timeouts, sincronização e entrega de IRQ/timers de dispositivos.
-   - Fechar o caminho IPC de processos e a transferência de handles, preservando os contratos já testados de memória compartilhada e GSP.
-   - Substituir stubs de serviços por implementações mínimas orientadas por traces reais e documentação independente.
+4. **Completar os serviços HLE por evidência**
+   - Registrar cada `GetServiceHandle`/comando IPC, ACL do ACI, resposta, evento e interrupção.
+   - Priorizar `fs:USER`, `apt:U`, `cfg:u`, `am:*`, `hid:USER`, `gsp::Gpu`, `dsp::DSP` e `csnd:SND` segundo a primeira falha observada do título; não preencher lacunas com respostas neutras sem contrato.
 
-### P1 — transformar o primeiro boot em sessão jogável
+5. **Provar a cadeia de vídeo PICA/GSP**
+   - Usar cenas determinísticas próprias e depois o título escolhido para verificar command lists, vertex fetch/shader, rasterização, color/depth target, DMA, cache, DisplayTransfer e scanout das duas telas.
+   - Corrigir a tela inferior preta e confirmar a origem guest-driven de cada tela. O presenter host não conta como implementação PICA.
 
-5. **Áudio e DSP**
-   - Fechar a sequência csnd/DSP usada pelos títulos, buffers, sincronização e saída audível.
-   - Validar init/exit/reinit, reprodução, volume, underrun e latência em desktop e Android.
+6. **Fazer entrada e áudio chegarem ao jogo**
+   - Validar PAD, circle pad e touch na memória HID consumida pelo guest.
+   - Rastrear `csnd:SND` e `dsp::DSP` desde inicialização/IPC até buffers de áudio, mixagem, interrupções e saída host; confirmar áudio audível.
 
-6. **Filesystem, saves e conteúdo**
-   - Completar leitura/escrita de arquivos guest, save data, SD/NAND modelados e serviços FS/AM necessários.
-   - Completar CIA install/launch e validação de NCCH criptografado usando apenas chaves e conteúdo fornecidos legalmente pelo usuário.
-   - Testar persistência entre encerramento e reabertura; nunca colocar jogos, firmware, chaves ou saves no repositório/CI.
+7. **Persistir o progresso do título**
+   - Validar save data/extdata/sdmc por operações reais de criação, leitura, escrita, flush, fechamento e reabertura; garantir que o progresso persista após reiniciar o Aceris.
 
-7. **Compatibilidade de CPU e memória**
-   - Fechar lacunas relevantes de ARM11/Thumb/VFP/CP15, exceções, cache, write buffer, temporização e SMP.
-   - Priorizar instruções e estados realmente alcançados pelos títulos de teste; manter testes independentes por comportamento.
+8. **Atingir desempenho de jogo**
+   - Medir sessão completa com MMU, serviços e renderização ativos em builds Release; fazer PC x86-64 e Android ARM64 físico com mesma configuração. Não extrapolar resultados de microbenchmarks para FPS de jogos.
 
-8. **Vídeo e plataformas**
-   - Completar apresentação das duas telas, seleção estéreo, escala, orientação e sincronização.
-   - Validar teclado, controles, toque, ciclo de vida, áudio e armazenamento em Windows, Linux, macOS e dispositivos Android reais.
+### P1 — consolidar compatibilidade e qualidade de uso
+
+1. Ampliar a matriz ARM11/CP15/VFP/Thumb e a temporização após identificar o subconjunto realmente exigido pelos títulos escolhidos.
+2. Fechar os recursos PICA avançados e as diferenças de precisão que aparecerem nos testes: GAS/shadow, cubemap/projection, formatos/LOD, tiled layout e sincronização assíncrona.
+3. Validar ciclo de vida e periféricos em hardware: Android pause/resume/SAF, gamepads, touch, áudio, orientação e desktop Win/Linux/macOS.
+4. Completar instalação de CIA, updates/DLC e biblioteca de conteúdo conforme os formatos que o usuário pretende usar.
+5. Melhorar configuração por jogo, remapeamento de controles e diagnóstico somente depois que os controles básicos forem realmente guest-visible.
 
 ### P2 — paridade de produto e compatibilidade ampla
 
@@ -127,4 +128,4 @@ Toda implementação do Aceris permanece 100% original e em Rust, somente na bra
 
 A auditoria de recursos publicada do Azahar foi atualizada com a referência estável 2127.0.1 e a release candidate 2127.1-rc1. Consulte [Inventário de funcionalidades do Azahar](AZAHAR_FEATURE_AUDIT_2026-11.md) para a cobertura completa por biblioteca, conteúdo, execução, gráficos, controles, sistema, multiplayer e ferramentas.
 
-A prioridade não muda: P0 continua sendo fazer um jogo comercial compatível chegar a gameplay com imagem, entrada, áudio e save data. Configurações por jogo, ADPF, ROM Bundles, save states completos, cheats, multiplayer e ferramentas avançadas entram em ondas posteriores, depois de seus pré-requisitos. A Home segue o protótipo do mantenedor e a especificação independente em [UI_REDESIGN.md](UI_REDESIGN.md).
+A referência estável passou a ser Azahar 2127.1. O inventário correspondente foi atualizado em [AZAHAR_FEATURE_AUDIT_2026-11.md](AZAHAR_FEATURE_AUDIT_2026-11.md). A meta P0 continua sendo um título comercial reproduzível com imagem nas duas telas, entrada, áudio e save data. ADPF, ROM Bundles, save states completos, cheats, multiplayer, 3GX e ferramentas avançadas não substituem esses bloqueios. A Home segue o protótipo do mantenedor e a especificação independente em [UI_REDESIGN.md](UI_REDESIGN.md).
