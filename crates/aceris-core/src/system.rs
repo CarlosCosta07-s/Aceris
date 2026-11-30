@@ -6190,10 +6190,10 @@ fn prepare_cia_romfs_region<R: Read + Seek + 'static>(
     let content =
         ncch::romfs::RomFsRangeReader::new(source, location.offset_bytes, location.size_bytes)
             .map_err(|error| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("could not open bounded CIA content for RomFS: {error}"),
-        ))
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not open bounded CIA content for RomFS: {error}"),
+                ))
             })?;
 
     let outer_encrypted = location.content_type & CONTENT_TYPE_ENCRYPTED != 0;
