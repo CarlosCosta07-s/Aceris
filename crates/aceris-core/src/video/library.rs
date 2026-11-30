@@ -5762,11 +5762,11 @@ impl Library {
         );
 
         let (page_title, page_subtitle) = match self.page {
-            LibraryPage::Games => ("JOGOS", "Sua coleção completa"),
-            LibraryPage::Favorites => ("FAVORITOS", "Seus jogos favoritos"),
-            LibraryPage::Recent => ("RECENTES", "Continue de onde parou"),
-            LibraryPage::Homebrew => ("HOMEBREW", "Aplicativos e criações da comunidade"),
-            LibraryPage::Home | LibraryPage::Settings => ("BIBLIOTECA", "Sua coleção"),
+            LibraryPage::Games => (self.ui_text("JOGOS", "GAMES", "JUEGOS"), self.ui_text("Sua coleção completa", "Your full collection", "Tu colección completa")),
+            LibraryPage::Favorites => (self.ui_text("FAVORITOS", "FAVORITES", "FAVORITOS"), self.ui_text("Seus jogos favoritos", "Your favorite games", "Tus juegos favoritos")),
+            LibraryPage::Recent => (self.ui_text("RECENTES", "RECENT", "RECIENTES"), self.ui_text("Continue de onde parou", "Pick up where you left off", "Continúa donde lo dejaste")),
+            LibraryPage::Homebrew => (self.ui_text("HOMEBREW", "HOMEBREW", "HOMEBREW"), self.ui_text("Aplicativos e criações da comunidade", "Community apps and creations", "Aplicaciones y creaciones de la comunidad")),
+            LibraryPage::Home | LibraryPage::Settings => (self.ui_text("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"), self.ui_text("Sua coleção", "Your collection", "Tu colección")),
         };
         responsive_text(
             frame,
@@ -5795,14 +5795,14 @@ impl Library {
             840.0,
             39.0,
             label_scale,
-            &format!("{} TÍTULO(S)", entries.len()),
+            &format!("{} {}", entries.len(), self.ui_text("TÍTULO(S)", "TITLE(S)", "TÍTULO(S)")),
             brand::TEXT_MUTED,
         );
 
         // Section shortcuts, search and collection controls share one compact toolbar.
         let tabs = [
-            (LibraryPage::Games, 96.0, 84.0, "JOGOS"),
-            (LibraryPage::Recent, 188.0, 100.0, "RECENTES"),
+            (LibraryPage::Games, 96.0, 84.0, self.ui_text("JOGOS", "GAMES", "JUEGOS")),
+            (LibraryPage::Recent, 188.0, 100.0, self.ui_text("RECENTES", "RECENT", "RECIENTES")),
             (LibraryPage::Homebrew, 296.0, 112.0, "HOMEBREW"),
         ];
         for (page, x, button_width, label) in tabs {
@@ -5872,7 +5872,7 @@ impl Library {
             brand::TEXT_MUTED,
         );
         let search_label = if self.search_query.is_empty() {
-            "BUSCAR JOGO".to_string()
+            self.ui_text("BUSCAR JOGO", "SEARCH GAMES", "BUSCAR JUEGOS").to_string()
         } else {
             truncate(&self.search_query, 20)
         };
@@ -5955,9 +5955,9 @@ impl Library {
             90.0,
             label_scale,
             if self.view_mode == LibraryViewMode::Grid {
-                "GRADE"
+                self.ui_text(self.ui_text("GRADE", "GRID", "CUADRÍCULA"), "GRID", "CUADRÍCULA")
             } else {
-                "LISTA"
+                self.ui_text(self.ui_text("LISTA", "LIST", "LISTA"), "LIST", self.ui_text("LISTA", "LIST", "LISTA"))
             },
             brand::TEXT,
         );
@@ -6002,23 +6002,23 @@ impl Library {
             responsive_folder_icon(frame, width, height, 174.0, 266.0, scale);
             let (empty_title, empty_subtitle) = match self.page {
                 LibraryPage::Favorites => (
-                    "Ainda não há favoritos",
-                    "Use X em um jogo para adicioná-lo aos favoritos.",
+                    self.ui_text("Ainda não há favoritos", "No favorites yet", "Aún no hay favoritos"),
+                    self.ui_text("Use X em um jogo para adicioná-lo aos favoritos.", "Press X on a game to add it to favorites.", "Pulsa X en un juego para añadirlo a favoritos."),
                 ),
                 LibraryPage::Recent => {
-                    ("Nenhum jogo recente", "Os jogos iniciados aparecerão aqui.")
+                    (self.ui_text("Nenhum jogo recente", "No recent games", "No hay juegos recientes"), self.ui_text("Os jogos iniciados aparecerão aqui.", "Games you launch will appear here.", "Los juegos que inicies aparecerán aquí."))
                 }
                 LibraryPage::Homebrew => (
-                    "Nenhum homebrew encontrado",
-                    "Adicione arquivos .3dsx à biblioteca.",
+                    self.ui_text("Nenhum homebrew encontrado", "No homebrew found", "No se encontró homebrew"),
+                    self.ui_text("Adicione arquivos .3dsx à biblioteca.", "Add .3dsx files to your library.", "Añade archivos .3dsx a tu biblioteca."),
                 ),
                 _ if !self.search_query.is_empty() => (
-                    "Nenhum resultado encontrado",
-                    "Altere a busca ou limpe os filtros.",
+                    self.ui_text("Nenhum resultado encontrado", "No results found", "No se encontraron resultados"),
+                    self.ui_text("Altere a busca ou limpe os filtros.", "Change your search or clear the filters.", "Cambia la búsqueda o borra los filtros."),
                 ),
                 _ => (
-                    "Sua biblioteca está vazia",
-                    "Importe uma pasta para adicionar seus jogos.",
+                    self.ui_text("Sua biblioteca está vazia", "Your library is empty", "Tu biblioteca está vacía"),
+                    self.ui_text("Importe uma pasta para adicionar seus jogos.", "Add a folder to import your games.", "Añade una carpeta para importar tus juegos."),
                 ),
             };
             responsive_text(
@@ -6196,11 +6196,11 @@ impl Library {
                 brand::TEXT_MUTED,
             );
             let status = if self.is_recent(entry) {
-                "JOGADO RECENTEMENTE"
+                self.ui_text("JOGADO RECENTEMENTE", "PLAYED RECENTLY", "JUGADO RECIENTEMENTE")
             } else if self.is_favorite(entry) {
-                "NA LISTA DE FAVORITOS"
+                self.ui_text("NA LISTA DE FAVORITOS", "IN FAVORITES", "EN FAVORITOS")
             } else {
-                "NA SUA BIBLIOTECA"
+                self.ui_text("NA SUA BIBLIOTECA", "IN YOUR LIBRARY", "EN TU BIBLIOTECA")
             };
             responsive_text_centered(
                 frame,
@@ -6237,9 +6237,9 @@ impl Library {
                     ui::library::DETAILS_PLAY_HINT_TOP,
                     "A",
                     if self.is_recent(entry) {
-                        "CONTINUAR"
+                        self.ui_text("CONTINUAR", "CONTINUE", "CONTINUAR")
                     } else {
-                        "INICIAR JOGO"
+                        self.ui_text("INICIAR JOGO", "START GAME", "INICIAR JUEGO")
                     },
                     ui::library::DETAILS_HINT_GROUP_WIDTH,
                     false,
@@ -6254,9 +6254,9 @@ impl Library {
                     ui::library::DETAILS_FAVORITE_HINT_TOP,
                     "X",
                     if self.is_favorite(entry) {
-                        "DESFAVORITAR"
+                        self.ui_text("DESFAVORITAR", "REMOVE FAVORITE", "QUITAR FAVORITO")
                     } else {
-                        "FAVORITO"
+                        self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
                     },
                     ui::library::DETAILS_HINT_GROUP_WIDTH,
                     false,
@@ -6279,7 +6279,7 @@ impl Library {
                 ui::library::DETAILS_CENTER_X,
                 ui::library::DETAILS_PANEL_TOP + 210.0,
                 label_scale,
-                "SELECIONE UM JOGO",
+                self.ui_text("SELECIONE UM JOGO", "SELECT A GAME", "SELECCIONA UN JUEGO"),
                 brand::TEXT_MUTED,
             );
         }
@@ -6291,12 +6291,12 @@ impl Library {
                 "A",
                 if selected_entry.is_some() {
                     if selected_entry.is_some_and(|entry| self.is_recent(entry)) {
-                        "CONTINUAR"
+                        self.ui_text("CONTINUAR", "CONTINUE", "CONTINUAR")
                     } else {
-                        "JOGAR"
+                        self.ui_text("JOGAR", "PLAY", "JUGAR")
                     }
                 } else {
-                    "IMPORTAR"
+                    self.ui_text("IMPORTAR", "IMPORT", "IMPORTAR")
                 },
                 120.0,
             ),
@@ -6304,20 +6304,20 @@ impl Library {
                 640.0,
                 "X",
                 if selected_entry.is_some_and(|entry| self.is_favorite(entry)) {
-                    "DESFAVORITAR"
+                    self.ui_text("DESFAVORITAR", "REMOVE FAVORITE", "QUITAR FAVORITO")
                 } else {
-                    "FAVORITO"
+                    self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
                 },
                 126.0,
             ),
-            (782.0, "+", "AJUSTES", 110.0),
+            (782.0, "+", self.ui_text("AJUSTES", "SETTINGS", "AJUSTES"), 110.0),
             (
                 900.0,
                 "−",
                 if self.view_mode == LibraryViewMode::Grid {
-                    "LISTA"
+                    self.ui_text("LISTA", "LIST", "LISTA")
                 } else {
-                    "GRADE"
+                    self.ui_text("GRADE", "GRID", "CUADRÍCULA")
                 },
                 100.0,
             ),
