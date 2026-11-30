@@ -1806,7 +1806,6 @@ pub(super) mod tests {
     const COARSE: u32 = 0b01;
     const SMALL: u32 = 0b10;
     const SMALL_AP_RW_ALL: u32 = 0b11 << 4;
-    const SMALL_AP_RW_ALL_SUBPAGES: u32 = (0b11 << 4) | (0b11 << 6) | (0b11 << 8) | (0b11 << 10);
     const SMALL_APX: u32 = 1 << 9;
 
     pub(super) fn domain(d: u32) -> u32 {
@@ -4008,11 +4007,17 @@ pub(super) mod tests {
     #[test]
     fn translated_thumb_block_probe_does_not_latch_a_future_page_fault() {
         let (mut cpu, mut memory) = machine();
+        // The test is about speculative translation of the *next* page, not
+        // AP/XN policy. Use a manager domain for the one mapped code page so
+        // the current instruction is unambiguously executable.
+        cpu.cp15.write(true, 0, 3, 0, 0, 0b11).unwrap();
         set_l1(&mut memory, 0, COARSE | domain(0));
         memory
-            .write32(L2, SMALL | SMALL_AP_RW_ALL_SUBPAGES)
-            .expect("map the final guest page with permissions in all 1 KiB subpages");
+            .write32(L2, SMALL | SMALL_AP_RW_ALL | (1 << 6))
+            .expect("map the final guest page as executable normal memory");
         Bus::write16(&mut memory, 0x0FFE, 0x2001).unwrap(); // MOVS r0, #1
+        assert_eq!(walk(&cpu, &mut memory, 0x0FFE, Access::Execute), Walk::Mapped(0x0FFE));
+        assert!(matches!(walk(&cpu, &mut memory, 0x1000, Access::Execute), Walk::Fault(_)));
 
         cpu.regs[15] = 0x0FFE;
         cpu.cpsr.set_thumb(true);
