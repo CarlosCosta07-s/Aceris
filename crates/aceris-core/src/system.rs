@@ -323,6 +323,8 @@ pub struct System {
     /// GPU I/O registers written through GSP WriteHWRegs*, keyed by the byte
     /// offset from 0x1EB00000 (physical 0x10400000 block).
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
+    /// `y2r:u` YUV->RGB converter state.
+    y2r: crate::services::y2r::Y2r,
     /// Configuration savegame served by cfg:u/cfg:s/cfg:i. It survives game
     /// loads, like the console's system save data.
     config_savegame: crate::services::cfg::ConfigSavegame,
@@ -455,7 +457,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("ir:rst", StubKind::Unsupported),
     ("ir:u", StubKind::Unsupported),
     ("ir:USER", StubKind::Unsupported),
-    ("y2r:u", StubKind::Unsupported),
+    ("y2r:u", StubKind::Y2r),
     ("ldr:ro", StubKind::Unsupported),
     ("cecd:u", StubKind::Unsupported),
     ("boss:U", StubKind::Unsupported),
@@ -496,6 +498,8 @@ enum StubKind {
     Ac,
     /// `frd:u`: not logged in, offline.
     Frd,
+    /// `y2r:u`: YUV->RGB conversion for video playback.
+    Y2r,
     /// `am:u`: the session opens (libctru `amInit`), but no title-management
     /// command is modelled; real requests are recorded as unimplemented.
     Am,
@@ -798,6 +802,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.cpu = Arm11Core::new();
@@ -838,6 +843,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         Ok(ImageFormat::ThreeDsx)
@@ -974,6 +980,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
@@ -1080,6 +1087,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -1193,6 +1201,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -1474,6 +1483,7 @@ impl System {
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
+        self.y2r = Default::default();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -3474,6 +3484,7 @@ impl System {
                 _ => None,
             },
             StubKind::Am => None,
+            StubKind::Y2r => self.dispatch_y2r_request(&message),
             StubKind::Frd => match command >> 16 {
                 0x01 | 0x02 => Some(vec![command | 0x80, 0, 0]), // HasLoggedIn / IsOnline
                 _ => None,
@@ -3481,6 +3492,233 @@ impl System {
         };
         reply
             .unwrap_or_else(|| self.unimplemented_command(name, raw_header, RESULT_INVALID_COMMAND))
+    }
+
+    /// Handles `y2r:u` (command IDs from 3dbrew "Y2R Services").
+    fn dispatch_y2r_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        use crate::services::y2r::{InputFormat, OutputFormat, Transfer};
+        let raw_header = message.header().raw();
+        let command = raw_header >> 16;
+        let parameters = message.normal_parameters();
+        let param = |index: usize| parameters.get(index).copied().unwrap_or(0);
+        let ok = vec![(command << 16) | 0x40, 0];
+        let value = |value: u32| vec![(command << 16) | 0x80, 0, value];
+        let y2r = &mut self.y2r;
+        let transfer = || Transfer {
+            address: param(0),
+            size: param(1),
+            unit: param(2),
+            gap: param(3),
+        };
+        Some(match command {
+            0x01 => {
+                y2r.input_format = InputFormat::from_raw(param(0) as u8)?;
+                ok
+            }
+            0x02 => value(u32::from(y2r.input_format.raw())),
+            0x03 => {
+                y2r.output_format = OutputFormat::from_raw(param(0) as u8)?;
+                ok
+            }
+            0x04 => value(u32::from(y2r.output_format.raw())),
+            0x05 => {
+                y2r.rotation = param(0) as u8;
+                ok
+            }
+            0x06 => value(u32::from(y2r.rotation)),
+            0x07 => {
+                y2r.block_alignment = param(0) as u8;
+                ok
+            }
+            0x08 => value(u32::from(y2r.block_alignment)),
+            0x09 => {
+                y2r.spacial_dithering = param(0) as u8;
+                ok
+            }
+            0x0A => value(u32::from(y2r.spacial_dithering)),
+            0x0B => {
+                y2r.temporal_dithering = param(0) as u8;
+                ok
+            }
+            0x0C => value(u32::from(y2r.temporal_dithering)),
+            0x0D => {
+                y2r.transfer_end_interrupt = param(0) as u8;
+                ok
+            }
+            0x0E => value(u32::from(y2r.transfer_end_interrupt)),
+            // GetTransferEndEvent: copy-handle descriptor + event.
+            0x0F => {
+                let event = match y2r.transfer_end_event {
+                    Some(event) => event,
+                    None => {
+                        let session = self.ncsd_session.as_mut()?;
+                        let event = session
+                            .create_event_handle(
+                                crate::loader::ncsd::session::kernel::EventResetType::OneShot,
+                            )
+                            .ok()?;
+                        self.y2r.transfer_end_event = Some(event);
+                        event
+                    }
+                };
+                vec![0x000F_0042, 0, 0, event]
+            }
+            0x10 => {
+                y2r.send_y = transfer();
+                ok
+            }
+            0x11 => {
+                y2r.send_u = transfer();
+                ok
+            }
+            0x12 => {
+                y2r.send_v = transfer();
+                ok
+            }
+            0x13 => {
+                y2r.send_yuyv = transfer();
+                ok
+            }
+            // IsFinishedSending{Yuv,Y,U,V} / IsFinishedReceiving: conversions
+            // complete synchronously.
+            0x14..=0x17 | 0x19 => value(1),
+            0x18 => {
+                y2r.receive = transfer();
+                ok
+            }
+            0x1A => {
+                y2r.input_line_width = param(0) as u16;
+                ok
+            }
+            0x1B => value(u32::from(y2r.input_line_width)),
+            0x1C => {
+                y2r.input_lines = param(0) as u16;
+                ok
+            }
+            0x1D => value(u32::from(y2r.input_lines)),
+            0x1E => {
+                for index in 0..4 {
+                    let word = param(index);
+                    y2r.coefficients[index * 2] = word as u16 as i16;
+                    y2r.coefficients[index * 2 + 1] = (word >> 16) as u16 as i16;
+                }
+                ok
+            }
+            0x1F | 0x21 => {
+                let coefficients = if command == 0x1F {
+                    y2r.coefficients
+                } else {
+                    *crate::services::y2r::STANDARD_COEFFICIENTS.get(param(0) as usize)?
+                };
+                let mut reply = vec![(command << 16) | 0x140, 0];
+                for pair in coefficients.chunks_exact(2) {
+                    reply.push(u32::from(pair[0] as u16) | (u32::from(pair[1] as u16) << 16));
+                }
+                reply
+            }
+            0x20 => {
+                if !y2r.set_standard_coefficient(param(0) as u8) {
+                    return Some(vec![0x0020_0040, RESULT_INVALID_ENUM]);
+                }
+                ok
+            }
+            0x22 => {
+                y2r.alpha = param(0) as u16;
+                ok
+            }
+            0x23 => value(u32::from(y2r.alpha)),
+            0x24 => {
+                for (index, weight) in y2r.dithering_weights.iter_mut().enumerate() {
+                    *weight = param(index);
+                }
+                ok
+            }
+            0x25 => {
+                let mut reply = vec![0x0025_0240, 0];
+                reply.extend(y2r.dithering_weights);
+                reply
+            }
+            0x26 => {
+                self.run_y2r_conversion();
+                ok
+            }
+            0x27 | 0x2B | 0x2C => ok,
+            // IsBusyConversion / PingProcess.
+            0x28 | 0x2A => value(0),
+            0x29 => {
+                let mut bytes = [0u8; 12];
+                for index in 0..3 {
+                    bytes[index * 4..index * 4 + 4].copy_from_slice(&param(index).to_le_bytes());
+                }
+                y2r.set_package(&bytes);
+                ok
+            }
+            0x2D => {
+                let bytes = y2r.package();
+                let mut reply = vec![0x002D_0100, 0];
+                reply.extend(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|word| u32::from_le_bytes(word.try_into().unwrap())),
+                );
+                reply
+            }
+            _ => return None,
+        })
+    }
+
+    /// Runs a y2r conversion against guest memory and signals completion.
+    fn run_y2r_conversion(&mut self) {
+        const PAGE: u32 = 0x1000;
+        let Some(session) = self.ncsd_session.as_mut() else {
+            return;
+        };
+        // Page-granular read cache and ordered write buffer keep a frame to a
+        // few hundred memory calls instead of one per byte.
+        let mut pages: std::collections::HashMap<u32, Option<Box<[u8]>>> =
+            std::collections::HashMap::new();
+        let mut writes: Vec<(u32, u8)> = Vec::new();
+        let result = {
+            let mut read = |address: u32| -> Option<u8> {
+                let base = address & !(PAGE - 1);
+                let page = pages.entry(base).or_insert_with(|| {
+                    let mut buffer = vec![0u8; PAGE as usize].into_boxed_slice();
+                    session
+                        .read_memory_bytes(base, &mut buffer)
+                        .ok()
+                        .map(|()| buffer)
+                });
+                page.as_ref().map(|page| page[(address - base) as usize])
+            };
+            self.y2r.convert(&mut read, |address, byte| {
+                writes.push((address, byte));
+                Some(())
+            })
+        };
+        let mut failed = result.is_err();
+        let mut start = 0;
+        while start < writes.len() && !failed {
+            let mut end = start + 1;
+            while end < writes.len()
+                && writes[end].0 == writes[end - 1].0.wrapping_add(1)
+                && end - start < 0x1_0000
+            {
+                end += 1;
+            }
+            let bytes: Vec<u8> = writes[start..end].iter().map(|(_, byte)| *byte).collect();
+            failed = session.write_memory_bytes(writes[start].0, &bytes).is_err();
+            start = end;
+        }
+        if let Err(error) = result {
+            self.unhandled
+                .insert(format!("y2r:u conversion failed ({error:?})"));
+        } else if failed {
+            self.unhandled
+                .insert("y2r:u conversion failed (output memory)".to_string());
+        }
+        if let Some(event) = self.y2r.transfer_end_event {
+            let _ = session.signal_event_handle(event);
+        }
     }
 
     /// Queues a srv: notification for the process if it subscribed to `id`
@@ -7594,6 +7832,7 @@ mod tests {
             b"frd:u",
             b"xtst:S",
             b"ir:rst",
+            b"y2r:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -14618,6 +14857,93 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0803_0040, 0xC880_4478]
+        );
+    }
+
+    #[test]
+    fn y2r_converts_a_guest_frame_and_signals_the_transfer_end_event() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let y2r = open_hle_service(&mut system, b"y2r:u");
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        // 8x1 YUYV line: white pixels.
+        let packed: Vec<u8> = (0..4).flat_map(|_| [255u8, 128, 255, 128]).collect();
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(scratch, &packed)
+            .unwrap();
+        let output = scratch + 0x40;
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, y2r, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        // Package: YUYV batch in, RGB565 out, linear, 8 x 1, BT.601, alpha 0xFF.
+        assert_eq!(
+            call(
+                &mut system,
+                &[
+                    0x0029_01C0,
+                    0x0000_0304,
+                    0x0001_0008,
+                    0x00FF_0000,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                2
+            ),
+            [0x0029_0040, 0]
+        );
+        assert_eq!(call(&mut system, &[0x0004_0000], 3), [0x0004_0080, 0, 3]);
+        let event = call(&mut system, &[0x000F_0000], 4);
+        assert_eq!(&event[..3], &[0x000F_0042, 0, 0]);
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x0013_0102, scratch, 16, 16, 0, 0, 0xFFFF_8001],
+                2
+            ),
+            [0x0013_0040, 0]
+        );
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x0018_0102, output, 16, 16, 0, 0, 0xFFFF_8001],
+                2
+            ),
+            [0x0018_0040, 0]
+        );
+        assert_eq!(call(&mut system, &[0x0026_0000], 2), [0x0026_0040, 0]);
+        assert_eq!(call(&mut system, &[0x0019_0000], 3), [0x0019_0080, 0, 1]);
+        let mut bytes = [0u8; 16];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(output, &mut bytes)
+            .unwrap();
+        assert!(bytes.iter().all(|byte| *byte == 0xFF), "{bytes:02X?}");
+        assert_eq!(system.y2r.conversions, 1);
+        assert!(
+            system.unhandled_requests().is_empty(),
+            "{:?}",
+            system.unhandled_requests()
         );
     }
 

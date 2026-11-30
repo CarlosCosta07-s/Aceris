@@ -7,6 +7,7 @@
 
 pub mod cfg;
 pub mod shared_font;
+pub mod y2r;
 
 /// Config block: system language (1 byte, 1 = English).
 pub const CFG_BLOCK_LANGUAGE: u32 = 0x000A_0002;
