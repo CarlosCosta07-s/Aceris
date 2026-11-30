@@ -2252,12 +2252,12 @@ fn run(options: RunOptions) -> ExitCode {
     } else if let Some(game) = &options.game {
         let _loaded_image_identity =
             match load_game(&mut system, game, &settings_directory, env_fast_memory()) {
-            Ok(identity) => identity,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::FAILURE;
-            }
-        };
+                Ok(identity) => identity,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::FAILURE;
+                }
+            };
         for frame in 0..=options.frames {
             apply_taps(&mut system, &options.taps, frame);
             if let Err(message) = run_frame_with_diagnostics(&mut system) {
