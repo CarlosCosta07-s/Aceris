@@ -72,6 +72,44 @@ pub fn load_image_frame(path: &Path) -> Result<Vec<u8>, String> {
     Ok(pixels)
 }
 
+/// Loads bounded cover art while preserving its original aspect ratio.
+///
+/// Returns an RGBA8 buffer only when the source fits the cover-art limits used
+/// by the library cache.
+pub fn load_cover_art(path: &Path) -> Option<(u16, u16, Vec<u8>)> {
+    const MAX_COVER_FILE_BYTES: u64 = 32 * 1024 * 1024;
+    const MAX_COVER_DIMENSION: u32 = 2048;
+    const MAX_COVER_PIXELS: u64 = 4_194_304;
+
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_COVER_FILE_BYTES {
+        return None;
+    }
+
+    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_COVER_DIMENSION);
+    limits.max_image_height = Some(MAX_COVER_DIMENSION);
+    limits.max_alloc = Some(MAX_COVER_PIXELS * 4);
+    let decoded = reader.limits(limits).decode().ok()?;
+
+    let (width, height) = decoded.dimensions();
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_COVER_PIXELS {
+        return None;
+    }
+
+    let width = u16::try_from(width).ok()?;
+    let height = u16::try_from(height).ok()?;
+    let pixels = decoded.into_rgba8().into_raw();
+    let expected = usize::from(width)
+        .checked_mul(usize::from(height))?
+        .checked_mul(4)?;
+    if pixels.len() != expected {
+        return None;
+    }
+    Some((width, height, pixels))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
