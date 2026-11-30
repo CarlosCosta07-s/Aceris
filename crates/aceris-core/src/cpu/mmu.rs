@@ -1579,6 +1579,59 @@ impl Arm11Core {
                         continue;
                     }
                 }
+                if thumb {
+                    let mode = self.cpsr.mode();
+                    if let Some(block) = self.thumb_block_cache.block_for(
+                        pc,
+                        mode,
+                        &mut mmu,
+                        &mut self.thumb_decode_cache,
+                    ) {
+                        let remaining =
+                            usize::try_from(budget - executed).unwrap_or(usize::MAX);
+                        for index in 0..block.len().min(remaining) {
+                            let Some(operation) = block.operation(index) else {
+                                break;
+                            };
+                            let instruction_pc = self.pc();
+                            if instruction_pc
+                                != pc.wrapping_add(index as u32 * THUMB_INSTRUCTION_SIZE)
+                            {
+                                break;
+                            }
+                            self.branch_taken = false;
+                            let mut event = match self.execute_thumb_fast_decoded(operation) {
+                                Ok(event) => event,
+                                Err(error) => {
+                                    execution_error = Some(error);
+                                    break;
+                                }
+                            };
+                            if !self.branch_taken {
+                                self.regs[PC] =
+                                    instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
+                            }
+                            if std::mem::take(&mut self.exception_return_wakeup) {
+                                event = StepEvent::ExceptionReturn;
+                            }
+                            if event != StepEvent::Executed {
+                                exit = FastRunExit::Event(event);
+                                break;
+                            }
+
+                            executed += 1;
+                            mmu.params.privileged = self.cpsr.privileged();
+                            if mmu.take_interrupt_state_touched() || !self.fast_path_eligible() {
+                                exit = FastRunExit::Yield;
+                                break;
+                            }
+                        }
+                        if execution_error.is_some() || exit != FastRunExit::Budget {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 mmu.fetching = true;
                 let fetched = if thumb {
                     mmu.read16(pc).map(u32::from)
