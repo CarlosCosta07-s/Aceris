@@ -323,6 +323,9 @@ pub struct System {
     /// GPU I/O registers written through GSP WriteHWRegs*, keyed by the byte
     /// offset from 0x1EB00000 (physical 0x10400000 block).
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
+    /// Configuration savegame served by cfg:u/cfg:s/cfg:i. It survives game
+    /// loads, like the console's system save data.
+    config_savegame: crate::services::cfg::ConfigSavegame,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -410,6 +413,8 @@ struct SrvNotifications {
 
 /// Result when a non-blocking `srv:GetServiceHandle` names a service that is
 /// not registered yet (public srv error tables; not hardware-verified).
+/// Generic "invalid size" result (permanent, wrong argument, size).
+const RESULT_INVALID_SIZE: u32 = 0xE0E0_1BEC;
 const RESULT_SRV_SERVICE_NOT_REGISTERED: u32 = 0xD040_6401;
 /// Minimal HLE services: name and the command policy used by each endpoint.
 ///
@@ -3387,62 +3392,152 @@ impl System {
         }
     }
 
-    /// Handles `cfg:u` requests (public 3dbrew command IDs; not hardware-verified).
+    /// The configuration savegame games read through `cfg`.
+    pub fn config_savegame(&self) -> &crate::services::cfg::ConfigSavegame {
+        &self.config_savegame
+    }
+
+    /// Mutable access, e.g. for a frontend language or user-name setting.
+    pub fn config_savegame_mut(&mut self) -> &mut crate::services::cfg::ConfigSavegame {
+        &mut self.config_savegame
+    }
+
+    /// Handles `cfg:u`, `cfg:s` and `cfg:i` requests (public 3dbrew command
+    /// IDs; not hardware-verified). The system-only 0x04xx/0x08xx commands are
+    /// accepted on every cfg session because the session kind does not record
+    /// which of the three ports was opened.
     fn dispatch_cfg_request(&mut self, message: IpcMessage<'_>) -> Result<Vec<u32>> {
-        const GET_CONFIG_INFO_BLK2: u32 = 0x0001_0082;
-        const SECURE_INFO_GET_REGION: u32 = 0x0002_0000;
-        const GET_REGION_CANADA_USA: u32 = 0x0004_0000;
-        const GET_SYSTEM_MODEL: u32 = 0x0005_0000;
+        use crate::services::cfg::{self, CfgError};
 
         let raw_header = message.header().raw();
-        match raw_header {
-            GET_CONFIG_INFO_BLK2 => {
-                let parameters = message.normal_parameters();
-                let (size, block_id) = (parameters[0], parameters[1]);
-                let Ok(translations) = message.translation_parameters() else {
-                    return Ok(vec![0x0001_0040, RESULT_INVALID_ENUM]);
-                };
-                let destination = translations.iter().find_map(|parameter| match parameter {
+        let command = raw_header >> 16;
+        let parameters = message.normal_parameters();
+        let parameter = |index: usize| parameters.get(index).copied().unwrap_or(0);
+        let error_code = |error: CfgError| match error {
+            CfgError::NotFound | CfgError::AccessDenied => RESULT_INVALID_ENUM,
+            CfgError::InvalidSize => RESULT_INVALID_SIZE,
+        };
+        let mapped_buffer = |message: &IpcMessage<'_>| {
+            message
+                .translation_parameters()
+                .ok()
+                .and_then(|translations| {
+                    translations.iter().find_map(|parameter| {
+                        match parameter {
                     crate::loader::ncsd::session::ipc::IpcTranslationParameter::MappedBuffer {
                         size_bytes,
                         source_address,
                         ..
                     } => Some((*size_bytes, *source_address)),
                     _ => None,
-                });
-                let (Some((buffer_size, address)), Some(data)) =
-                    (destination, crate::services::cfg_block(block_id))
-                else {
-                    return Ok(vec![0x0001_0040, RESULT_INVALID_ENUM]);
+                }
+                    })
+                })
+        };
+
+        match raw_header {
+            // GetConfigInfoBlk2 (cfg:u) and GetConfigInfoBlk8 (cfg:s / cfg:i).
+            0x0001_0082 | 0x0401_0082 | 0x0801_0082 => {
+                let reply_header = (command << 16) | 0x40;
+                let system_access = command != 0x0001;
+                let (size, block_id) = (parameter(0) as usize, parameter(1));
+                let Some((buffer_size, address)) = mapped_buffer(&message) else {
+                    return Ok(vec![reply_header, RESULT_INVALID_ENUM]);
                 };
-                if size as usize != data.len() || buffer_size as usize != data.len() {
-                    return Ok(vec![0x0001_0040, RESULT_INVALID_ENUM]);
+                let data = match self.config_savegame.read(block_id, size, system_access) {
+                    Ok(data) => data.to_vec(),
+                    Err(error) => return Ok(vec![reply_header, error_code(error)]),
+                };
+                if (buffer_size as usize) < size {
+                    return Ok(vec![reply_header, RESULT_INVALID_SIZE]);
                 }
                 let session = self
                     .ncsd_session
                     .as_mut()
                     .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
-                if session.write_memory_bytes(address, data).is_err() {
-                    return Ok(vec![0x0001_0040, RESULT_INVALID_ADDRESS]);
+                if session.write_memory_bytes(address, &data).is_err() {
+                    return Ok(vec![reply_header, RESULT_INVALID_ADDRESS]);
                 }
-                Ok(vec![0x0001_0040, 0])
+                Ok(vec![reply_header, 0])
             }
-            SECURE_INFO_GET_REGION => Ok(vec![
-                0x0002_0080,
+            // SetConfigInfoBlk4 (cfg:s / cfg:i): the block arrives in a read buffer.
+            0x0402_0082 | 0x0802_0082 => {
+                let reply_header = (command << 16) | 0x40;
+                let (size, block_id) = (parameter(0) as usize, parameter(1));
+                let Some((buffer_size, address)) = mapped_buffer(&message) else {
+                    return Ok(vec![reply_header, RESULT_INVALID_ENUM]);
+                };
+                if (buffer_size as usize) < size {
+                    return Ok(vec![reply_header, RESULT_INVALID_SIZE]);
+                }
+                let mut data = vec![0; size];
+                let session = self
+                    .ncsd_session
+                    .as_mut()
+                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
+                if session.read_memory_bytes(address, &mut data).is_err() {
+                    return Ok(vec![reply_header, RESULT_INVALID_ADDRESS]);
+                }
+                let result = match self.config_savegame.write(block_id, &data) {
+                    Ok(()) => 0,
+                    Err(error) => error_code(error),
+                };
+                Ok(vec![reply_header, result])
+            }
+            // UpdateConfigNANDSavegame: the store is already authoritative.
+            0x0403_0000 | 0x0803_0000 => Ok(vec![(command << 16) | 0x40, 0]),
+            // FormatConfig (cfg:i).
+            0x0806_0000 => {
+                self.config_savegame = cfg::ConfigSavegame::formatted();
+                Ok(vec![0x0806_0040, 0])
+            }
+            // SecureInfoGetRegion: cfg:u 0x0002, cfg:s 0x0406, cfg:i 0x0816.
+            0x0002_0000 | 0x0406_0000 | 0x0816_0000 => Ok(vec![
+                (command << 16) | 0x80,
                 0,
                 u32::from(crate::services::CFG_REGION_USA),
             ]),
-            GET_REGION_CANADA_USA => Ok(vec![
-                0x0004_0080,
-                0,
-                u32::from(crate::services::CFG_REGION_USA == 1),
-            ]),
-            GET_SYSTEM_MODEL => Ok(vec![
+            // GenHashConsoleUnique(salt) -> u64.
+            0x0003_0040 => {
+                let hash = self.config_savegame.console_unique_hash(parameter(0));
+                Ok(vec![0x0003_00C0, 0, hash as u32, (hash >> 32) as u32])
+            }
+            // GetRegionCanadaUSA: 1 when the region is USA and the country is
+            // Canada or the United States.
+            0x0004_0000 => {
+                let country = self.config_savegame.country();
+                let canada_usa = crate::services::CFG_REGION_USA == 1 && matches!(country, 18 | 49);
+                Ok(vec![0x0004_0080, 0, u32::from(canada_usa)])
+            }
+            // GetSystemModel.
+            0x0005_0000 => Ok(vec![
                 0x0005_0080,
                 0,
-                u32::from(crate::services::CFG_MODEL_3DS),
+                u32::from(self.config_savegame.system_model()),
             ]),
-            _ => Ok(self.unimplemented_command("cfg", message.header().raw(), RESULT_INVALID_ENUM)),
+            // GetModelNintendo2DS: 0 on a 2DS, 1 otherwise.
+            0x0006_0000 => Ok(vec![
+                0x0006_0080,
+                0,
+                u32::from(self.config_savegame.system_model() != cfg::MODEL_2DS),
+            ]),
+            // TranslateCountryInfo(info, direction): no state remapping is modelled.
+            0x0008_0080 => Ok(vec![0x0008_0080, 0, parameter(0)]),
+            // GetCountryCodeString(id).
+            0x0009_0040 => match cfg::country_code_string(parameter(0) as u16) {
+                Some(string) => Ok(vec![0x0009_0080, 0, string]),
+                None => Ok(vec![0x0009_0080, RESULT_INVALID_ENUM, 0]),
+            },
+            // GetCountryCodeID(string).
+            0x000A_0040 => match cfg::country_code_id(parameter(0) as u16) {
+                Some(id) => Ok(vec![0x000A_0080, 0, u32::from(id)]),
+                None => Ok(vec![0x000A_0080, RESULT_INVALID_ENUM, 0]),
+            },
+            // IsFangateSupported.
+            0x000B_0000 => Ok(vec![0x000B_0080, 0, 1]),
+            // SecureInfoGetByte101 (cfg:s 0x0407, cfg:i 0x0817).
+            0x0407_0000 | 0x0817_0000 => Ok(vec![(command << 16) | 0x80, 0, 0]),
+            _ => Ok(self.unimplemented_command("cfg", raw_header, RESULT_INVALID_ENUM)),
         }
     }
 
@@ -13475,6 +13570,101 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0001_0040, RESULT_INVALID_ENUM]
+        );
+    }
+
+    #[test]
+    fn cfg_savegame_enforces_access_round_trips_writes_and_maps_country_codes() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(12)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let buffer = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let cfg_u = open_hle_service(&mut system, b"cfg:u");
+        let cfg_s = open_hle_service(&mut system, b"cfg:s");
+
+        // The user name block is readable through cfg:u.
+        let reply = write_tls_ipc_request(
+            &mut system,
+            cfg_u,
+            &[0x0001_0082, 0x1C, 0x000A_0000, (0x1C << 4) | 12, buffer],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0001_0040, 0]
+        );
+        let session = system.ncsd_session.as_mut().unwrap();
+        assert_eq!(session.read_memory_u32(buffer).unwrap(), 0x0063_0041); // "Ac"
+
+        // Console IDs are system-only: cfg:u is refused, GetConfigInfoBlk8 works.
+        let reply = write_tls_ipc_request(
+            &mut system,
+            cfg_u,
+            &[0x0001_0082, 8, 0x0009_0000, (8 << 4) | 12, buffer],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0001_0040, RESULT_INVALID_ENUM]
+        );
+        let reply = write_tls_ipc_request(
+            &mut system,
+            cfg_s,
+            &[0x0401_0082, 8, 0x0009_0000, (8 << 4) | 12, buffer],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0401_0040, 0]
+        );
+
+        // SetConfigInfoBlk4 changes the language that cfg:u then reports.
+        let session = system.ncsd_session.as_mut().unwrap();
+        session.write_memory_bytes(buffer, &[9]).unwrap();
+        let reply = write_tls_ipc_request(
+            &mut system,
+            cfg_s,
+            &[0x0402_0082, 1, 0x000A_0002, (1 << 4) | 10, buffer],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0402_0040, 0]
+        );
+        assert_eq!(system.config_savegame().language(), 9);
+
+        // Country codes round-trip.
+        let reply = write_tls_ipc_request(&mut system, cfg_u, &[0x0009_0040, 49]);
+        run_one_ipc_svc(&mut system);
+        let us = u32::from(u16::from_le_bytes(*b"US"));
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0009_0080, 0, us]
+        );
+        let reply = write_tls_ipc_request(&mut system, cfg_u, &[0x000A_0040, us]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x000A_0080, 0, 49]
+        );
+
+        // Not a 2DS.
+        let reply = write_tls_ipc_request(&mut system, cfg_u, &[0x0006_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0006_0080, 0, 1]
         );
     }
 

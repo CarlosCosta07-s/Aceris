@@ -5,6 +5,8 @@
 //! documentation and have not been verified on hardware or against a real
 //! console's configuration savegame.
 
+pub mod cfg;
+
 /// Config block: system language (1 byte, 1 = English).
 pub const CFG_BLOCK_LANGUAGE: u32 = 0x000A_0002;
 /// Config block: sound output mode (1 byte, 1 = stereo).
