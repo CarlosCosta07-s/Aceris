@@ -518,7 +518,12 @@ fn run_windowed(
         return Ok(());
     }
     let mut library = Library::from_scan_settings(&settings_directory, games_dir);
-    let background = background_dir
+    library.set_custom_wallpaper_picker_available(true);
+    let background_directory = background_dir
+        .map(Path::to_path_buf)
+        .or_else(|| library.custom_wallpaper_directory().map(Path::to_path_buf));
+    let mut background = background_directory
+        .as_deref()
         .map(|directory| background::Sequence::load(directory, background_fps))
         .transpose()?;
     let mut next = game.map(Path::to_path_buf);
@@ -530,7 +535,8 @@ fn run_windowed(
                 &mut presenter,
                 &mut library,
                 scale,
-                background.as_ref(),
+                &mut background,
+                background_fps,
                 &mut performance,
                 &settings_directory,
             )? {
@@ -605,7 +611,8 @@ fn browse_library(
     presenter: &mut Option<GraphicsPresenter>,
     library: &mut Library,
     scale: usize,
-    background: Option<&background::Sequence>,
+    background: &mut Option<background::Sequence>,
+    background_fps: u32,
     performance: &mut Option<DesktopPerformanceMonitor>,
     settings_directory: &Path,
 ) -> Result<Option<PathBuf>, String> {
@@ -716,6 +723,7 @@ fn browse_library(
                 window::WindowEvent::Game { .. } | window::WindowEvent::Pointer { .. } => {}
             }
             service_folder_picker_request(library);
+            service_custom_wallpaper_picker_request(library, background, background_fps);
             if activate {
                 if let Some(path) = library.selected_entry().map(|entry| entry.path.clone()) {
                     return Ok(Some(path));
@@ -781,6 +789,7 @@ fn browse_library(
                 _ => true,
             };
             service_folder_picker_request(library);
+            service_custom_wallpaper_picker_request(library, background, background_fps);
             if activate {
                 if let Some(path) = library.selected_entry().map(|entry| entry.path.clone()) {
                     return Ok(Some(path));
@@ -788,11 +797,14 @@ fn browse_library(
             }
         } else {
             service_folder_picker_request(library);
+            service_custom_wallpaper_picker_request(library, background, background_fps);
         }
 
         let started = Instant::now();
         let composition_started = performance.as_ref().map(|_| Instant::now());
-        let background_frame = background.and_then(|sequence| sequence.frame_at(animation_frame));
+        let background_frame = background
+            .as_ref()
+            .and_then(|sequence| sequence.frame_at(animation_frame));
         if !library.render_responsive_into_with_background(
             window::CANVAS_WIDTH as u32,
             window::CANVAS_HEIGHT as u32,
@@ -856,6 +868,38 @@ fn service_folder_picker_request(library: &mut Library) {
             library.begin_add_folder_path();
             library.set_status(format!("{error}. Informe o caminho da pasta manualmente."));
         }
+    }
+}
+
+/// Loads a user-selected folder of static or animated RGBA wallpaper frames.
+fn service_custom_wallpaper_picker_request(
+    library: &mut Library,
+    background: &mut Option<background::Sequence>,
+    fps: u32,
+) {
+    if !library.take_custom_wallpaper_picker_request() {
+        return;
+    }
+
+    match choose_library_folder() {
+        Ok(Some(directory)) => match background::Sequence::load(&directory, fps) {
+            Ok(sequence) => match library.set_custom_wallpaper_directory(Some(directory)) {
+                Ok(()) => {
+                    *background = Some(sequence);
+                    library.set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
+                }
+                Err(error) => library.set_status(format!(
+                    "NÃO FOI POSSÍVEL SALVAR O PAPEL DE PAREDE: {error}"
+                )),
+            },
+            Err(error) => library.set_status(format!(
+                "PASTA DE PAPEL DE PAREDE INVÁLIDA: {error}"
+            )),
+        },
+        Ok(None) => library.set_status("SELEÇÃO DE PAPEL DE PAREDE CANCELADA"),
+        Err(error) => library.set_status(format!(
+            "NÃO FOI POSSÍVEL ABRIR O SELETOR DE PAPÉIS DE PAREDE: {error}"
+        )),
     }
 }
 
@@ -1153,7 +1197,7 @@ fn choose_library_folder() -> Result<Option<PathBuf>, String> {
             vec![
                 "--file-selection",
                 "--directory",
-                "--title=Selecione a pasta de jogos do Aceris",
+                "--title=Selecione uma pasta do Aceris",
             ],
         ),
         (
@@ -1161,7 +1205,7 @@ fn choose_library_folder() -> Result<Option<PathBuf>, String> {
             vec![
                 "--getexistingdirectory",
                 ".",
-                "Selecione a pasta de jogos do Aceris",
+                "Selecione uma pasta do Aceris",
             ],
         ),
     ] {
