@@ -87,6 +87,9 @@ pub const SVC_MAP_MEMORY_BLOCK: u32 = 0x1F;
 /// Unmap a previously mapped shared-memory block.
 pub const SVC_UNMAP_MEMORY_BLOCK: u32 = 0x20;
 
+/// Print a debug string (r0 = pointer, r1 = length); retail kernels ignore it.
+pub const SVC_OUTPUT_DEBUG_STRING: u32 = 0x3D;
+
 /// Create a process-local event synchronization object.
 pub const SVC_CREATE_EVENT: u32 = 0x17;
 

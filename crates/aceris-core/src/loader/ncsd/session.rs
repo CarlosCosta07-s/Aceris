@@ -57,9 +57,9 @@ use svc::{
     SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES, SVC_GET_RESOURCE_LIMIT_LIMIT_VALUES,
     SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK, SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO,
     SVC_GET_THREAD_PRIORITY, SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK,
-    SVC_QUERY_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST,
-    SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD,
-    SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
+    SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE,
+    SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT,
+    SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
     SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
 };
 
@@ -2516,6 +2516,20 @@ impl Arm11ProcessSession {
             SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES => {
                 self.svc_get_resource_limit_values(caller, false)
             }
+            SVC_OUTPUT_DEBUG_STRING => {
+                let registers = self
+                    .scheduler
+                    .core(caller)
+                    .expect("caller context exists")
+                    .regs;
+                if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                    let mut text = vec![0u8; registers[1].min(0x400) as usize];
+                    if self.read_memory_bytes(registers[0], &mut text).is_ok() {
+                        eprintln!("  guest debug: {}", String::from_utf8_lossy(&text));
+                    }
+                }
+                SvcRunDisposition::Resume
+            }
             SVC_BREAK => {
                 let reason = self
                     .scheduler
@@ -3962,35 +3976,43 @@ impl Arm11ProcessSession {
 
     /// Handles GetSystemInfo (SVC 0x2A).
     ///
-    /// r0 is the writable s64 output pointer, r1 the information type and r2
-    /// the type-specific parameter. The current single-process model can report
-    /// committed APPLICATION memory; SYSTEM/BASE and kernel-only counters are
-    /// rejected until those physical memory pools are tracked independently.
+    /// Kernel ABI (3dbrew): r1 = information type, r2 = parameter; the s64
+    /// result comes back in r1 (low) and r2 (high). libctru's wrapper stores
+    /// those two registers through the pointer it saved from r0, so the kernel
+    /// itself never writes guest memory.
+    ///
+    /// Type 0 reports memory usage per region (0 all, 1 APPLICATION,
+    /// 2 SYSTEM, 3 BASE). Only APPLICATION is tracked; SYSTEM and BASE report
+    /// fixed sizes for the system modules Aceris replaces with HLE. Type 2
+    /// (kernel-allocated pages) and 26 (number of kernel-spawned processes)
+    /// return plausible constants.
     fn svc_get_system_info(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        const SYSTEM_REGION_USED: u64 = 0x0080_0000;
+        const BASE_REGION_USED: u64 = 0x0100_0000;
         let registers = self
             .scheduler
             .core(caller)
             .expect("current thread context exists")
             .regs;
-        let (output_address, kind, param) = (registers[0], registers[1], registers[2] as i32);
+        let (kind, param) = (registers[1], registers[2] as i32);
 
+        let application = || self.process_committed_memory_bytes();
         let value = match (kind, param) {
-            (0, 1) => Some(self.process_committed_memory_bytes()),
+            (0, 0) => Some(application() + SYSTEM_REGION_USED + BASE_REGION_USED),
+            (0, 1) => Some(application()),
+            (0, 2) => Some(SYSTEM_REGION_USED),
+            (0, 3) => Some(BASE_REGION_USED),
+            (2, _) => Some(0x0040_0000 / 0x1000),
+            (26, _) => Some(5),
             _ => None,
         };
         let Some(value) = value else {
             return self.write_svc_result(caller, RESULT_INVALID_ENUM);
         };
-        if output_address & 3 != 0 {
-            return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = value as u32;
+            core.regs[2] = (value >> 32) as u32;
         }
-        if self
-            .write_memory_bytes(output_address, &value.to_le_bytes())
-            .is_err()
-        {
-            return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
-        }
-
         self.write_svc_result(caller, 0)
     }
 
@@ -7544,49 +7566,47 @@ mod tests {
     }
 
     #[test]
-    fn get_system_info_writes_committed_application_memory_to_guest_pointer() {
+    fn get_system_info_returns_committed_application_memory_in_r1_r2() {
         let mut session = test_session();
-        const OUTPUT: u32 = 0x0020_0000;
-
         session
             .address_space
             .allocate_application_heap_region(0x0800_0000, 0x3000)
             .unwrap();
         let expected = session.process_committed_memory_bytes();
 
-        session.set_current_register(0, OUTPUT);
         session.set_current_register(1, 0);
         session.set_current_register(2, 1);
         assert!(matches!(
             session.dispatch_svc(SVC_GET_SYSTEM_INFO),
             SvcRunDisposition::Resume
         ));
+        let registers = session.current_registers().unwrap();
+        assert_eq!(registers[0], 0);
+        assert_eq!(
+            u64::from(registers[1]) | (u64::from(registers[2]) << 32),
+            expected
+        );
 
-        assert_eq!(session.current_registers().unwrap()[0], 0);
-        let mut output = [0u8; 8];
-        session.read_memory_bytes(OUTPUT, &mut output).unwrap();
-        assert_eq!(u64::from_le_bytes(output), expected);
-    }
-
-    #[test]
-    fn get_system_info_rejects_unmodelled_regions_and_invalid_output() {
-        let mut session = test_session();
-        const OUTPUT: u32 = 0x0020_0000;
-
-        session.set_current_register(0, OUTPUT);
+        // All regions include application memory.
         session.set_current_register(1, 0);
         session.set_current_register(2, 0);
         session.dispatch_svc(SVC_GET_SYSTEM_INFO);
-        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ENUM);
+        let registers = session.current_registers().unwrap();
+        assert!(u64::from(registers[1]) | (u64::from(registers[2]) << 32) > expected);
+    }
 
-        session.set_current_register(0, 0x0800_0000);
-        session.set_current_register(1, 0);
-        session.set_current_register(2, 1);
+    #[test]
+    fn get_system_info_answers_process_count_and_rejects_unknown_types() {
+        let mut session = test_session();
+        session.set_current_register(1, 26);
+        session.set_current_register(2, 0);
         session.dispatch_svc(SVC_GET_SYSTEM_INFO);
-        assert_eq!(
-            session.current_registers().unwrap()[0],
-            RESULT_INVALID_ADDRESS
-        );
+        assert_eq!(&session.current_registers().unwrap()[..3], &[0, 5, 0]);
+
+        session.set_current_register(1, 0x1_0000);
+        session.set_current_register(2, 0);
+        session.dispatch_svc(SVC_GET_SYSTEM_INFO);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ENUM);
     }
 
     #[test]

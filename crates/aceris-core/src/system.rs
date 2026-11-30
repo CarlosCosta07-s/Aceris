@@ -623,6 +623,8 @@ struct FsState {
     next_archive: u64,
     files: std::collections::HashMap<u32, (std::fs::File, crate::storage::ArchiveKind)>,
     directories: std::collections::HashMap<u32, (Vec<crate::storage::DirEntry>, usize)>,
+    /// Value stored by SetPriority and returned by GetPriority.
+    priority: u32,
 }
 
 /// HLE `dsp::DSP` state: component/semaphore/interrupt handshake plus the
@@ -2663,6 +2665,58 @@ impl System {
                 }
                 Ok(vec![command | 0x40, 0])
             }
+            // FormatThisUserSaveData(block count, directories, files,
+            // directory buckets, file buckets, duplicate data).
+            0x080F_0180 => {
+                let info = crate::storage::FormatInfo {
+                    total_size: param(0).saturating_mul(512),
+                    directories: param(1),
+                    files: param(2),
+                    duplicate_data: param(5) & 0xFF != 0,
+                };
+                let Some(storage) = self.storage.as_ref() else {
+                    return Ok(reply_error(RESULT_FS_NOT_FOUND));
+                };
+                Ok(storage
+                    .format_archive(ArchiveKind::SaveData, info)
+                    .map_or_else(storage_error, |()| ok))
+            }
+            // GetFreeBytes(archive handle) -> u64 (192 MiB free).
+            0x0812_0080 => Ok(vec![0x0812_00C0, 0, 0x0C00_0000, 0]),
+            // GetCardType: 0 = CTR card.
+            0x0813_0000 => Ok(vec![0x0813_0080, 0, 0]),
+            // CardSlotIsInserted.
+            0x0821_0000 => Ok(vec![0x0821_0080, 0, 1]),
+            // GetProductInfo(process id): product code[0x10], company code,
+            // remaster version. Aceris has no product code to report.
+            0x082E_0040 => Ok(vec![0x082E_0180, 0, 0, 0, 0, 0]),
+            // GetProgramLaunchInfo(process id): title id, media type (2 = game card).
+            0x082F_0040 => {
+                let title_id = self
+                    .game_identity
+                    .map(|identity| identity.title_id())
+                    .unwrap_or(0);
+                Ok(vec![
+                    0x082F_0140,
+                    0,
+                    title_id as u32,
+                    (title_id >> 32) as u32,
+                    2,
+                    0,
+                ])
+            }
+            // SetPriority / GetPriority.
+            0x0862_0040 => {
+                self.fs_state.priority = param(0);
+                Ok(ok)
+            }
+            0x0863_0000 => Ok(vec![0x0863_0080, 0, self.fs_state.priority]),
+            // Save-data secure values (anti-rollback). Setting is accepted;
+            // getting reports "no value stored".
+            0x0865_0140 | 0x086E_00C0 | 0x0875_0180 => Ok(ok),
+            0x0866_00C0 => Ok(vec![0x0866_0100, 0, 0, 0, 0]),
+            0x086F_0040 => Ok(vec![0x086F_0140, 0, 0, 0, 0, 0]),
+            0x0876_0180 => Ok(vec![0x0876_0140, 0, 0, 0, 0, 0]),
             IS_SDMC_DETECTED | IS_SDMC_WRITABLE => {
                 Ok(vec![command | 0x80, 0, u32::from(self.storage.is_some())])
             }
@@ -2975,6 +3029,22 @@ impl System {
         storage
             .ensure_archive(kind)
             .map_err(|error| fs_storage_result(&error))
+    }
+
+    /// The (size, address) of the first mapped buffer in a request.
+    fn first_mapped_buffer(message: &IpcMessage<'_>) -> Option<(u32, u32)> {
+        message
+            .translation_parameters()
+            .ok()?
+            .iter()
+            .find_map(|parameter| match parameter {
+                crate::loader::ncsd::session::ipc::IpcTranslationParameter::MappedBuffer {
+                    size_bytes,
+                    source_address,
+                    ..
+                } => Some((*size_bytes, *source_address)),
+                _ => None,
+            })
     }
 
     /// Raw bytes of the `index`-th static buffer of a request (`usize::MAX` =
@@ -4156,8 +4226,28 @@ impl System {
             0x0007_0000 => Some(5), // GetBatteryLevel: full
             0x0008_0000 => Some(0), // GetBatteryChargeState: not charging
             0x0009_0000 => Some(0), // GetPedometerState: inactive
+            0x000C_0000 => Some(0), // GetTotalStepCount
             _ => None,
         };
+        match raw_header {
+            // RegisterAlarmClient, SetRtcAlarm, CancelRtcAlarm: accepted.
+            0x0001_0002 | 0x0002_0080 | 0x0004_0000 => {
+                return vec![raw_header & 0xFFFF_0000 | 0x40, 0];
+            }
+            // GetRtcAlarm: no alarm set (u64 zero).
+            0x0003_0000 => return vec![0x0003_00C0, 0, 0, 0],
+            // GetStepHistory(hours, start time, out buffer): no steps walked.
+            0x000B_00C2 => {
+                if let Some((size, address)) = Self::first_mapped_buffer(&message) {
+                    if let Some(session) = self.ncsd_session.as_mut() {
+                        let _ = session
+                            .write_memory_bytes(address, &vec![0; size.min(0x1_0000) as usize]);
+                    }
+                }
+                return vec![0x000B_0040, 0];
+            }
+            _ => {}
+        }
         match value {
             Some(value) => vec![raw_header | 0x80, 0, value],
             None => self.unimplemented_command("ptm:u", raw_header, RESULT_INVALID_ENUM),
@@ -4734,6 +4824,25 @@ impl System {
                 Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, 0])
             }
             GET_GYROSCOPE_RAW_TO_DPS => Ok(vec![0x0015_0080, 0, 14.375f32.to_bits()]),
+            // GetGyroscopeLowCalibrateParam: per axis {zero, +scale, -scale} as s16.
+            0x0016_0000 => {
+                let mut bytes = Vec::with_capacity(20);
+                for _ in 0..3 {
+                    for value in [0i16, 6700, -6700] {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+                bytes.resize(20, 0);
+                let mut reply = vec![0x0016_0180, 0];
+                reply.extend(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|word| u32::from_le_bytes(word.try_into().unwrap())),
+                );
+                Ok(reply)
+            }
+            // GetSoundVolume: volume slider at maximum (0x3F).
+            0x0017_0000 => Ok(vec![0x0017_0080, 0, 0x3F]),
             _ => Ok(self.unimplemented_command("hid", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
@@ -14509,6 +14618,64 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0803_0040, 0xC880_4478]
+        );
+    }
+
+    #[test]
+    fn fs_ptm_and_hid_answer_boot_time_queries() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(18)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let mut ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
+            let handle = open_hle_service(system, service);
+            let reply = write_tls_ipc_request(system, handle, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(
+            ask(&mut system, b"fs:USER", &[0x0813_0000], 3),
+            [0x0813_0080, 0, 0]
+        );
+        assert_eq!(
+            ask(&mut system, b"fs:USER", &[0x0821_0000], 3),
+            [0x0821_0080, 0, 1]
+        );
+        assert_eq!(
+            ask(&mut system, b"fs:USER", &[0x0862_0040, 7], 2),
+            [0x0862_0040, 0]
+        );
+        assert_eq!(
+            ask(&mut system, b"fs:USER", &[0x0863_0000], 3),
+            [0x0863_0080, 0, 7]
+        );
+        assert_eq!(
+            ask(&mut system, b"fs:USER", &[0x086F_0040, 0], 6),
+            [0x086F_0140, 0, 0, 0, 0, 0]
+        );
+        let launch = ask(&mut system, b"fs:USER", &[0x082F_0040, 0], 6);
+        assert_eq!(&launch[..2], &[0x082F_0140, 0]);
+        assert_eq!(launch[4], 2, "launched from a game card");
+        assert_eq!(
+            ask(&mut system, b"ptm:u", &[0x000C_0000], 3),
+            [0x000C_0080, 0, 0]
+        );
+        assert_eq!(
+            ask(&mut system, b"ptm:u", &[0x0003_0000], 4),
+            [0x0003_00C0, 0, 0, 0]
+        );
+        assert_eq!(
+            ask(&mut system, b"hid:USER", &[0x0017_0000], 3),
+            [0x0017_0080, 0, 0x3F]
+        );
+        assert!(
+            system.unhandled_requests().is_empty(),
+            "{:?}",
+            system.unhandled_requests()
         );
     }
 
