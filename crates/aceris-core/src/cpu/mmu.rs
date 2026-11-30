@@ -1109,6 +1109,15 @@ impl<B: Bus + ?Sized> Bus for MmuBus<'_, B> {
         result
     }
 
+    fn fetch16_speculative(&mut self, addr: u32) -> Option<u16> {
+        // A future Thumb instruction may be unmapped or XN even when the
+        // current instruction is valid. Do not expose its prefetch fault early.
+        let previous_fault = self.fault;
+        let result = self.fetch16(addr).ok();
+        self.fault = previous_fault;
+        result
+    }
+
     fn fetch32_speculative(&mut self, addr: u32) -> Option<u32> {
         // A future instruction may be unmapped or XN even when the current
         // instruction is valid. Compilation must not leave its prefetch fault
