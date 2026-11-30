@@ -14037,10 +14037,7 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0010_0040, RESULT_INVALID_ADDRESS]
         );
-        assert_eq!(
-            system.dsp.engine.as_ref().unwrap().pipe_readable(2),
-            32
-        );
+        assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 32);
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
