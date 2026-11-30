@@ -4016,8 +4016,14 @@ pub(super) mod tests {
             .write32(L2, SMALL | SMALL_AP_RW_ALL | (1 << 6))
             .expect("map the final guest page as executable normal memory");
         Bus::write16(&mut memory, 0x0FFE, 0x2001).unwrap(); // MOVS r0, #1
-        assert_eq!(walk(&cpu, &mut memory, 0x0FFE, Access::Execute), Walk::Mapped(0x0FFE));
-        assert!(matches!(walk(&cpu, &mut memory, 0x1000, Access::Execute), Walk::Fault(_)));
+        assert_eq!(
+            walk(&cpu, &mut memory, 0x0FFE, Access::Execute),
+            Walk::Mapped(0x0FFE)
+        );
+        assert!(matches!(
+            walk(&cpu, &mut memory, 0x1000, Access::Execute),
+            Walk::Fault(_)
+        ));
 
         cpu.regs[15] = 0x0FFE;
         cpu.cpsr.set_thumb(true);
