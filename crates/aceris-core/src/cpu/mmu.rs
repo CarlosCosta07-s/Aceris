@@ -1806,6 +1806,7 @@ pub(super) mod tests {
     const COARSE: u32 = 0b01;
     const SMALL: u32 = 0b10;
     const SMALL_AP_RW_ALL: u32 = 0b11 << 4;
+    const SMALL_AP_RW_ALL_SUBPAGES: u32 = (0b11 << 4) | (0b11 << 6) | (0b11 << 8) | (0b11 << 10);
     const SMALL_APX: u32 = 1 << 9;
 
     pub(super) fn domain(d: u32) -> u32 {
@@ -4009,8 +4010,8 @@ pub(super) mod tests {
         let (mut cpu, mut memory) = machine();
         set_l1(&mut memory, 0, COARSE | domain(0));
         memory
-            .write32(L2, SMALL | SMALL_AP_RW_ALL)
-            .expect("map the final guest page");
+            .write32(L2, SMALL | SMALL_AP_RW_ALL_SUBPAGES)
+            .expect("map the final guest page with permissions in all 1 KiB subpages");
         Bus::write16(&mut memory, 0x0FFE, 0x2001).unwrap(); // MOVS r0, #1
 
         cpu.regs[15] = 0x0FFE;
