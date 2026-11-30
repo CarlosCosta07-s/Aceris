@@ -226,6 +226,59 @@ impl Default for UiPreferences {
 
 const UI_PREFERENCES_FILE: &str = "ui_preferences_v1.txt";
 const UI_PREFERENCES_MAGIC: &str = "ACERIS_UI_PREFERENCES_V1";
+const CUSTOM_WALLPAPER_DIRECTORY_FILE: &str = "custom_wallpaper_directory_v1.txt";
+const CUSTOM_WALLPAPER_DIRECTORY_MAGIC: &str = "ACERIS_CUSTOM_WALLPAPER_DIRECTORY_V1";
+
+fn load_custom_wallpaper_directory(settings_directory: &Path) -> Option<PathBuf> {
+    let contents = fs::read_to_string(settings_directory.join(CUSTOM_WALLPAPER_DIRECTORY_FILE)).ok()?;
+    let mut lines = contents.lines();
+    if lines.next() != Some(CUSTOM_WALLPAPER_DIRECTORY_MAGIC) {
+        return None;
+    }
+    let path = PathBuf::from(lines.next()?);
+    if lines.next().is_some() || path.as_os_str().is_empty() {
+        return None;
+    }
+    let path = fs::canonicalize(path).ok()?;
+    path.is_dir().then_some(path)
+}
+
+fn save_custom_wallpaper_directory(
+    settings_directory: &Path,
+    directory: Option<&Path>,
+) -> std::io::Result<()> {
+    fs::create_dir_all(settings_directory)?;
+    let file = settings_directory.join(CUSTOM_WALLPAPER_DIRECTORY_FILE);
+    match directory {
+        Some(directory) => {
+            let directory = fs::canonicalize(directory)?;
+            if !directory.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "custom wallpaper path is not a directory",
+                ));
+            }
+            let path = directory.to_str().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "custom wallpaper path is not valid UTF-8",
+                )
+            })?;
+            if path.contains(['\\n', '\\r']) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "custom wallpaper path contains a line break",
+                ));
+            }
+            fs::write(file, format!("{CUSTOM_WALLPAPER_DIRECTORY_MAGIC}\\n{path}\\n"))
+        }
+        None => match fs::remove_file(file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+    }
+}
 
 fn load_ui_preferences(directory: &Path) -> UiPreferences {
     let Ok(contents) = fs::read_to_string(directory.join(UI_PREFERENCES_FILE)) else {
@@ -394,6 +447,9 @@ pub struct Library {
     search_focused: bool,
     scan_path_input_focused: bool,
     folder_picker_requested: bool,
+    custom_wallpaper_directory: Option<PathBuf>,
+    custom_wallpaper_picker_available: bool,
+    custom_wallpaper_picker_requested: bool,
     touch_keyboard_enabled: bool,
     touch_keyboard_open: bool,
     virtual_controls_visible: bool,
@@ -1139,6 +1195,7 @@ impl Library {
         let virtual_control_positions = global_virtual_control_positions;
         let preferences = load_library_preferences(&settings_directory);
         let ui_preferences = load_ui_preferences(&settings_directory);
+        let custom_wallpaper_directory = load_custom_wallpaper_directory(&settings_directory);
         font::set_typeface(ui_preferences.typeface);
         Self {
             entries,
@@ -1169,6 +1226,9 @@ impl Library {
             search_focused: false,
             scan_path_input_focused: false,
             folder_picker_requested: false,
+            custom_wallpaper_directory,
+            custom_wallpaper_picker_available: false,
+            custom_wallpaper_picker_requested: false,
             touch_keyboard_enabled: false,
             touch_keyboard_open: false,
             virtual_controls_visible,
@@ -2027,6 +2087,71 @@ impl Library {
         std::mem::take(&mut self.folder_picker_requested)
     }
 
+    /// Enables the custom-wallpaper directory picker supplied by the frontend.
+    pub fn set_custom_wallpaper_picker_available(&mut self, available: bool) {
+        self.custom_wallpaper_picker_available = available;
+    }
+
+    /// Requests a folder containing one static RGBA frame or a loopable frame sequence.
+    pub fn request_custom_wallpaper_picker(&mut self) {
+        self.select_page(LibraryPage::Settings);
+        self.settings_section = SettingsSection::Personalization;
+        self.settings_controls_focused = false;
+        self.search_focused = false;
+        self.scan_path_input_focused = false;
+        self.touch_keyboard_open = false;
+        if self.custom_wallpaper_picker_available {
+            self.custom_wallpaper_picker_requested = true;
+            self.status = Some("SELECIONE UMA PASTA COM QUADROS RGBA 400×480".to_string());
+        } else {
+            self.status = Some(
+                "A SELEÇÃO DE PAPEL DE PAREDE PERSONALIZADO AINDA NÃO ESTÁ DISPONÍVEL NESTA PLATAFORMA"
+                    .to_string(),
+            );
+        }
+    }
+
+    /// Returns and clears a pending custom-wallpaper directory request.
+    pub fn take_custom_wallpaper_picker_request(&mut self) -> bool {
+        std::mem::take(&mut self.custom_wallpaper_picker_requested)
+    }
+
+    /// Returns the saved custom-wallpaper frame directory, if any.
+    pub fn custom_wallpaper_directory(&self) -> Option<&Path> {
+        self.custom_wallpaper_directory.as_deref()
+    }
+
+    /// Saves the custom wallpaper directory selected by the host.
+    pub fn set_custom_wallpaper_directory(
+        &mut self,
+        directory: Option<PathBuf>,
+    ) -> std::io::Result<()> {
+        let directory = match directory {
+            Some(directory) => {
+                let directory = fs::canonicalize(directory)?;
+                if !directory.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "custom wallpaper path is not a directory",
+                    ));
+                }
+                Some(directory)
+            }
+            None => None,
+        };
+        save_custom_wallpaper_directory(
+            &self.scan_settings_directory,
+            directory.as_deref(),
+        )?;
+        self.custom_wallpaper_directory = directory;
+        if self.custom_wallpaper_directory.is_some() && !self.ui_preferences.wallpaper_enabled {
+            let mut preferences = self.ui_preferences;
+            preferences.wallpaper_enabled = true;
+            self.update_ui_preferences(preferences);
+        }
+        Ok(())
+    }
+
     /// Opens the folder settings and focuses the Rust path-entry fallback.
     pub fn begin_add_folder_path(&mut self) {
         self.select_page(LibraryPage::Settings);
@@ -2353,7 +2478,7 @@ impl Library {
             SettingsSection::Performance => 1,
             SettingsSection::Controls if self.touch_keyboard_enabled => 3,
             SettingsSection::Controls => 0,
-            SettingsSection::Personalization => 4,
+            SettingsSection::Personalization => 5,
         }
     }
 
@@ -2406,7 +2531,7 @@ impl Library {
                         self.settings_control_selected -= 1;
                     }
                 } else {
-                    self.settings_control_selected = (self.settings_control_selected + 1).min(4);
+                    self.settings_control_selected = (self.settings_control_selected + 1).min(5);
                 }
             }
         }
@@ -2439,7 +2564,8 @@ impl Library {
                 1 => self.cycle_ui_theme(),
                 2 => self.toggle_ui_motion(),
                 3 => self.toggle_ui_wallpaper(),
-                4 => self.cycle_ui_typeface(),
+                4 => self.request_custom_wallpaper_picker(),
+                5 => self.cycle_ui_typeface(),
                 _ => {}
             },
         }
@@ -2479,7 +2605,8 @@ impl Library {
             (SettingsSection::Personalization, 1) => self.cycle_ui_theme(),
             (SettingsSection::Personalization, 2) => self.toggle_ui_motion(),
             (SettingsSection::Personalization, 3) => self.toggle_ui_wallpaper(),
-            (SettingsSection::Personalization, 4) => self.cycle_ui_typeface(),
+            (SettingsSection::Personalization, 4) => self.request_custom_wallpaper_picker(),
+            (SettingsSection::Personalization, 5) => self.cycle_ui_typeface(),
             _ => {}
         }
         ClickResult::Ignored
@@ -7077,7 +7204,7 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    vertical(214.0),
+                    vertical(182.0),
                     620.0,
                     vertical(68.0),
                     self.ui_text(
@@ -7102,7 +7229,7 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    vertical(294.0),
+                    vertical(246.0),
                     620.0,
                     vertical(68.0),
                     self.ui_text("TEMA DO SISTEMA", "SYSTEM THEME", "TEMA DEL SISTEMA"),
@@ -7123,7 +7250,7 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    vertical(374.0),
+                    vertical(310.0),
                     620.0,
                     vertical(68.0),
                     self.ui_text(
@@ -7152,7 +7279,7 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    vertical(454.0),
+                    vertical(374.0),
                     620.0,
                     vertical(68.0),
                     self.ui_text("PAPEL DE PAREDE", "WALLPAPER", "FONDO DE PANTALLA"),
@@ -7181,9 +7308,9 @@ impl Library {
                     height,
                     scale,
                     340.0,
-                    vertical(524.0),
+                    vertical(502.0),
                     620.0,
-                    vertical(52.0),
+                    vertical(56.0),
                     self.ui_text("TIPOGRAFIA", "TYPEFACE", "TIPOGRAFÍA"),
                     self.ui_text(
                         "Fonte usada nos menus e no launcher",
@@ -7191,6 +7318,40 @@ impl Library {
                         "Fuente usada en los menús y el launcher",
                     ),
                     self.ui_preferences.typeface.label(),
+                    self.settings_controls_focused && self.settings_control_selected == 4,
+                    body_scale,
+                    label_scale,
+                    vertical_scale,
+                );
+
+                render_console_setting_option(
+                    frame,
+                    width,
+                    height,
+                    scale,
+                    340.0,
+                    vertical(438.0),
+                    620.0,
+                    vertical(56.0),
+                    self.ui_text(
+                        "FUNDO PERSONALIZADO",
+                        "CUSTOM WALLPAPER",
+                        "FONDO PERSONALIZADO",
+                    ),
+                    self.ui_text(
+                        "Pasta com quadros RGBA 400×480",
+                        "Folder with 400×480 RGBA frames",
+                        "Carpeta con fotogramas RGBA 400×480",
+                    ),
+                    if self.custom_wallpaper_picker_available {
+                        if self.custom_wallpaper_directory.is_some() {
+                            self.ui_text("PERSONALIZADO", "CUSTOM", "PERSONALIZADO")
+                        } else {
+                            self.ui_text("ESCOLHER", "SELECT", "SELECCIONAR")
+                        }
+                    } else {
+                        self.ui_text("SOMENTE DESKTOP", "DESKTOP ONLY", "SOLO DESKTOP")
+                    },
                     self.settings_controls_focused && self.settings_control_selected == 4,
                     body_scale,
                     label_scale,
@@ -7337,15 +7498,17 @@ impl Library {
                 if !(340.0..960.0).contains(&x) {
                     return ClickResult::Ignored;
                 }
-                if (214.0..282.0).contains(&y) {
+                if (182.0..238.0).contains(&y) {
                     self.cycle_ui_language();
-                } else if (294.0..362.0).contains(&y) {
+                } else if (246.0..302.0).contains(&y) {
                     self.cycle_ui_theme();
-                } else if (374.0..442.0).contains(&y) {
+                } else if (310.0..366.0).contains(&y) {
                     self.toggle_ui_motion();
-                } else if (454.0..522.0).contains(&y) {
+                } else if (374.0..430.0).contains(&y) {
                     self.toggle_ui_wallpaper();
-                } else if (524.0..576.0).contains(&y) {
+                } else if (438.0..494.0).contains(&y) {
+                    self.request_custom_wallpaper_picker();
+                } else if (502.0..558.0).contains(&y) {
                     self.cycle_ui_typeface();
                 }
             }
@@ -13599,6 +13762,26 @@ mod tests {
             }
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn custom_wallpaper_directory_round_trips_and_can_be_cleared() {
+        let root = std::env::temp_dir().join(format!(
+            "aceris-custom-wallpaper-{}",
+            std::process::id()
+        ));
+        let settings = root.join("settings");
+        let frames = root.join("frames");
+        fs::create_dir_all(&frames).unwrap();
+
+        save_custom_wallpaper_directory(&settings, Some(&frames)).unwrap();
+        assert_eq!(
+            load_custom_wallpaper_directory(&settings),
+            Some(fs::canonicalize(&frames).unwrap())
+        );
+        save_custom_wallpaper_directory(&settings, None).unwrap();
+        assert_eq!(load_custom_wallpaper_directory(&settings), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
