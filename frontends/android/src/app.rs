@@ -25,6 +25,7 @@ use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
 };
+use aceris_core::loader::crypto_config::UserCryptoConfig;
 use aceris_core::{System, loaded_image::LoadedImageIdentity};
 
 const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
@@ -2636,10 +2637,19 @@ impl App {
         }
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
-        match system.load_executable_file(&path) {
+        let settings_directory = self.games_dir.join(".aceris");
+        let crypto = match UserCryptoConfig::load_from_user_directory(&settings_directory) {
+            Ok(crypto) => crypto,
+            Err(error) => {
+                self.leave_game();
+                self.library
+                    .set_status(format!("Não foi possível ler as chaves do usuário: {error}"));
+                return;
+            }
+        };
+        match system.load_executable_file_with_crypto_config(&path, &crypto) {
             Ok(_) => {
                 let game_identity = system.game_identity();
-                let settings_directory = self.games_dir.join(".aceris");
                 self.gamepad_mapping =
                     GamepadMapping::load_for_context(&settings_directory, None, game_identity);
                 self.gamepad_axis_settings =
@@ -3022,14 +3032,23 @@ impl App {
 
         let load_started = Instant::now();
         app_log_info("GAME_LOAD_EXECUTABLE_BEGIN");
-        match system.load_executable_file(&path) {
+        let settings_directory = self.games_dir.join(".aceris");
+        let crypto = match UserCryptoConfig::load_from_user_directory(&settings_directory) {
+            Ok(crypto) => crypto,
+            Err(error) => {
+                app_log_info(&format!("GAME_LOAD_FAILED stage=crypto_config error={error}"));
+                self.library
+                    .set_status(format!("Não foi possível ler as chaves do usuário: {error}"));
+                return;
+            }
+        };
+        match system.load_executable_file_with_crypto_config(&path, &crypto) {
             Ok(format) => {
                 let game_identity = system.game_identity();
                 app_log_info(&format!(
                     "GAME_LOAD_EXECUTABLE_READY format={format:?} title_id={game_identity:?} elapsed_ms={}",
                     load_started.elapsed().as_millis()
                 ));
-                let settings_directory = self.games_dir.join(".aceris");
                 self.gamepad_mapping =
                     GamepadMapping::load_for_context(&settings_directory, None, game_identity);
                 self.gamepad_axis_settings =
