@@ -571,7 +571,7 @@ impl SoundUnit {
                 self.channel_command(block, id, index, params, client);
             }
             0x100..=0x1FF => {
-                if index >= CAPTURE_UNIT_COUNT {
+                if index >= CAPTURE_UNIT_COUNT || client.capture_mask & (1 << index) == 0 {
                     return;
                 }
                 self.capture_command(block, id, index, params, client);
@@ -964,6 +964,65 @@ mod tests {
         );
         unit.execute_command_list(&mut block, 0, &client());
         assert!(!unit.channel(3).unwrap().is_playing());
+    }
+
+    #[test]
+    fn capture_commands_require_the_matching_acquired_unit() {
+        let mut unit = SoundUnit::new();
+
+        for index in 0..CAPTURE_UNIT_COUNT {
+            let address = BASE + index as u32 * 0x100;
+            let size = 0x40 + index as u32;
+            let state_value_offset =
+                client().capture_state_offset as usize + index * CAPTURE_STATE_SIZE + 4;
+
+            // Owning only the other capture unit must not authorize this one.
+            let mut denied_client = client();
+            denied_client.capture_mask = ((1u32 << CAPTURE_UNIT_COUNT) - 1) & !(1 << index);
+
+            let mut denied_block = vec![0u8; 0x400];
+            denied_block[state_value_offset..state_value_offset + 4]
+                .copy_from_slice(&0xA5A5_5A5Au32.to_le_bytes());
+            put_command(
+                &mut denied_block,
+                0,
+                COMMAND_LIST_END,
+                0x105,
+                [index as u32, address, size, 0, 0, 0],
+            );
+            assert_eq!(
+                unit.execute_command_list(&mut denied_block, 0, &denied_client),
+                1
+            );
+            assert_eq!(unit.captures[index].address, 0);
+            assert_eq!(unit.captures[index].size, 0);
+            assert_eq!(
+                read_u32(&denied_block, state_value_offset),
+                Some(0xA5A5_5A5A),
+                "an unowned capture command must not publish or clear state"
+            );
+
+            // The matching acquisition bit permits the same command.
+            let mut acquired_client = client();
+            acquired_client.capture_mask = 1 << index;
+            let mut acquired_block = vec![0u8; 0x400];
+            acquired_block[state_value_offset..state_value_offset + 4]
+                .copy_from_slice(&0xA5A5_5A5Au32.to_le_bytes());
+            put_command(
+                &mut acquired_block,
+                0,
+                COMMAND_LIST_END,
+                0x105,
+                [index as u32, address, size, 0, 0, 0],
+            );
+            assert_eq!(
+                unit.execute_command_list(&mut acquired_block, 0, &acquired_client),
+                1
+            );
+            assert_eq!(unit.captures[index].address, address);
+            assert_eq!(unit.captures[index].size, size);
+            assert_eq!(read_u32(&acquired_block, state_value_offset), Some(0));
+        }
     }
 
     #[test]

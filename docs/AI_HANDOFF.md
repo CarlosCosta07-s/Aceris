@@ -3132,3 +3132,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Correção de sintaxe após a primeira CI: `e3e9356ba24c00b5606b045f75622f69575229d0`. CI do HEAD `e3e9356` concluída com sucesso em Linux, Windows, macOS, Android ARM64: workflow [46260463650](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46260463650); APK [46260463670](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46260463670) também passou. Linux/macOS/Windows passaram format, build, workspace tests, benchmark de teste, Clippy e Release; perfis de benchmark também concluíram.
 - A versão inicial `57ca7bd` teve falha de compilação por um `impl` duplicado no parser; isso foi corrigido no HEAD `e3e9356` e validado integralmente. Não usar o status da tentativa anterior `46260363169` como resultado final.
 - Somente `main`; nenhuma ROM, firmware, chave ou conteúdo derivado foi adicionado.
+
+
+## CSND — isolamento das unidades de captura (30/11/2026, ChatGPT)
+
+- A aquisição de uma unidade de captura (AcquireCapUnit) registra seu bit em CsndClientLayout::capture_mask; a publicação de estado também usa esse mesmo mapa por unidade.
+- O dispatch de comandos CSND agora exige que o índice esteja dentro das duas unidades modeladas e que o processo tenha adquirido o bit correspondente. Antes, bastava o índice ser válido, permitindo configuração não autorizada de uma unidade livre ou pertencente a outro cliente.
+- O teste sintético capture_commands_require_the_matching_acquired_unit verifica as duas unidades: possuir somente a unidade oposta não permite alterar endereço/tamanho nem limpar o estado; possuir o bit exato permite o comando de configuração.
+- Limite: unidades de captura continuam como bookkeeping; DMA/captura real e o formato de PlaySoundDirectly/Offset3 não foram implementados nem inferidos. Esta correção não representa gravação ou reprodução de áudio por captura.
+- Código e teste em crates/aceris-core/src/csnd.rs; somente Rust e main. A validação de CI deste commit deve determinar o status de build/testes.
