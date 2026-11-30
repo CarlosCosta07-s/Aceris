@@ -11887,8 +11887,9 @@ mod tests {
 
         assert!(matches!(
             error,
-            Error::Unimplemented(message)
-                if message == "Este jogo está criptografado. O Aceris aceita apenas cópias descriptografadas de .3DS, .CCI e .CIA."
+            Error::Io(ref error)
+                if error.kind() == io::ErrorKind::InvalidData
+                    && error.to_string().contains("caller-supplied KeyX for AES keyslot 0x2c is missing")
         ));
         assert_eq!(system.image(), Some(ImageFormat::Ncsd));
         assert_eq!(system.cpu().pc(), original_pc);
