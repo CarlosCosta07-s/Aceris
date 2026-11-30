@@ -8,10 +8,19 @@ use std::fmt;
 use super::{NcchHeader, crypto, seeddb::SeedDatabase};
 
 /// Caller-owned NCCH key material, indexed by AES keyslot.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct NcchKeyStore {
     key_x_by_slot: [Option<[u8; 16]>; 0x40],
     seed_database: Option<SeedDatabase>,
+}
+
+impl Default for NcchKeyStore {
+    fn default() -> Self {
+        Self {
+            key_x_by_slot: std::array::from_fn(|_| None),
+            seed_database: None,
+        }
+    }
 }
 
 impl NcchKeyStore {
