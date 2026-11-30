@@ -181,14 +181,14 @@ pub mod settings {
     pub const TAB_TEXT_Y: f32 = 151.0;
     pub const TAB_MARKER_TOP: f32 = 171.0;
     pub const TAB_X: f32 = 40.0;
-    pub const TAB_WIDTH: f32 = 217.0;
-    pub const TAB_STEP: f32 = 231.0;
+    pub const TAB_WIDTH: f32 = 164.0;
+    pub const TAB_STEP: f32 = 170.0;
     pub const HIT_LEFT: f32 = 28.0;
     pub const HIT_TOP: f32 = 132.0;
     pub const HIT_BOTTOM: f32 = 178.0;
-    pub const HIT_STEP: f32 = 234.0;
+    pub const HIT_STEP: f32 = 175.5;
     pub const HIT_RIGHT: f32 = 730.0;
-    pub const SECTION_COUNT: usize = 3;
+    pub const SECTION_COUNT: usize = 4;
 
     pub fn tab_x(index: usize) -> f32 {
         TAB_X + index as f32 * TAB_STEP
@@ -330,12 +330,15 @@ mod tests {
     #[test]
     fn landscape_settings_tabs_share_their_render_and_touch_geometry() {
         assert_eq!(settings::tab_x(0), 40.0);
-        assert_eq!(settings::tab_x(1), 271.0);
-        assert_eq!(settings::tab_x(2), 502.0);
+        assert_eq!(settings::tab_x(1), 210.0);
+        assert_eq!(settings::tab_x(2), 380.0);
+        assert_eq!(settings::tab_x(3), 550.0);
+        assert!(settings::tab_x(3) + settings::TAB_WIDTH <= settings::HIT_RIGHT);
         assert_eq!(settings::section_index_at(100.0, 150.0), Some(0));
-        assert_eq!(settings::section_index_at(300.0, 150.0), Some(1));
-        assert_eq!(settings::section_index_at(600.0, 150.0), Some(2));
-        assert_eq!(settings::section_index_at(729.0, 150.0), Some(2));
+        assert_eq!(settings::section_index_at(250.0, 150.0), Some(1));
+        assert_eq!(settings::section_index_at(420.0, 150.0), Some(2));
+        assert_eq!(settings::section_index_at(630.0, 150.0), Some(3));
+        assert_eq!(settings::section_index_at(729.0, 150.0), Some(3));
         assert_eq!(settings::section_index_at(730.0, 150.0), None);
         assert_eq!(settings::section_index_at(100.0, 131.0), None);
     }
