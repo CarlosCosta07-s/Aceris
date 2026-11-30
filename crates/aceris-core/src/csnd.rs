@@ -1149,13 +1149,7 @@ mod tests {
                 0x00B,
                 [12, (-2000i16) as u16 as u32, 5, 0, 0, 0],
             );
-            put_command(
-                &mut block,
-                0x20,
-                0x40,
-                0x00C,
-                [12, 1200, 30, 0, 0, 0],
-            );
+            put_command(&mut block, 0x20, 0x40, 0x00C, [12, 1200, 30, 0, 0, 0]);
             put_command(
                 &mut block,
                 0x40,
