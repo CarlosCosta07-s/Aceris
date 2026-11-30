@@ -31,7 +31,7 @@ Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos int
 |---|---|---|
 | Biblioteca de jogos adicionados pelo usuário | Descoberta e abertura sem navegar pelo filesystem a cada sessão | **Já existe parcialmente:** Home, Jogos, Favoritos, Recentes, Homebrew, varredura multi-pasta, busca e filtros. A experiência de importação e a apresentação de metadados ainda podem evoluir. |
 | Detalhes e configurações por jogo | Identidade e ajustes sem afetar outros títulos | **Parcial:** Aceris tem overrides por Title ID para layout/telas e controles; ainda falta um painel completo de propriedades com categorias de configuração por título. |
-| Instalação/gestão de CIA, updates e DLC | Ciclo de vida do conteúdo instalado | **Não disponível:** o carregamento CIA do Aceris é limitado a boot content claro/NoCrypto; não equivale a instalar, atualizar, listar ou remover títulos. |
+| Instalação/gestão de CIA, updates e DLC | Ciclo de vida do conteúdo instalado | **Parcial:** o loader consegue abrir CIA com conteúdo externo AES-CBC usando ticket/common key material fornecido pelo usuário, e NCCH com chaves AES normais já derivadas. Ainda não há instalação persistente, gestão de títulos/updates/DLC nem integração automática de KeyX por keyslot/SEEDDB. |
 | ROM Bundles `.bcxi`, `.bcci`, `.bcia` | Agrupar jogo base e conteúdos adicionais, como updates, DLC e dados de sistema, em um arquivo | **Não disponível:** investigar a especificação pública e desenhar um leitor independente só depois do fluxo de jogo base estar estável. |
 | Compressão e descompressão de conteúdo | Reduzir armazenamento e facilitar distribuição local de conteúdo do próprio usuário | **Não disponível:** não priorizar antes de loader, armazenamento e gestão de conteúdo. |
 | Atalhos para abrir títulos diretamente | Retomar um jogo sem percorrer a biblioteca | **Não disponível:** candidato posterior para Android/desktop, sempre com ciclo de vida e parâmetros seguros. |
@@ -90,6 +90,19 @@ Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos int
 | Ferramentas de depuração | Aceris tem logs e overlay básico de diagnóstico. Step/frame advance, inspeção de memória/CPU/GPU e traces exportáveis ainda não são um conjunto funcional completo. |
 | NFC/Amiibo, câmera, microfone e serviços de sistema avançados | Não tratar como já confirmados por esta auditoria de changelog. Manter em lista de investigação e só expor com evidência de suporte upstream, requisitos e teste independente. |
 
+#### Auditoria específica do loader criptográfico — 30/11/2026
+
+O caminho comercial tem três camadas criptográficas diferentes, que não devem ser confundidas:
+
+- **CIA externo:** o parser lê ticket/TMD e verifica o hash SHA-256 do conteúdo; a rota de CIA criptografado pode descriptografar a title key com `TicketCommonKeyStore` e então AES-CBC do conteúdo. Esse store exige KeyX/KeyY ou uma normal key já fornecidos pelo usuário. Assinaturas RSA do ticket/TMD ainda não são verificadas.
+- **NCCH interno:** o parser já seleciona o keyslot pelo byte de flags 3 e constrói AES-CTR para extended header, ExeFS e RomFS. A API nova lê os primeiros 16 bytes da assinatura NCCH como KeyY primária, deriva as normal keys de menu-info e conteúdo a partir de KeyX fornecido pelo chamador e, quando o método seleciona slot `0x2C`, o mesmo KeyX deve ser usado nos dois grupos. O carregador de sistema ainda recebe as normal keys prontas; a derivação ainda não está ligada automaticamente aos caminhos `.3ds`/`.cci`/`.cia`.
+- **Seed Crypto (flag 0x20 em `ncchflag[7]`):** o cabeçalho traz o verificador em `0x114`. O Aceris agora calcula SHA-256 da seed de 16 bytes seguida do Program ID little-endian para validar esse word e deriva a KeyY secundária como os 16 primeiros bytes de SHA-256 da KeyY primária concatenada à seed. Há vetores de teste próprios. Ainda falta parser da SEEDDB fornecida pelo usuário, consulta por Title ID e integração no loader.
+- **Slots e modos especiais:** `content_keyslot()` identifica `0x2C`, `0x25`, `0x18` e `0x1B`; ainda falta um store NCCH configurável por slot para KeyX fornecidas pelo usuário. `FixedCryptoKey` (bit 0 da flags byte 7) é recusado explicitamente, sem incorporar chaves de debug. New 3DS/Old 3DS também precisa de validação por slot/firmware e por título.
+- **Assinaturas:** o parser estrutural usa os 16 primeiros bytes do campo de assinatura como material KeyY, mas não verifica a assinatura RSA do NCCH. A verificação de hashes de ExeFS/extended header cobre integridade de regiões, não autenticação do cabeçalho.
+
+Conclusão operacional: a primitiva Seed Crypto já existe, mas **nenhum jogo comercial fica automaticamente desbloqueado por isso** até haver configuração segura de KeyX por slot e SEEDDB, integração com NCSD/CIA e validação com um título criptografado fornecido pelo mantenedor. Não colocar keys, seeds, tickets, certificados ou conteúdo no repositório/CI.
+
+Referências públicas: [NCCH — 3dbrew](https://www.3dbrew.org/wiki/NCCH), [AES Registers — 3dbrew](https://www.3dbrew.org/wiki/AES_Registers), [SEEDDB — 3dbrew](https://www.3dbrew.org/wiki/Anti_Savegame_Restore) e [Filesystem services — 3dbrew](https://www.3dbrew.org/wiki/Filesystem_services).
 #### Auditoria específica de áudio — 30/11/2026
 
 A lista pública de comandos do 3DS permite transformar “áudio parcial” em lacunas verificáveis:
@@ -162,7 +175,7 @@ A ordem é deliberada: não vamos implementar dezenas de opções decorativas ou
 - Releases e changelogs oficiais: https://github.com/azahar-emu/azahar/releases
 - Azahar 2127.0 (anúncio e changelog): https://github.com/azahar-emu/azahar/discussions/2853
 - Azahar 2127.0.1: https://github.com/azahar-emu/azahar/discussions/2871
-- Azahar 2127.1-rc1: página oficial de releases, publicada em 27/11/2026: https://github.com/azahar-emu/azahar/releases
+- Azahar 2127.1 estável: página oficial de releases, publicada em 29/11/2026: https://github.com/azahar-emu/azahar/releases
 - Azahar 2126.0 (salas multiplayer Android): https://github.com/azahar-emu/azahar/discussions/2390
 - Wiki oficial (armazenamento Android, builds, dumping e compatibilidade): https://github.com/azahar-emu/azahar/wiki
 - Guia independente de uso (cheats, layouts e instalação; detalhes devem ser confirmados na versão oficial antes de virar especificação): https://www.owl3d.com/guides/azahar-emulator-setup
