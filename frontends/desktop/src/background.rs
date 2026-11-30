@@ -76,9 +76,8 @@ impl Sequence {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             let frame = if extension.eq_ignore_ascii_case("rgba") {
-                let metadata = fs::metadata(&path).map_err(|error| {
-                    format!("could not inspect {}: {error}", path.display())
-                })?;
+                let metadata = fs::metadata(&path)
+                    .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
                 if metadata.len() != FRAME_BYTES as u64 {
                     return Err(format!(
                         "{} has {} bytes; a 400x480 RGBA8 frame must have {FRAME_BYTES}",

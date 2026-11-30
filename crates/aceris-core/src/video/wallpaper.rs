@@ -52,11 +52,7 @@ pub fn load_image_frame(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("wallpaper {} has empty dimensions", path.display()));
     }
 
-    let normalized = decoded.resize_to_fill(
-        WIDTH as u32,
-        HEIGHT as u32,
-        FilterType::Lanczos3,
-    );
+    let normalized = decoded.resize_to_fill(WIDTH as u32, HEIGHT as u32, FilterType::Lanczos3);
     let pixels = normalized.into_raw();
     let expected = WIDTH
         .checked_mul(HEIGHT)
@@ -117,18 +113,15 @@ mod tests {
 
     #[test]
     fn png_wallpaper_is_normalized_to_the_shared_rgba_canvas() {
-        let directory = std::env::temp_dir().join(format!(
-            "aceris-wallpaper-image-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("aceris-wallpaper-image-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
 
         let rgba = [
-            220, 40, 50, 255, 220, 40, 50, 255,
-            220, 40, 50, 255, 220, 40, 50, 255,
+            220, 40, 50, 255, 220, 40, 50, 255, 220, 40, 50, 255, 220, 40, 50, 255,
         ];
-        let png = super::png::encode_rgba8(2, 2, &rgba).unwrap();
+        let png = super::super::png::encode_rgba8(2, 2, &rgba).unwrap();
         let path = directory.join("still.png");
         fs::write(&path, png).unwrap();
 
@@ -141,19 +134,19 @@ mod tests {
 
     #[test]
     fn wallpaper_rejects_files_over_the_input_size_limit() {
-        let directory = std::env::temp_dir().join(format!(
-            "aceris-wallpaper-large-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("aceris-wallpaper-large-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("too-large.png");
         let file = fs::File::create(&path).unwrap();
         file.set_len(MAX_SOURCE_FILE_BYTES + 1).unwrap();
 
-        assert!(load_image_frame(&path)
-            .unwrap_err()
-            .contains("32 MiB limit"));
+        assert!(
+            load_image_frame(&path)
+                .unwrap_err()
+                .contains("32 MiB limit")
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }

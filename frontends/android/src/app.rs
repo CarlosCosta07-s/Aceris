@@ -277,7 +277,9 @@ impl AndroidWallpaper {
 
     fn load(directory: &Path, fps: u32) -> Result<Self, String> {
         if !(1..=60).contains(&fps) {
-            return Err(format!("taxa de quadros inválida para papel de parede: {fps}"));
+            return Err(format!(
+                "taxa de quadros inválida para papel de parede: {fps}"
+            ));
         }
         let entries = fs::read_dir(directory)
             .map_err(|error| format!("não foi possível ler {}: {error}", directory.display()))?;
@@ -302,7 +304,9 @@ impl AndroidWallpaper {
                 .unwrap_or_default()
         });
         if paths.is_empty() {
-            return Err("a pasta precisa conter imagens PNG/JPEG/WebP ou quadros .rgba 400×480".to_string());
+            return Err(
+                "a pasta precisa conter imagens PNG/JPEG/WebP ou quadros .rgba 400×480".to_string(),
+            );
         }
         if paths.len() > Self::MAX_FRAMES {
             return Err(format!(
@@ -319,12 +323,8 @@ impl AndroidWallpaper {
                 .and_then(|value| value.to_str())
                 .unwrap_or_default();
             let frame = if extension.eq_ignore_ascii_case("rgba") {
-                let metadata = fs::metadata(&path).map_err(|error| {
-                    format!(
-                        "não foi possível inspecionar {}: {error}",
-                        path.display()
-                    )
-                })?;
+                let metadata = fs::metadata(&path)
+                    .map_err(|error| format!("não foi possível inspecionar {}: {error}", path.display()))?;
                 if metadata.len() != expected_bytes as u64 {
                     return Err(format!(
                         "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
@@ -765,9 +765,27 @@ fn render_folder_picker_overlay(
             "APLICAR PAPEL DE PAREDE",
         ),
     };
-    let local_label = if english { "LOCATION" } else if spanish { "RUTA" } else { "LOCAL" };
-    let parent_label = if english { "UP" } else if spanish { "SUBIR" } else { "SUBIR" };
-    let root_label = if english { "ROOT" } else if spanish { "RAÍZ" } else { "RAIZ" };
+    let local_label = if english {
+        "LOCATION"
+    } else if spanish {
+        "RUTA"
+    } else {
+        "LOCAL"
+    };
+    let parent_label = if english {
+        "UP"
+    } else if spanish {
+        "SUBIR"
+    } else {
+        "SUBIR"
+    };
+    let root_label = if english {
+        "ROOT"
+    } else if spanish {
+        "RAÍZ"
+    } else {
+        "RAIZ"
+    };
     let empty_label = if english {
         "NO SUBFOLDERS IN THIS LOCATION"
     } else if spanish {
@@ -775,7 +793,13 @@ fn render_folder_picker_overlay(
     } else {
         "NENHUMA SUBPASTA NESTE LOCAL"
     };
-    let cancel_label = if english { "CANCEL" } else if spanish { "CANCELAR" } else { "CANCELAR" };
+    let cancel_label = if english {
+        "CANCEL"
+    } else if spanish {
+        "CANCELAR"
+    } else {
+        "CANCELAR"
+    };
     folder_picker_draw_text(
         frame,
         w,
@@ -2932,9 +2956,7 @@ impl App {
                 self.storage_prompt_selected = 1;
                 self.screen = Screen::StorageAccess;
             }
-            StorageAccess::Granted => {
-                self.open_folder_browser_for(FolderPickerPurpose::Library)
-            }
+            StorageAccess::Granted => self.open_folder_browser_for(FolderPickerPurpose::Library),
             StorageAccess::Unknown => self.library.begin_add_folder_path(),
         }
     }
@@ -3048,7 +3070,8 @@ impl App {
                     self.wallpaper = Some(wallpaper);
                     self.wallpaper_frame = 0;
                     self.close_folder_browser();
-                    self.library.set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
+                    self.library
+                        .set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
                 }
                 Err(error) => {
                     if let Some(picker) = self.folder_picker.as_mut() {
@@ -5159,10 +5182,8 @@ mod tests {
     }
     #[test]
     fn android_wallpaper_sequence_supports_static_and_animated_rgba_frames() {
-        let directory = std::env::temp_dir().join(format!(
-            "aceris-android-wallpaper-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("aceris-android-wallpaper-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
         let frame_bytes = library::WIDTH * library::HEIGHT * 4;
@@ -5197,10 +5218,7 @@ mod tests {
         let first_frame = wallpaper.frame_at(0).unwrap();
         assert_eq!(first_frame.len(), library::WIDTH * library::HEIGHT * 4);
         assert_eq!(&first_frame[..4], &[240, 30, 40, 255]);
-        assert_eq!(
-            &wallpaper.frame_at(3).unwrap()[..4],
-            &[20, 80, 230, 255]
-        );
+        assert_eq!(&wallpaper.frame_at(3).unwrap()[..4], &[20, 80, 230, 255]);
 
         fs::remove_dir_all(directory).unwrap();
     }

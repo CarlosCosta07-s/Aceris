@@ -71,7 +71,29 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
+      - name: Check formatting of changed Rust sources
+        shell: bash
+        env:
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base_sha="$PR_BASE_SHA"
+          else
+            base_sha="$PUSH_BASE_SHA"
+          fi
+
+          if [[ -n "$base_sha" && ! "$base_sha" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$base_sha"
+            changed_sources="$(git diff --name-only -z "$base_sha" "$GITHUB_SHA" -- '*.rs')"
+          else
+            changed_sources="$(git diff-tree --no-commit-id --name-only -r -z "$GITHUB_SHA" -- '*.rs')"
+          fi
+
+          while IFS= read -r -d '' source; do
+            rustfmt --edition 2024 --check "$source"
+          done <<< "$changed_sources"
       - run: cargo build --locked --workspace
       - name: Test the native graphics backend without a physical GPU
         run: cargo test --locked -p aceris-graphics

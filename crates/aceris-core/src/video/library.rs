@@ -1187,9 +1187,7 @@ fn load_game_art_cache(
             {
                 load_ncsd_smdh(&entry.path)
             }
-            Some(extension) if extension.eq_ignore_ascii_case("cia") => {
-                load_cia_smdh(&entry.path)
-            }
+            Some(extension) if extension.eq_ignore_ascii_case("cia") => load_cia_smdh(&entry.path),
             _ => None,
         };
         if let Some(metadata) = metadata {
@@ -1244,11 +1242,11 @@ fn load_user_cover_image(game_path: &Path) -> Option<CoverImage> {
     for extension in extensions {
         candidates.push(game_path.with_extension(format!("cover.{extension}")));
         if let (Some(parent), Some(stem)) = (game_path.parent(), game_path.file_stem()) {
-            candidates.push(
-                parent
-                    .join("covers")
-                    .join(format!("{}.{}", stem.to_string_lossy(), extension)),
-            );
+            candidates.push(parent.join("covers").join(format!(
+                "{}.{}",
+                stem.to_string_lossy(),
+                extension
+            )));
         }
     }
 
@@ -6061,11 +6059,7 @@ impl Library {
                 info_center_x,
                 140.0,
                 label_scale,
-                &format!(
-                    "3DS  ·  .{}  ·  {}",
-                    extension.to_ascii_uppercase(),
-                    state
-                ),
+                &format!("3DS  ·  .{}  ·  {}", extension.to_ascii_uppercase(), state),
                 brand::TEXT_MUTED,
             );
         } else {
@@ -12370,6 +12364,11 @@ fn truncate_text_to_width(
     weight: font::TextWeight,
 ) -> String {
     let max_width = max_width.max(1);
+    if text.ends_with('…')
+        && font::measure_text_with_weight(text, text_scale, weight) <= max_width
+    {
+        return text.to_owned();
+    }
     let mut fitted = String::new();
     for character in text.chars() {
         let candidate = format!("{fitted}{character}…");
@@ -12599,10 +12598,8 @@ mod tests {
         bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
         bytes[30..34].copy_from_slice(&0u32.to_le_bytes());
         bytes[34..38].copy_from_slice(&16u32.to_le_bytes());
-        bytes[54..70].copy_from_slice(&[
-            255, 0, 0, 255, 255, 255, 0, 0,
-            0, 0, 255, 0, 255, 0, 0, 0,
-        ]);
+        bytes[54..70]
+            .copy_from_slice(&[255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0]);
         bytes
     }
 
@@ -12653,18 +12650,14 @@ mod tests {
 
     #[test]
     fn library_uses_custom_png_cover_from_covers_directory() {
-        let dir = std::env::temp_dir().join(format!(
-            "aceris-cover-png-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("aceris-cover-png-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("covers")).unwrap();
         let game_path = dir.join("Pokemon Ultra Sun.3ds");
         fs::write(&game_path, b"fixture").unwrap();
 
         let rgba = [
-            240, 30, 40, 255, 240, 30, 40, 255,
-            240, 30, 40, 255, 240, 30, 40, 255,
+            240, 30, 40, 255, 240, 30, 40, 255, 240, 30, 40, 255, 240, 30, 40, 255,
         ];
         let png = super::super::png::encode_rgba8(2, 2, &rgba).unwrap();
         fs::write(dir.join("covers").join("Pokemon Ultra Sun.png"), png).unwrap();
@@ -14438,7 +14431,10 @@ mod tests {
 
     #[test]
     fn typeface_presets_cycle_between_inter_atkinson_and_aceris_pixel() {
-        assert_eq!(font::Typeface::Inter.next(), font::Typeface::AtkinsonHyperlegible);
+        assert_eq!(
+            font::Typeface::Inter.next(),
+            font::Typeface::AtkinsonHyperlegible
+        );
         assert_eq!(
             font::Typeface::AtkinsonHyperlegible.next(),
             font::Typeface::AcerisPixel
@@ -14570,32 +14566,16 @@ mod tests {
     fn home_titles_wrap_to_two_lines_without_exceeding_the_available_width() {
         let title = "Pokémon Ultra Sun Special Edition";
         let width = 150;
-        let lines = wrap_text_to_width(
-            title,
-            width,
-            2,
-            font::TextWeight::Semibold,
-            2,
-        );
+        let lines = wrap_text_to_width(title, width, 2, font::TextWeight::Semibold, 2);
         assert!(!lines.is_empty());
         assert!(lines.len() <= 2);
         assert!(lines.iter().all(|line| {
-            font::measure_text_with_weight(
-                line,
-                2,
-                font::TextWeight::Semibold
-            ) <= width
+            font::measure_text_with_weight(line, 2, font::TextWeight::Semibold) <= width
         }));
         assert!(lines.last().unwrap().ends_with('…'));
 
         let short_title = "Pokémon Sun";
-        let short_lines = wrap_text_to_width(
-            short_title,
-            240,
-            2,
-            font::TextWeight::Semibold,
-            2,
-        );
+        let short_lines = wrap_text_to_width(short_title, 240, 2, font::TextWeight::Semibold, 2);
         assert_eq!(short_lines, vec![short_title.to_string()]);
     }
 

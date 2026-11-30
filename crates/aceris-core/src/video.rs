@@ -11,9 +11,9 @@ pub mod layout_preferences;
 mod lcd;
 pub mod library;
 pub mod png;
-pub mod wallpaper;
 mod present;
 pub mod quick_menu;
+pub mod wallpaper;
 pub use lcd::{
     LcdController, LcdControllerError, LcdPanel, LcdPixelFormat, LcdScanoutReport, PDC_CONTROL,
     PDC_CONTROL_ENABLED, PDC_FRAMEBUFFER_A_FIRST, PDC_FRAMEBUFFER_A_SECOND,
