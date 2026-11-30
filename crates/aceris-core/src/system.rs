@@ -11690,6 +11690,55 @@ mod tests {
     }
 
     #[test]
+    fn normal_ncsd_key_store_loads_encrypted_primary_partition() {
+        let (cia, _, menu_info_key, content_key) = encrypted_cia_archive_fixture(true);
+        let mut archive = CiaArchiveReader::open(std::io::Cursor::new(cia)).unwrap();
+        let mut ncch = archive
+            .open_verified_decrypted_ncch_content_reader(
+                0,
+                &crate::loader::cia::TitleKey::new([0x82; AES_BLOCK_SIZE]),
+            )
+            .unwrap()
+            .unwrap();
+        let mut encrypted_ncch = Vec::new();
+        ncch.read_to_end(&mut encrypted_ncch).unwrap();
+        assert_eq!(encrypted_ncch.len(), 0x8000);
+
+        let mut image = clear_ncsd_cartridge_fixture();
+        image[0x4000..0xC000].copy_from_slice(&encrypted_ncch);
+        let header = ncch::NcchHeader::parse(&image[0x4000..0x4200], 0x8000).unwrap();
+        let mut key_store = ncch::key_store::NcchKeyStore::default();
+        key_store
+            .set_key_x(
+                0x2C,
+                test_key_x_for_normal_key(menu_info_key, header.signature_key_y),
+            )
+            .unwrap();
+        key_store
+            .set_key_x(
+                0x25,
+                test_key_x_for_normal_key(content_key, header.signature_key_y),
+            )
+            .unwrap();
+
+        let path =
+            std::env::temp_dir().join(format!("aceris-encrypted-ncsd-{}.3ds", std::process::id()));
+        std::fs::write(&path, image).unwrap();
+
+        let mut system = System::new();
+        let result = system.load_ncsd_file_with_key_store(&path, &key_store);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(result.unwrap(), ImageFormat::Ncsd);
+        assert_eq!(system.image(), Some(ImageFormat::Ncsd));
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
+        let report = system.run_instructions(2).unwrap();
+        assert_eq!(report.instructions_executed, 2);
+        assert_eq!(system.cpu().regs[0], 7);
+        assert_eq!(system.cpu().regs[1], 5);
+    }
+
+    #[test]
     fn normal_launcher_loads_encrypted_cia_from_user_crypto_config() {
         let (cia, ticket_normal_key, menu_info_key, content_key) =
             encrypted_cia_archive_fixture(true);
