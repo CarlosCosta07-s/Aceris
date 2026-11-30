@@ -20,7 +20,7 @@ Não permitido:
 
 ## Situação observada no Aceris
 
-Base: leitura do `main` até o commit `08cb3fb` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
+Base: leitura do código até o commit `3c52dbd` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
 
 - **Loader:** há parser NCSD/CCI, NCCH, ExeFS/RomFS e CIA em escopos diferentes. O caminho de boot CIA/NCCH sem crypto está implementado para conteúdo NoCrypto; o carregamento comercial criptografado com chaves fornecidas pelo usuário, a verificação completa de assinaturas e a instalação persistente/gestão de updates e DLC ainda não estão fechados.
 - **Homebrew real:** o Lua Player Plus Cookie Clicker em CIA NoCrypto executou código ARM11, leu RomFS, enviou trabalho GSP/PICA e produziu uma imagem guest-driven na tela superior no ensaio de 24–25/11. A tela inferior continuou preta; `csndInit()` passou após HLE inicial de `csnd:SND`, mas `Sound.init` ainda falhou em uma etapa interna do runtime. O ensaio de centenas de quadros foi da ordem de 2–3 quadros/s, não gameplay. O CIA de teste continua fora do Git e da CI.
@@ -63,6 +63,12 @@ Base: leitura do `main` até o commit `08cb3fb` e documentação de estado atual
 6. **Fazer entrada e áudio chegarem ao jogo**
    - Validar PAD, circle pad e touch na memória HID consumida pelo guest.
    - Rastrear `csnd:SND` e `dsp::DSP` desde inicialização/IPC até buffers de áudio, mixagem, interrupções e saída host; confirmar áudio audível.
+
+   **Lacunas concretas de protocolo (pesquisa 30/11/2026):**
+   - CSND `PlaySoundDirectly` (`0x00040080`) consta no contrato público e está ausente do dispatcher Aceris. O comando usa `direct_sound_offset` da shared memory; a estrutura Offset3 ainda precisa de especificação independente ou trace, portanto não implementar por suposição.
+   - DSP `SendFifoEx`/`RecvFifoEx`, `GetSemaphore`, `ClearSemaphore`, `MaskSemaphore`, `CheckSemaphoreRequest`, `GetPhysicalAddress`/`GetVirtualAddress` e wrappers de filtro/SPI2 estão ausentes. Implementar primeiro o subconjunto exigido pelo trace do título; preservar respostas de erro para comandos ainda não modelados.
+   - `LoadComponent` (`0x001100C2`) hoje retorna componente carregado sem ler o buffer de firmware. O blob público tem assinatura RSA, cabeçalho `DSP1`, máscaras de memória, registros de segmento e SHA-256. Substituir o sucesso sintético por parsing/validação/carga HLE explícita antes de declarar a inicialização DSP funcional.
+   - O Cookie Clicker executou `csndInit()`, mas `Sound.init` falhou depois. O trace estático aponta a rota `dsp::DSP`; ainda falta capturar no runtime a primeira chamada/resposta que diverge. Não assumir que `PlaySoundDirectly` ou `LoadComponent`, isoladamente, causou essa falha.
 
 7. **Persistir o progresso do título**
    - Validar save data/extdata/sdmc por operações reais de criação, leitura, escrita, flush, fechamento e reabertura; garantir que o progresso persista após reiniciar o Aceris.
@@ -124,8 +130,8 @@ A lista de compatibilidade do Azahar usa uma escala de 0 a 5 e distingue título
 Toda implementação do Aceris permanece 100% original e em Rust, somente na branch `main`. Referências externas orientam o que testar e qual comportamento buscar; não fornecem código para reutilização. Preservar o isolamento de trabalho entre agentes e consultar o mantenedor antes de qualquer sobreposição.
 
 
-## Revisão de produto — 29/11/2026
+## Revisão de produto — 30/11/2026
 
-A auditoria de recursos publicada do Azahar foi atualizada com a referência estável 2127.0.1 e a release candidate 2127.1-rc1. Consulte [Inventário de funcionalidades do Azahar](AZAHAR_FEATURE_AUDIT_2026-11.md) para a cobertura completa por biblioteca, conteúdo, execução, gráficos, controles, sistema, multiplayer e ferramentas.
+A auditoria de recursos publicada do Azahar foi atualizada com a referência estável 2127.1. Consulte [Inventário de funcionalidades do Azahar](AZAHAR_FEATURE_AUDIT_2026-11.md) para a cobertura completa por biblioteca, conteúdo, execução, gráficos, controles, sistema, multiplayer e ferramentas.
 
 A referência estável passou a ser Azahar 2127.1. O inventário correspondente foi atualizado em [AZAHAR_FEATURE_AUDIT_2026-11.md](AZAHAR_FEATURE_AUDIT_2026-11.md). A meta P0 continua sendo um título comercial reproduzível com imagem nas duas telas, entrada, áudio e save data. ADPF, ROM Bundles, save states completos, cheats, multiplayer, 3GX e ferramentas avançadas não substituem esses bloqueios. A Home segue o protótipo do mantenedor e a especificação independente em [UI_REDESIGN.md](UI_REDESIGN.md).
