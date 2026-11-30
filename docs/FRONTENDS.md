@@ -45,6 +45,8 @@ O carregador Rust valida o texto/hexadecimal, rejeita entradas duplicadas e slot
 
 Para NCSD/CCI, o loader resolve os keyslots NCCH. Para CIA, resolve separadamente a criptografia externa AES-CBC do conteúdo selecionado pelo TMD e a criptografia interna AES-CTR do NCCH. Isso permite preparar o processo guest a partir de conteúdo criptografado quando os dados necessários foram fornecidos pelo usuário; ainda não significa que qualquer título comercial esteja validado. Não há instalação persistente de CIA, gestão de updates/DLC ou suporte a ROM Bundles.
 
+Quando o conteúdo declara RomFS, o caminho de CIA também reabre a faixa do conteúdo a partir da fonte validada, remove AES-CBC externo e AES-CTR interno quando necessários, confere o hash do superbloco NCCH e a cadeia IVFC e mantém um leitor Level 3 sob demanda para `fs:USER`. O RomFS não é copiado integralmente para RAM. Esse fluxo possui fixture sintética de teste; ainda não foi confirmado com um jogo comercial real.
+
 Aceris não descobre, incorpora, baixa, gera nem distribui chaves ou seeds. Não coloque `aes_keys.txt`, `seeddb.bin`, tickets, certificados ou qualquer material secreto no Git, CI, issues ou releases. O carregamento direto de CIA também não equivale à instalação persistente de títulos.
 
 ### Apresentação e gráficos
