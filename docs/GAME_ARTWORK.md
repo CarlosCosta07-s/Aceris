@@ -46,6 +46,8 @@ A ordem de apresentação é:
 
 Quando existe título curto SMDH legível, ele substitui o nome do arquivo na biblioteca. Sem metadados, o nome-base do arquivo permanece.
 
+Para arquivos `.cia`, o Aceris também tenta ler o SMDH do conteúdo de inicialização quando o conteúdo CIA está sem criptografia e o NCCH declara NoCrypto. O caminho verifica o hash do conteúdo no TMD, o hash do superbloco ExeFS e o hash do arquivo `icon`. Conteúdos CIA criptografados são ignorados por esse leitor de arte porque ele não recebe chaves; nesses casos, use uma capa BMP personalizada.
+
 As capas personalizadas usam a área de arte do cartão e preservam a proporção da imagem. Os ícones SMDH continuam centralizados, sem serem ampliados como pôsteres.
 
 ## Privacidade e distribuição
