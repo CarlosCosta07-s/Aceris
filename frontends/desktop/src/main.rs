@@ -519,13 +519,25 @@ fn run_windowed(
     }
     let mut library = Library::from_scan_settings(&settings_directory, games_dir);
     library.set_custom_wallpaper_picker_available(true);
-    let background_directory = background_dir
-        .map(Path::to_path_buf)
-        .or_else(|| library.custom_wallpaper_directory().map(Path::to_path_buf));
-    let mut background = background_directory
-        .as_deref()
-        .map(|directory| background::Sequence::load(directory, background_fps))
-        .transpose()?;
+    let mut background = if let Some(directory) = background_dir {
+        // An explicit CLI background is intentional: report invalid input rather
+        // than silently hiding a command-line configuration mistake.
+        Some(background::Sequence::load(directory, background_fps)?)
+    } else if let Some(directory) = library.custom_wallpaper_directory().map(Path::to_path_buf) {
+        // A persisted wallpaper may have been moved or deleted since the last
+        // session. Keep the emulator usable and fall back to the Aceris theme.
+        match background::Sequence::load(&directory, background_fps) {
+            Ok(sequence) => Some(sequence),
+            Err(error) => {
+                library.set_status(format!(
+                    "PAPEL DE PAREDE SALVO INDISPONÍVEL; USANDO O FUNDO ACERIS: {error}"
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut next = game.map(Path::to_path_buf);
     loop {
         let path = match next.take() {
