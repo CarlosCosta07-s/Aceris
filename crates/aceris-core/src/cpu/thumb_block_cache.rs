@@ -5,14 +5,13 @@
 //! instructions remain on the existing per-instruction path.
 
 use super::thumb::{ThumbDecodeCache, ThumbFastOp};
-use super::{Arm11Core, FastRunExit};
 use crate::memory::{Bus, ImmutableCodeLocation};
 
 const CACHE_ENTRIES: usize = 256;
 const BLOCK_MAX_INSTRUCTIONS: usize = 32;
 
 #[derive(Clone, Copy, Debug)]
-struct ThumbBlock {
+pub(super) struct ThumbBlock {
     start_pc: u32,
     backing_id: u64,
     backing_offset: u64,
@@ -22,11 +21,11 @@ struct ThumbBlock {
 }
 
 impl ThumbBlock {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         usize::from(self.len)
     }
 
-    fn operation(&self, index: usize) -> Option<ThumbFastOp> {
+    pub(super) fn operation(&self, index: usize) -> Option<ThumbFastOp> {
         (index < self.len()).then_some(self.operations[index])
     }
 
