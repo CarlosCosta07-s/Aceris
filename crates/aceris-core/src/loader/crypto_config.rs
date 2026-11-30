@@ -430,4 +430,70 @@ mod tests {
             ))
         ));
     }
+
+    fn temporary_user_directory() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "aceris-user-crypto-config-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn filesystem_loader_reads_aes_keys_and_seeddb_from_sysdata() {
+        let root = temporary_user_directory();
+        let sysdata = root.join("sysdata");
+        std::fs::create_dir_all(&sysdata).unwrap();
+        std::fs::write(sysdata.join(AES_KEYS_FILE), aes_keys_text()).unwrap();
+        std::fs::write(
+            sysdata.join(SEED_DATABASE_FILE),
+            seed_database(0x0004_0000_1234_5600, [0xA6; 16]),
+        )
+        .unwrap();
+
+        let config = UserCryptoConfig::load_from_user_directory(&root).unwrap();
+        assert!(config.ncch_keys.has_key_x(0x25).unwrap());
+        assert!(config.ticket_keys.has_key_x());
+        assert!(config.ticket_keys.has_key(0).unwrap());
+        assert!(format!("{config:?}").contains("seed_database_entries"));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_loader_treats_absent_sysdata_files_as_optional() {
+        let root = temporary_user_directory();
+        std::fs::create_dir_all(&root).unwrap();
+
+        let config = UserCryptoConfig::load_from_user_directory(&root).unwrap();
+        assert!(!config.ticket_keys.has_key_x());
+        assert!(!config.ncch_keys.has_key_x(0x2C).unwrap());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filesystem_loader_rejects_oversized_key_file() {
+        let root = temporary_user_directory();
+        let sysdata = root.join("sysdata");
+        std::fs::create_dir_all(&sysdata).unwrap();
+        std::fs::write(
+            sysdata.join(AES_KEYS_FILE),
+            vec![b'A'; MAX_AES_KEYS_FILE_BYTES + 1],
+        )
+        .unwrap();
+
+        assert!(matches!(
+            UserCryptoConfig::load_from_user_directory(&root),
+            Err(UserCryptoConfigError::FileTooLarge {
+                file: AES_KEYS_FILE,
+                maximum: MAX_AES_KEYS_FILE_BYTES
+            })
+        ));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
