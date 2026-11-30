@@ -20,9 +20,9 @@ Não permitido:
 
 ## Situação observada no Aceris
 
-Base: leitura do código até o commit `3c52dbd` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
+Base: leitura do código até o commit `92079d6` e documentação de estado atualizada em 30/11/2026. Os resultados abaixo distinguem código existente, testes sintéticos e validação manual; não tratam um build como prova de compatibilidade.
 
-- **Loader:** há parser NCSD/CCI, NCCH, ExeFS/RomFS e CIA em escopos diferentes. O caminho de boot CIA/NCCH sem crypto está implementado para conteúdo NoCrypto; o carregamento comercial criptografado com chaves fornecidas pelo usuário, a verificação completa de assinaturas e a instalação persistente/gestão de updates e DLC ainda não estão fechados.
+- **Loader:** há parser NCSD/CCI, NCCH, ExeFS/RomFS e CIA. O motor AES-CTR, o seletor de keyslot NCCH, a derivação das duas normal keys com KeyX fornecido e as primitivas Seed Crypto (verificação de seed e derivação da KeyY secundária) já existem em funções testadas. Ainda não estão integrados ao carregador de `.3ds`/`.cci`/`.cia`: falta store de KeyX por slot, leitura da SEEDDB do usuário, resolução automática de seeds por Title ID e um ensaio com NCCH comercial criptografado. A rota CIA tem suporte ao AES-CBC externo quando o usuário fornece ticket/common-key material, mas NCCH RSA/ticket/TMD signatures não são verificadas e CIA install/update/DLC não existem.
 - **Homebrew real:** o Lua Player Plus Cookie Clicker em CIA NoCrypto executou código ARM11, leu RomFS, enviou trabalho GSP/PICA e produziu uma imagem guest-driven na tela superior no ensaio de 24–25/11. A tela inferior continuou preta; `csndInit()` passou após HLE inicial de `csnd:SND`, mas `Sound.init` ainda falhou em uma etapa interna do runtime. O ensaio de centenas de quadros foi da ordem de 2–3 quadros/s, não gameplay. O CIA de teste continua fora do Git e da CI.
 - **Nenhum jogo comercial está comprovado como inicializado ou jogável** no estado documentado. O teste de homebrew não autoriza extrapolar compatibilidade para jogos comerciais.
 - **CPU:** ARM11 A32/Thumb, MMU/TLB, cache/write buffer e VFP têm cobertura extensa, mas a auditoria integral da ISA, estados UNDEFINED/UNPREDICTABLE, semântica de alguns coprocessadores e temporização ciclo-a-ciclo não terminou. O cache de blocos Thumb recente tem teste diferencial e microbenchmark sintético; não há ganho de jogo medido.
@@ -44,7 +44,7 @@ Base: leitura do código até o commit `3c52dbd` e documentação de estado atua
 
 2. **Fechar o caminho de conteúdo**
    - Validar NCSD/NCCH/ExeFS/RomFS/CIA, hashes, regiões, tamanhos, alinhamentos, identidade do título e erros sem travar o frontend.
-   - Completar decriptação somente com material fornecido explicitamente pelo usuário; não embutir, procurar ou distribuir chaves.
+   - Integrar as primitivas NCCH já criadas ao caminho de boot, criar store em memória de KeyX por slot e parser estrito de SEEDDB fornecida pelo usuário; resolver seed por Title ID e verificar o word 0x114 antes de descriptografar.
    - Tratar boot de conteúdo, instalação CIA, updates, DLC e ROM Bundles como capacidades separadas. Instalação/bundles ficam depois do primeiro boot quando um título em arquivo único for suficiente.
 
 3. **Fechar o kernel e o IPC que os títulos exigirem**
@@ -108,7 +108,7 @@ Base: leitura do código até o commit `3c52dbd` e documentação de estado atua
 ## Critério de sucesso do primeiro jogo jogável
 
 Um título comercial só será considerado jogável quando:
-- carregar a partir de um arquivo suportado e de dados de sistema fornecidos pelo usuário;
+- carregar um NCCH/CIA criptografado a partir de dados e material de chave/seed fornecidos pelo usuário, sem procurar ou embutir segredos;
 - chegar ao menu e permitir navegação por controles guest-side;
 - renderizar corretamente as duas telas durante uma sessão contínua;
 - produzir áudio audível sem travamentos relevantes;
