@@ -25,9 +25,11 @@ Carlos Costa flexibilizou somente a política de referências técnicas: agora �
 As anotações abaixo que dizem “não foi consultado código-fonte” registram o que ocorreu sob a política vigente na data de cada trabalho; não constituem uma proibição atual. Para as regras atuais, consulte também `docs/REGRAS_PARA_IA.md`, `CONTRIBUTING.md` e `docs/INDEPENDENT_RESEARCH.md`.
 
 
-## Autorização total ao Claude — 26/11/2026
+## Registro histórico — autorização ao Claude em 26/11/2026 (superada)
 
-Carlos Costa autorizou Claude a desenvolver qualquer parte do código, independentemente da IA autora, para executar a lista: regras, kernel ARM11, PICA200, CSND/áudio, desempenho, Android físico e outros homebrews. Detalhes em `docs/REGRAS_PARA_IA.md`, seção 7.1. As demais regras continuam valendo.
+Em 26/11/2026, Carlos Costa autorizou Claude a desenvolver qualquer parte do código, independentemente da IA autora, para executar a lista: regras, kernel ARM11, PICA200, CSND/áudio, desempenho, Android físico e outros homebrews.
+
+**Esta autorização foi superada em 27/11/2026.** A regra vigente atribui a manutenção exclusivamente ao ChatGPT e determina que nenhum outro agente seja envolvido. Este parágrafo preserva o histórico, não concede autorização atual. Consulte `docs/REGRAS_PARA_IA.md`, que é a fonte normativa.
 
 ## Aviso direto para Claude
 
