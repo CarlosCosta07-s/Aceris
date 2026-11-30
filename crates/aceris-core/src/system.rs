@@ -330,6 +330,14 @@ pub struct System {
     shared_font_handle: Option<u32>,
     /// Explicit shared-font file chosen by the frontend (overrides the search).
     shared_font_path: Option<std::path::PathBuf>,
+    /// Kernel shared page (0x1FF81000) refreshed every frame.
+    shared_page: Option<crate::loader::ncsd::process::SharedMemoryBacking>,
+    /// Wall-clock time (ms since 1900-01-01) when the game was loaded.
+    shared_page_base_ms: u64,
+    /// Number of shared-page date/time refreshes (selects the slot).
+    shared_page_updates: u64,
+    /// 3D slider position reported on the shared page (0.0 - 1.0).
+    slider_3d: f32,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -814,7 +822,9 @@ impl System {
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::ThreeDsx);
         self.game_identity = None;
-        map_kernel_shared_pages(&mut session)?;
+        self.shared_page = Some(map_kernel_shared_pages(&mut session)?);
+        self.shared_page_base_ms = host_milliseconds_since_1900();
+        self.shared_page_updates = 0;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
         self.gsp_service = GspServiceRegistry::new();
@@ -948,7 +958,9 @@ impl System {
         session.attach_mpcore_scu(self.mpcore_scu.clone());
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::Cia);
-        map_kernel_shared_pages(&mut session)?;
+        self.shared_page = Some(map_kernel_shared_pages(&mut session)?);
+        self.shared_page_base_ms = host_milliseconds_since_1900();
+        self.shared_page_updates = 0;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
         self.gsp_service = GspServiceRegistry::new();
@@ -1052,7 +1064,9 @@ impl System {
         session.attach_mpcore_scu(self.mpcore_scu.clone());
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::Cia);
-        map_kernel_shared_pages(&mut session)?;
+        self.shared_page = Some(map_kernel_shared_pages(&mut session)?);
+        self.shared_page_base_ms = host_milliseconds_since_1900();
+        self.shared_page_updates = 0;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
         self.gsp_service = GspServiceRegistry::new();
@@ -1163,7 +1177,9 @@ impl System {
         session.attach_mpcore_scu(self.mpcore_scu.clone());
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::Cia);
-        map_kernel_shared_pages(&mut session)?;
+        self.shared_page = Some(map_kernel_shared_pages(&mut session)?);
+        self.shared_page_base_ms = host_milliseconds_since_1900();
+        self.shared_page_updates = 0;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
         self.gsp_service = GspServiceRegistry::new();
@@ -1434,7 +1450,9 @@ impl System {
         session.attach_mpcore_scu(self.mpcore_scu.clone());
         self.cpu = session.core().clone();
         self.image = Some(ImageFormat::Ncsd);
-        map_kernel_shared_pages(&mut session)?;
+        self.shared_page = Some(map_kernel_shared_pages(&mut session)?);
+        self.shared_page_base_ms = host_milliseconds_since_1900();
+        self.shared_page_updates = 0;
         self.ncsd_session = Some(session);
         self.apply_memory_mode()?;
         self.romfs = None;
@@ -6789,6 +6807,7 @@ impl System {
         let frame_number = self.display.present();
         self.lcd.advance_vblank();
         let gsp_interrupt_deliveries = self.dispatch_frame_vblank_interrupts()?;
+        self.update_shared_page();
         Ok(SystemFrameReport {
             frame_number,
             instructions_executed: cpu_report.instructions_executed,
@@ -6820,6 +6839,41 @@ impl System {
         Ok(u8::try_from(deliveries).unwrap_or(u8::MAX))
     }
 
+    /// Sets the 3D slider position games read from the shared page.
+    pub fn set_3d_slider(&mut self, value: f32) {
+        self.slider_3d = value.clamp(0.0, 1.0);
+    }
+
+    /// Refreshes the shared page: date/time (written to the inactive slot,
+    /// then published by flipping the selector), 3D slider/LED and battery.
+    ///
+    /// Layout from 3dbrew "Configuration Memory" (shared page section);
+    /// not hardware-verified.
+    fn update_shared_page(&mut self) {
+        let (Some(page), Some(session)) = (self.shared_page.as_ref(), self.ncsd_session.as_ref())
+        else {
+            return;
+        };
+        let tick = session.system_tick();
+        let elapsed_ms = tick / (ARM11_TICKS_PER_SECOND / 1000);
+        let slot = (self.shared_page_updates + 1) % 2;
+        let base = 0x20 + slot as usize * 0x20;
+        let mut datetime = [0u8; 0x20];
+        datetime[0..8].copy_from_slice(&(self.shared_page_base_ms + elapsed_ms).to_le_bytes());
+        datetime[8..16].copy_from_slice(&tick.to_le_bytes());
+        datetime[16..24].copy_from_slice(&ARM11_TICKS_PER_SECOND.to_le_bytes());
+        page.write_bytes(base, &datetime);
+        page.write_bytes(0x00, &(slot as u32).to_le_bytes());
+        self.shared_page_updates += 1;
+
+        page.write_bytes(0x80, &self.slider_3d.to_le_bytes());
+        page.write_bytes(0x84, &[u8::from(self.slider_3d > 0.0)]);
+        let page = page.clone();
+        if let Some(session) = self.ncsd_session.as_mut() {
+            let _ = session.invalidate_shared_backing_cache(&page);
+        }
+    }
+
     /// Runs one development frame using the default instruction budget.
     ///
     /// This is not a claim of hardware-cycle-accurate frame timing.
@@ -6827,6 +6881,20 @@ impl System {
         self.run_frame_with_budget(DEFAULT_FRAME_INSTRUCTION_BUDGET)?;
         Ok(())
     }
+}
+
+/// ARM11 system tick rate.
+const ARM11_TICKS_PER_SECOND: u64 = 268_111_856;
+
+/// Host wall-clock time in milliseconds since 1900-01-01 (the shared page's
+/// date/time epoch), in UTC.
+fn host_milliseconds_since_1900() -> u64 {
+    const SECONDS_1900_TO_1970: u64 = 2_208_988_800;
+    let since_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    SECONDS_1900_TO_1970 * 1000 + since_unix
 }
 
 /// Guest address of the kernel configuration page (read-only for user mode).
@@ -6841,7 +6909,9 @@ const SHARED_PAGE_BASE: u32 = 0x1FF8_1000;
 /// "Configuration Memory"; the values describe a retail Old 3DS with the
 /// 64 MiB application memory type and are not verified against hardware.
 /// The shared page is mapped zeroed: clock fields are not emulated yet.
-fn map_kernel_shared_pages(session: &mut Arm11ProcessSession) -> Result<()> {
+fn map_kernel_shared_pages(
+    session: &mut Arm11ProcessSession,
+) -> Result<crate::loader::ncsd::process::SharedMemoryBacking> {
     use crate::loader::ncsd::process::SharedMemoryBacking;
     let io_error = |what: &str, error: String| {
         Error::Io(io::Error::other(format!(
@@ -6852,14 +6922,29 @@ fn map_kernel_shared_pages(session: &mut Arm11ProcessSession) -> Result<()> {
     let put = |offset: usize, bytes: &[u8]| {
         config.write_bytes(offset, bytes);
     };
-    put(0x01, &[0x32, 0x02]); // kernel minor 50, major 2
+    // Kernel and FIRM version 2.58-0 with system core version 2.
+    put(0x01, &[0x00, 0x3A, 0x02]); // KERNEL_VERSIONREVISION/MINOR/MAJOR
+    put(0x08, &0x0004_0130_0000_8002u64.to_le_bytes()); // NS title id
+    put(0x10, &2u32.to_le_bytes()); // SYSCOREVER
     put(0x14, &1u32.to_le_bytes()); // ENVINFO: retail
+    put(0x18, &0x0000_F297u32.to_le_bytes()); // KERNEL_CTRSDKVERSION
+    put(0x61, &[0x00, 0x3A, 0x02]); // FIRM_VERSIONREVISION/MINOR/MAJOR
+    put(0x64, &2u32.to_le_bytes()); // FIRM_SYSCOREVER
+    put(0x68, &0x0000_F297u32.to_le_bytes()); // FIRM_CTRSDKVERSION
     put(0x30, &2u32.to_le_bytes()); // APP_MEMTYPE: 64 MiB application
     put(0x40, &0x0400_0000u32.to_le_bytes()); // application region size
     put(0x44, &0x02C0_0000u32.to_le_bytes()); // system region size
     put(0x48, &0x0140_0000u32.to_le_bytes()); // base region size
     let shared = SharedMemoryBacking::zeroed(0x1000).map_err(|e| io_error("shared page", e))?;
-    for (address, backing) in [(CONFIG_MEMORY_BASE, config), (SHARED_PAGE_BASE, shared)] {
+    shared.write_bytes(0x04, &[1]); // RUNNING_HW: retail unit
+    shared.write_bytes(0x60, &[0x40, 0xF4, 0x07, 0xAC, 0xE1, 0x50]); // Wi-Fi MAC
+    shared.write_bytes(0x66, &[0, 7]); // link level 0, network state: disconnected
+    // BATTERY_STATE: adapter connected (bit 0), charge level 5 (bits 2-4).
+    shared.write_bytes(0x85, &[(5 << 2) | 1]);
+    for (address, backing) in [
+        (CONFIG_MEMORY_BASE, config),
+        (SHARED_PAGE_BASE, shared.clone()),
+    ] {
         session
             .map_hle_shared_backing(address, backing, 1)
             .map_err(|error| {
@@ -6868,7 +6953,7 @@ fn map_kernel_shared_pages(session: &mut Arm11ProcessSession) -> Result<()> {
                 )))
             })?;
     }
-    Ok(())
+    Ok(shared)
 }
 
 /// Converts a verified Level 3 reader into the guest-visible RomFS backing.
@@ -14790,6 +14875,59 @@ mod tests {
         run_one_ipc_svc(&mut system);
         assert_eq!(read_tls_ipc_response(&mut system, reply, 5)[4], response[4]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn config_memory_reports_firmware_and_shared_page_clock_alternates_slots() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(1)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let session = system.ncsd_session.as_mut().unwrap();
+        assert_eq!(
+            session.read_memory_u32(CONFIG_MEMORY_BASE).unwrap() >> 8,
+            0x02_3A00
+        );
+        assert_eq!(
+            session.read_memory_u32(CONFIG_MEMORY_BASE + 0x60).unwrap() >> 8,
+            0x02_3A00
+        );
+        assert_eq!(
+            session.read_memory_u32(SHARED_PAGE_BASE + 4).unwrap() & 0xFF,
+            1
+        );
+
+        let read_clock = |system: &mut System| {
+            let session = system.ncsd_session.as_mut().unwrap();
+            let selector = session.read_memory_u32(SHARED_PAGE_BASE).unwrap();
+            let slot = SHARED_PAGE_BASE + 0x20 + selector * 0x20;
+            let low = session.read_memory_u32(slot).unwrap();
+            let high = session.read_memory_u32(slot + 4).unwrap();
+            (selector, u64::from(low) | (u64::from(high) << 32))
+        };
+        system.update_shared_page();
+        let (first_slot, first_ms) = read_clock(&mut system);
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .advance_time(250_000_000);
+        system.set_3d_slider(0.5);
+        system.update_shared_page();
+        let (second_slot, second_ms) = read_clock(&mut system);
+        assert_ne!(first_slot, second_slot);
+        assert!(second_ms >= first_ms + 249 && second_ms <= first_ms + 251);
+        // After 2020-01-01 (3786825600 s since 1900).
+        assert!(first_ms > 3_786_825_600_000);
+        let session = system.ncsd_session.as_mut().unwrap();
+        assert_eq!(
+            f32::from_bits(session.read_memory_u32(SHARED_PAGE_BASE + 0x80).unwrap()),
+            0.5
+        );
     }
 
     #[test]
