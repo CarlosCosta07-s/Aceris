@@ -801,9 +801,12 @@ impl SoundUnit {
             entry[0] = u8::from(channel.is_playing());
             entry[4..6].copy_from_slice(&(adpcm as u16).to_le_bytes());
             entry[6] = ((adpcm >> 16) & 0x7F) as u8;
-            if let Some(offset) =
-                checked_indexed_offset(client.channel_state_offset, slot as usize, CHANNEL_STATE_SIZE, 0)
-            {
+            if let Some(offset) = checked_indexed_offset(
+                client.channel_state_offset,
+                slot as usize,
+                CHANNEL_STATE_SIZE,
+                0,
+            ) {
                 write_bytes(block, offset, &entry);
             }
             slot += 1;
@@ -1284,13 +1287,7 @@ mod tests {
         update_client.channel_state_offset = u32::MAX - 4;
         update_client.capture_state_offset = u32::MAX - 4;
         let mut update_block = vec![0xA5; 0x400];
-        put_command(
-            &mut update_block,
-            0,
-            COMMAND_LIST_END,
-            0x300,
-            [0; 6],
-        );
+        put_command(&mut update_block, 0, COMMAND_LIST_END, 0x300, [0; 6]);
         let before_update = update_block.clone();
         assert_eq!(
             unit.execute_command_list(&mut update_block, 0, &update_client),
