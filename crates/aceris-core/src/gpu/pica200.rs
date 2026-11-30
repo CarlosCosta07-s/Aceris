@@ -2976,8 +2976,10 @@ mod tests {
     #[test]
     fn geometry_shader_code_and_operand_descriptor_uploads_use_independent_fifos() {
         let mut gpu = Pica200::new();
-        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0x0FFF).unwrap();
-        gpu.write_register(REG_GSH_CODETRANSFER_DATA0, 0x1122_3344).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0x0FFF)
+            .unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0, 0x1122_3344)
+            .unwrap();
         gpu.write_register(REG_GSH_CODETRANSFER_DATA0 + 7, 0x5566_7788)
             .unwrap();
 
@@ -2998,7 +3000,8 @@ mod tests {
         assert_eq!(gpu.geometry_shader_instruction(8), Some(0xAABB_CCDD));
 
         gpu.write_register(REG_GSH_OPDESCS_INDEX, 0x0FFF).unwrap();
-        gpu.write_register(REG_GSH_OPDESCS_DATA0, 0x1020_3040).unwrap();
+        gpu.write_register(REG_GSH_OPDESCS_DATA0, 0x1020_3040)
+            .unwrap();
         gpu.write_register(REG_GSH_OPDESCS_DATA0 + 7, 0x5060_7080)
             .unwrap();
         assert_eq!(
