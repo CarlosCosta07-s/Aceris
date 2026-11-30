@@ -435,12 +435,20 @@ pub struct PicaShadowState {
 
 /// Raw coefficients and enable state for the PICA fragment clipping plane.
 ///
-/// The four coefficients are float1.7.16 values. Their raw 24-bit
-/// representations are retained until the clipping equation is validated.
+/// The coefficients use PICA float24 encoding. Raw words remain available for
+/// diagnostics while decoded values feed the guest clipping pipeline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PicaClipPlaneState {
     pub enabled: bool,
     pub coefficients_float1_7_16_raw: [u32; 4],
+}
+
+impl PicaClipPlaneState {
+    /// Decodes the four guest coefficients from PICA float24 to host f32.
+    pub fn coefficients(self) -> [f32; 4] {
+        self.coefficients_float1_7_16_raw
+            .map(|value| Float24::from_bits(value).to_f32())
+    }
 }
 
 /// Decoded viewport data written by the guest through PICA registers.
@@ -2599,6 +2607,19 @@ mod tests {
 
         gpu.write_register(REG_FRAGOP_CLIP, 0).unwrap();
         assert!(!gpu.clip_plane_state().enabled);
+    }
+
+    #[test]
+    fn clip_plane_state_decodes_float24_coefficients_for_rasterization() {
+        let mut gpu = Pica200::new();
+        for (index, value) in [0x003F_0000, 0x00BF_0000, 0x003E_0000, 0x0040_0000]
+            .into_iter()
+            .enumerate()
+        {
+            gpu.write_register(REG_FRAGOP_CLIP_DATA0 + index as u16, value)
+                .unwrap();
+        }
+        assert_eq!(gpu.clip_plane_state().coefficients(), [1.0, -1.0, 0.5, 2.0]);
     }
 
     #[test]

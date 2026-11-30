@@ -11,7 +11,8 @@ use super::{
 };
 
 const CLIP_W_EPSILON: f32 = 1.0e-6;
-const MAX_CLIPPED_POLYGON_VERTICES: usize = 10;
+const PICA_CLIP_PLANE_EPSILON: f32 = 1.0e-8;
+const MAX_CLIPPED_POLYGON_VERTICES: usize = 11;
 
 /// A 4x4 matrix stored in column-major order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +123,7 @@ pub enum GeometryError {
     NonFiniteTransform,
     InvalidViewport,
     NonFiniteVertex { index: usize },
+    InvalidClipPlane,
     ClippedPolygonOverflow,
     InvalidPerspectiveDivide,
     Rasterizer(RasterizerError),
@@ -139,6 +141,9 @@ impl std::fmt::Display for GeometryError {
                     formatter,
                     "geometry vertex {index} contains a non-finite position"
                 )
+            }
+            Self::InvalidClipPlane => {
+                formatter.write_str("PICA custom clip plane contains an invalid coefficient or distance")
             }
             Self::ClippedPolygonOverflow => {
                 formatter.write_str("clipped triangle exceeded the supported vertex bound")
@@ -225,6 +230,7 @@ pub struct GeometryPipeline {
     viewport: Viewport,
     depth_range: ClipDepthRange,
     pica_depth_map: Option<PicaDepthMap>,
+    pica_clip_plane: Option<[f32; 4]>,
 }
 
 /// Results from processing one input triangle.
@@ -245,6 +251,7 @@ impl GeometryPipeline {
             viewport,
             depth_range,
             pica_depth_map: None,
+            pica_clip_plane: None,
         }
     }
 
@@ -254,6 +261,12 @@ impl GeometryPipeline {
     /// configured clip-depth range to normalized depth as before.
     pub const fn with_pica_depth_map(mut self, map: PicaDepthMap) -> Self {
         self.pica_depth_map = Some(map);
+        self
+    }
+
+    /// Applies the optional guest PICA clip plane after the homogeneous clip volume.
+    pub const fn with_pica_clip_plane(mut self, coefficients: [f32; 4]) -> Self {
+        self.pica_clip_plane = Some(coefficients);
         self
     }
 
@@ -283,6 +296,10 @@ impl GeometryPipeline {
         &self,
         vertices: [GeometryVertex; 3],
     ) -> Result<Vec<[RasterVertex; 3]>, GeometryError> {
+        if self.pica_clip_plane.is_some_and(|values| values.iter().any(|value| !value.is_finite())) {
+            return Err(GeometryError::InvalidClipPlane);
+        }
+
         let mut polygon = Vec::with_capacity(MAX_CLIPPED_POLYGON_VERTICES);
         for (index, vertex) in vertices.iter().enumerate() {
             if vertex
@@ -304,6 +321,13 @@ impl GeometryPipeline {
 
         for plane in ClipPlane::ALL {
             polygon = clip_polygon(polygon, plane, self.depth_range)?;
+            if polygon.len() < 3 {
+                return Ok(Vec::new());
+            }
+        }
+
+        if let Some(coefficients) = self.pica_clip_plane {
+            polygon = clip_pica_plane(polygon, coefficients)?;
             if polygon.len() < 3 {
                 return Ok(Vec::new());
             }
@@ -430,6 +454,65 @@ fn clip_polygon(
     Ok(output)
 }
 
+fn clip_pica_plane(
+    polygon: Vec<ClipVertex>,
+    coefficients: [f32; 4],
+) -> Result<Vec<ClipVertex>, GeometryError> {
+    if coefficients.iter().any(|value| !value.is_finite()) {
+        return Err(GeometryError::InvalidClipPlane);
+    }
+    if polygon.is_empty() {
+        return Ok(polygon);
+    }
+
+    let distance = |position: [f32; 4]| {
+        position[0] * coefficients[0]
+            + position[1] * coefficients[1]
+            + position[2] * coefficients[2]
+            + position[3] * coefficients[3]
+            + PICA_CLIP_PLANE_EPSILON
+    };
+
+    let mut output = Vec::with_capacity(MAX_CLIPPED_POLYGON_VERTICES);
+    let mut previous = *polygon.last().expect("non-empty polygon checked");
+    let mut previous_distance = distance(previous.position);
+    if !previous_distance.is_finite() {
+        return Err(GeometryError::InvalidClipPlane);
+    }
+    let mut previous_inside = previous_distance >= 0.0;
+
+    for current in polygon {
+        let current_distance = distance(current.position);
+        if !current_distance.is_finite() {
+            return Err(GeometryError::InvalidClipPlane);
+        }
+        let current_inside = current_distance >= 0.0;
+
+        if current_inside != previous_inside {
+            let denominator = previous_distance - current_distance;
+            if denominator == 0.0 || !denominator.is_finite() {
+                return Err(GeometryError::InvalidClipPlane);
+            }
+            let amount = (previous_distance / denominator).clamp(0.0, 1.0);
+            if !amount.is_finite() {
+                return Err(GeometryError::InvalidClipPlane);
+            }
+            output.push(previous.interpolate(current, amount));
+        }
+        if current_inside {
+            output.push(current);
+        }
+        if output.len() > MAX_CLIPPED_POLYGON_VERTICES {
+            return Err(GeometryError::ClippedPolygonOverflow);
+        }
+
+        previous = current;
+        previous_distance = current_distance;
+        previous_inside = current_inside;
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,6 +626,48 @@ mod tests {
             output[0]
                 .iter()
                 .all(|vertex| vertex.pica_depth_map == pipeline.pica_depth_map())
+        );
+    }
+
+    #[test]
+    fn pica_custom_clip_plane_splits_triangle_and_interpolates_color() {
+        let pipeline = identity_pipeline(100.0, 100.0).with_pica_clip_plane([1.0, 0.0, 0.0, 0.0]);
+        let output = pipeline
+            .process_triangle([
+                vertex(-1.0, 0.0, 0.0, [255, 0, 0, 255]),
+                vertex(1.0, -0.8, 0.0, [0, 255, 0, 255]),
+                vertex(1.0, 0.8, 0.0, [0, 0, 255, 255]),
+            ])
+            .unwrap();
+
+        assert_eq!(output.len(), 2);
+        assert!(output.iter().flatten().all(|vertex| vertex.x >= 49.999));
+        assert!(output.iter().flatten().any(|vertex| {
+            vertex.x <= 50.001 && vertex.color[0] > 0 && vertex.color[1] > 0
+        }));
+    }
+
+    #[test]
+    fn pica_custom_clip_plane_rejects_outside_triangles_and_non_finite_coefficients() {
+        let pipeline = identity_pipeline(32.0, 32.0).with_pica_clip_plane([1.0, 0.0, 0.0, 0.0]);
+        let output = pipeline
+            .process_triangle([
+                vertex(-3.0, -0.5, 0.0, [255; 4]),
+                vertex(-2.0, 0.5, 0.0, [255; 4]),
+                vertex(-2.0, -0.5, 0.0, [255; 4]),
+            ])
+            .unwrap();
+        assert!(output.is_empty());
+
+        let invalid = identity_pipeline(32.0, 32.0)
+            .with_pica_clip_plane([f32::NAN, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            invalid.process_triangle([
+                vertex(-0.5, -0.5, 0.0, [255; 4]),
+                vertex(0.5, -0.5, 0.0, [255; 4]),
+                vertex(0.0, 0.5, 0.0, [255; 4]),
+            ]),
+            Err(GeometryError::InvalidClipPlane)
         );
     }
 

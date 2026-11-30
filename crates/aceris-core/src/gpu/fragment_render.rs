@@ -195,6 +195,7 @@ impl PicaFragmentRenderSession {
             && depth_buffer_write & (1 << 1) != 0
             && depth_config.is_some_and(|depth| depth.depth_write_enabled);
 
+        let clip_plane = pica.clip_plane_state();
         let raster_state = PicaFragmentRasterState {
             transform: Matrix4::identity(),
             viewport,
@@ -204,6 +205,7 @@ impl PicaFragmentRenderSession {
             stencil_write_enabled: depth_config.is_some_and(|depth| depth.stencil_write_enabled),
             depth_format: depth_config.map(|depth| depth.format),
             depth_map: Some(depth_map),
+            pica_clip_plane: clip_plane.enabled.then(|| clip_plane.coefficients()),
             minifying: [false; 3],
             cull_mode: pica.cull_mode(),
             flip_viewport,

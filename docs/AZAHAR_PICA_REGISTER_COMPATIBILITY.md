@@ -195,7 +195,11 @@ O Aceris expõe os dois campos por meio de PicaShadowState e preserva os valores
 | 0x04A | coeficiente 2 | float1.7.16 |
 | 0x04B | coeficiente 3 | float1.7.16 |
 
-PicaClipPlaneState expõe a habilitação e os quatro coeficientes como valores brutos de 24 bits. O estado é capturado, mas a equação ainda não é aplicada ao clipping dos triângulos pelo rasterizador.
+PicaClipPlaneState preserva os quatro valores brutos e também os decodifica como float24. Quando o bit 0 está ativo, os renderizadores de referência e de fragmentos aplicam o plano depois dos sete planos do volume homogêneo. A distância usa os quatro componentes da posição de clipping e os coeficientes do convidado; uma pequena tolerância numérica de 1e-8 evita cortes causados por ruído de ponto flutuante. Os novos vértices interpolam posição e atributos/varyings antes da triangulação em leque.
+
+A sequência e os campos foram comparados com a referência de rasterização por software do Azahar (src/video_core/renderer_software/sw_rasterizer.cpp) e com clip_enable/clip_coef em src/video_core/pica/regs_rasterizer.h. A implementação Aceris foi escrita independentemente em Rust; nenhum código C++, shader, fixture ou teste do Azahar foi incorporado.
+
+**Limites:** esta etapa melhora a cobertura do clipping, mas não afirma aritmética float24 bit a bit nem equivalência comprovada em hardware físico. Os testes de regressão verificam geometria e interpolação no modelo f32 do Aceris.
 
 
 ## Transformação de profundidade e modo Z/W

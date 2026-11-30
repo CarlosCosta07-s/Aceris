@@ -259,6 +259,12 @@ impl PicaRenderSession {
             self.settings.clip_depth_range,
         )
         .with_pica_depth_map(depth_map);
+        let clip_plane = pica.clip_plane_state();
+        let target_pipeline = if clip_plane.enabled {
+            target_pipeline.with_pica_clip_plane(clip_plane.coefficients())
+        } else {
+            target_pipeline
+        };
         let depth_test = pica.depth_test_state();
         let depth_function = if depth_test.enabled {
             depth_test.function

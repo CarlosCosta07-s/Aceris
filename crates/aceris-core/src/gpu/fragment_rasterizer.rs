@@ -21,7 +21,8 @@ use super::{
 };
 
 const CLIP_W_EPSILON: f32 = 1.0e-6;
-const MAX_CLIPPED_VERTICES: usize = 10;
+const PICA_CLIP_PLANE_EPSILON: f32 = 1.0e-8;
+const MAX_CLIPPED_VERTICES: usize = 11;
 
 /// PICA200 homogeneous clip planes.
 ///
@@ -157,6 +158,8 @@ pub struct PicaFragmentRasterState {
     pub depth_format: Option<PicaDepthBufferFormat>,
     /// Guest PICA depth-map scale/offset and Z/W-buffer selection.
     pub depth_map: Option<PicaDepthMap>,
+    /// Optional guest-defined PICA clip plane, in homogeneous clip coordinates.
+    pub pica_clip_plane: Option<[f32; 4]>,
     /// LOD classification supplied by the caller until screen derivatives are
     /// calculated by the rasterizer itself.
     pub minifying: [bool; 3],
@@ -179,6 +182,7 @@ impl PicaFragmentRasterState {
             stencil_write_enabled: false,
             depth_format: None,
             depth_map: None,
+            pica_clip_plane: None,
             minifying: [false; 3],
             cull_mode: PicaCullMode::KeepAll,
             flip_viewport: false,
@@ -426,6 +430,13 @@ impl PicaFragmentRasterizer {
             }
             if polygon.len() < 3 {
                 continue;
+            }
+
+            if let Some(coefficients) = state.pica_clip_plane {
+                polygon = clip_pica_plane(polygon, coefficients)?;
+                if polygon.len() < 3 {
+                    continue;
+                }
             }
 
             let first = polygon[0];
@@ -783,6 +794,11 @@ fn validate_state(state: PicaFragmentRasterState) -> Result<(), PicaFragmentRast
             return Err(PicaFragmentRasterError::InvalidDepthMap);
         }
     }
+    if state.pica_clip_plane.is_some_and(|coefficients| {
+        coefficients.iter().any(|value| !value.is_finite())
+    }) {
+        return Err(PicaFragmentRasterError::InvalidClipPlane);
+    }
     Ok(())
 }
 
@@ -859,6 +875,65 @@ fn clip_polygon(
         previous_inside = current_inside;
     }
 
+    Ok(output)
+}
+
+fn clip_pica_plane(
+    polygon: Vec<ClipVertex>,
+    coefficients: [f32; 4],
+) -> Result<Vec<ClipVertex>, PicaFragmentRasterError> {
+    if coefficients.iter().any(|value| !value.is_finite()) {
+        return Err(PicaFragmentRasterError::InvalidClipPlane);
+    }
+    if polygon.is_empty() {
+        return Ok(polygon);
+    }
+
+    let distance = |position: [f32; 4]| {
+        position[0] * coefficients[0]
+            + position[1] * coefficients[1]
+            + position[2] * coefficients[2]
+            + position[3] * coefficients[3]
+            + PICA_CLIP_PLANE_EPSILON
+    };
+
+    let mut output = Vec::with_capacity(MAX_CLIPPED_VERTICES);
+    let mut previous = *polygon.last().expect("non-empty polygon checked");
+    let mut previous_distance = distance(previous.varying.clip_position);
+    if !previous_distance.is_finite() {
+        return Err(PicaFragmentRasterError::InvalidClipPlane);
+    }
+    let mut previous_inside = previous_distance >= 0.0;
+
+    for current in polygon {
+        let current_distance = distance(current.varying.clip_position);
+        if !current_distance.is_finite() {
+            return Err(PicaFragmentRasterError::InvalidClipPlane);
+        }
+        let current_inside = current_distance >= 0.0;
+
+        if current_inside != previous_inside {
+            let denominator = previous_distance - current_distance;
+            if denominator == 0.0 || !denominator.is_finite() {
+                return Err(PicaFragmentRasterError::InvalidClipPlane);
+            }
+            let amount = (previous_distance / denominator).clamp(0.0, 1.0);
+            if !amount.is_finite() {
+                return Err(PicaFragmentRasterError::InvalidClipPlane);
+            }
+            output.push(previous.interpolate(current, amount));
+        }
+        if current_inside {
+            output.push(current);
+        }
+        if output.len() > MAX_CLIPPED_VERTICES {
+            return Err(PicaFragmentRasterError::ClippedPolygonOverflow);
+        }
+
+        previous = current;
+        previous_distance = current_distance;
+        previous_inside = current_inside;
+    }
     Ok(output)
 }
 
@@ -977,6 +1052,7 @@ pub enum PicaFragmentRasterError {
     InvalidTransform,
     InvalidViewport,
     InvalidDepthMap,
+    InvalidClipPlane,
     NonFiniteVertex {
         index: usize,
     },
@@ -1012,6 +1088,7 @@ impl std::fmt::Display for PicaFragmentRasterError {
             Self::InvalidTransform => formatter.write_str("PICA fragment transform is not finite"),
             Self::InvalidViewport => formatter.write_str("PICA fragment viewport is invalid"),
             Self::InvalidDepthMap => formatter.write_str("PICA fragment depth map is invalid"),
+            Self::InvalidClipPlane => formatter.write_str("PICA custom clip plane is invalid"),
             Self::NonFiniteVertex { index } => write!(
                 formatter,
                 "PICA fragment vertex {index} contains a non-finite value"
@@ -1751,6 +1828,32 @@ mod tests {
             .unwrap();
         let stored = depth_config.read_stencil_values(&memory).unwrap().unwrap();
         assert_eq!(stored[pixel_index], 11);
+    }
+
+    #[test]
+    fn custom_pica_clip_plane_interpolates_fragment_varyings() {
+        let polygon = vec![
+            ClipVertex {
+                varying: fragment_vertex([-1.0, 0.0, -0.5, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([1.0, -0.5, -0.5, 1.0], [0.0, 1.0, 0.0, 1.0]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([1.0, 0.5, -0.5, 1.0], [0.0, 0.0, 1.0, 1.0]),
+            },
+        ];
+
+        let clipped = clip_pica_plane(polygon, [1.0, 0.0, 0.0, 0.0]).unwrap();
+        assert_eq!(clipped.len(), 4);
+        assert!(clipped.iter().all(|vertex| {
+            vertex.varying.clip_position[0] >= -PICA_CLIP_PLANE_EPSILON - 1.0e-6
+        }));
+        assert!(clipped.iter().any(|vertex| {
+            vertex.varying.clip_position[0].abs() <= 1.0e-6
+                && vertex.varying.primary_color[0] > 0.0
+                && vertex.varying.primary_color[1] > 0.0
+        }));
     }
 
     #[test]
