@@ -11181,6 +11181,14 @@ mod tests {
         assert_eq!(system.cpu().regs[1], 5);
     }
 
+    fn test_key_x_for_normal_key(normal_key: [u8; 16], key_y: [u8; 16]) -> [u8; 16] {
+        const SCRAMBLER: u128 = 0x1ff9_e9aa_c5fe_0408_0245_91dc_5d52_768a;
+        let normal = u128::from_be_bytes(normal_key);
+        let y = u128::from_be_bytes(key_y);
+        let mixed = normal.rotate_left(41).wrapping_sub(SCRAMBLER);
+        (mixed ^ y).rotate_right(2).to_be_bytes()
+    }
+
     fn encrypted_cia_archive_fixture(
         encrypt_ncch_regions: bool,
     ) -> (Vec<u8>, [u8; 16], [u8; 16], [u8; 16]) {
@@ -11203,9 +11211,11 @@ mod tests {
         let mut clear_content = cia[content_offset..content_offset + CONTENT_SIZE].to_vec();
 
         if encrypt_ncch_regions {
-            // Remove NoCrypto and encrypt the extended header and .code with
-            // their distinct NCCH AES-CTR key groups before wrapping the CIA.
+            // Model the documented split between the menu-info slot 0x2C
+            // and the content slot selected by NCCH crypto method 0x01 (0x25).
+            // Remove NoCrypto and encrypt the extended header and .code.
             clear_content[0x18F] &= !0x04;
+            clear_content[0x18B] = 0x01;
             let ncch_header = ncch::NcchHeader::parse(
                 &clear_content[..ncch::HEADER_SIZE],
                 clear_content.len() as u64,
@@ -11429,6 +11439,81 @@ mod tests {
         assert_eq!(system.image(), Some(ImageFormat::Cia));
         assert_eq!(system.cpu().pc(), 0x0010_0000);
 
+        let report = system.run_instructions(2).unwrap();
+        assert_eq!(report.instructions_executed, 2);
+        assert_eq!(system.cpu().regs[0], 7);
+        assert_eq!(system.cpu().regs[1], 5);
+    }
+
+    #[test]
+    fn loads_encrypted_cia_with_outer_and_ncch_keys_from_user_stores() {
+        let (cia, normal_key, menu_info_key, content_key) =
+            encrypted_cia_archive_fixture(true);
+        let mut ticket_keys = TicketCommonKeyStore::default();
+        ticket_keys.set_normal_key(0, normal_key).unwrap();
+
+        let mut cartridge = clear_ncsd_cartridge_fixture();
+        cartridge[0x4000 + 0x18B] = 0x01;
+        cartridge[0x4000 + 0x18F] &= !0x04;
+        let header = ncch::NcchHeader::parse(&cartridge[0x4000..0x4200], 0x8000).unwrap();
+        let mut ncch_keys = ncch::key_store::NcchKeyStore::default();
+        ncch_keys
+            .set_key_x(
+                0x2C,
+                test_key_x_for_normal_key(menu_info_key, header.signature_key_y),
+            )
+            .unwrap();
+        ncch_keys
+            .set_key_x(
+                0x25,
+                test_key_x_for_normal_key(content_key, header.signature_key_y),
+            )
+            .unwrap();
+
+        let mut system = System::new();
+        let result = system.load_cia_with_key_stores(
+            std::io::Cursor::new(cia),
+            &ticket_keys,
+            &ncch_keys,
+        );
+        assert_eq!(result.unwrap(), ImageFormat::Cia);
+        assert_eq!(system.image(), Some(ImageFormat::Cia));
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
+        let report = system.run_instructions(2).unwrap();
+        assert_eq!(report.instructions_executed, 2);
+        assert_eq!(system.cpu().regs[0], 7);
+        assert_eq!(system.cpu().regs[1], 5);
+    }
+
+    #[test]
+    fn loads_clear_outer_cia_with_encrypted_ncch_from_user_key_store() {
+        let (cia, menu_info_key, content_key) = clear_outer_encrypted_ncch_cia_fixture();
+        let mut cartridge = clear_ncsd_cartridge_fixture();
+        cartridge[0x4000 + 0x18B] = 0x01;
+        cartridge[0x4000 + 0x18F] &= !0x04;
+        let header = ncch::NcchHeader::parse(&cartridge[0x4000..0x4200], 0x8000).unwrap();
+        let mut ncch_keys = ncch::key_store::NcchKeyStore::default();
+        ncch_keys
+            .set_key_x(
+                0x2C,
+                test_key_x_for_normal_key(menu_info_key, header.signature_key_y),
+            )
+            .unwrap();
+        ncch_keys
+            .set_key_x(
+                0x25,
+                test_key_x_for_normal_key(content_key, header.signature_key_y),
+            )
+            .unwrap();
+
+        let mut system = System::new();
+        let result = system.load_cia_with_key_stores(
+            std::io::Cursor::new(cia),
+            &TicketCommonKeyStore::default(),
+            &ncch_keys,
+        );
+        assert_eq!(result.unwrap(), ImageFormat::Cia);
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
         let report = system.run_instructions(2).unwrap();
         assert_eq!(report.instructions_executed, 2);
         assert_eq!(system.cpu().regs[0], 7);
