@@ -194,7 +194,7 @@ pub mod settings {
         TAB_X + index as f32 * TAB_STEP
     }
 
-    /// Maps the shared touch region to Library, Performance, or Controls.
+    /// Maps the shared horizontal touch targets to all four Settings sections.
     pub fn section_index_at(x: f32, y: f32) -> Option<usize> {
         if !(HIT_TOP..HIT_BOTTOM).contains(&y) || !(HIT_LEFT..HIT_RIGHT).contains(&x) {
             return None;

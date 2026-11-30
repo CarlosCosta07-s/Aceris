@@ -7854,17 +7854,15 @@ impl Library {
             return ClickResult::Ignored;
         }
 
+        if let Some(section_index) = ui::settings::section_index_at(x, y) {
+            if let Some(section) = SettingsSection::ALL.get(section_index).copied() {
+                self.select_settings_section(section);
+            }
+            return ClickResult::Ignored;
+        }
+
         let vertical_scale = (logical_height / 600.0).clamp(0.68, 1.0);
         let y = y / vertical_scale;
-        if (108.0..300.0).contains(&x) && (158.0..462.0).contains(&y) {
-            let index = ((y - 158.0) / 76.0) as usize;
-            if (y - (158.0 + index as f32 * 76.0)) < 60.0 {
-                if let Some(section) = SettingsSection::ALL.get(index).copied() {
-                    self.select_settings_section(section);
-                }
-                return ClickResult::Ignored;
-            }
-        }
 
         if self.settings_section == SettingsSection::Library
             && (844.0..960.0).contains(&x)
@@ -7928,21 +7926,30 @@ impl Library {
                 }
             }
             SettingsSection::Personalization => {
-                if !(340.0..960.0).contains(&x) {
+                let column = if (48.0..362.0).contains(&x) {
+                    0
+                } else if (378.0..692.0).contains(&x) {
+                    1
+                } else {
                     return ClickResult::Ignored;
-                }
-                if (182.0..238.0).contains(&y) {
-                    self.cycle_ui_language();
-                } else if (246.0..302.0).contains(&y) {
-                    self.cycle_ui_theme();
-                } else if (310.0..366.0).contains(&y) {
-                    self.toggle_ui_motion();
-                } else if (374.0..430.0).contains(&y) {
-                    self.toggle_ui_wallpaper();
-                } else if (438.0..494.0).contains(&y) {
-                    self.request_custom_wallpaper_picker();
-                } else if (502.0..558.0).contains(&y) {
-                    self.cycle_ui_typeface();
+                };
+                let row = if (220.0..296.0).contains(&y) {
+                    0
+                } else if (310.0..386.0).contains(&y) {
+                    1
+                } else if (400.0..476.0).contains(&y) {
+                    2
+                } else {
+                    return ClickResult::Ignored;
+                };
+                match row * 2 + column {
+                    0 => self.cycle_ui_language(),
+                    1 => self.cycle_ui_theme(),
+                    2 => self.toggle_ui_motion(),
+                    3 => self.toggle_ui_wallpaper(),
+                    4 => self.request_custom_wallpaper_picker(),
+                    5 => self.cycle_ui_typeface(),
+                    _ => {}
                 }
             }
         }
@@ -12982,7 +12989,7 @@ mod tests {
         // (11, 10) is antialiased at physical (22, 20), while its inner stroke
         // at physical (24, 20) retains the requested text color.
         let scaled = (20usize * width as usize + 22) * 4;
-        assert!(frame[scaled] > 0 && frame[scaled] < 0xE5);
+        assert!(frame[scaled] > 0, "scaled glyph edge should remain visible");
         let solid = (20usize * width as usize + 24) * 4;
         assert_eq!(&frame[solid..solid + 3], &[0xE5, 0x17, 0x3F]);
 

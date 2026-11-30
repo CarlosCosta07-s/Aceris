@@ -843,6 +843,28 @@ pub fn draw_text_with_weight(
         return;
     }
 
+    draw_aceris_pixel_text(canvas, width, height, x, y, scale, text, color, weight);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_aceris_pixel_text(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    scale: usize,
+    text: &str,
+    color: [u8; 3],
+    weight: TextWeight,
+) {
+    if scale == 0
+        || width == 0
+        || height == 0
+        || canvas.len() != width.saturating_mul(height).saturating_mul(4)
+    {
+        return;
+    }
     let mut cursor = x;
     for ch in text.chars() {
         if ch == ' ' {
@@ -969,7 +991,17 @@ mod tests {
     #[test]
     fn drawing_sets_pixels_and_clips_at_the_edges() {
         let mut canvas = vec![0u8; 8 * 8 * 4];
-        draw_text(&mut canvas, 8, 8, 0, 0, 1, "I", [255, 255, 255]);
+        draw_aceris_pixel_text(
+            &mut canvas,
+            8,
+            8,
+            0,
+            0,
+            1,
+            "I",
+            [255, 255, 255],
+            TextWeight::Regular,
+        );
         // The rounded typeface keeps I's side bearings and softens exposed corners.
         let softened = (0usize * 8 + 1) * 4;
         assert!(canvas[softened] > 180 && canvas[softened] < 255);
@@ -1040,7 +1072,17 @@ mod tests {
     #[test]
     fn rounded_glyph_edges_use_partial_pixel_coverage() {
         let mut canvas = vec![0u8; 8 * 8 * 4];
-        draw_text(&mut canvas, 8, 8, 0, 0, 1, "I", [255, 255, 255]);
+        draw_aceris_pixel_text(
+            &mut canvas,
+            8,
+            8,
+            0,
+            0,
+            1,
+            "I",
+            [255, 255, 255],
+            TextWeight::Regular,
+        );
         let at = (0usize * 8 + 1) * 4;
         assert!(canvas[at] > 180 && canvas[at] < 255);
         assert_eq!(canvas[at + 3], 255);
