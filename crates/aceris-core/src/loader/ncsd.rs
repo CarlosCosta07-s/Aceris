@@ -301,6 +301,7 @@ pub enum NcsdExecutableLoadError {
         expected_size: usize,
         actual_size: usize,
     },
+    KeyStore(ncch::key_store::NcchKeyStoreError),
     ExtendedHeaderIntegrity(ncch::NcchIntegrityError),
     ExtendedHeaderParse(ncch::extended_header::ExtendedHeaderError),
     ProcessLayout(process::Arm11ProcessLayoutError),
@@ -333,6 +334,9 @@ impl fmt::Display for NcsdExecutableLoadError {
                 formatter,
                 "ExeFS .code has {actual_size} bytes, expected {expected_size} from the extended header"
             ),
+            Self::KeyStore(error) => {
+                write!(formatter, "NCCH caller key material is unavailable: {error}")
+            }
             Self::ExtendedHeaderIntegrity(error) => {
                 write!(formatter, "NCCH extended-header integrity failed: {error}")
             }
@@ -360,6 +364,7 @@ impl fmt::Display for NcsdExecutableLoadError {
 impl std::error::Error for NcsdExecutableLoadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::KeyStore(error) => Some(error),
             Self::ExtendedHeaderIntegrity(error) => Some(error),
             Self::ExtendedHeaderParse(error) => Some(error),
             Self::ProcessLayout(error) => Some(error),
@@ -474,6 +479,17 @@ impl<R: Read + Seek> NcsdNcchReader<R> {
         )
     }
 
+    /// Prepares the executable using KeyX slots and seeds from a caller-owned store.
+    pub fn prepare_arm11_executable_image_with_key_store(
+        self,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> std::result::Result<PreparedArm11Image, NcsdExecutableLoadError> {
+        let keys = key_store
+            .derive_keys(&self.header)
+            .map_err(NcsdExecutableLoadError::KeyStore)?;
+        self.prepare_arm11_executable_image(keys.menu_info, keys.content)
+    }
+
     /// Loads the verified executable image into a bootstrap ARM11 address space.
     ///
     /// This is the single Rust entry point for NCSD partition -> NCCH/ExeFS ->
@@ -493,6 +509,41 @@ impl<R: Read + Seek> NcsdNcchReader<R> {
         let prepared = self.prepare_arm11_executable_image(menu_info_key, content_key)?;
         process::Arm11CodeAddressSpace::from_prepared(prepared)
             .map_err(NcsdExecutableLoadError::ProcessLayout)
+    }
+
+    /// Loads the ARM11 address space using caller-provided KeyX and SEEDDB material.
+    pub fn load_arm11_address_space_with_key_store(
+        self,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> std::result::Result<process::Arm11CodeAddressSpace, NcsdExecutableLoadError> {
+        let prepared = self.prepare_arm11_executable_image_with_key_store(key_store)?;
+        process::Arm11CodeAddressSpace::from_prepared(prepared)
+            .map_err(NcsdExecutableLoadError::ProcessLayout)
+    }
+
+    /// Opens the decrypted RomFS region as a bounded stream.
+    ///
+    /// The content key must have been derived from the NCCH content keyslot
+    /// and (when present) the title seed. The stream begins at RomFS byte zero.
+    pub fn into_decrypted_romfs_region_reader(
+        self,
+        content_key: [u8; ncch::crypto::AES_BLOCK_SIZE],
+    ) -> std::result::Result<
+        Option<(ncch::crypto::NcchCtrReader<NcsdPartitionReader<R>>, u64)>,
+        ncch::crypto::NcchCtrReaderError,
+    > {
+        let Some(region) = self.header.romfs else {
+            return Ok(None);
+        };
+        let reader = self
+            .header
+            .open_decrypted_region_reader(
+                self.reader,
+                ncch::crypto::NcchCtrRegion::RomFs,
+                content_key,
+            )?
+            .ok_or(ncch::crypto::NcchCtrReaderError::EmptyRegion)?;
+        Ok(Some((reader, region.size_bytes)))
     }
 
     /// Returns the raw RomFS region (IVFC header included) as a bounded reader.
@@ -831,6 +882,16 @@ impl<R: Read + Seek> NcsdImageReader<R> {
     ) -> std::result::Result<process::Arm11CodeAddressSpace, NcsdImageReaderError> {
         self.open_primary_ncch()?
             .load_arm11_address_space(menu_info_key, content_key)
+            .map_err(NcsdImageReaderError::ExecutableLoad)
+    }
+
+    /// Loads the primary ARM11 image using caller-provided KeyX and SEEDDB material.
+    pub fn load_primary_arm11_address_space_with_key_store(
+        self,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> std::result::Result<process::Arm11CodeAddressSpace, NcsdImageReaderError> {
+        self.open_primary_ncch()?
+            .load_arm11_address_space_with_key_store(key_store)
             .map_err(NcsdImageReaderError::ExecutableLoad)
     }
 
