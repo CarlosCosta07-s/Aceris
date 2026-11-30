@@ -2287,6 +2287,7 @@ impl Library {
         height: u32,
         scale: f32,
         logical_height: f32,
+        background: Option<&[u8]>,
     ) {
         if self.ui_preferences.wallpaper_enabled {
             responsive_vertical_gradient(
@@ -2301,6 +2302,9 @@ impl Library {
                 self.theme_color(brand::PURPLE_LIGHT),
                 self.theme_color(brand::SURFACE_BASE),
             );
+            if let Some(background) = background {
+                responsive_blend_background(frame, width, height, background);
+            }
         } else {
             responsive_fill(
                 frame,
@@ -3835,7 +3839,7 @@ impl Library {
         if portrait {
             self.render_portrait(frame, width, height, scale, logical_height);
         } else {
-            self.render_landscape(frame, width, height, scale, logical_height);
+            self.render_landscape(frame, width, height, scale, logical_height, background);
         }
         true
     }
@@ -5278,6 +5282,7 @@ impl Library {
         height: u32,
         scale: f32,
         logical_height: f32,
+        background: Option<&[u8]>,
     ) {
         let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale).min(4);
         let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
@@ -5285,7 +5290,7 @@ impl Library {
         let home_entries = self.home_entries();
         let center_x = (ui::home::SIDEBAR_WIDTH + 1000.0) * 0.5;
 
-        self.render_console_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height, background);
         responsive_fill(
             frame,
             width as usize,
@@ -5730,6 +5735,7 @@ impl Library {
         height: u32,
         scale: f32,
         logical_height: f32,
+        background: Option<&[u8]>,
     ) {
         let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale).min(4);
         let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
@@ -5744,7 +5750,7 @@ impl Library {
             .max(1.0) as usize;
         let visible_items = visible_rows * ui::library::GRID_COLUMNS;
 
-        self.render_console_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height, background);
         render_console_sidebar(
             frame,
             width,
@@ -6353,6 +6359,7 @@ impl Library {
         height: u32,
         scale: f32,
         logical_height: f32,
+        background: Option<&[u8]>,
     ) {
         let vertical_scale = (logical_height / 600.0).clamp(0.68, 1.0);
         let vertical = |value: f32| value * vertical_scale;
@@ -6361,7 +6368,7 @@ impl Library {
         let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale * vertical_scale);
         let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
 
-        self.render_console_background(frame, width, height, scale, logical_height);
+        self.render_console_background(frame, width, height, scale, logical_height, background);
         render_console_sidebar(
             frame,
             width,
@@ -7214,6 +7221,7 @@ impl Library {
         height: u32,
         scale: f32,
         logical_height: f32,
+        background: Option<&[u8]>,
     ) {
         let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale);
         let text_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
@@ -7235,7 +7243,7 @@ impl Library {
         let home_entries = self.home_entries();
 
         if self.page == LibraryPage::Home {
-            self.render_console_home(frame, width, height, scale, logical_height);
+            self.render_console_home(frame, width, height, scale, logical_height, background);
             return;
         }
         if matches!(
@@ -7245,11 +7253,11 @@ impl Library {
                 | LibraryPage::Recent
                 | LibraryPage::Homebrew
         ) {
-            self.render_console_collection(frame, width, height, scale, logical_height);
+            self.render_console_collection(frame, width, height, scale, logical_height, background);
             return;
         }
         if self.page == LibraryPage::Settings {
-            self.render_console_settings(frame, width, height, scale, logical_height);
+            self.render_console_settings(frame, width, height, scale, logical_height, background);
             return;
         }
 
