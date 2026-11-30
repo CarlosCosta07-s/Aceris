@@ -10,7 +10,7 @@ use aceris_common::Error as CoreError;
 
 use crate::{
     game_identity::GameIdentity,
-    loader::ImageFormat,
+    loader::{ImageFormat, crypto_config::UserCryptoConfig},
     save_state::SaveStateIdentity,
     save_state_identity::{SaveStateIdentityError, identity_from_image_path},
     system::System,
@@ -39,8 +39,21 @@ pub fn load_executable_file_with_identity(
     system: &mut System,
     path: &Path,
 ) -> Result<LoadedImageIdentity, LoadIdentifiedImageError> {
+    load_executable_file_with_identity_and_crypto_config(
+        system,
+        path,
+        &UserCryptoConfig::default(),
+    )
+}
+
+/// Loads an executable with caller-provided crypto material and records identity.
+pub fn load_executable_file_with_identity_and_crypto_config(
+    system: &mut System,
+    path: &Path,
+    crypto: &UserCryptoConfig,
+) -> Result<LoadedImageIdentity, LoadIdentifiedImageError> {
     let format = system
-        .load_executable_file(path)
+        .load_executable_file_with_crypto_config(path, crypto)
         .map_err(LoadIdentifiedImageError::Load)?;
     identity_for_loaded_image(path, format, system.game_identity())
 }
