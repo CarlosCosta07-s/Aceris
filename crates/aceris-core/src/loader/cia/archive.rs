@@ -313,6 +313,14 @@ impl<R: Read + Seek> CiaArchiveReader<R> {
         &self.contents
     }
 
+    /// Returns the original seekable archive source after validation.
+    ///
+    /// This lets the caller create a new, independently-owned bounded reader
+    /// for another content region without retaining a borrow of this archive.
+    pub fn into_reader(self) -> R {
+        self.reader
+    }
+
     /// Returns the location of a selected content index.
     pub fn content_location(&self, content_index: u16) -> Option<CiaContentLocation> {
         self.contents
