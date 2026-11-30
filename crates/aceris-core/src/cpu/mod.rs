@@ -20,9 +20,11 @@ mod psr;
 mod shifter;
 pub(crate) mod state;
 mod thumb;
+mod thumb_block_cache;
 mod vfp;
 
 pub use block_cache::BlockCacheStats;
+pub use thumb_block_cache::ThumbBlockCacheStats;
 pub use condition::Condition;
 pub use cp15::Cp15;
 pub use mpcore_gic::{
@@ -161,6 +163,8 @@ pub struct Arm11Core {
     block_cache: block_cache::BlockCache,
     /// Decoded hot 16-bit Thumb arithmetic forms, keyed by instruction encoding.
     thumb_decode_cache: thumb::ThumbDecodeCache,
+    /// Straight-line Thumb blocks from bus-certified immutable executable text.
+    thumb_block_cache: thumb_block_cache::ThumbBlockCache,
     /// `r0`-`r15`. While an instruction executes, `r15` holds the address of
     /// that instruction; operand reads of `pc` add the pipeline offset.
     pub regs: [u32; 16],
@@ -382,6 +386,16 @@ impl Arm11Core {
     /// Returns and resets the block-cache counters for one profiling interval.
     pub fn take_block_cache_stats(&mut self) -> BlockCacheStats {
         self.block_cache.take_stats()
+    }
+
+    /// Returns a snapshot of immutable-text Thumb block-cache counters.
+    pub fn thumb_block_cache_stats(&self) -> ThumbBlockCacheStats {
+        self.thumb_block_cache.stats()
+    }
+
+    /// Returns and resets Thumb block-cache counters for one profiling interval.
+    pub fn take_thumb_block_cache_stats(&mut self) -> ThumbBlockCacheStats {
+        self.thumb_block_cache.take_stats()
     }
 
     /// Changes the active processor mode while preserving all banked registers.
@@ -707,6 +721,44 @@ impl Arm11Core {
                         }
                         if cached.ends_block {
                             break;
+                        }
+                    }
+                    continue;
+                }
+            }
+            if thumb {
+                let mode = self.cpsr.mode();
+                if let Some(block) = self.thumb_block_cache.block_for(
+                    pc,
+                    mode,
+                    bus,
+                    &mut self.thumb_decode_cache,
+                ) {
+                    for index in 0..block.len().min((budget - executed) as usize) {
+                        let Some(operation) = block.operation(index) else {
+                            break;
+                        };
+                        let instruction_pc = self.pc();
+                        if instruction_pc !=
+                            pc.wrapping_add((index as u32) * THUMB_INSTRUCTION_SIZE)
+                        {
+                            break;
+                        }
+                        self.branch_taken = false;
+                        let mut event = self.execute_thumb_fast_decoded(operation)?;
+                        if !self.branch_taken {
+                            self.regs[PC] =
+                                instruction_pc.wrapping_add(THUMB_INSTRUCTION_SIZE);
+                        }
+                        if std::mem::take(&mut self.exception_return_wakeup) {
+                            event = StepEvent::ExceptionReturn;
+                        }
+                        if event != StepEvent::Executed {
+                            return Ok((executed, FastRunExit::Event(event)));
+                        }
+                        executed += 1;
+                        if bus.take_interrupt_state_touched() {
+                            return Ok((executed, FastRunExit::Yield));
                         }
                     }
                     continue;
