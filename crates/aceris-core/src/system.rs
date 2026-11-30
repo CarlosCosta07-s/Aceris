@@ -19,6 +19,7 @@ use crate::hid::{
 };
 use crate::input::InputState;
 use crate::loader::cia::{CiaArchiveReader, TicketCommonKeyStore, tmd::CONTENT_TYPE_ENCRYPTED};
+use crate::loader::crypto_config::UserCryptoConfig;
 use crate::loader::ncsd::ncch::{self, crypto::AES_BLOCK_SIZE};
 use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryStateError};
 use crate::loader::ncsd::session::gsp_service::{
@@ -736,19 +737,36 @@ impl System {
         self.load_3dsx_reader(File::open(path)?)
     }
 
-    /// Loads an executable format supported by the current launch path.
+    /// Loads an executable with caller-owned NCCH, ticket and SEEDDB material.
     ///
-    /// NoCrypto NCSD cartridges, clear CIA boot contents and standard 3DSX
-    /// homebrew files share the same ARM11 session and frame execution path.
-    pub fn load_executable_file(&mut self, path: &Path) -> Result<ImageFormat> {
+    /// NCSD/CCI and CIA images use their key-store launch paths; NoCrypto
+    /// content does not require populated stores. 3DSX homebrew remains
+    /// keyless. Keys are read-only inputs and are not persisted by System.
+    pub fn load_executable_file_with_crypto_config(
+        &mut self,
+        path: &Path,
+        crypto: &UserCryptoConfig,
+    ) -> Result<ImageFormat> {
         match loader::identify_file(path)? {
-            ImageFormat::Ncsd => self.load_ncsd_no_crypto_file(path),
-            ImageFormat::Cia => self.load_cia_no_crypto_file(path),
+            ImageFormat::Ncsd => self.load_ncsd_file_with_key_store(path, crypto.ncch_keys()),
+            ImageFormat::Cia => self.load_cia_file_with_key_stores(
+                path,
+                crypto.ticket_keys(),
+                crypto.ncch_keys(),
+            ),
             ImageFormat::ThreeDsx => self.load_3dsx_file(path),
             _ => Err(Error::Unimplemented(
                 "execution loading is not implemented for this image format",
             )),
         }
+    }
+
+    /// Loads an executable using empty caller-owned key stores.
+    ///
+    /// NoCrypto NCSD/CIA content and standard 3DSX homebrew continue to work.
+    /// Encrypted content reports which user-provided key material is missing.
+    pub fn load_executable_file(&mut self, path: &Path) -> Result<ImageFormat> {
+        self.load_executable_file_with_crypto_config(path, &UserCryptoConfig::default())
     }
 
     /// Loads the boot NCCH from a CIA when both CIA and NCCH content are clear.
