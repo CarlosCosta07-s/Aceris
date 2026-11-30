@@ -11551,7 +11551,7 @@ mod tests {
         let content_key_x =
             test_key_x_for_normal_key(content_key, header.signature_key_y);
         let aes_keys = format!(
-            "slot0x3DKeyX={}\\ncommon0={}\\nslot0x2CKeyX={}\\nslot0x25KeyX={}\\n",
+            "slot0x3DKeyX={}\ncommon0={}\nslot0x2CKeyX={}\nslot0x25KeyX={}\n",
             test_key_as_hex(ticket_key_x),
             test_key_as_hex(common_key_y),
             test_key_as_hex(menu_info_key_x),
