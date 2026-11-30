@@ -3141,3 +3141,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - O teste sintético capture_commands_require_the_matching_acquired_unit verifica as duas unidades: possuir somente a unidade oposta não permite alterar endereço/tamanho nem limpar o estado; possuir o bit exato permite o comando de configuração.
 - Limite: unidades de captura continuam como bookkeeping; DMA/captura real e o formato de PlaySoundDirectly/Offset3 não foram implementados nem inferidos. Esta correção não representa gravação ou reprodução de áudio por captura.
 - Código e teste em crates/aceris-core/src/csnd.rs; somente Rust e main. A validação de CI deste commit deve determinar o status de build/testes.
+
+
+## Diagnóstico Android API 36 — corrigir verificação da pasta de jogos (30/11/2026, ChatGPT)
+
+- A execução API 36 do workflow [46453547849](https://github.com/CarlosCosta07-s/Aceris/actions/runs/46453547849) inicializou a NativeActivity, apresentou o primeiro frame e confirmou `Shared storage access: granted`. O job falhou somente na última asserção do script, que exigia a pasta pública legada `/sdcard/Aceris/games`.
+- `frontends/android/src/native_activity.rs::games_directory` usa o `external_data_path` fornecido pelo Android (fallback para `internal_data_path`) e cria `<external files>/games`. No emulador API 36, o Logcat mostrou `/storage/emulated/0/Android/data/org.aceris.emulator/files/games`; a pasta esperada pelo script não era a que o app realmente utiliza.
+- Corrigido `.github/scripts/android-emulator-diag.sh` para extrair o caminho da mensagem `Games directory:` e verificar se esse diretório existe. Nenhum caminho de armazenamento do produto foi alterado.
+- Atualizado `docs/ANDROID_STARTUP_DIAGNOSTICS.md` para registrar que o diagnóstico verifica a pasta app-specific, não a pasta pública antiga.
+- API 30 e API 34 passaram na mesma execução; API 36 passou por boot, primeiro frame e estado de permissão antes da asserção incorreta. A nova versão do script ainda precisa ser validada por uma nova execução do workflow.

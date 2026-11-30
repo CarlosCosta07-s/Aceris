@@ -77,12 +77,21 @@ else
   fail=1
 fi
 
-if adb shell ls /sdcard/Aceris/games >/dev/null 2>&1; then
-  echo "Public folder /sdcard/Aceris/games exists"
-else
-  echo "::error::/sdcard/Aceris/games was not created"
-  fail=1
-fi
+GAMES_DIR=$(aceris_log | sed -n 's/^.*Games directory: //p' | tail -n 1 | tr -d '\r')
+case "$GAMES_DIR" in
+  */games)
+    if adb shell "test -d \"$GAMES_DIR\""; then
+      echo "App-reported games directory exists: $GAMES_DIR"
+    else
+      echo "::error::App-reported games directory does not exist: $GAMES_DIR"
+      fail=1
+    fi
+    ;;
+  *)
+    echo "::error::Aceris did not report a valid games directory: ${GAMES_DIR:-marker not found}"
+    fail=1
+    ;;
+esac
 
 echo "=== logcat (Aceris / crash related)"
 adb logcat -d | grep -E "Aceris|aceris|AndroidRuntime|FATAL|linker|ActivityManager.*(org.aceris|died)|#[0-9]{2} pc" | tail -300
