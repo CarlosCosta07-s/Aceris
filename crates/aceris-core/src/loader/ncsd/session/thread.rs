@@ -30,6 +30,10 @@ pub const ALL_PROCESSORS_ID: i32 = -1;
 /// Processor ID meaning the process default core.
 pub const DEFAULT_PROCESSOR_ID: i32 = -2;
 
+/// The Old 3DS system core. Applications may create threads there (commonly
+/// after APT SetAppCpuTimeLimit); they are time-sliced on the emulated core.
+pub const SYSTEM_PROCESSOR_ID: i32 = 1;
+
 /// Internal identifier used by the bootstrap thread.
 pub const MAIN_THREAD_ID: ThreadId = ThreadId(1);
 
@@ -437,8 +441,10 @@ impl Arm11ThreadScheduler {
     /// Processor ID 0 selects the currently modelled application core.
     /// Processor ID -1 allows any processor; with one emulated core it resolves
     /// to core 0. Processor ID -2 resolves to the process default (currently
-    /// core 0). Other processor IDs are rejected rather than pretending that
-    /// multiple application cores are already emulated.
+    /// core 0). Processor ID 1 (the Old 3DS system core) is accepted and its
+    /// thread is time-sliced on core 0, as long-standing HLE emulators do, so
+    /// titles that move work to the system core keep running. New 3DS cores
+    /// 2 and 3 are rejected because no New 3DS profile is emulated.
     ///
     /// The caller must validate that the entrypoint is executable and that the
     /// supplied stack range is mapped writable before starting this thread.
@@ -452,9 +458,10 @@ impl Arm11ThreadScheduler {
     ) -> std::result::Result<ThreadId, ThreadSchedulerError> {
         let priority = validate_priority(priority)?;
         let resolved_processor_id = match processor_id {
-            APPLICATION_PROCESSOR_ID | ALL_PROCESSORS_ID | DEFAULT_PROCESSOR_ID => {
-                APPLICATION_PROCESSOR_ID
-            }
+            APPLICATION_PROCESSOR_ID
+            | SYSTEM_PROCESSOR_ID
+            | ALL_PROCESSORS_ID
+            | DEFAULT_PROCESSOR_ID => APPLICATION_PROCESSOR_ID,
             other => return Err(ThreadSchedulerError::UnsupportedProcessorId(other)),
         };
 
@@ -1021,8 +1028,24 @@ mod tests {
     fn rejects_unavailable_processor_ids() {
         let mut scheduler = scheduler();
         assert_eq!(
-            scheduler.create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, 1),
-            Err(ThreadSchedulerError::UnsupportedProcessorId(1))
+            scheduler.create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, 2),
+            Err(ThreadSchedulerError::UnsupportedProcessorId(2))
+        );
+        assert_eq!(
+            scheduler.create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, 3),
+            Err(ThreadSchedulerError::UnsupportedProcessorId(3))
+        );
+    }
+
+    #[test]
+    fn system_core_threads_are_time_sliced_on_the_application_core() {
+        let mut scheduler = scheduler();
+        let id = scheduler
+            .create_thread(0x0020_0000, 0, 0x2000_1000, 0x20, SYSTEM_PROCESSOR_ID)
+            .unwrap();
+        assert_eq!(
+            scheduler.thread_info(id).unwrap().processor_id,
+            APPLICATION_PROCESSOR_ID
         );
     }
 

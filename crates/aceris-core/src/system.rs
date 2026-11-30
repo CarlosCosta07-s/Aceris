@@ -320,6 +320,9 @@ pub struct System {
     lenient_unimplemented: bool,
     /// srv: notification semaphore, subscriptions and pending notification IDs.
     srv_notifications: SrvNotifications,
+    /// GPU I/O registers written through GSP WriteHWRegs*, keyed by the byte
+    /// offset from 0x1EB00000 (physical 0x10400000 block).
+    gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -764,6 +767,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         self.cpu = Arm11Core::new();
         Ok(format)
@@ -800,6 +804,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         Ok(ImageFormat::ThreeDsx)
     }
@@ -932,6 +937,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
         // whatever the previous game had attached.
@@ -1034,6 +1040,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1143,6 +1150,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
@@ -1420,6 +1428,7 @@ impl System {
         self.pending_gsp_acquires.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
+        self.gsp_hw_regs.clear();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
         Ok(ImageFormat::Ncsd)
@@ -4352,6 +4361,148 @@ impl System {
         }
     }
 
+    /// GSP register and configuration commands that are not part of the GX
+    /// queue: WriteHWRegs (0x0001), WriteHWRegsWithMask (0x0002),
+    /// WriteHWRegRepeat (0x0003), ReadHWRegs (0x0004) and accepted settings
+    /// (0x0010, 0x0018, 0x0019, 0x001A, 0x001C, 0x001E, 0x001F). Command IDs
+    /// and error codes follow public 3dbrew tables; register writes are stored
+    /// and read back but do not yet drive LCD/transfer side effects.
+    fn dispatch_gsp_register_request(
+        &mut self,
+        message: IpcMessage<'_>,
+    ) -> Result<Option<Vec<u32>>> {
+        const ERR_REGS_OUT_OF_RANGE_OR_MISALIGNED: u32 = 0xE0E0_2A01;
+        const ERR_REGS_MISALIGNED: u32 = 0xE0E0_2BF2;
+        const ERR_REGS_INVALID_SIZE: u32 = 0xE0E0_2BEC;
+        const REGISTER_SPACE: u32 = 0x0042_0000;
+        const MAX_TRANSFER: u32 = 0x80;
+
+        let header = message.header().raw();
+        let command = header >> 16;
+        let reply = |code: u32| vec![(header & 0xFFFF_0000) | 0x40, code];
+        let validate = |offset: u32, size: u32| -> std::result::Result<(), u32> {
+            if offset & 3 != 0 || size & 3 != 0 {
+                return Err(ERR_REGS_MISALIGNED);
+            }
+            if size == 0 || size > MAX_TRANSFER {
+                return Err(ERR_REGS_INVALID_SIZE);
+            }
+            if offset >= REGISTER_SPACE || offset + size > REGISTER_SPACE {
+                return Err(ERR_REGS_OUT_OF_RANGE_OR_MISALIGNED);
+            }
+            Ok(())
+        };
+        match command {
+            0x0001..=0x0003 => {
+                let parameters = message.normal_parameters();
+                let (Some(&offset), Some(&size)) = (parameters.first(), parameters.get(1)) else {
+                    return Ok(Some(reply(RESULT_INVALID_ENUM)));
+                };
+                if let Err(code) = validate(offset, size) {
+                    return Ok(Some(reply(code)));
+                }
+                let buffers: Vec<u32> = match message.translation_parameters() {
+                    Ok(translations) => translations
+                        .iter()
+                        .filter_map(|parameter| match parameter {
+                            crate::loader::ncsd::session::ipc::IpcTranslationParameter::StaticBuffer {
+                                source_address,
+                                ..
+                            } => Some(*source_address),
+                            _ => None,
+                        })
+                        .collect(),
+                    Err(_) => return Ok(Some(reply(RESULT_INVALID_ENUM))),
+                };
+                let needed = if command == 0x0002 { 2 } else { 1 };
+                if buffers.len() < needed {
+                    return Ok(Some(reply(RESULT_INVALID_ENUM)));
+                }
+                let Some(session) = self.ncsd_session.as_mut() else {
+                    return Ok(Some(reply(RESULT_INVALID_HANDLE)));
+                };
+                let words = (size / 4) as usize;
+                let mut data = vec![0u32; words];
+                let mut mask = vec![u32::MAX; words];
+                for (index, word) in data.iter_mut().enumerate() {
+                    match session.read_memory_u32(buffers[0] + index as u32 * 4) {
+                        Ok(value) => *word = value,
+                        Err(_) => return Ok(Some(reply(RESULT_INVALID_ADDRESS))),
+                    }
+                }
+                if command == 0x0002 {
+                    for (index, word) in mask.iter_mut().enumerate() {
+                        match session.read_memory_u32(buffers[1] + index as u32 * 4) {
+                            Ok(value) => *word = value,
+                            Err(_) => return Ok(Some(reply(RESULT_INVALID_ADDRESS))),
+                        }
+                    }
+                }
+                for (index, (value, mask)) in data.iter().zip(mask.iter()).enumerate() {
+                    // WriteHWRegRepeat writes every word to the same register.
+                    let register = if command == 0x0003 {
+                        offset
+                    } else {
+                        offset + index as u32 * 4
+                    };
+                    let old = self.gsp_hw_regs.get(&register).copied().unwrap_or(0);
+                    self.gsp_hw_regs
+                        .insert(register, (old & !mask) | (value & mask));
+                }
+                Ok(Some(reply(0)))
+            }
+            0x0004 => {
+                let parameters = message.normal_parameters();
+                let (Some(&offset), Some(&size)) = (parameters.first(), parameters.get(1)) else {
+                    return Ok(Some(reply(RESULT_INVALID_ENUM)));
+                };
+                if let Err(code) = validate(offset, size) {
+                    return Ok(Some(reply(code)));
+                }
+                let Some(session) = self.ncsd_session.as_mut() else {
+                    return Ok(Some(reply(RESULT_INVALID_HANDLE)));
+                };
+                // The receiving static buffer 0 lives in the caller's TLS.
+                let Some(tls) = session.current_tls_address() else {
+                    return Ok(Some(reply(RESULT_INVALID_HANDLE)));
+                };
+                let (Ok(descriptor), Ok(address)) = (
+                    session.read_memory_u32(tls + 0x180),
+                    session.read_memory_u32(tls + 0x184),
+                ) else {
+                    return Ok(Some(reply(RESULT_INVALID_ADDRESS)));
+                };
+                if descriptor & 0xF != 2 || (descriptor >> 14) < size {
+                    return Ok(Some(reply(ERR_REGS_INVALID_SIZE)));
+                }
+                for index in 0..size / 4 {
+                    let value = self
+                        .gsp_hw_regs
+                        .get(&(offset + index * 4))
+                        .copied()
+                        .unwrap_or(0);
+                    if session
+                        .write_memory_u32(address + index * 4, value)
+                        .is_err()
+                    {
+                        return Ok(Some(reply(RESULT_INVALID_ADDRESS)));
+                    }
+                }
+                Ok(Some(vec![0x0004_0042, 0, (size << 14) | 2, address]))
+            }
+            // ImportDisplayCaptureInfo: two screens x (left, right, format, stride).
+            0x0018 => {
+                let mut words = vec![0x0018_0240, 0];
+                words.extend([0u32; 8]);
+                Ok(Some(words))
+            }
+            // SetAxiConfigQoSMode, Save/RestoreVramSysArea, SetLedForceOff,
+            // SetInternalPriorities, StoreDataCache: accepted.
+            0x0010 | 0x0019 | 0x001A | 0x001C | 0x001E | 0x001F => Ok(Some(reply(0))),
+            _ => Ok(None),
+        }
+    }
+
     fn dispatch_gsp_request(
         &mut self,
         service_handle: u32,
@@ -4396,13 +4547,17 @@ impl System {
             };
             return Ok(vec![(header & 0xFFFF_0000) | 0x40, result]);
         }
+        if let Some(reply) = self.dispatch_gsp_register_request(message)? {
+            return Ok(reply);
+        }
         let request = match decode_gsp_ipc_request(&message_words(message)) {
             Ok(request) => request,
             Err(_) => {
-                return Ok(vec![
-                    (message.header().raw() & 0xFFFF_0000) | 0x40,
+                return Ok(self.unimplemented_command(
+                    "gsp::Gpu",
+                    message.header().raw(),
                     RESULT_INVALID_ENUM,
-                ]);
+                ));
             }
         };
 
@@ -4924,10 +5079,12 @@ impl System {
             // reference renderer, but publish pixels from the PICA fragment
             // pipeline before returning to GSP. This makes an immediately
             // following DisplayTransfer observe the completed color target.
-            let (result, flushed) = {
+            let skip_failed_draws = self.lenient_unimplemented;
+            let (result, flushed, skipped) = {
                 let session = self
                     .pica_fragment_render_session
                     .get_or_insert_with(|| PicaFragmentRenderSession::new(settings));
+                session.set_skip_failed_draws(skip_failed_draws);
                 let result = session.execute_command_list(
                     &mut self.gpu,
                     &words,
@@ -4938,8 +5095,12 @@ impl System {
                     },
                 );
                 let flushed = session.flush(&mut self.physical_memory);
-                (result, flushed)
+                (result, flushed, session.take_skipped_reasons())
             };
+            for reason in skipped {
+                self.unhandled
+                    .insert(format!("PICA200 draw skipped: {reason}"));
+            }
 
             let (report, render) = result.map_err(|error| {
                 Error::Io(io::Error::new(
@@ -7449,6 +7610,93 @@ mod tests {
             vec![0x000A_0040, 0]
         );
         assert!(!system.publish_srv_notification(0x100));
+    }
+
+    #[test]
+    fn gsp_hw_register_commands_write_mask_repeat_and_read_back() {
+        let (mut system, _, _) = srv_test_system();
+        let tls = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap();
+        let (data, mask, out) = (tls + 0x200, tls + 0x240, tls + 0x280);
+        let write = |system: &mut System, address: u32, words: &[u32]| {
+            for (index, word) in words.iter().enumerate() {
+                system
+                    .ncsd_session
+                    .as_mut()
+                    .unwrap()
+                    .write_memory_u32(address + index as u32 * 4, *word)
+                    .unwrap();
+            }
+        };
+        let call = |system: &mut System, words: &[u32]| {
+            system
+                .dispatch_gsp_register_request(IpcMessage::decode(words).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        // WriteHWRegs: two words at offset 0x400468 (framebuffer registers).
+        write(&mut system, data, &[0x1111_1111, 0x2222_2222]);
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x0001_0082, 0x0040_0468, 8, (8 << 14) | 0x402, data]
+            ),
+            vec![0x0001_0040, 0]
+        );
+        // WriteHWRegsWithMask changes only the masked nibbles.
+        write(&mut system, data, &[0xABCD_EF01]);
+        write(&mut system, mask, &[0x0000_FFFF]);
+        assert_eq!(
+            call(
+                &mut system,
+                &[
+                    0x0002_0084,
+                    0x0040_0468,
+                    4,
+                    (4 << 14) | 0x402,
+                    data,
+                    (4 << 14) | 0x802,
+                    mask
+                ]
+            ),
+            vec![0x0002_0040, 0]
+        );
+        // WriteHWRegRepeat leaves the last word in the register.
+        write(&mut system, data, &[1, 2, 3]);
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x0003_0082, 0x0040_0470, 12, (12 << 14) | 0x402, data]
+            ),
+            vec![0x0003_0040, 0]
+        );
+        // ReadHWRegs returns the values through receive static buffer 0.
+        write(&mut system, tls + 0x180, &[(0x80 << 14) | 2, out]);
+        assert_eq!(
+            call(&mut system, &[0x0004_0080, 0x0040_0468, 12]),
+            vec![0x0004_0042, 0, (12 << 14) | 2, out]
+        );
+        let session = system.ncsd_session.as_mut().unwrap();
+        assert_eq!(session.read_memory_u32(out).unwrap(), 0x1111_EF01);
+        assert_eq!(session.read_memory_u32(out + 4).unwrap(), 0x2222_2222);
+        assert_eq!(session.read_memory_u32(out + 8).unwrap(), 3);
+        // Misaligned and oversized requests are rejected.
+        assert_eq!(
+            call(&mut system, &[0x0004_0080, 0x0040_0469, 4])[1],
+            0xE0E0_2BF2
+        );
+        assert_eq!(
+            call(&mut system, &[0x0004_0080, 0x0040_0468, 0x100])[1],
+            0xE0E0_2BEC
+        );
+        assert_eq!(
+            call(&mut system, &[0x001E_0080, 0, 0]),
+            vec![0x001E_0040, 0]
+        );
     }
 
     #[test]

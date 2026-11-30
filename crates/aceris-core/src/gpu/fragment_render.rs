@@ -68,7 +68,16 @@ pub struct PicaFragmentRenderSession {
     reload_on_next_draw: bool,
     totals: PicaRenderReport,
     draws_rendered: u64,
+    /// When set, a draw that fails (unsupported geometry-shader primitive,
+    /// texture type, malformed state) is skipped and counted instead of
+    /// aborting the rest of the command list.
+    skip_failed_draws: bool,
+    skipped_draws: u64,
+    skipped_reasons: std::collections::BTreeSet<String>,
 }
+
+/// Distinct skip reasons kept for diagnostics.
+const MAX_SKIPPED_REASONS: usize = 32;
 
 impl PicaFragmentRenderSession {
     pub fn new(settings: PicaRenderSettings) -> Self {
@@ -79,7 +88,27 @@ impl PicaFragmentRenderSession {
             reload_on_next_draw: true,
             totals: PicaRenderReport::default(),
             draws_rendered: 0,
+            skip_failed_draws: false,
+            skipped_draws: 0,
+            skipped_reasons: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Skips failing draws instead of stopping the command list (see field docs).
+    pub fn set_skip_failed_draws(&mut self, skip: bool) {
+        self.skip_failed_draws = skip;
+    }
+
+    /// Number of draws skipped because they could not be rendered.
+    pub fn skipped_draws(&self) -> u64 {
+        self.skipped_draws
+    }
+
+    /// Takes the distinct reasons recorded for skipped draws.
+    pub fn take_skipped_reasons(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.skipped_reasons)
+            .into_iter()
+            .collect()
     }
 
     pub fn totals(&self) -> PicaRenderReport {
@@ -279,7 +308,17 @@ impl PicaFragmentRenderSession {
         let before = self.totals;
         let command_report = pica.execute_command_list_with_draws(words, |pica, request| {
             let vertex_base = resolve_vertex_base(pica, request);
-            self.draw(pica, request, memory, vertex_base).map(|_| ())
+            match self.draw(pica, request, memory, vertex_base) {
+                Ok(_) => Ok(()),
+                Err(error) if self.skip_failed_draws => {
+                    self.skipped_draws = self.skipped_draws.saturating_add(1);
+                    if self.skipped_reasons.len() < MAX_SKIPPED_REASONS {
+                        self.skipped_reasons.insert(error.to_string());
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
         })?;
         let after = self.totals;
         let render_delta = PicaRenderReport {
@@ -388,6 +427,55 @@ fn render_report(report: PicaFragmentRasterReport) -> PicaRenderReport {
         depth_rejected_pixels: report.depth_rejected_pixels,
         stencil_rejected_pixels: report.stencil_rejected_pixels,
         executed_instructions: report.executed_instructions,
+    }
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+    use crate::gpu::draw::{REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
+    use crate::gpu::index::REG_NUMVERTICES;
+
+    /// Command list: geometry-shader primitive mode, then one draw-arrays.
+    fn geometry_draw_list() -> Vec<u32> {
+        let write = |register: u16, value: u32| [value, 0x000F_0000 | u32::from(register)];
+        let mut words = Vec::new();
+        words.extend(write(REG_PRIMITIVE_CONFIG, 0x300));
+        words.extend(write(REG_NUMVERTICES, 3));
+        words.extend(write(REG_DRAWARRAYS, 1));
+        words
+    }
+
+    fn settings() -> PicaRenderSettings {
+        PicaRenderSettings {
+            clip_depth_range: Default::default(),
+            default_color: [255; 4],
+        }
+    }
+
+    #[test]
+    fn failing_draws_abort_by_default_and_are_skipped_when_enabled() {
+        let words = geometry_draw_list();
+        let mut memory = GpuPhysicalMemory::new();
+
+        let mut strict = PicaFragmentRenderSession::new(settings());
+        let mut pica = Pica200::new();
+        assert!(matches!(
+            strict.execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0)),
+            Err(PicaCommandListRunError::Draw(_))
+        ));
+
+        let mut lenient = PicaFragmentRenderSession::new(settings());
+        lenient.set_skip_failed_draws(true);
+        let mut pica = Pica200::new();
+        assert!(
+            lenient
+                .execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0))
+                .is_ok()
+        );
+        assert_eq!(lenient.skipped_draws(), 1);
+        assert_eq!(lenient.take_skipped_reasons().len(), 1);
+        assert!(lenient.take_skipped_reasons().is_empty());
     }
 }
 

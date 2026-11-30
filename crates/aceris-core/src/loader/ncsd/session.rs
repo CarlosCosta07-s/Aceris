@@ -7803,23 +7803,24 @@ mod tests {
             thread::APPLICATION_PROCESSOR_ID
         );
 
-        let mut unsupported_core =
+        // An exheader ideal processor of 1 (system core) is accepted and the
+        // thread is time-sliced on the emulated application core.
+        let mut system_core =
             test_session_with_program_and_data_and_memory_type_and_ideal_processor(
                 &[(0, 0xEF00_0008)],
                 1,
                 1,
             );
         {
-            let core = unsupported_core.scheduler.current_core_mut().unwrap();
+            let core = system_core.scheduler.current_core_mut().unwrap();
             core.regs[0] = APPLICATION_MINIMUM_PRIORITY as u32;
             core.regs[1] = 0x0010_0000;
             core.regs[2] = 0;
             core.regs[3] = 0x0020_2000;
             core.regs[4] = (-2i32) as u32;
         }
-        unsupported_core.run_instructions(1).unwrap();
-        assert_eq!(unsupported_core.core().regs[0], RESULT_INVALID_ENUM);
-        assert_eq!(unsupported_core.scheduler.thread_count(), 1);
+        system_core.run_instructions(1).unwrap();
+        assert_eq!(system_core.scheduler.thread_count(), 2);
     }
 
     #[test]
