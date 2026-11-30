@@ -60,6 +60,27 @@ pub struct Entry {
     pub path: PathBuf,
 }
 
+/// Cached artwork used by the game library. Embedded SMDH icons and user
+/// supplied cover images share the same renderer and are loaded off the frame path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CoverImage {
+    width: u16,
+    height: u16,
+    pixels_rgba8: Vec<u8>,
+    is_custom_art: bool,
+}
+
+impl From<SmdhIcon> for CoverImage {
+    fn from(icon: SmdhIcon) -> Self {
+        Self {
+            width: icon.width,
+            height: icon.height,
+            pixels_rgba8: icon.pixels_rgba8,
+            is_custom_art: false,
+        }
+    }
+}
+
 /// Which launcher page is currently visible.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LibraryPage {
@@ -176,6 +197,8 @@ enum UiTheme {
     Midnight,
     Ocean,
     Forest,
+    Graphite,
+    Sunset,
 }
 impl UiTheme {
     const fn next(self) -> Self {
@@ -183,7 +206,9 @@ impl UiTheme {
             Self::Aceris => Self::Midnight,
             Self::Midnight => Self::Ocean,
             Self::Ocean => Self::Forest,
-            Self::Forest => Self::Aceris,
+            Self::Forest => Self::Graphite,
+            Self::Graphite => Self::Sunset,
+            Self::Sunset => Self::Aceris,
         }
     }
     const fn id(self) -> &'static str {
@@ -192,6 +217,8 @@ impl UiTheme {
             Self::Midnight => "midnight",
             Self::Ocean => "ocean",
             Self::Forest => "forest",
+            Self::Graphite => "graphite",
+            Self::Sunset => "sunset",
         }
     }
     const fn label(self) -> &'static str {
@@ -200,6 +227,8 @@ impl UiTheme {
             Self::Midnight => "Aceris Midnight",
             Self::Ocean => "Aceris Ocean",
             Self::Forest => "Aceris Forest",
+            Self::Graphite => "Aceris Graphite",
+            Self::Sunset => "Aceris Sunset",
         }
     }
 }
@@ -312,6 +341,8 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("theme", "midnight") if theme.is_none() => theme = Some(UiTheme::Midnight),
             ("theme", "ocean") if theme.is_none() => theme = Some(UiTheme::Ocean),
             ("theme", "forest") if theme.is_none() => theme = Some(UiTheme::Forest),
+            ("theme", "graphite") if theme.is_none() => theme = Some(UiTheme::Graphite),
+            ("theme", "sunset") if theme.is_none() => theme = Some(UiTheme::Sunset),
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
@@ -423,7 +454,7 @@ pub enum VirtualControlEditScope {
 #[derive(Clone, Debug)]
 pub struct Library {
     entries: Vec<Entry>,
-    smdh_icons: HashMap<PathBuf, SmdhIcon>,
+    cover_images: HashMap<PathBuf, CoverImage>,
     /// Localized SMDH title metadata, loaded alongside icons and never during rendering.
     smdh_titles: HashMap<PathBuf, SmdhApplicationTitle>,
     selected: usize,
@@ -1097,15 +1128,15 @@ fn scan_path_identity(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Loads SMDH artwork and localized title metadata once when the library is
+/// Loads embedded metadata and optional user-supplied cover art once when the library is
 /// built or refreshed. Rendering never performs disk I/O.
-fn load_smdh_caches(
+fn load_game_art_cache(
     entries: &[Entry],
 ) -> (
-    HashMap<PathBuf, SmdhIcon>,
+    HashMap<PathBuf, CoverImage>,
     HashMap<PathBuf, SmdhApplicationTitle>,
 ) {
-    let mut icons = HashMap::new();
+    let mut images = HashMap::new();
     let mut titles = HashMap::new();
     for entry in entries {
         let extension = entry
@@ -1128,10 +1159,150 @@ fn load_smdh_caches(
             if let Some(title) = metadata.first_available_title() {
                 titles.insert(entry.path.clone(), title.clone());
             }
-            icons.insert(entry.path.clone(), metadata.large_icon);
+            images.insert(entry.path.clone(), CoverImage::from(metadata.large_icon));
+        }
+        if let Some(cover) = load_user_cover_image(&entry.path) {
+            images.insert(entry.path.clone(), cover);
         }
     }
-    (icons, titles)
+    (images, titles)
+}
+
+/// Replaces file-name labels with the game's embedded short title when available.
+/// Titles without SMDH metadata keep their original file name.
+fn apply_smdh_titles(entries: &mut [Entry], titles: &HashMap<PathBuf, SmdhApplicationTitle>) {
+    for entry in entries.iter_mut() {
+        if let Some(title) = titles
+            .get(&entry.path)
+            .map(|metadata| metadata.short_description.trim())
+            .filter(|title| !title.is_empty())
+        {
+            entry.title = title.to_owned();
+        }
+    }
+    entries.sort_by(|left, right| {
+        left.title
+            .to_lowercase()
+            .cmp(&right.title.to_lowercase())
+            .then_with(|| {
+                left.path
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .cmp(&right.path.to_string_lossy().to_lowercase())
+            })
+    });
+}
+
+const MAX_COVER_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_COVER_DIMENSION: usize = 2048;
+const MAX_COVER_PIXELS: usize = 4_194_304;
+
+/// Looks for artwork named game.cover.bmp or covers/game.bmp beside a game.
+fn load_user_cover_image(game_path: &Path) -> Option<CoverImage> {
+    let mut candidates = vec![
+        game_path.with_extension("cover.bmp"),
+        game_path.with_extension("cover.BMP"),
+    ];
+    if let (Some(parent), Some(stem)) = (game_path.parent(), game_path.file_stem()) {
+        let stem = stem.to_string_lossy();
+        candidates.push(parent.join("covers").join(format!("{stem}.bmp")));
+        candidates.push(parent.join("covers").join(format!("{stem}.BMP")));
+    }
+
+    for candidate in candidates {
+        let Ok(metadata) = fs::metadata(&candidate) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.len() > MAX_COVER_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        if let Some(image) = parse_bmp_cover(&bytes) {
+            return Some(image);
+        }
+    }
+    None
+}
+
+fn read_bmp_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let end = offset.checked_add(2)?;
+    Some(u16::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
+}
+
+fn read_bmp_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let end = offset.checked_add(4)?;
+    Some(u32::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
+}
+
+/// Decodes bounded, uncompressed 24-bit or 32-bit BMP artwork into RGBA8.
+fn parse_bmp_cover(bytes: &[u8]) -> Option<CoverImage> {
+    if bytes.get(..2)? != b"BM" {
+        return None;
+    }
+    let pixel_offset = usize::try_from(read_bmp_u32(bytes, 10)?).ok()?;
+    let dib_size = usize::try_from(read_bmp_u32(bytes, 14)?).ok()?;
+    if dib_size < 40 {
+        return None;
+    }
+    let header_end = 14usize.checked_add(dib_size)?;
+    if header_end > bytes.len() || pixel_offset < header_end {
+        return None;
+    }
+
+    let width = i32::from_le_bytes(bytes.get(18..22)?.try_into().ok()?);
+    let signed_height = i32::from_le_bytes(bytes.get(22..26)?.try_into().ok()?);
+    let planes = read_bmp_u16(bytes, 26)?;
+    let bits_per_pixel = read_bmp_u16(bytes, 28)?;
+    let compression = read_bmp_u32(bytes, 30)?;
+    if width <= 0 || signed_height == 0 || planes != 1 || compression != 0 {
+        return None;
+    }
+    if !matches!(bits_per_pixel, 24 | 32) {
+        return None;
+    }
+
+    let width = width as usize;
+    let height = signed_height.checked_abs()? as usize;
+    if width > MAX_COVER_DIMENSION || height > MAX_COVER_DIMENSION {
+        return None;
+    }
+    let pixel_count = width.checked_mul(height)?;
+    if pixel_count == 0 || pixel_count > MAX_COVER_PIXELS {
+        return None;
+    }
+
+    let bytes_per_pixel = usize::from(bits_per_pixel / 8);
+    let row_bytes = width.checked_mul(bytes_per_pixel)?;
+    let row_stride = row_bytes.checked_add(3)? & !3;
+    let pixel_data_length = row_stride.checked_mul(height)?;
+    let pixel_data_end = pixel_offset.checked_add(pixel_data_length)?;
+    if pixel_data_end > bytes.len() {
+        return None;
+    }
+
+    let mut pixels_rgba8 = vec![0; pixel_count.checked_mul(4)?];
+    let top_down = signed_height < 0;
+    for y in 0..height {
+        let source_y = if top_down { y } else { height - 1 - y };
+        let source_row = pixel_offset + source_y * row_stride;
+        for x in 0..width {
+            let source = source_row + x * bytes_per_pixel;
+            let target = (y * width + x) * 4;
+            pixels_rgba8[target] = bytes[source + 2];
+            pixels_rgba8[target + 1] = bytes[source + 1];
+            pixels_rgba8[target + 2] = bytes[source];
+            pixels_rgba8[target + 3] = 255;
+        }
+    }
+
+    Some(CoverImage {
+        width: u16::try_from(width).ok()?,
+        height: u16::try_from(height).ok()?,
+        pixels_rgba8,
+        is_custom_art: true,
+    })
 }
 
 /// Extracts and validates SMDH from the standard ExeFS icon of a cleartext
@@ -1169,7 +1340,7 @@ fn load_3dsx_smdh(path: &Path) -> Option<Smdh> {
 }
 
 impl Library {
-    pub fn new(entries: Vec<Entry>, directory_label: String) -> Self {
+    pub fn new(mut entries: Vec<Entry>, directory_label: String) -> Self {
         let directory = PathBuf::from(&directory_label);
         let settings_directory = directory.join(".aceris");
         let scan_config = LibraryScanConfig::single_directory(directory.clone());
@@ -1188,7 +1359,8 @@ impl Library {
         }
 
         let favorites = favorite_ids.into_iter().collect();
-        let (smdh_icons, smdh_titles) = load_smdh_caches(&entries);
+        let (cover_images, smdh_titles) = load_game_art_cache(&entries);
+        apply_smdh_titles(&mut entries, &smdh_titles);
         let performance_mode = load_performance_mode(&settings_directory);
         let gamepad_deadzone_percent = load_gamepad_deadzone_percent(&settings_directory);
         let virtual_controls_visible = load_virtual_controls_visible(&settings_directory);
@@ -1203,7 +1375,7 @@ impl Library {
         font::set_typeface(ui_preferences.typeface);
         Self {
             entries,
-            smdh_icons,
+            cover_images,
             smdh_titles,
             selected: 0,
             first_visible: 0,
@@ -2346,6 +2518,28 @@ impl Library {
                 brand::BORDER => 0x4C7151,
                 _ => color,
             },
+            UiTheme::Graphite => match color {
+                brand::PURPLE_LIGHT => 0x3D4251,
+                brand::SURFACE_BASE => 0x11151B,
+                brand::SURFACE_HEADER => 0x1A2029,
+                brand::SURFACE_PANEL => 0x232C38,
+                brand::SURFACE_CARD => 0x2B3542,
+                brand::SURFACE_RAISED => 0x364354,
+                brand::SURFACE_BUTTON => 0x33404F,
+                brand::BORDER => 0x4B5D70,
+                _ => color,
+            },
+            UiTheme::Sunset => match color {
+                brand::PURPLE_LIGHT => 0x714454,
+                brand::SURFACE_BASE => 0x201723,
+                brand::SURFACE_HEADER => 0x2C1D30,
+                brand::SURFACE_PANEL => 0x3A263B,
+                brand::SURFACE_CARD => 0x4A3045,
+                brand::SURFACE_RAISED => 0x5D3A52,
+                brand::SURFACE_BUTTON => 0x57354A,
+                brand::BORDER => 0x86556C,
+                _ => color,
+            },
         }
     }
 
@@ -2848,7 +3042,8 @@ impl Library {
     /// Re-scans every configured game folder without restarting the application.
     pub fn reload(&mut self) {
         self.entries = scan_games_from_config(&self.scan_config);
-        (self.smdh_icons, self.smdh_titles) = load_smdh_caches(&self.entries);
+        (self.cover_images, self.smdh_titles) = load_game_art_cache(&self.entries);
+        apply_smdh_titles(&mut self.entries, &self.smdh_titles);
         self.selected = 0;
         self.first_visible = 0;
         self.status = Some(format!(
@@ -4157,7 +4352,7 @@ impl Library {
                     100.0,
                     120.0,
                     entry,
-                    self.smdh_icons.get(&entry.path),
+                    self.cover_images.get(&entry.path),
                     small_scale,
                 );
                 responsive_text(
@@ -4332,7 +4527,7 @@ impl Library {
                         112.0,
                         164.0,
                         entry,
-                        self.smdh_icons.get(&entry.path),
+                        self.cover_images.get(&entry.path),
                         index == self.selected && self.home_focus == HomeFocus::Games,
                         self.is_favorite(entry),
                         self.is_recent(entry),
@@ -5621,7 +5816,7 @@ impl Library {
                 150.0,
                 120.0,
                 entry,
-                self.smdh_icons.get(&entry.path),
+                self.cover_images.get(&entry.path),
                 label_scale,
             );
             responsive_text_centered(
@@ -5734,7 +5929,7 @@ impl Library {
                     ui::home::GAME_CARD_WIDTH,
                     card_height,
                     entry,
-                    self.smdh_icons.get(&entry.path),
+                    self.cover_images.get(&entry.path),
                     index == self.selected && self.home_focus == HomeFocus::Games,
                     self.is_favorite(entry),
                     self.is_recent(entry),
@@ -6300,7 +6495,7 @@ impl Library {
                     ui::library::GRID_CARD_WIDTH,
                     ui::library::GRID_CARD_HEIGHT,
                     entry,
-                    self.smdh_icons.get(&entry.path),
+                    self.cover_images.get(&entry.path),
                     index == self.selected,
                     self.is_favorite(entry),
                     self.is_recent(entry),
@@ -6348,7 +6543,7 @@ impl Library {
                     40.0,
                     40.0,
                     entry,
-                    self.smdh_icons.get(&entry.path),
+                    self.cover_images.get(&entry.path),
                     label_scale,
                 );
                 responsive_text(
@@ -6403,7 +6598,7 @@ impl Library {
                 ui::library::details_art_size(logical_height),
                 ui::library::details_art_size(logical_height),
                 entry,
-                self.smdh_icons.get(&entry.path),
+                self.cover_images.get(&entry.path),
                 label_scale,
             );
             responsive_text_centered(
@@ -7757,7 +7952,7 @@ impl Library {
                     156.0,
                     156.0,
                     entry,
-                    self.smdh_icons.get(&entry.path),
+                    self.cover_images.get(&entry.path),
                     small_scale,
                 );
                 responsive_fill(
@@ -7999,7 +8194,7 @@ impl Library {
                         ui::home::GAME_CARD_WIDTH,
                         card_height,
                         entry,
-                        self.smdh_icons.get(&entry.path),
+                        self.cover_images.get(&entry.path),
                         index == self.selected && self.home_focus == HomeFocus::Games,
                         self.is_favorite(entry),
                         self.is_recent(entry),
@@ -8987,7 +9182,7 @@ impl Library {
                         54.0,
                         38.0,
                         entry,
-                        self.smdh_icons.get(&entry.path),
+                        self.cover_images.get(&entry.path),
                         small_scale,
                     );
                     responsive_text(
@@ -9057,7 +9252,7 @@ impl Library {
                         card_width,
                         card_height,
                         entry,
-                        self.smdh_icons.get(&entry.path),
+                        self.cover_images.get(&entry.path),
                         index == self.selected,
                         self.is_favorite(entry),
                         text_scale,
@@ -9308,7 +9503,7 @@ impl Library {
                         ui::library::details_art_size(logical_height),
                         ui::library::details_art_size(logical_height),
                         entry,
-                        self.smdh_icons.get(&entry.path),
+                        self.cover_images.get(&entry.path),
                         small_scale,
                     );
                     responsive_text_centered(
@@ -9741,7 +9936,7 @@ fn render_cover_art(
     cover_width: f32,
     cover_height: f32,
     entry: &Entry,
-    smdh_icon: Option<&SmdhIcon>,
+    cover_image: Option<&CoverImage>,
     text_scale: usize,
 ) {
     let (base, accent, highlight) = cover_palette(&entry.title);
@@ -9769,25 +9964,39 @@ fn render_cover_art(
         base,
     );
 
-    if let Some(icon) = smdh_icon {
-        let icon_size = cover_width.min(cover_height) * 0.72;
-        let icon_x = x + (cover_width - icon_size) * 0.5;
-        let icon_y = y + (cover_height - icon_size) * 0.5;
-        responsive_rounded_fill(
-            frame,
-            width as usize,
-            height as usize,
-            icon_x - 5.0,
-            icon_y - 5.0,
-            icon_size + 10.0,
-            icon_size + 10.0,
-            scale,
-            10.0,
-            brand::SURFACE_RAISED,
-        );
-        draw_smdh_icon(
-            frame, width, height, scale, icon_x, icon_y, icon_size, icon_size, icon,
-        );
+    if let Some(image) = cover_image {
+        if image.is_custom_art {
+            draw_cover_image(
+                frame,
+                width,
+                height,
+                scale,
+                x + 1.0,
+                y + 1.0,
+                (cover_width - 2.0).max(0.0),
+                (cover_height - 2.0).max(0.0),
+                image,
+            );
+        } else {
+            let icon_size = cover_width.min(cover_height) * 0.72;
+            let icon_x = x + (cover_width - icon_size) * 0.5;
+            let icon_y = y + (cover_height - icon_size) * 0.5;
+            responsive_rounded_fill(
+                frame,
+                width as usize,
+                height as usize,
+                icon_x - 5.0,
+                icon_y - 5.0,
+                icon_size + 10.0,
+                icon_size + 10.0,
+                scale,
+                10.0,
+                brand::SURFACE_RAISED,
+            );
+            draw_cover_image(
+                frame, width, height, scale, icon_x, icon_y, icon_size, icon_size, image,
+            );
+        }
         return;
     }
 
@@ -9905,7 +10114,7 @@ fn render_home_game_tile(
     card_width: f32,
     card_height: f32,
     entry: &Entry,
-    smdh_icon: Option<&SmdhIcon>,
+    cover_image: Option<&CoverImage>,
     selected: bool,
     favorite: bool,
     recent: bool,
@@ -9972,7 +10181,7 @@ fn render_home_game_tile(
             cover_size,
             cover_size,
             entry,
-            smdh_icon,
+            cover_image,
             small_scale,
         );
         if recent {
@@ -10104,7 +10313,7 @@ fn render_home_game_tile(
             76.0,
             76.0,
             entry,
-            smdh_icon,
+            cover_image,
             small_scale,
         );
 
@@ -10224,7 +10433,7 @@ fn render_home_game_tile(
         card_width - 18.0,
         cover_height,
         entry,
-        smdh_icon,
+        cover_image,
         small_scale,
     );
     let compact_badges = card_width < 150.0;
@@ -10342,7 +10551,7 @@ fn render_library_tile(
     card_width: f32,
     card_height: f32,
     entry: &Entry,
-    smdh_icon: Option<&SmdhIcon>,
+    cover_image: Option<&CoverImage>,
     selected: bool,
     favorite: bool,
     text_scale: usize,
@@ -10384,8 +10593,8 @@ fn render_library_tile(
     const COVER_SIZE: f32 = 108.0;
     let cover_x = x + (card_width - COVER_SIZE) * 0.5;
     let cover_y = y + 8.0;
-    if let Some(icon) = smdh_icon {
-        draw_smdh_icon(
+    if let Some(icon) = cover_image {
+        draw_cover_image(
             frame, width, height, scale, cover_x, cover_y, COVER_SIZE, COVER_SIZE, icon,
         );
     } else {
@@ -10566,7 +10775,7 @@ fn responsive_blend_background(frame: &mut [u8], width: u32, height: u32, backgr
 
 /// Draws a cached, square SMDH icon into a logical rectangle without stretching it.
 #[allow(clippy::too_many_arguments)]
-fn draw_smdh_icon(
+fn draw_cover_image(
     frame: &mut [u8],
     width: u32,
     height: u32,
@@ -10575,7 +10784,7 @@ fn draw_smdh_icon(
     y: f32,
     target_width: f32,
     target_height: f32,
-    icon: &SmdhIcon,
+    icon: &CoverImage,
 ) {
     let source_width = usize::from(icon.width);
     let source_height = usize::from(icon.height);
@@ -11401,7 +11610,7 @@ fn render_console_game_card(
     card_width: f32,
     card_height: f32,
     entry: &Entry,
-    smdh_icon: Option<&SmdhIcon>,
+    cover_image: Option<&CoverImage>,
     selected: bool,
     favorite: bool,
     recent: bool,
@@ -11446,7 +11655,7 @@ fn render_console_game_card(
         card_width - 10.0,
         (card_height - 50.0).max(120.0),
         entry,
-        smdh_icon,
+        cover_image,
         small_scale,
     );
 
@@ -12047,19 +12256,85 @@ mod tests {
         library
     }
 
+    fn tiny_bmp_cover() -> Vec<u8> {
+        let mut bytes = vec![0u8; 70];
+        bytes[..2].copy_from_slice(b"BM");
+        let file_size = bytes.len() as u32;
+        bytes[2..6].copy_from_slice(&file_size.to_le_bytes());
+        bytes[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bytes[18..22].copy_from_slice(&2i32.to_le_bytes());
+        bytes[22..26].copy_from_slice(&2i32.to_le_bytes());
+        bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
+        bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
+        bytes[30..34].copy_from_slice(&0u32.to_le_bytes());
+        bytes[34..38].copy_from_slice(&16u32.to_le_bytes());
+        bytes[54..70].copy_from_slice(&[
+            255, 0, 0, 255, 255, 255, 0, 0,
+            0, 0, 255, 0, 255, 0, 0, 0,
+        ]);
+        bytes
+    }
+
     #[test]
-    fn smdh_icon_renderer_scales_rgba_pixels_without_distorting_aspect_ratio() {
-        let icon = SmdhIcon {
+    fn decodes_local_bmp_cover_art_with_correct_row_order_and_colors() {
+        let image = parse_bmp_cover(&tiny_bmp_cover()).unwrap();
+        assert_eq!((image.width, image.height), (2, 2));
+        assert!(image.is_custom_art);
+        assert_eq!(&image.pixels_rgba8[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&image.pixels_rgba8[4..8], &[0, 255, 0, 255]);
+        assert_eq!(&image.pixels_rgba8[8..12], &[0, 0, 255, 255]);
+        assert_eq!(&image.pixels_rgba8[12..16], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn rejects_unsupported_or_truncated_bmp_cover_art() {
+        let mut unsupported = tiny_bmp_cover();
+        unsupported[28..30].copy_from_slice(&8u16.to_le_bytes());
+        assert!(parse_bmp_cover(&unsupported).is_none());
+
+        let mut truncated = tiny_bmp_cover();
+        truncated.truncate(60);
+        assert!(parse_bmp_cover(&truncated).is_none());
+    }
+
+    #[test]
+    fn library_uses_custom_bmp_sidecar_artwork() {
+        let dir = std::env::temp_dir().join(format!("aceris-cover-sidecar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let game_path = dir.join("Pokemon Ultra Sun.3ds");
+        fs::write(&game_path, b"fixture").unwrap();
+        fs::write(game_path.with_extension("cover.bmp"), tiny_bmp_cover()).unwrap();
+
+        let library = Library::new(
+            vec![Entry {
+                title: "Pokemon Ultra Sun".into(),
+                path: game_path.clone(),
+            }],
+            dir.display().to_string(),
+        );
+        let cover = library.cover_images.get(&game_path).unwrap();
+        assert!(cover.is_custom_art);
+        assert_eq!((cover.width, cover.height), (2, 2));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cover_image_renderer_scales_rgba_pixels_without_distorting_aspect_ratio() {
+        let icon = CoverImage {
             width: 2,
             height: 2,
             pixels_rgba8: vec![
                 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
             ],
+            is_custom_art: false,
         };
         let (width, height) = (4u32, 4u32);
         let mut frame = vec![0u8; width as usize * height as usize * 4];
 
-        draw_smdh_icon(&mut frame, width, height, 1.0, 0.0, 0.0, 4.0, 4.0, &icon);
+        draw_cover_image(&mut frame, width, height, 1.0, 0.0, 0.0, 4.0, 4.0, &icon);
 
         let pixel = |x: usize, y: usize| {
             let offset = (y * width as usize + x) * 4;
@@ -12084,7 +12359,7 @@ mod tests {
             }],
             dir.display().to_string(),
         );
-        assert!(!library.smdh_icons.contains_key(&game_path));
+        assert!(!library.cover_images.contains_key(&game_path));
 
         let mut smdh = vec![0u8; SMDH_FILE_SIZE];
         smdh[..4].copy_from_slice(b"SMDH");
@@ -12100,12 +12375,14 @@ mod tests {
         fs::write(dir.join("homebrew.smdh"), smdh).unwrap();
 
         library.reload();
-        assert_eq!(library.smdh_icons.len(), 1);
+        assert_eq!(library.cover_images.len(), 1);
         assert_eq!(library.smdh_titles.len(), 1);
         let scanned_game_path = &library.entries.first().unwrap().path;
-        let icon = library.smdh_icons.get(scanned_game_path).unwrap();
+        let icon = library.cover_images.get(scanned_game_path).unwrap();
         assert_eq!((icon.width, icon.height), (48, 48));
         assert_eq!(&icon.pixels_rgba8[..4], &[255, 0, 0, 255]);
+        assert!(!icon.is_custom_art);
+        assert_eq!(library.entries[0].title, "Aceris Homebrew");
         let title = library.smdh_titles.get(scanned_game_path).unwrap();
         assert_eq!(title.short_description, "Aceris Homebrew");
         assert_eq!(title.publisher, "OpenAI Test Studio");
@@ -12137,7 +12414,7 @@ mod tests {
             dir.display().to_string(),
         );
 
-        assert!(library.smdh_icons.is_empty());
+        assert!(library.cover_images.is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
