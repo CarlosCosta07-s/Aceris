@@ -14038,6 +14038,7 @@ mod tests {
             [0x0010_0040, RESULT_INVALID_ADDRESS]
         );
         assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 32);
+        write_tls_static_buffer(&mut system, 0, 2, count_buffer);
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
