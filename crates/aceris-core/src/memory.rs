@@ -118,6 +118,15 @@ pub trait Bus {
         self.read32(addr)
     }
 
+    /// Fetches one halfword speculatively while compiling immutable instruction blocks.
+    ///
+    /// The default assumes instruction reads do not latch guest-visible state.
+    /// Buses that record faults or other architectural side effects must override
+    /// this method and restore that state before returning.
+    fn fetch16_speculative(&mut self, addr: u32) -> Option<u16> {
+        self.fetch16(addr).ok()
+    }
+
     /// Fetches a word speculatively while compiling immutable instruction blocks.
     ///
     /// The default assumes instruction reads do not latch guest-visible state.
