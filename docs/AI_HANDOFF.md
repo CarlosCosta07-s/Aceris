@@ -3177,3 +3177,11 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Testes sintéticos `pcm8_sample_address_overflow_never_wraps_to_low_memory` e `pcm16_second_sample_byte_overflow_does_not_wrap` cobrem o estouro do endereço base + cursor e do segundo byte PCM16.
 - Esta proteção não altera o formato válido de áudio nem prova compatibilidade em hardware ou jogos comerciais. A CI do commit ainda precisa concluir.
 - Nenhuma ROM, firmware ou amostra derivada de jogo foi usada.
+
+
+## CSND — recarga do estado IMA-ADPCM no bloco de loop (30/11/2026, ChatGPT)
+
+- Adicionado o teste integrado `ima_adpcm_loop_state_reload_obeys_command_d`: prepara o estado inicial pelo comando 0xB, o estado do segundo bloco pelo comando 0xC, alterna a recarga pelo comando 0xD, inicia um canal IMA-ADPCM em modo Repeat e renderiza até a transição de bloco.
+- Com a recarga ligada, o preditor/índice do segundo bloco são restaurados antes de decodificar a primeira amostra do loop; com a recarga desligada, a sequência mantém o estado produzido pelo bloco anterior.
+- A semântica testada corresponde à documentação pública CSND Shared Memory: o comando 0xC configura o estado do segundo bloco e o bit 31, controlado por 0xD, determina se o estado é recarregado na repetição. Referência consultada em 30/11/2026: https://docs.mikage.app/CSND_Shared_Memory/ (seções Command 0xC e Command 0xD).
+- Teste sintético apenas; não representa validação em hardware nem compatibilidade com jogos. A CI deste commit precisa concluir.

@@ -1133,6 +1133,67 @@ mod tests {
     }
 
     #[test]
+    fn ima_adpcm_loop_state_reload_obeys_command_d() {
+        fn state_after_loop(reload: bool) -> u32 {
+            let memory = FlatMemory {
+                base: BASE,
+                bytes: vec![0x00],
+            };
+            let mut unit = SoundUnit::new();
+            let mut block = vec![0u8; 0x400];
+
+            put_command(
+                &mut block,
+                0,
+                0x20,
+                0x00B,
+                [12, (-2000i16) as u16 as u32, 5, 0, 0, 0],
+            );
+            put_command(
+                &mut block,
+                0x20,
+                0x40,
+                0x00C,
+                [12, 1200, 30, 0, 0, 0],
+            );
+            put_command(
+                &mut block,
+                0x40,
+                0x60,
+                0x00D,
+                [12, u32::from(reload), 0, 0, 0, 0],
+            );
+            put_command(
+                &mut block,
+                0x60,
+                COMMAND_LIST_END,
+                0x00E,
+                [
+                    configure_flags(12, 2, 1, true, 2048),
+                    0x8000_8000,
+                    0,
+                    BASE,
+                    BASE,
+                    1,
+                ],
+            );
+
+            assert_eq!(unit.execute_command_list(&mut block, 0, &client()), 4);
+            let mut output = [0i16; 6];
+            unit.render(&memory, &mut output);
+            unit.channel(12).unwrap().adpcm_state()
+        }
+
+        let reloaded = state_after_loop(true);
+        assert_eq!(reloaded as u16 as i16, 1216);
+        assert_eq!((reloaded >> 16) & 0x7F, 29);
+
+        let continued = state_after_loop(false);
+        assert_eq!(continued as u16 as i16, -1997);
+        assert_eq!((continued >> 16) & 0x7F, 2);
+    }
+
+    #[test]
     fn pcm8_sample_address_overflow_never_wraps_to_low_memory() {
         let memory = FlatMemory {
             base: 0,
