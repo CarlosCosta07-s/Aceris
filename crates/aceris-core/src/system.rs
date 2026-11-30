@@ -3057,11 +3057,7 @@ impl System {
                 self.signal_dsp_semaphore()?;
                 Ok(ok)
             }
-            0x08 => Ok(vec![
-                0x0008_0080,
-                0,
-                self.dsp.last_semaphore & 0xFFFF,
-            ]),
+            0x08 => Ok(vec![0x0008_0080, 0, self.dsp.last_semaphore & 0xFFFF]),
             0x09 => {
                 self.dsp.last_semaphore &= !(param(0) & 0xFFFF);
                 Ok(ok)
