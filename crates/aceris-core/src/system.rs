@@ -3053,8 +3053,17 @@ impl System {
             0x03 => Ok(ok),                      // SendData
             0x04 => Ok(vec![0x0004_0080, 0, 1]), // SendDataIsEmpty
             0x07 => {
-                self.dsp.last_semaphore = param(0);
+                self.dsp.last_semaphore = param(0) & 0xFFFF;
                 self.signal_dsp_semaphore()?;
+                Ok(ok)
+            }
+            0x08 => Ok(vec![
+                0x0008_0080,
+                0,
+                self.dsp.last_semaphore & 0xFFFF,
+            ]),
+            0x09 => {
+                self.dsp.last_semaphore &= !(param(0) & 0xFFFF);
                 Ok(ok)
             }
             0x0C => {
@@ -12946,6 +12955,32 @@ mod tests {
         assert_eq!(&semaphore[..3], &[0x0016_0042, 0, 0]);
         let event = semaphore[3];
         assert_ne!(event, 0);
+
+        // Set/Get/ClearSemaphore operate on the guest-visible 16-bit value.
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0007_0040, 0xA5A5]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0007_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0008_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0008_0080, 0, 0xA5A5]
+        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0009_0040, 0x0505]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0009_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0008_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0008_0080, 0, 0xA0A0]
+        );
 
         // Before loading, the status register reads 0.
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
