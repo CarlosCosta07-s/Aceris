@@ -1,4 +1,4 @@
-# Inventário de funcionalidades do Azahar — revisão 29/11/2026
+# Inventário de funcionalidades do Azahar — revisão 30/11/2026
 
 > Auditoria de superfície funcional baseada em documentação pública, README, Wiki, changelogs e comportamento de uso descrito publicamente. Não é uma engenharia reversa do projeto e não declara que todos os recursos listados estão disponíveis em todas as plataformas ou em todas as versões.
 
@@ -14,12 +14,14 @@ A GPL-3.0 do Azahar é uma razão adicional para manter a fronteira de independ�
 
 ## 2. Versão de referência
 
-Na data desta revisão:
-- **2127.0.1 (estável):** publicada em 24/11/2026. Corrige reconhecimento de alguns formatos de arquivo no desktop e o pacote universal macOS ARM64.
-- **2127.1-rc1 (pré-lançamento):** publicada em 27/11/2026. É uma release candidate, não uma versão estável. Seu foco declarado é corrigir regressões de desempenho/estabilidade: reciclagem de superfícies no OpenGL, trabalho desnecessário do Vulkan com Skip Duplicate Frames, Anime4K no Vulkan, DLC em ROM Bundles e crash Android após suspender e reabrir o aplicativo.
-- **2127.0:** publicada em 23/11/2026. Introduziu ou consolidou, entre outras coisas, configurações por aplicativo no Android, ADPF, FastInterp para ambientes sem JIT, ROM Bundles, 3GX v3 e melhorias de latência, áudio, GPU e GSP.
+Na data desta revisão, a referência estável mais recente é **Azahar 2127.1**, publicada em 29/11/2026. Ela substitui a 2127.0.1 como baseline de compatibilidade.
 
-O Aceris deve usar a release estável como baseline de comparação e acompanhar a RC apenas como fonte de regressões recentes a testar. Uma correção ainda em RC não deve ser tratada como comportamento estável confirmado.
+- **2127.1 (estável):** corrige regressões de reciclagem de superfícies OpenGL e trabalho redundante no Vulkan quando `Skip Duplicate Frames` está ativo; restaura a seleção de Anime4K no Vulkan; corrige DLC em ROM Bundles usados como cartucho; corrige persistência de configurações de depuração e vários problemas de ciclo de vida/entrada no Android, incluindo a retomada após background/foreground e o cálculo da área inicial de touch overlay.
+- **2127.0.1 (estável anterior):** publicada em 24/11/2026; corrigiu reconhecimento de alguns formatos de arquivo no desktop e o pacote universal macOS ARM64.
+- **2127.1-rc1 (27/11/2026):** release candidate anterior à 2127.1 estável. Seus itens relevantes foram incorporados à versão estável; não deve mais ser tratada como versão mais recente.
+- **2127.0 (23/11/2026):** introduziu ou consolidou configurações por aplicativo no Android, ADPF, FastInterp para ambientes sem JIT, ROM Bundles, 3GX v3 e melhorias de latência, áudio, GPU e GSP.
+
+Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos introduzidos na 2127.0 continuam relevantes, mas são requisitos independentes: não significam que o Aceris precise priorizar ROM Bundles, plugins ou multiplayer antes de conseguir iniciar e jogar um título comercial.
 
 ## 3. Inventário de superfície funcional
 
@@ -90,16 +92,16 @@ O Aceris deve usar a release estável como baseline de comparação e acompanhar
 
 ### 3.6 Robustez específica por plataforma
 
-O Azahar 2127.1-rc1 é especialmente útil como catálogo de problemas que precisam de regressão própria:
-- recicladores de superfície e buffers OpenGL;
+O Azahar 2127.1 estável confirma que esses pontos são regressões reais de produto, não apenas itens de uma RC:
+- reciclagem de superfícies e buffers OpenGL;
 - custo de skip de quadros duplicados no Vulkan;
 - disponibilidade de filtros por backend;
-- recuperação de sessão Android depois de background/foreground;
-- medição e safe-area da camada de controles touch;
-- carregar corretamente configurações e defaults;
-- dependências, ABI e caminhos de arquivo entre plataformas.
+- recuperação da sessão Android depois de background/foreground;
+- medição da área útil e safe-area dos controles touch;
+- persistência de configurações e defaults;
+- integridade de DLC dentro de ROM Bundles.
 
-Aceris deve transformar cada um desses temas em teste próprio, sem replicar patches: lifecycle Android, recriação de surface, driver/back-end selecionado, primeira imagem, tempo de apresentação, gamepad ligado durante boot e arquivo com caracteres Unicode.
+Aceris deve transformar cada tema aplicável em teste próprio, sem replicar patches: lifecycle Android, recriação de surface, driver/backend selecionado, primeira imagem, tempo de apresentação, gamepad conectado durante o boot, caminhos Unicode e consistência do conteúdo adicional.
 
 ## 4. Home do Aceris — referência visual separada do Azahar
 
@@ -115,13 +117,14 @@ O protótipo é referência de composição, proporção e hierarquia, não um a
 ## 5. Ordem realista para adotar a cobertura
 
 ### P0 — fazer um jogo comercial compatível chegar a uma sessão jogável
-1. Loader/NCCH/ExeFS, validação e diagnósticos sem bloquear a UI.
-2. Execução ARM11, kernel, scheduler, IPC e HLE dos serviços que o título exige.
-3. HID guest ponta a ponta.
-4. GSP/PICA200 até primeiro frame produzido pelo guest e duas telas estáveis.
-5. DSP/CSND até áudio audível e sincronizado.
-6. Filesystem e save data no fluxo normal do jogo.
-7. Baseline de CPU/GPU por plataforma e teste real em aparelho.
+1. **Loader e identidade do título:** NCSD/NCCH/ExeFS/RomFS/CIA com validação consistente de limites, hashes, Title ID e regiões; completar o caminho de conteúdo criptografado com material de chave fornecido pelo próprio usuário. Separar reconhecer, carregar, instalar e aplicar update/DLC — são etapas distintas.
+2. **Kernel ARM11 e sincronização:** fechar os SVCs exigidos pelo título, temporização, estados de thread, IRQ/timers e ciclo de vida de objetos. Resolver as lacunas estruturais de processos independentes, namespaces de handles e IPC request/reply/receive antes de expandir serviços dependentes disso.
+3. **Serviços HLE guiados por execução real:** completar somente os comandos necessários de `srv`, `fs`, `apt`, `cfg`, `am`, `hid`, `gsp`, `dsp` e `csnd`, usando ACL do exheader e traces guest para distinguir serviço ausente, negado, não inicializado e comando inválido. Não transformar stubs em sucesso fictício.
+4. **GPU PICA200/GSP:** provar a cadeia guest command → DMA/memória → vertex fetch/shader → clipping/rasterização/fragmentos → color/depth target → DisplayTransfer/scanout, com sincronização e interrupções corretas. O presenter `wgpu` atual não substitui esse pipeline.
+5. **HID ponta a ponta:** confirmar que botões, circle pad e touchscreen chegam à memória/serviço lidos pelo guest, com press/release, coordenadas e polling corretos.
+6. **Áudio audível:** completar e validar os caminhos `csnd:SND` e `dsp::DSP`, buffers, formatos, interrupções, mixagem, sincronização e saída host. A existência dos módulos não comprova áudio funcional em jogo.
+7. **Filesystem e progresso:** garantir RomFS, save data, extdata e SDMC com semântica suficiente para o título, persistência após reiniciar e erros corretos; completar instalação/updates/DLC quando os títulos escolhidos exigirem.
+8. **Desempenho e estabilidade:** medir sessão completa com MMU e serviços ativos em Release, no mesmo jogo/entrada/orçamento; depois medir PC x86-64 e Android ARM64 físicos. Benchmark sintético de CPU não é FPS de jogo.
 
 ### P1 — recursos de qualidade de uso
 1. Configuração por jogo com herança global e overrides versionados por Title ID.
@@ -153,4 +156,4 @@ A ordem é deliberada: não vamos implementar dezenas de opções decorativas ou
 - Wiki oficial (armazenamento Android, builds, dumping e compatibilidade): https://github.com/azahar-emu/azahar/wiki
 - Guia independente de uso (cheats, layouts e instalação; detalhes devem ser confirmados na versão oficial antes de virar especificação): https://www.owl3d.com/guides/azahar-emulator-setup
 
-**Conclusão:** "pegar tudo" significa inventariar os resultados e funcionalidades valiosas, não incorporar a implementação. O Aceris vai oferecer um conjunto comparável de recursos, mas com código, UI, assets, formato de dados internos e decisões de engenharia próprios.
+**Conclusão:** “paridade” deve significar equivalência de resultado para os recursos realmente implementados e testados, não reprodução da implementação nem promessa de que todo jogo comercial funcionará. O Aceris deve avançar por título e subsistema, com código, interfaces, testes, UI e decisões de engenharia próprios.
