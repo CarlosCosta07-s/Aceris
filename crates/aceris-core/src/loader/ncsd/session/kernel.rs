@@ -1311,6 +1311,18 @@ impl Arm11KernelObjectTable {
         removed
     }
 
+    /// Earliest pending timer deadline, if any timer is armed.
+    pub fn next_timer_deadline(&self) -> Option<u64> {
+        self.objects
+            .values()
+            .chain(self.retired_objects.values())
+            .filter_map(|object| match object {
+                KernelObject::Timer(timer) => timer.deadline_ns,
+                _ => None,
+            })
+            .min()
+    }
+
     /// Advances timers to the supplied virtual clock value.
     ///
     /// Auto-reset timers release at most one FIFO waiter per expiration. Sticky

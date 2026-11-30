@@ -673,6 +673,18 @@ impl Arm11ThreadScheduler {
         }
     }
 
+    /// Earliest wake deadline of a sleeping thread.
+    pub fn next_sleep_deadline(&self) -> Option<u64> {
+        self.threads
+            .iter()
+            .flatten()
+            .filter_map(|thread| match thread.info.state {
+                ThreadState::Sleeping { wake_deadline_ns } => Some(wake_deadline_ns),
+                _ => None,
+            })
+            .min()
+    }
+
     /// Advances virtual time and wakes every thread whose sleep deadline passed.
     pub fn advance_time(&mut self, nanoseconds: u64) -> Option<ThreadId> {
         self.virtual_time_ns = self.virtual_time_ns.saturating_add(nanoseconds);

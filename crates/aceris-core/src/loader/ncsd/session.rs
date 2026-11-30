@@ -2229,6 +2229,22 @@ impl Arm11ProcessSession {
         self.fast_dispatch = enabled;
     }
 
+    /// Earliest virtual time at which something wakes a thread: a sleep
+    /// deadline, an armed kernel timer or a WaitSynchronization timeout.
+    pub fn next_deadline_ns(&self) -> Option<u64> {
+        [
+            self.scheduler.next_sleep_deadline(),
+            self.kernel_objects.next_timer_deadline(),
+            self.wait_deadlines
+                .values()
+                .map(|(_, deadline)| *deadline)
+                .min(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
     /// Advances the virtual scheduler clock and wakes expired sleeping threads.
     ///
     /// This is an explicit virtual-time hook, not a claim that hardware timers

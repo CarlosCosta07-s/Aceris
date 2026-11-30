@@ -6768,23 +6768,16 @@ impl System {
                 } else {
                     0
                 };
-            let report = self.run_instructions(share)?;
+            let slice_ns = NOMINAL_FRAME_DURATION_NS / slices
+                + if slice + 1 == slices {
+                    NOMINAL_FRAME_DURATION_NS % slices
+                } else {
+                    0
+                };
+            let report = self.run_timed_slice(share, slice_ns)?;
             instructions_executed =
                 instructions_executed.saturating_add(report.instructions_executed);
             stop_reason = report.stop_reason;
-            {
-                let session = self.ncsd_session.as_mut().ok_or(Error::Unimplemented(
-                    "a prepared ARM11 process session is required for frame execution",
-                ))?;
-                let ns = NOMINAL_FRAME_DURATION_NS / slices
-                    + if slice + 1 == slices {
-                        NOMINAL_FRAME_DURATION_NS % slices
-                    } else {
-                        0
-                    };
-                session.advance_time(ns);
-                self.cpu = session.core().clone();
-            }
             if dsp_frames > 0 {
                 self.run_dsp_frame()?;
             }
@@ -6816,6 +6809,76 @@ impl System {
             lcd_screens_scanned_out,
             elapsed_virtual_time_ns: NOMINAL_FRAME_DURATION_NS,
             gsp_interrupt_deliveries,
+        })
+    }
+
+    /// Runs up to `budget` instructions inside a `slice_ns` window of virtual
+    /// time, then leaves the clock exactly `slice_ns` later.
+    ///
+    /// Virtual time follows the work done (one instruction is charged as one
+    /// 268 MHz cycle). When every thread is blocked, the clock jumps to the
+    /// next sleep/timer/timeout deadline inside the window and execution
+    /// continues, so a thread sleeping 1 ms runs about 16 times per frame
+    /// rather than once. This approximates cycle-driven timing; it is not
+    /// cycle-accurate.
+    fn run_timed_slice(&mut self, budget: usize, slice_ns: u64) -> Result<Arm11RunReport> {
+        let now = |system: &Self| {
+            system
+                .ncsd_session
+                .as_ref()
+                .map_or(0, |session| session.virtual_time_ns())
+        };
+        let advance = |system: &mut Self, nanoseconds: u64| -> Result<()> {
+            let session = system.ncsd_session.as_mut().ok_or(Error::Unimplemented(
+                "a prepared ARM11 process session is required for frame execution",
+            ))?;
+            if nanoseconds > 0 {
+                session.advance_time(nanoseconds);
+            }
+            system.cpu = session.core().clone();
+            Ok(())
+        };
+        let end = now(self).saturating_add(slice_ns);
+        let mut executed = 0u64;
+        let mut stop_reason = Arm11RunStopReason::InstructionBudgetExhausted;
+        loop {
+            let remaining = budget.saturating_sub(usize::try_from(executed).unwrap_or(usize::MAX));
+            if remaining == 0 {
+                break;
+            }
+            let report = self.run_instructions(remaining)?;
+            executed = executed.saturating_add(report.instructions_executed);
+            stop_reason = report.stop_reason;
+            let charged = (u128::from(report.instructions_executed) * 1_000_000_000
+                / u128::from(ARM11_TICKS_PER_SECOND)) as u64;
+            let current = now(self);
+            advance(self, charged.min(end.saturating_sub(current)))?;
+            if stop_reason != Arm11RunStopReason::NoRunnableThread {
+                if report.instructions_executed == 0
+                    || stop_reason != Arm11RunStopReason::InstructionBudgetExhausted
+                {
+                    break;
+                }
+                continue;
+            }
+            let current = now(self);
+            let deadline = self
+                .ncsd_session
+                .as_ref()
+                .and_then(|session| session.next_deadline_ns());
+            match deadline {
+                Some(deadline) if deadline < end => {
+                    // At least 1 ns so the clock always moves toward `end`.
+                    advance(self, deadline.saturating_sub(current).max(1))?;
+                }
+                _ => break,
+            }
+        }
+        let current = now(self);
+        advance(self, end.saturating_sub(current))?;
+        Ok(Arm11RunReport {
+            instructions_executed: executed,
+            stop_reason,
         })
     }
 
@@ -14928,6 +14991,41 @@ mod tests {
             f32::from_bits(session.read_memory_u32(SHARED_PAGE_BASE + 0x80).unwrap()),
             0.5
         );
+    }
+
+    #[test]
+    fn frames_wake_sleeping_threads_at_their_deadlines_inside_the_frame() {
+        // loop: r0:r1 = 0x100000 ns (~1.05 ms); r4 += 1; svcSleepThread; b loop
+        let program = [
+            0xE3A0_0601,
+            0xE3A0_1000,
+            0xE284_4001,
+            0xEF00_000A,
+            0xEAFF_FFFA,
+        ];
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_program_ncsd_cartridge_fixture_with_services(
+                    &program,
+                    &[],
+                )),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let start_tick = system.ncsd_session.as_ref().unwrap().system_tick();
+        let report = system.run_frame_with_budget(100_000).unwrap();
+        // 16.67 ms / 1.05 ms per sleep = 15-16 loop iterations of 5 instructions.
+        assert!(
+            (70..=90).contains(&report.instructions_executed),
+            "{} instructions",
+            report.instructions_executed
+        );
+        // The frame still lasts exactly one nominal frame of virtual time.
+        let ticks = system.ncsd_session.as_ref().unwrap().system_tick() - start_tick;
+        let expected = ARM11_TICKS_PER_SECOND * NOMINAL_FRAME_DURATION_NS / 1_000_000_000;
+        assert!(ticks.abs_diff(expected) <= 1, "{ticks} ticks");
     }
 
     #[test]
