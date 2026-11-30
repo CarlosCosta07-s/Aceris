@@ -1234,30 +1234,51 @@ const MAX_COVER_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_COVER_DIMENSION: usize = 2048;
 const MAX_COVER_PIXELS: usize = 4_194_304;
 
-/// Looks for artwork named game.cover.bmp or covers/game.bmp beside a game.
+/// Looks for custom cover art beside a game or in its adjacent covers directory.
+/// Supported sidecar formats are BMP, PNG, JPEG and WebP.
 fn load_user_cover_image(game_path: &Path) -> Option<CoverImage> {
-    let mut candidates = vec![
-        game_path.with_extension("cover.bmp"),
-        game_path.with_extension("cover.BMP"),
+    let extensions = [
+        "bmp", "BMP", "png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "webp", "WEBP",
     ];
-    if let (Some(parent), Some(stem)) = (game_path.parent(), game_path.file_stem()) {
-        let stem = stem.to_string_lossy();
-        candidates.push(parent.join("covers").join(format!("{stem}.bmp")));
-        candidates.push(parent.join("covers").join(format!("{stem}.BMP")));
+    let mut candidates = Vec::with_capacity(extensions.len() * 2);
+    for extension in extensions {
+        candidates.push(game_path.with_extension(format!("cover.{extension}")));
+        if let (Some(parent), Some(stem)) = (game_path.parent(), game_path.file_stem()) {
+            candidates.push(
+                parent
+                    .join("covers")
+                    .join(format!("{}.{}", stem.to_string_lossy(), extension)),
+            );
+        }
     }
 
     for candidate in candidates {
-        let Ok(metadata) = fs::metadata(&candidate) else {
-            continue;
-        };
-        if !metadata.is_file() || metadata.len() > MAX_COVER_FILE_BYTES {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&candidate) else {
-            continue;
-        };
-        if let Some(image) = parse_bmp_cover(&bytes) {
-            return Some(image);
+        let extension = candidate
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default();
+        if extension.eq_ignore_ascii_case("bmp") {
+            let Ok(metadata) = fs::metadata(&candidate) else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.len() > MAX_COVER_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&candidate) else {
+                continue;
+            };
+            if let Some(image) = parse_bmp_cover(&bytes) {
+                return Some(image);
+            }
+        } else if let Some((width, height, pixels_rgba8)) =
+            super::wallpaper::load_cover_art(&candidate)
+        {
+            return Some(CoverImage {
+                width,
+                height,
+                pixels_rgba8,
+                is_custom_art: true,
+            });
         }
     }
     None
@@ -12475,6 +12496,39 @@ mod tests {
         let cover = library.cover_images.get(&game_path).unwrap();
         assert!(cover.is_custom_art);
         assert_eq!((cover.width, cover.height), (2, 2));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn library_uses_custom_png_cover_from_covers_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "aceris-cover-png-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("covers")).unwrap();
+        let game_path = dir.join("Pokemon Ultra Sun.3ds");
+        fs::write(&game_path, b"fixture").unwrap();
+
+        let rgba = [
+            240, 30, 40, 255, 240, 30, 40, 255,
+            240, 30, 40, 255, 240, 30, 40, 255,
+        ];
+        let png = super::super::png::encode_rgba8(2, 2, &rgba).unwrap();
+        fs::write(dir.join("covers").join("Pokemon Ultra Sun.png"), png).unwrap();
+
+        let library = Library::new(
+            vec![Entry {
+                title: "Pokemon Ultra Sun".into(),
+                path: game_path.clone(),
+            }],
+            dir.display().to_string(),
+        );
+        let cover = library.cover_images.get(&game_path).unwrap();
+        assert!(cover.is_custom_art);
+        assert_eq!((cover.width, cover.height), (2, 2));
+        assert_eq!(&cover.pixels_rgba8[..4], &[240, 30, 40, 255]);
 
         fs::remove_dir_all(dir).unwrap();
     }
