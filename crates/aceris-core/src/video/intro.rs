@@ -266,22 +266,27 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
             // Fine isometric edges rotate slowly behind the fruit and wordmark.
             // Keeping their luminance low preserves the logo as the focal point.
             let prism_width_px = (2.0 * k).max(0.8);
-            let prism_edge = segment(p, prism_top, prism_upper_left, prism_width_px)
-                .min(segment(p, prism_top, prism_upper_right, prism_width_px))
-                .min(segment(p, prism_upper_left, prism_lower_left, prism_width_px))
-                .min(segment(p, prism_upper_right, prism_lower_right, prism_width_px))
-                .min(segment(p, prism_lower_left, prism_bottom, prism_width_px))
-                .min(segment(p, prism_lower_right, prism_bottom, prism_width_px))
-                .min(segment(p, prism_top, prism_center_vertex, prism_width_px))
-                .min(segment(p, prism_upper_left, prism_center_vertex, prism_width_px))
-                .min(segment(p, prism_upper_right, prism_center_vertex, prism_width_px))
-                .min(segment(p, prism_center_vertex, prism_bottom, prism_width_px));
-            let prism_color = mix(green_light, text, 0.52);
-            over(
-                &mut px,
-                prism_color,
-                coverage(prism_edge) * prism_reveal * 0.14,
-            );
+            let within_prism_bounds = prism_reveal > 0.001
+                && (p.0 - cx).abs() <= prism_width + prism_width_px
+                && (p.1 - prism_center.1).abs() <= prism_height + prism_width_px;
+            if within_prism_bounds {
+                let prism_edge = segment(p, prism_top, prism_upper_left, prism_width_px)
+                    .min(segment(p, prism_top, prism_upper_right, prism_width_px))
+                    .min(segment(p, prism_upper_left, prism_lower_left, prism_width_px))
+                    .min(segment(p, prism_upper_right, prism_lower_right, prism_width_px))
+                    .min(segment(p, prism_lower_left, prism_bottom, prism_width_px))
+                    .min(segment(p, prism_lower_right, prism_bottom, prism_width_px))
+                    .min(segment(p, prism_top, prism_center_vertex, prism_width_px))
+                    .min(segment(p, prism_upper_left, prism_center_vertex, prism_width_px))
+                    .min(segment(p, prism_upper_right, prism_center_vertex, prism_width_px))
+                    .min(segment(p, prism_center_vertex, prism_bottom, prism_width_px));
+                let prism_color = mix(green_light, text, 0.52);
+                over(
+                    &mut px,
+                    prism_color,
+                    coverage(prism_edge) * prism_reveal * 0.14,
+                );
+            }
 
             // The fruit's landing sends out two soft ripples. Their timing is
             // tied to the squash-and-stretch impacts so the logo feels like a
