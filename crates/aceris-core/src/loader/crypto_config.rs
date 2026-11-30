@@ -82,7 +82,8 @@ impl UserCryptoConfig {
         }
 
         if let Some(bytes) = seed_database {
-            let database = SeedDatabase::parse(bytes).map_err(UserCryptoConfigError::SeedDatabase)?;
+            let database =
+                SeedDatabase::parse(bytes).map_err(UserCryptoConfigError::SeedDatabase)?;
             config.ncch_keys.set_seed_database(database);
         }
 
@@ -114,9 +115,7 @@ impl UserCryptoConfig {
                 if line.to_ascii_lowercase().starts_with("slot0x")
                     || line.to_ascii_lowercase().starts_with("common")
                 {
-                    return Err(UserCryptoConfigError::MalformedLine {
-                        line: line_number,
-                    });
+                    return Err(UserCryptoConfigError::MalformedLine { line: line_number });
                 }
                 continue;
             };
@@ -130,13 +129,10 @@ impl UserCryptoConfig {
                 .and_then(|rest| rest.strip_suffix("keyx"))
             {
                 if slot_text.is_empty() || slot_text.len() > 2 {
-                    return Err(UserCryptoConfigError::InvalidKeySlot {
-                        line: line_number,
-                    });
+                    return Err(UserCryptoConfigError::InvalidKeySlot { line: line_number });
                 }
-                let slot = u8::from_str_radix(slot_text, 16).map_err(|_| {
-                    UserCryptoConfigError::InvalidKeySlot { line: line_number }
-                })?;
+                let slot = u8::from_str_radix(slot_text, 16)
+                    .map_err(|_| UserCryptoConfigError::InvalidKeySlot { line: line_number })?;
                 let key = parse_key(value).ok_or_else(|| UserCryptoConfigError::InvalidKey {
                     line: line_number,
                     field: field.to_owned(),
@@ -149,9 +145,7 @@ impl UserCryptoConfig {
                 }
                 self.ncch_keys
                     .set_key_x(slot, key)
-                    .map_err(|_| UserCryptoConfigError::InvalidKeySlot {
-                        line: line_number,
-                    })?;
+                    .map_err(|_| UserCryptoConfigError::InvalidKeySlot { line: line_number })?;
                 if slot == 0x3D {
                     self.ticket_keys.set_key_x(key);
                 }
@@ -178,12 +172,12 @@ impl UserCryptoConfig {
                         field: field.to_owned(),
                     });
                 }
-                self.ticket_keys
-                    .set_key_y(common_index, key)
-                    .map_err(|_| UserCryptoConfigError::InvalidCommonKeyIndex {
+                self.ticket_keys.set_key_y(common_index, key).map_err(|_| {
+                    UserCryptoConfigError::InvalidCommonKeyIndex {
                         line: line_number,
                         field: field.to_owned(),
-                    })?;
+                    }
+                })?;
             }
         }
 
@@ -293,13 +287,22 @@ impl fmt::Display for UserCryptoConfigError {
                 write!(formatter, "malformed key entry on line {line}")
             }
             Self::InvalidKeySlot { line } => {
-                write!(formatter, "invalid or unsupported NCCH keyslot on line {line}")
+                write!(
+                    formatter,
+                    "invalid or unsupported NCCH keyslot on line {line}"
+                )
             }
             Self::InvalidCommonKeyIndex { line, field } => {
-                write!(formatter, "unsupported common-key entry {field} on line {line}")
+                write!(
+                    formatter,
+                    "unsupported common-key entry {field} on line {line}"
+                )
             }
             Self::InvalidKey { line, field } => {
-                write!(formatter, "key entry {field} on line {line} must contain 32 hexadecimal digits")
+                write!(
+                    formatter,
+                    "key entry {field} on line {line} must contain 32 hexadecimal digits"
+                )
             }
             Self::DuplicateField { line, field } => {
                 write!(formatter, "duplicate key entry {field} on line {line}")
@@ -340,8 +343,7 @@ mod tests {
     fn seed_database(title_id: u64, seed: [u8; 16]) -> Vec<u8> {
         let mut bytes = vec![0; MIN_FILE_SIZE];
         bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
-        bytes[TITLE_IDS_OFFSET..TITLE_IDS_OFFSET + 8]
-            .copy_from_slice(&title_id.to_le_bytes());
+        bytes[TITLE_IDS_OFFSET..TITLE_IDS_OFFSET + 8].copy_from_slice(&title_id.to_le_bytes());
         bytes[SEEDS_OFFSET..SEEDS_OFFSET + 16].copy_from_slice(&seed);
         bytes
     }

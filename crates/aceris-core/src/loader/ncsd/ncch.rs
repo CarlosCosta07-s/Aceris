@@ -688,11 +688,7 @@ impl NcchHeader {
         reader: R,
         content_key: [u8; crypto::AES_BLOCK_SIZE],
     ) -> Result<
-        Option<
-            romfs::RomFsLevel3Reader<
-                romfs::RomFsRangeReader<crypto::NcchCtrReader<R>>,
-            >,
-        >,
+        Option<romfs::RomFsLevel3Reader<romfs::RomFsRangeReader<crypto::NcchCtrReader<R>>>>,
         romfs::RomFsError,
     > {
         let Some(region) = self.romfs else {

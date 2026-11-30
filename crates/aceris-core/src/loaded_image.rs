@@ -39,11 +39,7 @@ pub fn load_executable_file_with_identity(
     system: &mut System,
     path: &Path,
 ) -> Result<LoadedImageIdentity, LoadIdentifiedImageError> {
-    load_executable_file_with_identity_and_crypto_config(
-        system,
-        path,
-        &UserCryptoConfig::default(),
-    )
+    load_executable_file_with_identity_and_crypto_config(system, path, &UserCryptoConfig::default())
 }
 
 /// Loads an executable with caller-provided crypto material and records identity.

@@ -2144,12 +2144,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn encrypted_romfs_fixture_for_system(
-    ) -> (Vec<u8>, [u8; AES_BLOCK_SIZE], [u8; AES_BLOCK_SIZE]) {
+    pub(crate) fn encrypted_romfs_fixture_for_system()
+    -> (Vec<u8>, [u8; AES_BLOCK_SIZE], [u8; AES_BLOCK_SIZE]) {
         let fixture = make_encrypted_romfs_cia(false, false);
         (fixture.cia, fixture.cia_title_key, fixture.romfs_key)
     }
-
 
     #[test]
     fn opens_path_indexed_romfs_from_a_tmd_verified_clear_cia_content() {
