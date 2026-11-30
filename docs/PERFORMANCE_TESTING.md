@@ -446,9 +446,9 @@ Na expansão desktop 2×–4×, a cópia vertical da primeira linha ampliada usa
 
 O perfil de componentes agora executa o mesmo laço Thumb nos dois caminhos:
 - `Arm11Core::step`, como referência precisa por instrução;
-- `Arm11Core::run_fast`, que usa o cache de decodificação Thumb existente para as famílias cobertas e retorna ao interpretador genérico nas demais.
+- `Arm11Core::run_fast`, que usa o cache de decodificação e o cache limitado de blocos Thumb quando o barramento certifica o texto como imutável; instruções não elegíveis permanecem no fallback.
 
-O laço contém MOVS, ADDS, CMP e um branch para repetir o mesmo trecho. O código/fixture é criado antes das regiões cronometradas. Depois da execução, o benchmark exige a mesma quantidade de instruções e compara todos os registradores, CPSR e PC. Qualquer divergência interrompe o perfil com erro; não é calculada uma razão de desempenho para estados divergentes.
+O fixture usa um barramento de teste que identifica explicitamente um intervalo de código imutável e contém MOVS, ADDS, CMP e um branch de retorno. O cache termina o bloco antes do branch, e a repetição do laço exercita hits de cache. O código é preparado antes das regiões cronometradas. O benchmark exige a mesma quantidade de instruções e compara todos os registradores, CPSR e PC; também imprime lookups, hits, misses, blocos e instruções compiladas. Qualquer divergência interrompe o perfil. A variante MMU do mecanismo tem testes diferenciais separados, inclusive para continuidade de páginas e faults futuros; este microbenchmark de componentes não habilita MMU.
 
 Execute no PC:
 ```sh
@@ -457,4 +457,4 @@ cargo run --release -p aceris-core --example benchmark -- --profile-components
 
 No Android ARM64, use o artefato `aceris-android-benchmark-arm64-v8a` produzido pela CI e execute o mesmo argumento `--profile-components`, conforme as instruções ADB acima.
 
-O relatório apresenta instruções/s para os dois caminhos e a razão de throughput `run_fast / step`. Essa razão é um microbenchmark de uma mistura pequena de instruções Thumb, sem MMU, scheduler, memória de jogo, interrupções ou serviços. Ela **não** representa o ganho total de um jogo ou FPS do 3DS. O resultado precisa ser medido separadamente em cada aparelho e arquitetura; nenhum ganho é presumido.
+O relatório apresenta instruções/s, a razão de throughput `run_fast / step` e os contadores do cache de blocos Thumb. É um microbenchmark de uma mistura pequena de instruções, sem MMU, scheduler, memória de jogo, interrupções ou serviços. Ele **não** representa o ganho total de um jogo ou FPS do 3DS. Meça separadamente em cada aparelho e arquitetura; nenhum ganho em jogo é presumido.
