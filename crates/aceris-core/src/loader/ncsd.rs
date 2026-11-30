@@ -335,7 +335,10 @@ impl fmt::Display for NcsdExecutableLoadError {
                 "ExeFS .code has {actual_size} bytes, expected {expected_size} from the extended header"
             ),
             Self::KeyStore(error) => {
-                write!(formatter, "NCCH caller key material is unavailable: {error}")
+                write!(
+                    formatter,
+                    "NCCH caller key material is unavailable: {error}"
+                )
             }
             Self::ExtendedHeaderIntegrity(error) => {
                 write!(formatter, "NCCH extended-header integrity failed: {error}")
