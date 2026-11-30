@@ -1130,6 +1130,8 @@ mod tests {
         assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
         assert!(dsp.is_running());
         assert_eq!(dsp.pipe_readable(AUDIO_PIPE), 2 + 15 * 2);
+        assert_eq!(dsp.peek_pipe(AUDIO_PIPE, 2), [15, 0]);
+        assert_eq!(dsp.pipe_readable(AUDIO_PIPE), 2 + 15 * 2);
         let count = dsp.read_pipe(AUDIO_PIPE, 2);
         assert_eq!(u16::from_le_bytes([count[0], count[1]]), 15);
         let addresses = dsp.read_pipe(AUDIO_PIPE, 30);
