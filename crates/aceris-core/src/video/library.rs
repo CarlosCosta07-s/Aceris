@@ -311,7 +311,7 @@ fn save_custom_wallpaper_directory(
             }
             fs::write(
                 file,
-                format!("{CUSTOM_WALLPAPER_DIRECTORY_MAGIC}\\n{path}\\n"),
+                format!("{CUSTOM_WALLPAPER_DIRECTORY_MAGIC}\n{path}\n"),
             )
         }
         None => match fs::remove_file(file) {
