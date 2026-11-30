@@ -1,13 +1,235 @@
-//! Original Aceris proportional UI typeface, rasterized from compact Rust glyph data.
+//! Shared cross-platform type rendering for Aceris.
 //!
-//! Covers ASCII letters (with dedicated lowercase), digits, Portuguese and
-//! common Western European accents, ligatures, and launcher separators.
-//! Regular and semibold weights share one glyph source;
-//! exposed corners are softened during rendering. No OS font or external asset
-//! is required, so desktop and Android produce the same text.
+//! Inter is the default professional interface face; the original Aceris
+//! bitmap face remains available as a compact retro option. Both render into
+//! the same RGBA surface, so desktop and Android share typography.
 
-/// Name of the original, embedded Aceris interface typeface.
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicU8, Ordering},
+};
+
+use fontdue::{Font, FontSettings, Metrics};
+
+/// Name of the original, embedded Aceris bitmap typeface.
 pub const FAMILY_NAME: &str = "Aceris UI";
+/// Name of the bundled screen typeface used by default.
+pub const INTER_FAMILY_NAME: &str = "Inter";
+
+/// Typeface used by the shared Aceris interface.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Typeface {
+    #[default]
+    Inter = 0,
+    AcerisPixel = 1,
+}
+
+impl Typeface {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Inter => Self::AcerisPixel,
+            Self::AcerisPixel => Self::Inter,
+        }
+    }
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Inter => "inter",
+            Self::AcerisPixel => "aceris-pixel",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Inter => "Inter",
+            Self::AcerisPixel => "Aceris Pixel",
+        }
+    }
+}
+
+static ACTIVE_TYPEFACE: AtomicU8 = AtomicU8::new(Typeface::Inter as u8);
+
+/// Selects the one active UI face shared by the current frontend.
+pub fn set_typeface(typeface: Typeface) {
+    ACTIVE_TYPEFACE.store(typeface as u8, Ordering::Relaxed);
+}
+
+/// Returns the face currently used by all text draw and measurement calls.
+pub fn active_typeface() -> Typeface {
+    match ACTIVE_TYPEFACE.load(Ordering::Relaxed) {
+        1 => Typeface::AcerisPixel,
+        _ => Typeface::Inter,
+    }
+}
+
+static INTER_FONT: OnceLock<Option<Font>> = OnceLock::new();
+
+fn inter_font() -> Option<&'static Font> {
+    INTER_FONT
+        .get_or_init(|| {
+            Font::from_bytes(
+                &include_bytes!("../../assets/fonts/InterVariable.ttf")[..],
+                FontSettings::default(),
+            )
+            .ok()
+        })
+        .as_ref()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct GlyphKey {
+    character: char,
+    pixels: u16,
+}
+
+struct CachedGlyph {
+    metrics: Metrics,
+    coverage: Vec<u8>,
+}
+
+static INTER_GLYPHS: OnceLock<Mutex<HashMap<GlyphKey, Arc<CachedGlyph>>>> = OnceLock::new();
+
+fn inter_glyph(character: char, pixels: u16) -> Option<Arc<CachedGlyph>> {
+    let font = inter_font()?;
+    let key = GlyphKey { character, pixels };
+    let cache = INTER_GLYPHS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(glyph) = guard.get(&key) {
+            return Some(Arc::clone(glyph));
+        }
+    }
+
+    let (metrics, coverage) = font.rasterize(character, f32::from(pixels));
+    let glyph = Arc::new(CachedGlyph { metrics, coverage });
+    let mut guard = cache.lock().ok()?;
+    if guard.len() >= 8192 {
+        guard.clear();
+    }
+    Some(Arc::clone(
+        guard.entry(key).or_insert_with(|| Arc::clone(&glyph)),
+    ))
+}
+
+fn inter_pixel_size(scale: usize) -> u16 {
+    scale
+        .max(1)
+        .saturating_mul(10)
+        .clamp(8, 160) as u16
+}
+
+fn measure_inter_text(text: &str, scale: usize, weight: TextWeight) -> Option<usize> {
+    let font = inter_font()?;
+    let pixels = f32::from(inter_pixel_size(scale));
+    let mut width = 0.0f32;
+    let mut previous = None;
+    for character in text.chars() {
+        if let Some(left) = previous {
+            width += font.horizontal_kern(left, character, pixels).unwrap_or(0.0);
+        }
+        width += font.metrics(character, pixels).advance_width;
+        if weight == TextWeight::Semibold {
+            width += 0.12 * scale.max(1) as f32;
+        }
+        previous = Some(character);
+    }
+    Some(width.ceil().max(0.0) as usize)
+}
+
+fn blend_coverage_pixel(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    coverage: u8,
+) {
+    if coverage == 0 || x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+        return;
+    }
+    let at = (y as usize * width + x as usize) * 4;
+    let alpha = u32::from(coverage);
+    let inverse = 255 - alpha;
+    for channel in 0..3 {
+        canvas[at + channel] = ((u32::from(color[channel]) * alpha
+            + u32::from(canvas[at + channel]) * inverse
+            + 127)
+            / 255) as u8;
+    }
+    canvas[at + 3] = 255;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_inter_text(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    scale: usize,
+    text: &str,
+    color: [u8; 3],
+    weight: TextWeight,
+) -> bool {
+    let Some(font) = inter_font() else {
+        return false;
+    };
+    let pixels = inter_pixel_size(scale);
+    let px_size = f32::from(pixels);
+    let ascent = font
+        .horizontal_line_metrics(px_size)
+        .map(|metrics| metrics.ascent)
+        .unwrap_or(px_size * 0.8);
+    let baseline = y.saturating_add(ascent.round() as i32);
+    let mut cursor_x = x as f32;
+    let mut previous = None;
+
+    for character in text.chars() {
+        if let Some(left) = previous {
+            cursor_x += font.horizontal_kern(left, character, px_size).unwrap_or(0.0);
+        }
+        let Some(glyph) = inter_glyph(character, pixels) else {
+            cursor_x += font.metrics(character, px_size).advance_width;
+            previous = Some(character);
+            continue;
+        };
+        let left = cursor_x.round() as i32 + glyph.metrics.xmin;
+        let top = baseline
+            .saturating_sub(glyph.metrics.ymin)
+            .saturating_sub(glyph.metrics.height.min(i32::MAX as usize) as i32);
+
+        for row in 0..glyph.metrics.height {
+            for column in 0..glyph.metrics.width {
+                let index = row * glyph.metrics.width + column;
+                let Some(&coverage) = glyph.coverage.get(index) else {
+                    continue;
+                };
+                let px = left.saturating_add(column.min(i32::MAX as usize) as i32);
+                let py = top.saturating_add(row.min(i32::MAX as usize) as i32);
+                blend_coverage_pixel(canvas, width, height, px, py, color, coverage);
+                if weight == TextWeight::Semibold && coverage > 0 {
+                    let heavier = (u16::from(coverage) * 112 / 255) as u8;
+                    blend_coverage_pixel(
+                        canvas,
+                        width,
+                        height,
+                        px.saturating_add(1),
+                        py,
+                        color,
+                        heavier,
+                    );
+                }
+            }
+        }
+
+        cursor_x += glyph.metrics.advance_width;
+        previous = Some(character);
+    }
+    true
+}
 
 /// Weight used by the shared launcher and in-game interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -343,10 +565,17 @@ pub fn text_width(chars: usize, scale: usize) -> usize {
 
 /// Measures the proportional width of a string at the supplied integer scale.
 pub fn measure_text(text: &str, scale: usize) -> usize {
+    measure_text_with_weight(text, scale, TextWeight::Regular)
+}
+
+fn measure_pixel_text(text: &str, scale: usize, weight: TextWeight) -> usize {
     let scale = scale.max(1);
-    let advances = text.chars().map(character_advance).sum::<usize>();
+    let advances = text
+        .chars()
+        .map(|character| character_advance_with_weight(character, weight))
+        .sum::<usize>();
     let tracking = if text.is_empty() { 0 } else { 1 };
-    advances.saturating_sub(tracking) * scale
+    advances.saturating_sub(tracking).saturating_mul(scale)
 }
 
 fn glyph_bounds(rows: &[u8; GLYPH_HEIGHT]) -> Option<(usize, usize)> {
@@ -467,13 +696,12 @@ fn draw_rounded_cell(
 
 /// Measures the proportional width of a string using a selected type weight.
 pub fn measure_text_with_weight(text: &str, scale: usize, weight: TextWeight) -> usize {
-    let scale = scale.max(1);
-    let mut advances = 0usize;
-    for ch in text.chars() {
-        advances = advances.saturating_add(character_advance_with_weight(ch, weight));
+    if active_typeface() == Typeface::Inter {
+        if let Some(width) = measure_inter_text(text, scale, weight) {
+            return width;
+        }
     }
-    let tracking = if text.is_empty() { 0 } else { 1 };
-    advances.saturating_sub(tracking).saturating_mul(scale)
+    measure_pixel_text(text, scale, weight)
 }
 
 /// Draws text with the chosen weight into an RGBA canvas.
@@ -496,6 +724,12 @@ pub fn draw_text_with_weight(
         || width == 0
         || height == 0
         || canvas.len() != width.saturating_mul(height).saturating_mul(4)
+    {
+        return;
+    }
+
+    if active_typeface() == Typeface::Inter
+        && draw_inter_text(canvas, width, height, x, y, scale, text, color, weight)
     {
         return;
     }
@@ -589,6 +823,20 @@ fn character_advance_with_weight(ch: char, weight: TextWeight) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_inter_font_covers_portuguese_and_spanish_ui_text() {
+        let font = inter_font().expect("the bundled Inter font should parse");
+        for character in ['A', 'ç', 'ã', 'é', 'ñ', '¡', '¿', '€'] {
+            assert!(
+                font.has_glyph(character),
+                "Inter should include the UI character {character:?}"
+            );
+        }
+        assert!(
+            measure_inter_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0
+        );
+    }
 
     #[test]
     fn drawing_sets_pixels_and_clips_at_the_edges() {
