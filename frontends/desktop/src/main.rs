@@ -2229,6 +2229,8 @@ fn emulate(
 }
 
 fn run(options: RunOptions) -> ExitCode {
+    let games_dir = options.games_dir.clone().unwrap_or_else(default_games_dir);
+    let settings_directory = games_dir.join(".aceris");
     let mut system = System::new();
     if env::var_os("ACERIS_NO_GPU").is_none() {
         system.enable_guest_gpu_rendering();
@@ -2238,7 +2240,7 @@ fn run(options: RunOptions) -> ExitCode {
         if let Err(message) = run_windowed(
             &mut system,
             options.game.as_deref(),
-            &options.games_dir.clone().unwrap_or_else(default_games_dir),
+            &games_dir,
             options.scale,
             options.skip_intro,
             options.background_dir.as_deref(),
@@ -2248,7 +2250,8 @@ fn run(options: RunOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else if let Some(game) = &options.game {
-        let _loaded_image_identity = match load_game(&mut system, game, env_fast_memory()) {
+        let _loaded_image_identity =
+            match load_game(&mut system, game, &settings_directory, env_fast_memory()) {
             Ok(identity) => identity,
             Err(message) => {
                 eprintln!("error: {message}");
