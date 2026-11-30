@@ -6,6 +6,7 @@
 use super::font;
 use super::frontend::{VirtualControlPositions, VirtualControlPreset};
 use crate::game_identity::GameIdentity;
+use crate::loader::cia::{CiaArchiveReader, tmd::CONTENT_TYPE_ENCRYPTED};
 use crate::loader::ncsd::NcsdImageReader;
 use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhApplicationTitle, SmdhIcon};
 use crate::loader::threedsx::ThreeDsxImage;
@@ -1153,6 +1154,9 @@ fn load_game_art_cache(
             {
                 load_ncsd_smdh(&entry.path)
             }
+            Some(extension) if extension.eq_ignore_ascii_case("cia") => {
+                load_cia_smdh(&entry.path)
+            }
             _ => None,
         };
         if let Some(metadata) = metadata {
@@ -1315,6 +1319,34 @@ fn load_ncsd_smdh(path: &Path) -> Option<Smdh> {
     }
 
     let mut icon_file = program.open_verified_exefs_file_reader("icon").ok()??;
+    let mut bytes = vec![0; SMDH_FILE_SIZE];
+    icon_file.read_exact(&mut bytes).ok()?;
+    Smdh::parse(&bytes).ok()
+}
+
+/// Reads the boot content's SMDH from an unencrypted CIA program entry.
+/// The CIA TMD and content hash, NCCH NoCrypto flag, and ExeFS hashes are
+/// validated before the icon bytes are accepted. Encrypted CIA content is
+/// intentionally skipped because this metadata path has no caller-supplied keys.
+fn load_cia_smdh(path: &Path) -> Option<Smdh> {
+    let mut archive = CiaArchiveReader::open(File::open(path).ok()?).ok()?;
+    let boot_content_index = archive.title_metadata().boot_content_index;
+    let location = archive.content_location(boot_content_index)?;
+    if location.content_type & CONTENT_TYPE_ENCRYPTED != 0 {
+        return None;
+    }
+
+    let mut program = archive
+        .open_verified_ncch_content_reader(boot_content_index)
+        .ok()??;
+    let header = program.header().clone();
+    if !header.declares_no_crypto() {
+        return None;
+    }
+
+    let mut icon_file = header
+        .open_verified_exefs_file_reader(program.reader_mut(), "icon")
+        .ok()??;
     let mut bytes = vec![0; SMDH_FILE_SIZE];
     icon_file.read_exact(&mut bytes).ok()?;
     Smdh::parse(&bytes).ok()
