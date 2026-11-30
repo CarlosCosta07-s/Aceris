@@ -200,6 +200,8 @@ enum UiTheme {
     Forest,
     Graphite,
     Sunset,
+    Aurora,
+    Oled,
 }
 impl UiTheme {
     const fn next(self) -> Self {
@@ -209,7 +211,9 @@ impl UiTheme {
             Self::Ocean => Self::Forest,
             Self::Forest => Self::Graphite,
             Self::Graphite => Self::Sunset,
-            Self::Sunset => Self::Aceris,
+            Self::Sunset => Self::Aurora,
+            Self::Aurora => Self::Oled,
+            Self::Oled => Self::Aceris,
         }
     }
     const fn id(self) -> &'static str {
@@ -220,6 +224,8 @@ impl UiTheme {
             Self::Forest => "forest",
             Self::Graphite => "graphite",
             Self::Sunset => "sunset",
+            Self::Aurora => "aurora",
+            Self::Oled => "oled",
         }
     }
     const fn label(self) -> &'static str {
@@ -230,6 +236,8 @@ impl UiTheme {
             Self::Forest => "Aceris Forest",
             Self::Graphite => "Aceris Graphite",
             Self::Sunset => "Aceris Sunset",
+            Self::Aurora => "Aceris Aurora",
+            Self::Oled => "Aceris OLED",
         }
     }
 }
@@ -344,6 +352,8 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("theme", "forest") if theme.is_none() => theme = Some(UiTheme::Forest),
             ("theme", "graphite") if theme.is_none() => theme = Some(UiTheme::Graphite),
             ("theme", "sunset") if theme.is_none() => theme = Some(UiTheme::Sunset),
+            ("theme", "aurora") if theme.is_none() => theme = Some(UiTheme::Aurora),
+            ("theme", "oled") if theme.is_none() => theme = Some(UiTheme::Oled),
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
@@ -351,6 +361,9 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
                 wallpaper_enabled = Some(false)
             }
             ("font", "inter") if typeface.is_none() => typeface = Some(font::Typeface::Inter),
+            ("font", "atkinson-hyperlegible") if typeface.is_none() => {
+                typeface = Some(font::Typeface::AtkinsonHyperlegible)
+            }
             ("font", "aceris-pixel") if typeface.is_none() => {
                 typeface = Some(font::Typeface::AcerisPixel)
             }
@@ -2570,6 +2583,30 @@ impl Library {
                 brand::SURFACE_RAISED => 0x5D3A52,
                 brand::SURFACE_BUTTON => 0x57354A,
                 brand::BORDER => 0x86556C,
+                _ => color,
+            },
+            UiTheme::Aurora => match color {
+                brand::PURPLE_LIGHT => 0x24485B,
+                brand::SURFACE_BASE => 0x091923,
+                brand::SURFACE_HEADER => 0x102632,
+                brand::SURFACE_PANEL => 0x173543,
+                brand::SURFACE_CARD => 0x1D4251,
+                brand::SURFACE_RAISED => 0x295566,
+                brand::SURFACE_SELECTED => 0x285B68,
+                brand::SURFACE_BUTTON => 0x234A5A,
+                brand::BORDER => 0x3D7180,
+                _ => color,
+            },
+            UiTheme::Oled => match color {
+                brand::PURPLE_LIGHT => 0x252630,
+                brand::SURFACE_BASE => 0x06070A,
+                brand::SURFACE_HEADER => 0x0D0E13,
+                brand::SURFACE_PANEL => 0x13151B,
+                brand::SURFACE_CARD => 0x1A1C23,
+                brand::SURFACE_RAISED => 0x252832,
+                brand::SURFACE_SELECTED => 0x303541,
+                brand::SURFACE_BUTTON => 0x20232B,
+                brand::BORDER => 0x404653,
                 _ => color,
             },
         }
@@ -5838,15 +5875,21 @@ impl Library {
         );
 
         if let Some(entry) = self.selected_entry() {
+            // Give the selected title a larger visual anchor and a separate
+            // information column, leaving the horizontal game shelf primary.
+            let hero_x = ui::home::SIDEBAR_WIDTH + 54.0;
+            let hero_width = 176.0;
+            let hero_height = 160.0;
+            let info_center_x = (hero_x + hero_width + 1000.0) * 0.5;
             render_cover_art(
                 frame,
                 width,
                 height,
                 scale,
-                center_x - 75.0,
-                12.0,
-                150.0,
-                120.0,
+                hero_x,
+                16.0,
+                hero_width,
+                hero_height,
                 entry,
                 self.cover_images.get(&entry.path),
                 label_scale,
@@ -5855,10 +5898,20 @@ impl Library {
                 frame,
                 width,
                 height,
-                center_x,
-                142.0,
+                info_center_x,
+                52.0,
+                label_scale,
+                self.ui_text("JOGO SELECIONADO", "SELECTED GAME", "JUEGO SELECCIONADO"),
+                brand::TEXT_MUTED,
+            );
+            responsive_text_centered(
+                frame,
+                width,
+                height,
+                info_center_x,
+                84.0,
                 title_scale,
-                &truncate(&entry.title, 42),
+                &truncate(&entry.title, 34),
                 brand::TEXT,
             );
             let extension = entry
@@ -5877,11 +5930,11 @@ impl Library {
                 frame,
                 width,
                 height,
-                center_x,
-                169.0,
+                info_center_x,
+                119.0,
                 label_scale,
                 &format!(
-                    "NINTENDO 3DS  ·  .{}  ·  {}",
+                    "3DS  ·  .{}  ·  {}",
                     extension.to_ascii_uppercase(),
                     state
                 ),
@@ -14040,13 +14093,19 @@ mod tests {
     fn ui_preferences_round_trip_language_theme_and_motion() {
         let directory =
             std::env::temp_dir().join(format!("aceris-ui-prefs-{}", std::process::id()));
-        for theme in [UiTheme::Ocean, UiTheme::Graphite, UiTheme::Sunset] {
+        for theme in [
+            UiTheme::Ocean,
+            UiTheme::Graphite,
+            UiTheme::Sunset,
+            UiTheme::Aurora,
+            UiTheme::Oled,
+        ] {
             let preferences = UiPreferences {
                 language: UiLanguage::Spanish,
                 theme,
                 motion_enabled: false,
                 wallpaper_enabled: false,
-                typeface: font::Typeface::AcerisPixel,
+                typeface: font::Typeface::AtkinsonHyperlegible,
             };
             save_ui_preferences(&directory, preferences).unwrap();
             assert_eq!(load_ui_preferences(&directory), preferences);
@@ -14096,8 +14155,12 @@ mod tests {
     }
 
     #[test]
-    fn typeface_presets_cycle_between_inter_and_aceris_pixel() {
-        assert_eq!(font::Typeface::Inter.next(), font::Typeface::AcerisPixel);
+    fn typeface_presets_cycle_between_inter_atkinson_and_aceris_pixel() {
+        assert_eq!(font::Typeface::Inter.next(), font::Typeface::AtkinsonHyperlegible);
+        assert_eq!(
+            font::Typeface::AtkinsonHyperlegible.next(),
+            font::Typeface::AcerisPixel
+        );
         assert_eq!(font::Typeface::AcerisPixel.next(), font::Typeface::Inter);
     }
 
@@ -14108,7 +14171,11 @@ mod tests {
         assert_eq!(UiTheme::Ocean.next(), UiTheme::Forest);
         assert_eq!(UiTheme::Forest.next(), UiTheme::Graphite);
         assert_eq!(UiTheme::Graphite.next(), UiTheme::Sunset);
-        assert_eq!(UiTheme::Sunset.next(), UiTheme::Aceris);
+        assert_eq!(UiTheme::Sunset.next(), UiTheme::Aurora);
+        assert_eq!(UiTheme::Aurora.next(), UiTheme::Oled);
+        assert_eq!(UiTheme::Oled.next(), UiTheme::Aceris);
+        assert_eq!(UiTheme::Aurora.id(), "aurora");
+        assert_eq!(UiTheme::Oled.id(), "oled");
     }
 
     #[test]

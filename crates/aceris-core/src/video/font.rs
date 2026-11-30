@@ -1,8 +1,9 @@
 //! Shared cross-platform type rendering for Aceris.
 //!
-//! Inter is the default professional interface face; the original Aceris
-//! bitmap face remains available as a compact retro option. Both render into
-//! the same RGBA surface, so desktop and Android share typography.
+//! Inter is the default professional interface face, Atkinson Hyperlegible
+//! provides a high-legibility alternative, and the original Aceris bitmap face
+//! remains available as a compact retro option. All render into the same RGBA
+//! surface, so desktop and Android share typography.
 
 use std::collections::HashMap;
 use std::sync::{
@@ -16,6 +17,8 @@ use fontdue::{Font, FontSettings, Metrics};
 pub const FAMILY_NAME: &str = "Aceris UI";
 /// Name of the bundled screen typeface used by default.
 pub const INTER_FAMILY_NAME: &str = "Inter";
+/// Name of the additional open-licensed high-legibility typeface.
+pub const ATKINSON_FAMILY_NAME: &str = "Atkinson Hyperlegible Next";
 
 /// Typeface used by the shared Aceris interface.
 #[repr(u8)]
@@ -23,13 +26,15 @@ pub const INTER_FAMILY_NAME: &str = "Inter";
 pub enum Typeface {
     #[default]
     Inter = 0,
-    AcerisPixel = 1,
+    AtkinsonHyperlegible = 1,
+    AcerisPixel = 2,
 }
 
 impl Typeface {
     pub const fn next(self) -> Self {
         match self {
-            Self::Inter => Self::AcerisPixel,
+            Self::Inter => Self::AtkinsonHyperlegible,
+            Self::AtkinsonHyperlegible => Self::AcerisPixel,
             Self::AcerisPixel => Self::Inter,
         }
     }
@@ -37,6 +42,7 @@ impl Typeface {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Inter => "inter",
+            Self::AtkinsonHyperlegible => "atkinson-hyperlegible",
             Self::AcerisPixel => "aceris-pixel",
         }
     }
@@ -44,6 +50,7 @@ impl Typeface {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Inter => "Inter",
+            Self::AtkinsonHyperlegible => "Atkinson Hyperlegible",
             Self::AcerisPixel => "Aceris Pixel",
         }
     }
@@ -59,18 +66,32 @@ pub fn set_typeface(typeface: Typeface) {
 /// Returns the face currently used by all text draw and measurement calls.
 pub fn active_typeface() -> Typeface {
     match ACTIVE_TYPEFACE.load(Ordering::Relaxed) {
-        1 => Typeface::AcerisPixel,
+        1 => Typeface::AtkinsonHyperlegible,
+        2 => Typeface::AcerisPixel,
         _ => Typeface::Inter,
     }
 }
 
 static INTER_FONT: OnceLock<Option<Font>> = OnceLock::new();
+static ATKINSON_FONT: OnceLock<Option<Font>> = OnceLock::new();
 
 fn inter_font() -> Option<&'static Font> {
     INTER_FONT
         .get_or_init(|| {
             Font::from_bytes(
                 &include_bytes!("../../assets/fonts/InterVariable.ttf")[..],
+                FontSettings::default(),
+            )
+            .ok()
+        })
+        .as_ref()
+}
+
+fn atkinson_font() -> Option<&'static Font> {
+    ATKINSON_FONT
+        .get_or_init(|| {
+            Font::from_bytes(
+                &include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext[wght].ttf")[..],
                 FontSettings::default(),
             )
             .ok()
@@ -89,12 +110,19 @@ struct CachedGlyph {
     coverage: Vec<u8>,
 }
 
-static INTER_GLYPHS: OnceLock<Mutex<HashMap<GlyphKey, Arc<CachedGlyph>>>> = OnceLock::new();
+type GlyphCache = OnceLock<Mutex<HashMap<GlyphKey, Arc<CachedGlyph>>>>;
 
-fn inter_glyph(character: char, pixels: u16) -> Option<Arc<CachedGlyph>> {
-    let font = inter_font()?;
+static INTER_GLYPHS: GlyphCache = OnceLock::new();
+static ATKINSON_GLYPHS: GlyphCache = OnceLock::new();
+
+fn proportional_glyph(
+    font: &Font,
+    cache: &GlyphCache,
+    character: char,
+    pixels: u16,
+) -> Option<Arc<CachedGlyph>> {
     let key = GlyphKey { character, pixels };
-    let cache = INTER_GLYPHS.get_or_init(|| Mutex::new(HashMap::new()));
+    let cache = cache.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
         if let Some(glyph) = guard.get(&key) {
             return Some(Arc::clone(glyph));
@@ -112,13 +140,17 @@ fn inter_glyph(character: char, pixels: u16) -> Option<Arc<CachedGlyph>> {
     ))
 }
 
-fn inter_pixel_size(scale: usize) -> u16 {
+fn proportional_pixel_size(scale: usize) -> u16 {
     scale.max(1).saturating_mul(10).clamp(8, 160) as u16
 }
 
-fn measure_inter_text(text: &str, scale: usize, weight: TextWeight) -> Option<usize> {
-    let font = inter_font()?;
-    let pixels = f32::from(inter_pixel_size(scale));
+fn measure_proportional_text(
+    font: &Font,
+    text: &str,
+    scale: usize,
+    weight: TextWeight,
+) -> usize {
+    let pixels = f32::from(proportional_pixel_size(scale));
     let mut width = 0.0f32;
     let mut previous = None;
     for character in text.chars() {
@@ -131,7 +163,25 @@ fn measure_inter_text(text: &str, scale: usize, weight: TextWeight) -> Option<us
         }
         previous = Some(character);
     }
-    Some(width.ceil().max(0.0) as usize)
+    width.ceil().max(0.0) as usize
+}
+
+fn measure_inter_text(text: &str, scale: usize, weight: TextWeight) -> Option<usize> {
+    Some(measure_proportional_text(
+        inter_font()?,
+        text,
+        scale,
+        weight,
+    ))
+}
+
+fn measure_atkinson_text(text: &str, scale: usize, weight: TextWeight) -> Option<usize> {
+    Some(measure_proportional_text(
+        atkinson_font()?,
+        text,
+        scale,
+        weight,
+    ))
 }
 
 fn blend_coverage_pixel(
@@ -169,10 +219,65 @@ fn draw_inter_text(
     color: [u8; 3],
     weight: TextWeight,
 ) -> bool {
-    let Some(font) = inter_font() else {
+    draw_proportional_text(
+        canvas,
+        width,
+        height,
+        x,
+        y,
+        scale,
+        text,
+        color,
+        weight,
+        inter_font(),
+        &INTER_GLYPHS,
+    )
+}
+
+fn draw_atkinson_text(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    scale: usize,
+    text: &str,
+    color: [u8; 3],
+    weight: TextWeight,
+) -> bool {
+    draw_proportional_text(
+        canvas,
+        width,
+        height,
+        x,
+        y,
+        scale,
+        text,
+        color,
+        weight,
+        atkinson_font(),
+        &ATKINSON_GLYPHS,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_proportional_text(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    scale: usize,
+    text: &str,
+    color: [u8; 3],
+    weight: TextWeight,
+    font: Option<&'static Font>,
+    glyph_cache: &GlyphCache,
+) -> bool {
+    let Some(font) = font else {
         return false;
     };
-    let pixels = inter_pixel_size(scale);
+    let pixels = proportional_pixel_size(scale);
     let px_size = f32::from(pixels);
     let ascent = font
         .horizontal_line_metrics(px_size)
@@ -188,7 +293,7 @@ fn draw_inter_text(
                 .horizontal_kern(left, character, px_size)
                 .unwrap_or(0.0);
         }
-        let Some(glyph) = inter_glyph(character, pixels) else {
+        let Some(glyph) = proportional_glyph(font, glyph_cache, character, pixels) else {
             cursor_x += font.metrics(character, px_size).advance_width;
             previous = Some(character);
             continue;
@@ -693,12 +798,12 @@ fn draw_rounded_cell(
 
 /// Measures the proportional width of a string using a selected type weight.
 pub fn measure_text_with_weight(text: &str, scale: usize, weight: TextWeight) -> usize {
-    if active_typeface() == Typeface::Inter {
-        if let Some(width) = measure_inter_text(text, scale, weight) {
-            return width;
-        }
+    match active_typeface() {
+        Typeface::Inter => measure_inter_text(text, scale, weight),
+        Typeface::AtkinsonHyperlegible => measure_atkinson_text(text, scale, weight),
+        Typeface::AcerisPixel => None,
     }
-    measure_pixel_text(text, scale, weight)
+    .unwrap_or_else(|| measure_pixel_text(text, scale, weight))
 }
 
 /// Draws text with the chosen weight into an RGBA canvas.
@@ -725,9 +830,16 @@ pub fn draw_text_with_weight(
         return;
     }
 
-    if active_typeface() == Typeface::Inter
-        && draw_inter_text(canvas, width, height, x, y, scale, text, color, weight)
-    {
+    let drawn = match active_typeface() {
+        Typeface::Inter => {
+            draw_inter_text(canvas, width, height, x, y, scale, text, color, weight)
+        }
+        Typeface::AtkinsonHyperlegible => {
+            draw_atkinson_text(canvas, width, height, x, y, scale, text, color, weight)
+        }
+        Typeface::AcerisPixel => false,
+    };
+    if drawn {
         return;
     }
 
@@ -831,6 +943,27 @@ mod tests {
             );
         }
         assert!(measure_inter_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0);
+    }
+
+    #[test]
+    fn bundled_atkinson_font_covers_portuguese_and_spanish_ui_text() {
+        let font = atkinson_font().expect("the bundled Atkinson font should parse");
+        for character in ['A', 'ç', 'ã', 'é', 'ñ', '¡', '¿', '€'] {
+            assert!(
+                font.has_glyph(character),
+                "Atkinson should include the UI character {character:?}"
+            );
+        }
+        assert!(
+            measure_atkinson_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0
+        );
+    }
+
+    #[test]
+    fn typeface_cycle_includes_the_high_legibility_option() {
+        assert_eq!(Typeface::Inter.next(), Typeface::AtkinsonHyperlegible);
+        assert_eq!(Typeface::AtkinsonHyperlegible.next(), Typeface::AcerisPixel);
+        assert_eq!(Typeface::AcerisPixel.next(), Typeface::Inter);
     }
 
     #[test]

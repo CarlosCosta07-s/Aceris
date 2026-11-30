@@ -10,19 +10,17 @@ use aceris_common::brand;
 
 /// Frames per second the sequence is designed for.
 pub const FPS: u32 = 60;
-/// Total number of frames (2.5 seconds at 60 Hz).
+/// Total number of frames (3 seconds at 60 Hz).
 ///
-/// The earlier 84-frame cut compressed the whole timeline into 1.4 s, so the
-/// drop, bounces and wordmark flashed past and the fade-out lasted only a few
-/// frames before the launcher appeared. The sequence now plays its beats at
-/// their designed speed and holds the finished logo before fading.
-pub const FRAME_COUNT: u32 = 150;
+/// The original Aceris mark, isometric prism and wordmark have room to arrive,
+/// settle and remain readable before the hand-off to the library.
+pub const FRAME_COUNT: u32 = 180;
 
-/// Frame with the finished logo, held briefly before returning to the launcher.
-pub const LOGO_FRAME: u32 = 120;
+/// Frame with the finished logo, held before the final fade.
+pub const LOGO_FRAME: u32 = 144;
 
 /// Last frame of the animation timeline the constants below are written for.
-const SOURCE_LAST_FRAME: f32 = 149.0;
+const SOURCE_LAST_FRAME: f32 = 179.0;
 
 const DROP_END: f32 = 34.0;
 const BOUNCE_1_END: f32 = 52.0;
@@ -30,7 +28,7 @@ const BOUNCE_2_END: f32 = 64.0;
 const SHINE_START: f32 = 70.0;
 const SHINE_END: f32 = 96.0;
 const WORD_START: f32 = 84.0;
-const FADE_START: f32 = 134.0;
+const FADE_START: f32 = 158.0;
 
 /// Widest layout relative to the height (see [`render_frame_into`]).
 const LAYOUT_ASPECT_LIMIT: f32 = 1.15;

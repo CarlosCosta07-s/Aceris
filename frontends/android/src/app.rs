@@ -257,6 +257,83 @@ impl FolderPickerState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FolderPickerPurpose {
+    #[default]
+    Library,
+    Wallpaper,
+}
+
+/// A user-selected static frame or looping RGBA wallpaper for the Android Home.
+struct AndroidWallpaper {
+    frames: Vec<Vec<u8>>,
+    fps: u32,
+}
+
+impl AndroidWallpaper {
+    const MAX_FRAMES: usize = 60;
+    const FPS: u32 = 24;
+
+    fn load(directory: &Path, fps: u32) -> Result<Self, String> {
+        if !(1..=60).contains(&fps) {
+            return Err(format!("taxa de quadros inválida para papel de parede: {fps}"));
+        }
+        let entries = fs::read_dir(directory)
+            .map_err(|error| format!("não foi possível ler {}: {error}", directory.display()))?;
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("rgba"))
+            })
+            .collect();
+        paths.sort_by_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        });
+        if paths.is_empty() {
+            return Err("a pasta precisa conter ao menos um quadro .rgba 400×480".to_string());
+        }
+        if paths.len() > Self::MAX_FRAMES {
+            return Err(format!(
+                "o limite no Android é de {} quadros por papel de parede",
+                Self::MAX_FRAMES
+            ));
+        }
+
+        let expected_bytes = library::WIDTH * library::HEIGHT * 4;
+        let mut frames = Vec::with_capacity(paths.len());
+        for path in paths {
+            let frame = fs::read(&path)
+                .map_err(|error| format!("não foi possível ler {}: {error}", path.display()))?;
+            if frame.len() != expected_bytes {
+                return Err(format!(
+                    "{} tem {} bytes; um quadro RGBA 400×480 precisa ter {}",
+                    path.display(),
+                    frame.len(),
+                    expected_bytes
+                ));
+            }
+            frames.push(frame);
+        }
+        Ok(Self { frames, fps })
+    }
+
+    fn frame_at(&self, host_frame: u64) -> Option<&[u8]> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        let source_frame = host_frame.saturating_mul(u64::from(self.fps)) / 60;
+        let index = (source_frame % self.frames.len() as u64) as usize;
+        self.frames.get(index).map(Vec::as_slice)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FolderPickerHit {
     Parent,
@@ -586,6 +663,8 @@ fn render_folder_picker_overlay(
     width: u32,
     height: u32,
     picker: &FolderPickerState,
+    purpose: FolderPickerPurpose,
+    language: &str,
 ) -> bool {
     let Some(layout) = folder_picker_layout(width, height) else {
         return false;
@@ -625,6 +704,51 @@ fn render_folder_picker_overlay(
         brand::ACCENT_RED,
     );
 
+    let english = language == "en";
+    let spanish = language == "es";
+    let (title, footer, action_label) = match (purpose, english, spanish) {
+        (FolderPickerPurpose::Library, true, _) => (
+            "ADD FOLDER",
+            "D-PAD MOVE  ·  A OPEN  ·  START USE  ·  B BACK",
+            "USE THIS FOLDER",
+        ),
+        (FolderPickerPurpose::Library, false, true) => (
+            "IMPORTAR CARPETA",
+            "D-PAD MOVER  ·  A ABRIR  ·  START USAR  ·  B VOLVER",
+            "USAR ESTA CARPETA",
+        ),
+        (FolderPickerPurpose::Library, false, false) => (
+            "IMPORTAR PASTA",
+            "D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR",
+            "USAR ESTA PASTA",
+        ),
+        (FolderPickerPurpose::Wallpaper, true, _) => (
+            "WALLPAPER",
+            "D-PAD MOVE  ·  A OPEN  ·  START APPLY  ·  B BACK",
+            "APPLY WALLPAPER",
+        ),
+        (FolderPickerPurpose::Wallpaper, false, true) => (
+            "FONDO DE PANTALLA",
+            "D-PAD MOVER  ·  A ABRIR  ·  START APLICAR  ·  B VOLVER",
+            "APLICAR FONDO",
+        ),
+        (FolderPickerPurpose::Wallpaper, false, false) => (
+            "PAPEL DE PAREDE",
+            "D-PAD NAVEGAR  ·  A ABRIR  ·  START APLICAR  ·  B VOLTAR",
+            "APLICAR PAPEL DE PAREDE",
+        ),
+    };
+    let local_label = if english { "LOCATION" } else if spanish { "RUTA" } else { "LOCAL" };
+    let parent_label = if english { "UP" } else if spanish { "SUBIR" } else { "SUBIR" };
+    let root_label = if english { "ROOT" } else if spanish { "RAÍZ" } else { "RAIZ" };
+    let empty_label = if english {
+        "NO SUBFOLDERS IN THIS LOCATION"
+    } else if spanish {
+        "NO HAY SUBCARPETAS EN ESTA UBICACIÓN"
+    } else {
+        "NENHUMA SUBPASTA NESTE LOCAL"
+    };
+    let cancel_label = if english { "CANCEL" } else if spanish { "CANCELAR" } else { "CANCELAR" };
     folder_picker_draw_text(
         frame,
         w,
@@ -633,11 +757,11 @@ fn render_folder_picker_overlay(
         layout.panel.y + 10 * layout.scale,
         layout.panel.width.saturating_sub(36 * layout.scale),
         layout.title_scale,
-        "IMPORTAR PASTA",
+        title,
         brand::TEXT,
         false,
     );
-    let path = format!("LOCAL  {}", picker.current_path().display());
+    let path = format!("{local_label}  {}", picker.current_path().display());
     let path_x = layout.panel.x + 18 * layout.scale;
     folder_picker_draw_text(
         frame,
@@ -657,9 +781,9 @@ fn render_folder_picker_overlay(
         h,
         layout.parent,
         if picker.can_go_parent() {
-            "SUBIR"
+            parent_label
         } else {
-            "RAIZ"
+            root_label
         },
         layout.scale,
         layout.text_scale,
@@ -732,7 +856,7 @@ fn render_folder_picker_overlay(
             layout.list_top + 12 * layout.scale,
             layout.panel.width.saturating_sub(36 * layout.scale),
             layout.text_scale,
-            "NENHUMA SUBPASTA NESTE LOCAL",
+            empty_label,
             brand::TEXT_MUTED,
             false,
         );
@@ -746,9 +870,7 @@ fn render_folder_picker_overlay(
         layout.panel.y + layout.panel.height.saturating_sub(57 * layout.scale),
         layout.panel.width.saturating_sub(36 * layout.scale),
         layout.text_scale,
-        picker
-            .notice()
-            .unwrap_or("D-PAD NAVEGAR  ·  A ABRIR  ·  START USAR  ·  B VOLTAR"),
+        picker.notice().unwrap_or(footer),
         if picker.notice().is_some() {
             brand::ACCENT_RED_LIGHT
         } else {
@@ -761,7 +883,7 @@ fn render_folder_picker_overlay(
         w,
         h,
         layout.use_current,
-        "USAR ESTA PASTA",
+        action_label,
         layout.scale,
         layout.text_scale,
         true,
@@ -771,7 +893,7 @@ fn render_folder_picker_overlay(
         w,
         h,
         layout.cancel,
-        "CANCELAR",
+        cancel_label,
         layout.scale,
         layout.text_scale,
         false,
@@ -811,6 +933,9 @@ pub struct App {
     library: Library,
     folder_picker: Option<FolderPickerState>,
     folder_picker_tap: Option<(i32, i32)>,
+    folder_picker_purpose: FolderPickerPurpose,
+    wallpaper: Option<AndroidWallpaper>,
+    wallpaper_frame: u64,
     system: Option<System>,
     current_game_path: Option<PathBuf>,
     active_image_identity: Option<LoadedImageIdentity>,
@@ -863,6 +988,7 @@ pub struct App {
     storage_prompt_dismissed: bool,
     /// Open the folder entry once access is granted (the user asked to import).
     storage_then_add_folder: bool,
+    storage_then_set_wallpaper: bool,
     storage_prompt_selected: usize,
     /// Fast-forward speed in percent; 0 means off. Reset on every launch.
     turbo_percent: u16,
@@ -878,6 +1004,19 @@ impl App {
         let layout_preferences = ScreenLayoutPreferences::load(&settings_directory);
         let mut library = Library::from_scan_settings(&settings_directory, games_dir);
         library.set_touch_keyboard_enabled(true);
+        library.set_custom_wallpaper_picker_available(true);
+        let wallpaper = match library.custom_wallpaper_directory().map(Path::to_path_buf) {
+            Some(directory) => match AndroidWallpaper::load(&directory, AndroidWallpaper::FPS) {
+                Ok(wallpaper) => Some(wallpaper),
+                Err(error) => {
+                    library.set_status(format!(
+                        "PAPEL DE PAREDE SALVO INDISPONÍVEL; USANDO O TEMA ATUAL: {error}"
+                    ));
+                    None
+                }
+            },
+            None => None,
+        };
         let gamepad_axis_settings =
             GamepadAxisSettings::load_for_context(&settings_directory, None, None);
         Self {
@@ -886,6 +1025,9 @@ impl App {
             library,
             folder_picker: None,
             folder_picker_tap: None,
+            folder_picker_purpose: FolderPickerPurpose::Library,
+            wallpaper,
+            wallpaper_frame: 0,
             system: None,
             current_game_path: None,
             active_image_identity: None,
@@ -923,6 +1065,7 @@ impl App {
             storage_request_pending: false,
             storage_prompt_dismissed: storage_flag(games_dir, STORAGE_PROMPT_DISMISSED_KEY),
             storage_then_add_folder: false,
+            storage_then_set_wallpaper: false,
             storage_prompt_selected: 1,
             turbo_percent: 0,
             first_guest_frame_pending: false,
@@ -1376,9 +1519,7 @@ impl App {
             },
             _ => {}
         }
-        if matches!(self.screen, Screen::Library) && self.library.take_folder_picker_request() {
-            self.open_folder_entry();
-        }
+        self.service_library_picker_requests();
         true
     }
 
@@ -1395,6 +1536,21 @@ impl App {
         let mut frame = Vec::new();
         self.step_into(&mut frame);
         frame
+    }
+
+    /// Renders the shared library shell with its currently selected wallpaper.
+    fn render_library_into(&mut self, output: &mut Vec<u8>) {
+        let background = self
+            .wallpaper
+            .as_ref()
+            .and_then(|wallpaper| wallpaper.frame_at(self.wallpaper_frame));
+        let _ = self.library.render_responsive_into_with_background(
+            self.width,
+            self.height,
+            output,
+            background,
+        );
+        self.wallpaper_frame = self.wallpaper_frame.wrapping_add(1);
     }
 
     /// Advances one tick and writes into a caller-owned RGBA8 frame buffer.
@@ -1449,28 +1605,27 @@ impl App {
                     );
                 }
             }
-            Screen::Library => {
-                let _ = self
-                    .library
-                    .render_responsive_into(self.width, self.height, output);
-            }
+            Screen::Library => self.render_library_into(output),
             Screen::Game => self.step_game_into(output),
             Screen::GameMenu => self.step_game_menu_into(output),
             Screen::GameMenuConfirm { action } => {
                 self.step_game_menu_confirmation_into(output, action)
             }
             Screen::FolderPicker => {
-                let _ = self
-                    .library
-                    .render_responsive_into(self.width, self.height, output);
+                self.render_library_into(output);
                 if let Some(picker) = self.folder_picker.as_ref() {
-                    let _ = render_folder_picker_overlay(output, self.width, self.height, picker);
+                    let _ = render_folder_picker_overlay(
+                        output,
+                        self.width,
+                        self.height,
+                        picker,
+                        self.folder_picker_purpose,
+                        self.library.ui_language(),
+                    );
                 }
             }
             Screen::StorageAccess => {
-                let _ = self
-                    .library
-                    .render_responsive_into(self.width, self.height, output);
+                self.render_library_into(output);
                 let _ = quick_menu::render_prompt_overlay(
                     output,
                     self.width,
@@ -2715,8 +2870,18 @@ impl App {
                 }
             }
         }
+        self.service_library_picker_requests();
+    }
+
+    /// Handles the two distinct picker requests raised by the shared Settings UI.
+    fn service_library_picker_requests(&mut self) {
+        if !matches!(self.screen, Screen::Library) {
+            return;
+        }
         if self.library.take_folder_picker_request() {
             self.open_folder_entry();
+        } else if self.library.take_custom_wallpaper_picker_request() {
+            self.open_wallpaper_folder_entry();
         }
     }
 
@@ -2736,15 +2901,34 @@ impl App {
         match self.storage_access {
             StorageAccess::Missing => {
                 self.storage_then_add_folder = true;
+                self.storage_then_set_wallpaper = false;
                 self.storage_prompt_selected = 1;
                 self.screen = Screen::StorageAccess;
             }
-            StorageAccess::Granted => self.open_folder_browser(),
+            StorageAccess::Granted => {
+                self.open_folder_browser_for(FolderPickerPurpose::Library)
+            }
             StorageAccess::Unknown => self.library.begin_add_folder_path(),
         }
     }
 
-    fn open_folder_browser(&mut self) {
+    fn open_wallpaper_folder_entry(&mut self) {
+        match self.storage_access {
+            StorageAccess::Missing => {
+                self.storage_then_add_folder = false;
+                self.storage_then_set_wallpaper = true;
+                self.storage_prompt_selected = 1;
+                self.screen = Screen::StorageAccess;
+                self.library
+                    .set_status("LIBERE O ACESSO AOS ARQUIVOS PARA ESCOLHER UM PAPEL DE PAREDE");
+            }
+            StorageAccess::Granted | StorageAccess::Unknown => {
+                self.open_folder_browser_for(FolderPickerPurpose::Wallpaper);
+            }
+        }
+    }
+
+    fn open_folder_browser_for(&mut self, purpose: FolderPickerPurpose) {
         let root = self
             .storage_root
             .clone()
@@ -2753,14 +2937,21 @@ impl App {
             Ok(picker) => {
                 self.folder_picker = Some(picker);
                 self.folder_picker_tap = None;
+                self.folder_picker_purpose = purpose;
                 self.gamepad_home_navigation = 0;
                 self.screen = Screen::FolderPicker;
             }
             Err(error) => {
-                self.library.begin_add_folder_path();
-                self.library.set_status(format!(
-                    "NÃO FOI POSSÍVEL ABRIR O SELETOR: {error}. INFORME O CAMINHO."
-                ));
+                if purpose == FolderPickerPurpose::Library {
+                    self.library.begin_add_folder_path();
+                    self.library.set_status(format!(
+                        "NÃO FOI POSSÍVEL ABRIR O SELETOR: {error}. INFORME O CAMINHO."
+                    ));
+                } else {
+                    self.library.set_status(format!(
+                        "NÃO FOI POSSÍVEL ABRIR O SELETOR DE PAPEL DE PAREDE: {error}"
+                    ));
+                }
             }
         }
     }
@@ -2768,6 +2959,7 @@ impl App {
     fn close_folder_browser(&mut self) {
         self.folder_picker = None;
         self.folder_picker_tap = None;
+        self.folder_picker_purpose = FolderPickerPurpose::Library;
         self.gamepad_home_navigation = 0;
         self.screen = Screen::Library;
     }
@@ -2813,6 +3005,33 @@ impl App {
             self.close_folder_browser();
             return;
         };
+
+        if self.folder_picker_purpose == FolderPickerPurpose::Wallpaper {
+            let wallpaper = match AndroidWallpaper::load(&path, AndroidWallpaper::FPS) {
+                Ok(wallpaper) => wallpaper,
+                Err(error) => {
+                    if let Some(picker) = self.folder_picker.as_mut() {
+                        picker.set_notice(format!("PAPEL DE PAREDE INVÁLIDO: {error}"));
+                    }
+                    return;
+                }
+            };
+            match self.library.set_custom_wallpaper_directory(Some(path)) {
+                Ok(()) => {
+                    self.wallpaper = Some(wallpaper);
+                    self.wallpaper_frame = 0;
+                    self.close_folder_browser();
+                    self.library.set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
+                }
+                Err(error) => {
+                    if let Some(picker) = self.folder_picker.as_mut() {
+                        picker.set_notice(format!("NÃO FOI POSSÍVEL SALVAR O PAPEL: {error}"));
+                    }
+                }
+            }
+            return;
+        }
+
         match self.library.add_scan_directory(path.clone()) {
             Ok(true) => {
                 self.close_folder_browser();
@@ -2888,6 +3107,7 @@ impl App {
             return;
         }
         self.storage_then_add_folder = false;
+        self.storage_then_set_wallpaper = false;
         if !self.storage_prompt_dismissed {
             self.storage_prompt_dismissed = true;
             let _ = set_storage_flag(&self.games_dir, STORAGE_PROMPT_DISMISSED_KEY);
@@ -2939,8 +3159,12 @@ impl App {
             if matches!(self.screen, Screen::StorageAccess) {
                 self.screen = Screen::Library;
             }
-            if std::mem::take(&mut self.storage_then_add_folder) {
-                self.open_folder_browser();
+            let set_wallpaper = std::mem::take(&mut self.storage_then_set_wallpaper);
+            let add_folder = std::mem::take(&mut self.storage_then_add_folder);
+            if set_wallpaper {
+                self.open_folder_browser_for(FolderPickerPurpose::Wallpaper);
+            } else if add_folder {
+                self.open_folder_browser_for(FolderPickerPurpose::Library);
             }
         } else if !granted
             && previous == StorageAccess::Unknown
@@ -4906,4 +5130,39 @@ mod tests {
         assert_eq!(pad_from_android_keycode(105), None);
         assert_eq!(pad_from_android_keycode(29), None);
     }
+    #[test]
+    fn android_wallpaper_sequence_supports_static_and_animated_rgba_frames() {
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-android-wallpaper-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let frame_bytes = library::WIDTH * library::HEIGHT * 4;
+        fs::write(directory.join("01.rgba"), vec![24u8; frame_bytes]).unwrap();
+        fs::write(directory.join("02.rgba"), vec![96u8; frame_bytes]).unwrap();
+
+        let wallpaper = AndroidWallpaper::load(&directory, AndroidWallpaper::FPS).unwrap();
+        assert_eq!(wallpaper.frame_at(0).unwrap()[0], 24);
+        assert_eq!(wallpaper.frame_at(3).unwrap()[0], 96);
+        assert_eq!(wallpaper.frame_at(6).unwrap()[0], 24);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn android_wallpaper_rejects_frames_with_the_wrong_dimensions() {
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-android-wallpaper-invalid-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("invalid.rgba"), [0u8; 16]).unwrap();
+
+        assert!(AndroidWallpaper::load(&directory, AndroidWallpaper::FPS).is_err());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
 }

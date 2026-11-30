@@ -109,15 +109,15 @@ Não cobrir a tela inferior com botões nem capturar toques que deveriam chegar 
 ### Aparência
 
 **Implementado em 30/11/2026:**
-- Seis paletas completas: Aceris Original, Midnight, Ocean, Forest, Graphite e Sunset. A seleção é salva nas preferências da interface.
+- Oito paletas completas: Aceris Original, Midnight, Ocean, Forest, Graphite, Sunset, Aurora e OLED. A seleção é salva nas preferências da interface.
 - Idiomas Português (Brasil), English e Español, também persistidos.
-- Tipografia Inter (padrão) e Aceris Pixel, selecionável na categoria Personalização.
+- Tipografia Inter (padrão), Atkinson Hyperlegible Next e Aceris Pixel, selecionável na categoria Personalização. A fonte Atkinson acompanha a licença SIL Open Font License 1.1.
 - Efeitos de movimento do fundo, com opção de desativar.
 - Papel de parede integrado Aceris ou opção sem papel de parede.
-- Fundo personalizado no desktop por sequência local de quadros RGBA 400×480, entre 1 e 60 FPS e até 120 quadros. Uma sequência de um único quadro funciona como papel de parede estático; vários quadros formam uma animação. O seletor de pasta é exclusivo do desktop nesta versão.
+- Fundo personalizado no desktop e Android por pastas locais de quadros RGBA 400×480. Um único quadro funciona como papel de parede estático; vários quadros formam uma animação em loop. O carregador desktop aceita taxas entre 1 e 60 FPS e até 120 quadros; no Android, a sequência é reproduzida a 24 FPS e limitada a 60 quadros para controlar o uso de memória.
 - Capas BMP locais personalizadas para a biblioteca. Os formatos, nomes e limites estão em [GAME_ARTWORK.md](GAME_ARTWORK.md).
 
-**Ainda pendente:** temas claro/alto contraste, cor de destaque selecionável, densidade e escala independente da interface, seleção de fontes do sistema e seletor de papel de parede personalizado no Android. A primeira versão de capas aceita BMP sem compressão de 24 ou 32 bits; PNG/JPEG/WebP e formatos animados ainda não são decodificados.
+**Ainda pendente:** temas claro/alto contraste, cor de destaque selecionável, densidade e escala independente da interface, seleção de fontes instaladas pelo sistema e decodificação de wallpapers PNG/JPEG/WebP. A primeira versão de capas aceita BMP sem compressão de 24 ou 32 bits; PNG/JPEG/WebP e formatos animados ainda não são decodificados.
 
 ### Perfis
 
