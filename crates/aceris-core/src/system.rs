@@ -1244,11 +1244,7 @@ impl System {
             return Err(Error::UnsupportedFormat);
         }
 
-        self.load_cia_with_key_stores(
-            File::open(path)?,
-            ticket_key_store,
-            ncch_key_store,
-        )
+        self.load_cia_with_key_stores(File::open(path)?, ticket_key_store, ncch_key_store)
     }
     /// Inspects and returns the validated public header of an NCSD cartridge.
     ///
@@ -1435,9 +1431,8 @@ impl System {
         reader: R,
         key_store: &ncch::key_store::NcchKeyStore,
     ) -> Result<bool> {
-        let invalid = |message: String| {
-            Error::Io(io::Error::new(io::ErrorKind::InvalidData, message))
-        };
+        let invalid =
+            |message: String| Error::Io(io::Error::new(io::ErrorKind::InvalidData, message));
         let ncch = NcsdImageReader::open(reader)
             .and_then(|image| image.open_primary_ncch())
             .map_err(|error| invalid(format!("could not open the primary NCCH: {error}")))?;
@@ -11447,8 +11442,7 @@ mod tests {
 
     #[test]
     fn loads_encrypted_cia_with_outer_and_ncch_keys_from_user_stores() {
-        let (cia, normal_key, menu_info_key, content_key) =
-            encrypted_cia_archive_fixture(true);
+        let (cia, normal_key, menu_info_key, content_key) = encrypted_cia_archive_fixture(true);
         let mut ticket_keys = TicketCommonKeyStore::default();
         ticket_keys.set_normal_key(0, normal_key).unwrap();
 
@@ -11471,11 +11465,8 @@ mod tests {
             .unwrap();
 
         let mut system = System::new();
-        let result = system.load_cia_with_key_stores(
-            std::io::Cursor::new(cia),
-            &ticket_keys,
-            &ncch_keys,
-        );
+        let result =
+            system.load_cia_with_key_stores(std::io::Cursor::new(cia), &ticket_keys, &ncch_keys);
         assert_eq!(result.unwrap(), ImageFormat::Cia);
         assert_eq!(system.image(), Some(ImageFormat::Cia));
         assert_eq!(system.cpu().pc(), 0x0010_0000);
@@ -12745,19 +12736,13 @@ mod tests {
         let key_store = ncch::key_store::NcchKeyStore::default();
 
         assert_eq!(
-            system.load_ncsd_with_key_store(
-                std::io::Cursor::new(image.clone()),
-                &key_store,
-            ),
+            system.load_ncsd_with_key_store(std::io::Cursor::new(image.clone()), &key_store,),
             Ok(ImageFormat::Ncsd)
         );
         assert!(system.ncsd_session.is_some());
         assert!(
             !system
-                .attach_ncsd_romfs_with_key_store(
-                    std::io::Cursor::new(image),
-                    &key_store,
-                )
+                .attach_ncsd_romfs_with_key_store(std::io::Cursor::new(image), &key_store,)
                 .unwrap()
         );
         assert!(system.romfs.is_none());
