@@ -799,6 +799,11 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
                 continue;
             };
             let path = item.path();
+            // Hidden dot entries are metadata/configuration, not game-library
+            // content. An explicitly selected hidden root is still scanned.
+            if is_hidden_dot_entry(&path) {
+                continue;
+            }
 
             if file_type.is_dir() {
                 if options.recursive && depth < MAX_SCAN_DEPTH {
@@ -841,6 +846,11 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
             })
     });
     entries
+}
+
+fn is_hidden_dot_entry(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 fn is_supported_game_image(path: &Path) -> bool {
@@ -13171,6 +13181,42 @@ mod tests {
                 .map(|entry| entry.title.as_str())
                 .collect::<Vec<_>>(),
             ["base", "nested"]
+        );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scan_skips_hidden_dotfiles_and_subfolders_but_keeps_explicit_hidden_roots() {
+        let dir = std::env::temp_dir().join(format!("aceris-lib-hidden-{}", std::process::id()));
+        let explicit_hidden_root = dir.join(".selected-games");
+        let hidden_subfolder = dir.join(".private");
+        fs::create_dir_all(&explicit_hidden_root).unwrap();
+        fs::create_dir_all(&hidden_subfolder).unwrap();
+        fs::write(dir.join("visible.3ds"), b"x").unwrap();
+        fs::write(dir.join(".hidden.3ds"), b"x").unwrap();
+        fs::write(hidden_subfolder.join("private.cia"), b"x").unwrap();
+        fs::write(explicit_hidden_root.join("chosen.3dsx"), b"x").unwrap();
+
+        let entries = scan_games_from_directories(
+            std::slice::from_ref(&dir),
+            ScanOptions { recursive: true },
+        );
+        assert_eq!(
+            entries.iter().map(|entry| entry.title.as_str()).collect::<Vec<_>>(),
+            ["visible"]
+        );
+
+        let explicitly_selected = scan_games_from_directories(
+            std::slice::from_ref(&explicit_hidden_root),
+            ScanOptions { recursive: true },
+        );
+        assert_eq!(
+            explicitly_selected
+                .iter()
+                .map(|entry| entry.title.as_str())
+                .collect::<Vec<_>>(),
+            ["chosen"]
         );
 
         fs::remove_dir_all(&dir).unwrap();
