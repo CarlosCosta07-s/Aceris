@@ -892,9 +892,7 @@ fn service_custom_wallpaper_picker_request(
                     "NÃO FOI POSSÍVEL SALVAR O PAPEL DE PAREDE: {error}"
                 )),
             },
-            Err(error) => library.set_status(format!(
-                "PASTA DE PAPEL DE PAREDE INVÁLIDA: {error}"
-            )),
+            Err(error) => library.set_status(format!("PASTA DE PAPEL DE PAREDE INVÁLIDA: {error}")),
         },
         Ok(None) => library.set_status("SELEÇÃO DE PAPEL DE PAREDE CANCELADA"),
         Err(error) => library.set_status(format!(

@@ -230,7 +230,8 @@ const CUSTOM_WALLPAPER_DIRECTORY_FILE: &str = "custom_wallpaper_directory_v1.txt
 const CUSTOM_WALLPAPER_DIRECTORY_MAGIC: &str = "ACERIS_CUSTOM_WALLPAPER_DIRECTORY_V1";
 
 fn load_custom_wallpaper_directory(settings_directory: &Path) -> Option<PathBuf> {
-    let contents = fs::read_to_string(settings_directory.join(CUSTOM_WALLPAPER_DIRECTORY_FILE)).ok()?;
+    let contents =
+        fs::read_to_string(settings_directory.join(CUSTOM_WALLPAPER_DIRECTORY_FILE)).ok()?;
     let mut lines = contents.lines();
     if lines.next() != Some(CUSTOM_WALLPAPER_DIRECTORY_MAGIC) {
         return None;
@@ -270,7 +271,10 @@ fn save_custom_wallpaper_directory(
                     "custom wallpaper path contains a line break",
                 ));
             }
-            fs::write(file, format!("{CUSTOM_WALLPAPER_DIRECTORY_MAGIC}\\n{path}\\n"))
+            fs::write(
+                file,
+                format!("{CUSTOM_WALLPAPER_DIRECTORY_MAGIC}\\n{path}\\n"),
+            )
         }
         None => match fs::remove_file(file) {
             Ok(()) => Ok(()),
@@ -2140,10 +2144,7 @@ impl Library {
             }
             None => None,
         };
-        save_custom_wallpaper_directory(
-            &self.scan_settings_directory,
-            directory.as_deref(),
-        )?;
+        save_custom_wallpaper_directory(&self.scan_settings_directory, directory.as_deref())?;
         self.custom_wallpaper_directory = directory;
         if self.custom_wallpaper_directory.is_some() && !self.ui_preferences.wallpaper_enabled {
             let mut preferences = self.ui_preferences;
@@ -13767,10 +13768,8 @@ mod tests {
 
     #[test]
     fn custom_wallpaper_directory_round_trips_and_can_be_cleared() {
-        let root = std::env::temp_dir().join(format!(
-            "aceris-custom-wallpaper-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("aceris-custom-wallpaper-{}", std::process::id()));
         let settings = root.join("settings");
         let frames = root.join("frames");
         fs::create_dir_all(&frames).unwrap();

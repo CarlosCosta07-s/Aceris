@@ -121,11 +121,7 @@ mod tests {
             std::env::temp_dir().join(format!("aceris-bg-static-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
-        fs::write(
-            directory.join("still.rgba"),
-            vec![42u8; FRAME_BYTES],
-        )
-        .unwrap();
+        fs::write(directory.join("still.rgba"), vec![42u8; FRAME_BYTES]).unwrap();
 
         let sequence = Sequence::load(&directory, 24).unwrap();
         for host_frame in 0..120 {
