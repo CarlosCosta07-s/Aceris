@@ -10328,6 +10328,30 @@ fn render_home_game_tile(
     title_scale: usize,
     small_scale: usize,
 ) {
+    // Tall portrait cards in the modern Home reuse the wrapped-title renderer
+    // from the console grid, keeping long game names readable without changing
+    // the compact legacy Home tiles.
+    if card_width >= 180.0 && card_height >= 200.0 {
+        render_console_game_card(
+            frame,
+            width,
+            height,
+            scale,
+            x,
+            y,
+            card_width,
+            card_height,
+            entry,
+            cover_image,
+            selected,
+            favorite,
+            recent,
+            title_scale,
+            small_scale,
+        );
+        return;
+    }
+
     // Landscape Home uses Switch-inspired square-cover cards: artwork gets
     // priority, with title and container metadata on a stable footer.
     if (160.0..180.0).contains(&card_width) && card_height >= 140.0 {
@@ -14560,6 +14584,58 @@ mod tests {
         assert_eq!(portrait.len(), 400 * 800 * 4);
         assert_eq!(landscape.len(), 1000 * 600 * 4);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn modern_home_portrait_cards_use_the_wrapped_console_title_renderer() {
+        let entry = Entry {
+            title: "Pokémon Ultra Sun Special Edition".to_string(),
+            path: std::path::PathBuf::from("pokemon-ultra-sun.3ds"),
+        };
+        let (width, height) = (1000, 600);
+        let (x, y, card_width, card_height) = (96.0, 190.0, 190.0, 280.0);
+        let mut home_frame = vec![0; width as usize * height as usize * 4];
+        let mut console_frame = home_frame.clone();
+
+        render_home_game_tile(
+            &mut home_frame,
+            width,
+            height,
+            1.0,
+            x,
+            y,
+            card_width,
+            card_height,
+            &entry,
+            None,
+            true,
+            false,
+            false,
+            2,
+            1,
+        );
+        render_console_game_card(
+            &mut console_frame,
+            width,
+            height,
+            1.0,
+            x,
+            y,
+            card_width,
+            card_height,
+            &entry,
+            None,
+            true,
+            false,
+            false,
+            2,
+            1,
+        );
+
+        assert_eq!(
+            home_frame, console_frame,
+            "the modern Home should use the same wrapped-title card renderer"
+        );
     }
 
     #[test]
