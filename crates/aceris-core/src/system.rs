@@ -1140,6 +1140,74 @@ impl System {
         Ok(ImageFormat::Ncsd)
     }
 
+    /// Loads an NCSD cartridge using caller-owned KeyX values and optional SEEDDB.
+    ///
+    /// The key store is used only in memory. No key or seed is discovered,
+    /// downloaded, embedded or persisted by this method.
+    pub fn load_ncsd_with_key_store<R: Read + Seek>(
+        &mut self,
+        mut reader: R,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> Result<ImageFormat> {
+        let game_identity = inspect_ncsd_game_identity(&mut reader)?;
+        let image = NcsdImageReader::open(reader).map_err(|error| {
+            Error::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("could not open the NCSD image: {error}"),
+            ))
+        })?;
+        let address_space = image
+            .load_primary_arm11_address_space_with_key_store(key_store)
+            .map_err(|error| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not prepare the primary NCSD program: {error}"),
+                ))
+            })?;
+        let mut session = Arm11ProcessSession::from_address_space(address_space);
+
+        self.reset_gpu_linear_memory();
+        session.attach_gpu_services(self.physical_memory.clone(), self.gpu_address_space.clone());
+        session.attach_mpcore_scu(self.mpcore_scu.clone());
+        self.cpu = session.core().clone();
+        self.image = Some(ImageFormat::Ncsd);
+        map_kernel_shared_pages(&mut session)?;
+        self.ncsd_session = Some(session);
+        self.apply_memory_mode()?;
+        self.romfs = None;
+        self.fs_state = FsState::default();
+        self.unhandled.clear();
+        self.hid = None;
+        self.apt = None;
+        self.dsp = DspService::default();
+        self.csnd = CsndService::default();
+        self.csnd_audio = CsndAudio::default();
+        self.gsp_service = GspServiceRegistry::new();
+        self.gsp_busy_state = GspBusyState::default();
+        self.pending_gsp_acquires.clear();
+        self.pending_service_lookups.clear();
+        self.gsp_early_acquires.clear();
+        self.game_identity = game_identity;
+        Ok(ImageFormat::Ncsd)
+    }
+
+    /// Opens an .3ds or .cci file using a caller-owned NCCH key store.
+    ///
+    /// The primary executable and, when present, the RomFS are both decrypted
+    /// with the same validated key/seed lookup. A title without RomFS is valid.
+    pub fn load_ncsd_file_with_key_store(
+        &mut self,
+        path: &Path,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> Result<ImageFormat> {
+        if loader::identify_file(path)? != ImageFormat::Ncsd {
+            return Err(Error::UnsupportedFormat);
+        }
+
+        let format = self.load_ncsd_with_key_store(File::open(path)?, key_store)?;
+        self.attach_ncsd_romfs_with_key_store(File::open(path)?, key_store)?;
+        Ok(format)
+    }
     /// Opens an `.3ds` or `.cci` file and prepares its primary ARM11 program.
     ///
     /// The extension is descriptive only: identify_file checks the NCSD magic
@@ -1180,6 +1248,45 @@ impl System {
         }
     }
 
+    /// Serves NCSD RomFS after applying the same caller-owned NCCH key material.
+    ///
+    /// Clear NoCrypto content is passed through; encrypted RomFS is exposed
+    /// through a bounded AES-CTR reader before IVFC/Level-3 parsing.
+    pub fn attach_ncsd_romfs_with_key_store<R: Read + Seek + 'static>(
+        &mut self,
+        reader: R,
+        key_store: &ncch::key_store::NcchKeyStore,
+    ) -> Result<bool> {
+        let invalid = |message: String| {
+            Error::Io(io::Error::new(io::ErrorKind::InvalidData, message))
+        };
+        let ncch = NcsdImageReader::open(reader)
+            .and_then(|image| image.open_primary_ncch())
+            .map_err(|error| invalid(format!("could not open the primary NCCH: {error}")))?;
+        if ncch.header().declares_no_crypto() {
+            return match ncch.into_romfs_region_reader()? {
+                Some((region, size)) => {
+                    self.romfs = Some(level3_romfs_region(region, size));
+                    Ok(true)
+                }
+                None => Ok(false),
+            };
+        }
+
+        let keys = key_store.derive_keys(ncch.header()).map_err(|error| {
+            invalid(format!("could not derive NCCH keys for the RomFS: {error}"))
+        })?;
+        match ncch
+            .into_decrypted_romfs_region_reader(keys.content)
+            .map_err(|error| invalid(format!("could not decrypt NCCH RomFS: {error}")))?
+        {
+            Some((region, size)) => {
+                self.romfs = Some(level3_romfs_region(region, size));
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
     /// Chooses the host directory that backs save data, extdata and the SD card.
     ///
     /// Without it those archives fail to open, as on a console without them.
