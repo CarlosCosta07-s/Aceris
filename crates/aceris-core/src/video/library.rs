@@ -16011,6 +16011,74 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn console_home_hint_actions_toggle_favorites_and_open_settings() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Home);
+        let hints = [
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Confirm,
+                "Jogar",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Favorite,
+                "Favorito",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Options,
+                "Configurações",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::View,
+                "Visualizar",
+            ),
+        ];
+        let rects = super::super::console_ui::hint_rects(
+            &hints,
+            super::super::console_ui::InputMethod::Keyboard,
+            562.0,
+        );
+
+        let (x, y, w, h) = rects[1];
+        assert_eq!(
+            library.click_responsive(
+                (x + w * 0.5) as i32,
+                (y + h * 0.5) as i32,
+                1000,
+                562,
+            ),
+            ClickResult::Ignored
+        );
+        assert!(library.is_favorite(library.selected_entry().unwrap()));
+
+        let (x, y, w, h) = rects[2];
+        assert_eq!(
+            library.click_responsive(
+                (x + w * 0.5) as i32,
+                (y + h * 0.5) as i32,
+                1000,
+                562,
+            ),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
+    #[test]
+    fn empty_console_home_exposes_the_folder_import_action() {
+        let mut library = Library::new(Vec::new(), test_settings_directory());
+        library.select_page(LibraryPage::Home);
+        let frame = library.render_responsive(1000, 562);
+        assert_eq!(frame.len(), 1000 * 562 * 4);
+
+        let y = super::super::console_ui::geometry::rail_item_center_y(2, 562.0) as i32;
+        assert_eq!(
+            library.click_responsive(38, y, 1000, 562),
+            ClickResult::Ignored
+        );
+        assert!(library.take_folder_picker_request());
+    }
+
+    #[test]
     fn console_home_rail_uses_the_shared_settings_destination_geometry() {
         let mut library = library(1);
         library.select_page(LibraryPage::Home);
