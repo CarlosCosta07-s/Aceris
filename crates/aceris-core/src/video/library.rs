@@ -5861,9 +5861,7 @@ impl Library {
             .iter()
             .skip(first_visible)
             .take(super::console_ui::geometry::VISIBLE_CARDS);
-        let mut cards = Vec::with_capacity(
-            visible_entries.len().max(usize::from(entries.is_empty())),
-        );
+        let mut cards = Vec::with_capacity(visible_entries.len().max(1));
         for entry in visible_entries {
             let extension = entry
                 .path
