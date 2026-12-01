@@ -12,8 +12,8 @@ use super::{
     GpuPhysicalMemory, Matrix4, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBuffering, PicaDepthMap, PicaDepthMode, PicaDrawExecError, PicaDrawRequest,
     PicaOutputMapError, PicaPrimitiveMode, PicaRenderTargetConfig, PicaRenderTargetError,
-    PicaShadedDraw,
-    PicaVertexOutputMap, PicaVertexShaderProgram, RasterizerError, SoftwareRasterizer, Viewport,
+    PicaShadedDraw, PicaVertexOutputMap, PicaVertexShaderProgram, RasterizerError,
+    SoftwareRasterizer, Viewport,
 };
 
 /// Totals for one rendered draw.
@@ -711,27 +711,28 @@ mod tests {
     #[test]
     fn geometry_shader_draw_emits_pixels_through_the_full_pipeline() {
         use crate::gpu::{
+            REG_GS_CONFIG, REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, REG_GSH_ATTRIBUTES_PERMUTATION_LOW,
             REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END, REG_GSH_CODETRANSFER_INDEX,
-            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG, REG_GSH_ATTRIBUTES_PERMUTATION_LOW,
-            REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX, REG_GSH_OUTMAP_MASK, REG_GS_CONFIG,
-            REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, REG_PRIMITIVE_CONFIG, REG_USE_GEOMETRY_SHADER,
-            REG_VSH_OUTMAP_TOTAL1,
+            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG, REG_GSH_OPDESCS_DATA0,
+            REG_GSH_OPDESCS_INDEX, REG_GSH_OUTMAP_MASK, REG_PRIMITIVE_CONFIG,
+            REG_USE_GEOMETRY_SHADER, REG_VSH_OUTMAP_TOTAL1,
         };
 
         const BASE: u32 = FCRAM_BASE + 0x1000;
         const MOV_O0_V0: u32 = 0x13 << 26;
         const END: u32 = 0x22 << 26;
         let mov_output = |input: u32| (0x13 << 26) | (input << 12);
-        let set_emit = |vertex_id: u32| {
-            (0x2B << 26) | (u32::from(vertex_id == 2) << 23) | (vertex_id << 24)
-        };
+        let set_emit =
+            |vertex_id: u32| (0x2B << 26) | (u32::from(vertex_id == 2) << 23) | (vertex_id << 24);
         let identity_descriptor = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
 
         let mut gpu = Pica200::new();
         gpu.write_register(REG_ATTRIBBUFFERS_LOC, 0x0BAD_F000)
             .unwrap();
-        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_LOW, 0x1).unwrap();
-        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_HIGH, 0).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_LOW, 0x1)
+            .unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_HIGH, 0)
+            .unwrap();
         gpu.write_register(REG_ATTRIBBUFFER0_OFFSET, 0).unwrap();
         gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 1, 0).unwrap();
         gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 2, (2 << 16) | (2 << 28))
