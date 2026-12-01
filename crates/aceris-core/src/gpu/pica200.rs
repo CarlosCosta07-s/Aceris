@@ -477,6 +477,8 @@ pub struct PicaGeometryStageState {
     /// Raw low two bits of GPUREG_USE_GS (0x229); 2 means enabled.
     pub geometry_shader_activation_raw: u8,
     pub geometry_shader_enabled: bool,
+    /// Bit 31 of GPUREG_USE_GS selects the variable-primitive index-marker path.
+    pub variable_primitive: bool,
     /// Bit 0 of 0x244 selects exclusive configuration for shader unit 3.
     pub geometry_shader_exclusive_configuration: bool,
     /// Input buffering mode at 0x252 is independent of use_gs at 0x229.
@@ -1193,6 +1195,7 @@ impl Pica200 {
         PicaGeometryStageState {
             geometry_shader_activation_raw: (activation & 0x3) as u8,
             geometry_shader_enabled: activation & 0x3 == 2,
+            variable_primitive: activation & (1 << 31) != 0,
             geometry_shader_exclusive_configuration: self
                 .register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION)
                 .unwrap_or(0)
@@ -2969,6 +2972,7 @@ mod tests {
             PicaGeometryStageState {
                 geometry_shader_activation_raw: 2,
                 geometry_shader_enabled: true,
+                variable_primitive: false,
                 geometry_shader_exclusive_configuration: true,
                 input_mode: PicaGeometryInputMode::VariablePrimitive,
                 input_mode_raw: 1,
@@ -2981,8 +2985,14 @@ mod tests {
             }
         );
 
+        gpu.write_register(REG_USE_GEOMETRY_SHADER, 2 | (1 << 31))
+            .unwrap();
+        assert!(gpu.geometry_stage_state().geometry_shader_enabled);
+        assert!(gpu.geometry_stage_state().variable_primitive);
+
         gpu.write_register(REG_USE_GEOMETRY_SHADER, 0).unwrap();
         assert!(!gpu.geometry_stage_state().geometry_shader_enabled);
+        assert!(!gpu.geometry_stage_state().variable_primitive);
         assert_eq!(gpu.geometry_stage_state().geometry_shader_activation_raw, 0);
 
         gpu.write_register(REG_GS_CONFIG, 2).unwrap();
