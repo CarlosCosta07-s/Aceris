@@ -768,7 +768,7 @@ impl<'a> Canvas<'a> {
         for gy in 0..GRID {
             for gx in 0..GRID {
                 let mut sum = [0.0f32; 3];
-                let mut n = 0.0;
+                let mut n: f32 = 0.0;
                 for yy in gy * ih / GRID..(gy + 1) * ih / GRID {
                     for xx in gx * iw / GRID..(gx + 1) * iw / GRID {
                         let i = (yy * iw + xx) * 4;
