@@ -15978,5 +15978,48 @@ mod virtual_control_profile_tests {
         assert!(!library.game_has_control_override());
         assert!(!game_virtual_control_layout_path(&directory.join(".aceris"), title).exists());
         fs::remove_dir_all(directory).ok();
+    } 
+    #[test]
+    fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
+        let mut library = library(6);
+        library.select_page(LibraryPage::Home);
+
+        let (width, height) = (1000, 562);
+        let frame = library.render_responsive(width, height);
+        assert_eq!(frame.len(), width as usize * height as usize * 4);
+        assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        let distinct = frame
+            .chunks_exact(4)
+            .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .collect::<std::collections::HashSet<_>>();
+        assert!(distinct.len() > 500, "Home must render the console UI, not a blank surface");
+
+        let (x, y, card_width, card_height) =
+            super::super::console_ui::geometry::card_rect(1, height as f32);
+        let tap_x = (x + card_width * 0.5) as i32;
+        let tap_y = (y + card_height * 0.5) as i32;
+        assert_eq!(
+            library.click_responsive(tap_x, tap_y, width, height),
+            ClickResult::Selected
+        );
+        assert_eq!(library.selected_index(), 1);
+        assert_eq!(
+            library.click_responsive(tap_x, tap_y, width, height),
+            ClickResult::Activated
+        );
     }
+
+    #[test]
+    fn console_home_rail_uses_the_shared_settings_destination_geometry() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Home);
+        let y = super::super::console_ui::geometry::rail_item_center_y(4, 562.0) as i32;
+
+        assert_eq!(
+            library.click_responsive(38, y, 1000, 562),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
 }
