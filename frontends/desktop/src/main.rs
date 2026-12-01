@@ -637,6 +637,17 @@ fn browse_library(
         for event in window.poll_events() {
             let mut activate = false;
             match event {
+                window::WindowEvent::Key(_) | window::WindowEvent::Text(_) => {
+                    library.set_input_method(aceris_core::video::console_ui::InputMethod::Keyboard);
+                }
+                window::WindowEvent::Click { .. }
+                | window::WindowEvent::Pointer { .. }
+                | window::WindowEvent::Scroll(_) => {
+                    library.set_input_method(aceris_core::video::console_ui::InputMethod::Mouse);
+                }
+                _ => {}
+            }
+            match event {
                 window::WindowEvent::CloseRequested => return Ok(None),
                 window::WindowEvent::Redraw => {}
                 window::WindowEvent::Key(window::Key::Escape) => {
@@ -752,6 +763,9 @@ fn browse_library(
         }
 
         let navigation = gamepad.poll_library_navigation();
+        if navigation != 0 {
+            library.set_input_method(aceris_core::video::console_ui::InputMethod::Gamepad);
+        }
         if navigation & LIBRARY_NAV_UP != 0 {
             library.move_selection_responsive(
                 -1,
