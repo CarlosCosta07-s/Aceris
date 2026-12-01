@@ -2485,7 +2485,10 @@ mod tests {
         let settings = geometry::rail_item_center_y(geometry::RAIL_ITEMS - 1, height);
         let power = geometry::rail_item_center_y(geometry::RAIL_ITEMS, height);
         assert!(power > settings + 44.0);
-        assert_eq!(power, aceris_common::ui::home::sidebar_power_center_y(height));
+        assert_eq!(
+            power,
+            aceris_common::ui::home::sidebar_power_center_y(height)
+        );
         assert_eq!(
             geometry::rail_item_at(power, height),
             Some(geometry::RAIL_ITEMS)
