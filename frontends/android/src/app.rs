@@ -363,28 +363,64 @@ impl AndroidWallpaper {
     const FPS: u32 = 24;
 
     fn load(directory: &Path, fps: u32) -> Result<Self, String> {
+        Self::load_with_cancellation(directory, fps, None)
+    }
+
+    fn load_with_cancellation(
+        directory: &Path,
+        fps: u32,
+        cancelled: Option<&AtomicBool>,
+    ) -> Result<Self, String> {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err("carregamento de papel de parede cancelado".to_string());
+        }
         if !(1..=60).contains(&fps) {
             return Err(format!(
                 "taxa de quadros inválida para papel de parede: {fps}"
             ));
         }
+        const MAX_DIRECTORY_ENTRIES: usize = 8192;
         let entries = fs::read_dir(directory)
             .map_err(|error| format!("não foi possível ler {}: {error}", directory.display()))?;
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|extension| extension.to_str())
-                        .is_some_and(|extension| {
-                            ["rgba", "png", "jpg", "jpeg", "webp"]
-                                .iter()
-                                .any(|supported| extension.eq_ignore_ascii_case(supported))
-                        })
-            })
-            .collect();
+        let mut paths = Vec::new();
+        let mut entries_examined = 0usize;
+        for entry in entries {
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err("carregamento de papel de parede cancelado".to_string());
+            }
+            entries_examined += 1;
+            if entries_examined > MAX_DIRECTORY_ENTRIES {
+                return Err(format!(
+                    "a pasta excede o limite de {MAX_DIRECTORY_ENTRIES} itens para papel de parede"
+                ));
+            }
+            let Ok(entry) = entry else { continue };
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let supported = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["rgba", "png", "jpg", "jpeg", "webp"]
+                        .iter()
+                        .any(|value| extension.eq_ignore_ascii_case(value))
+                });
+            if !supported {
+                continue;
+            }
+            if paths.len() == Self::MAX_FRAMES {
+                return Err(format!(
+                    "o limite no Android é de {} quadros por papel de parede",
+                    Self::MAX_FRAMES
+                ));
+            }
+            paths.push(path);
+        }
         paths.sort_by_key(|path| {
             path.file_name()
                 .map(|name| name.to_string_lossy().to_lowercase())
@@ -395,16 +431,12 @@ impl AndroidWallpaper {
                 "a pasta precisa conter imagens PNG/JPEG/WebP ou quadros .rgba 400×480".to_string(),
             );
         }
-        if paths.len() > Self::MAX_FRAMES {
-            return Err(format!(
-                "o limite no Android é de {} quadros por papel de parede",
-                Self::MAX_FRAMES
-            ));
-        }
-
         let expected_bytes = library::WIDTH * library::HEIGHT * 4;
         let mut frames = Vec::with_capacity(paths.len());
         for path in paths {
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err("carregamento de papel de parede cancelado".to_string());
+            }
             let extension = path
                 .extension()
                 .and_then(|value| value.to_str())
@@ -1095,6 +1127,10 @@ pub struct App {
     folder_picker_purpose: FolderPickerPurpose,
     wallpaper: Option<AndroidWallpaper>,
     wallpaper_load_receiver: Option<Receiver<Result<AndroidWallpaper, String>>>,
+    wallpaper_picker_load_receiver:
+        Option<Receiver<(u64, PathBuf, Result<AndroidWallpaper, String>)>>,
+    wallpaper_picker_load_cancel: Option<Arc<AtomicBool>>,
+    wallpaper_picker_load_generation: u64,
     wallpaper_frame: u64,
     system: Option<System>,
     current_game_path: Option<PathBuf>,
@@ -1223,6 +1259,9 @@ impl App {
             folder_picker_purpose: FolderPickerPurpose::Library,
             wallpaper,
             wallpaper_load_receiver: None,
+            wallpaper_picker_load_receiver: None,
+            wallpaper_picker_load_cancel: None,
+            wallpaper_picker_load_generation: 0,
             wallpaper_frame: 0,
             system: None,
             current_game_path: None,
@@ -1320,6 +1359,121 @@ impl App {
         }
     }
 
+    fn cancel_folder_wallpaper_load(&mut self) {
+        if let Some(cancellation) = self.wallpaper_picker_load_cancel.take() {
+            cancellation.store(true, Ordering::Relaxed);
+        }
+        self.wallpaper_picker_load_receiver = None;
+        self.wallpaper_picker_load_generation =
+            self.wallpaper_picker_load_generation.wrapping_add(1);
+    }
+
+    fn request_folder_wallpaper_load(&mut self, directory: PathBuf) {
+        if self.wallpaper_picker_load_receiver.is_some() {
+            if let Some(picker) = self.folder_picker.as_mut() {
+                picker.set_notice("AGUARDE O CARREGAMENTO ATUAL TERMINAR");
+            }
+            return;
+        }
+
+        self.wallpaper_picker_load_generation =
+            self.wallpaper_picker_load_generation.wrapping_add(1);
+        let generation = self.wallpaper_picker_load_generation;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let worker_cancellation = Arc::clone(&cancellation);
+        let worker_directory = directory.clone();
+        let spawn = std::thread::Builder::new()
+            .name("aceris-wallpaper-picker".to_string())
+            .spawn(move || {
+                let result = AndroidWallpaper::load_with_cancellation(
+                    &worker_directory,
+                    AndroidWallpaper::FPS,
+                    Some(&worker_cancellation),
+                );
+                let _ = sender.send((generation, worker_directory, result));
+            });
+
+        match spawn {
+            Ok(_) => {
+                self.wallpaper_picker_load_cancel = Some(cancellation);
+                self.wallpaper_picker_load_receiver = Some(receiver);
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice("CARREGANDO PAPEL DE PAREDE...");
+                }
+            }
+            Err(error) => {
+                self.wallpaper_picker_load_cancel = None;
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice(format!(
+                        "NÃO FOI POSSÍVEL INICIAR O CARREGAMENTO: {error}"
+                    ));
+                }
+            }
+        }
+    }
+
+    fn poll_folder_wallpaper_load(&mut self) {
+        match self
+            .wallpaper_picker_load_receiver
+            .as_ref()
+            .map(Receiver::try_recv)
+        {
+            Some(Ok((generation, directory, result))) => {
+                self.wallpaper_picker_load_receiver = None;
+                self.wallpaper_picker_load_cancel = None;
+                if generation != self.wallpaper_picker_load_generation
+                    || !matches!(self.screen, Screen::FolderPicker)
+                    || self.folder_picker_purpose != FolderPickerPurpose::Wallpaper
+                {
+                    return;
+                }
+
+                match result {
+                    Ok(wallpaper) => {
+                        match self
+                            .library
+                            .set_custom_wallpaper_directory(Some(directory))
+                        {
+                            Ok(()) => {
+                                self.wallpaper = Some(wallpaper);
+                                self.wallpaper_frame = 0;
+                                self.close_folder_browser();
+                                self.library
+                                    .set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
+                            }
+                            Err(error) => {
+                                if let Some(picker) = self.folder_picker.as_mut() {
+                                    picker.set_notice(format!(
+                                        "NÃO FOI POSSÍVEL SALVAR O PAPEL: {error}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(picker) = self.folder_picker.as_mut() {
+                            picker.set_notice(format!("PAPEL DE PAREDE INVÁLIDO: {error}"));
+                        }
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.wallpaper_picker_load_receiver = None;
+                self.wallpaper_picker_load_cancel = None;
+                if matches!(self.screen, Screen::FolderPicker)
+                    && self.folder_picker_purpose == FolderPickerPurpose::Wallpaper
+                    && let Some(picker) = self.folder_picker.as_mut()
+                {
+                    picker.set_notice(
+                        "O CARREGAMENTO FOI INTERROMPIDO. TENTE NOVAMENTE.",
+                    );
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
     fn request_library_scan_with(&mut self, config: LibraryScanConfig) {
         if self.library_scan_receiver.is_some() {
             // The active scan may finish, but its result is stale when a newer
@@ -1391,6 +1545,7 @@ impl App {
     /// Starts one directory listing on a worker and invalidates any older
     /// result. The render thread only swaps the completed vector into the UI.
     fn request_folder_picker_scan(&mut self, target: PathBuf) {
+        self.cancel_folder_wallpaper_load();
         let Some(root) = self.folder_picker.as_ref().map(|picker| picker.root.clone()) else {
             return;
         };
@@ -2015,6 +2170,7 @@ impl App {
         self.poll_library_scan();
         self.poll_folder_picker_scan();
         self.poll_wallpaper_load();
+        self.poll_folder_wallpaper_load();
         if self.width == 0 || self.height == 0 {
             output.clear();
             return;
@@ -3415,6 +3571,7 @@ impl App {
     }
 
     fn close_folder_browser(&mut self) {
+        self.cancel_folder_wallpaper_load();
         self.folder_picker = None;
         if let Some(cancellation) = self.folder_picker_scan_cancel.take() {
             cancellation.store(true, Ordering::Relaxed);
@@ -3467,29 +3624,7 @@ impl App {
         };
 
         if self.folder_picker_purpose == FolderPickerPurpose::Wallpaper {
-            let wallpaper = match AndroidWallpaper::load(&path, AndroidWallpaper::FPS) {
-                Ok(wallpaper) => wallpaper,
-                Err(error) => {
-                    if let Some(picker) = self.folder_picker.as_mut() {
-                        picker.set_notice(format!("PAPEL DE PAREDE INVÁLIDO: {error}"));
-                    }
-                    return;
-                }
-            };
-            match self.library.set_custom_wallpaper_directory(Some(path)) {
-                Ok(()) => {
-                    self.wallpaper = Some(wallpaper);
-                    self.wallpaper_frame = 0;
-                    self.close_folder_browser();
-                    self.library
-                        .set_status("PAPEL DE PAREDE PERSONALIZADO APLICADO");
-                }
-                Err(error) => {
-                    if let Some(picker) = self.folder_picker.as_mut() {
-                        picker.set_notice(format!("NÃO FOI POSSÍVEL SALVAR O PAPEL: {error}"));
-                    }
-                }
-            }
+            self.request_folder_wallpaper_load(path);
             return;
         }
 
@@ -5691,6 +5826,79 @@ mod tests {
         assert!(app.wallpaper_load_receiver.is_none());
         assert!(app.library_scan_receiver.is_none());
         assert_eq!(app.wallpaper.as_ref().unwrap().frame_at(0).unwrap()[0], 42);
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_wallpaper_load_runs_off_the_frame_thread() {
+        let (mut app, directory) = app_with_games(0);
+        let wallpaper_directory = directory.join("picker-wallpaper");
+        fs::create_dir_all(&wallpaper_directory).unwrap();
+        let frame_bytes = library::WIDTH * library::HEIGHT * 4;
+        fs::write(
+            wallpaper_directory.join("01.rgba"),
+            vec![73u8; frame_bytes],
+        )
+        .unwrap();
+
+        app.folder_picker = Some(FolderPickerState::open(wallpaper_directory.clone()).unwrap());
+        app.folder_picker_purpose = FolderPickerPurpose::Wallpaper;
+        app.screen = Screen::FolderPicker;
+        app.add_current_folder_to_library();
+
+        assert!(app.wallpaper_picker_load_receiver.is_some());
+        assert!(app.wallpaper.is_none());
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().notice(),
+            Some("CARREGANDO PAPEL DE PAREDE...")
+        );
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.wallpaper_picker_load_receiver.is_some() && Instant::now() < deadline {
+            app.poll_folder_wallpaper_load();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_folder_wallpaper_load();
+
+        assert!(app.wallpaper_picker_load_receiver.is_none());
+        assert!(app.wallpaper.is_some());
+        assert_eq!(
+            app.library
+                .custom_wallpaper_directory()
+                .map(Path::to_path_buf),
+            Some(wallpaper_directory)
+        );
+        assert_eq!(*app.screen(), Screen::Library);
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn stale_wallpaper_picker_results_are_ignored() {
+        let (mut app, directory) = app_with_games(0);
+        let wallpaper_directory = directory.join("stale-wallpaper");
+        fs::create_dir_all(&wallpaper_directory).unwrap();
+
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let wallpaper = AndroidWallpaper {
+            frames: vec![vec![11u8; library::WIDTH * library::HEIGHT * 4]],
+            fps: AndroidWallpaper::FPS,
+        };
+        sender
+            .send((1, wallpaper_directory.clone(), Ok(wallpaper)))
+            .unwrap();
+        app.wallpaper_picker_load_generation = 2;
+        app.wallpaper_picker_load_receiver = Some(receiver);
+        app.folder_picker = Some(FolderPickerState::open(wallpaper_directory).unwrap());
+        app.folder_picker_purpose = FolderPickerPurpose::Wallpaper;
+        app.screen = Screen::FolderPicker;
+
+        app.poll_folder_wallpaper_load();
+
+        assert!(app.wallpaper.is_none());
+        assert!(
+            app.library.custom_wallpaper_directory().is_none(),
+            "a stale worker must not replace the current wallpaper"
+        );
         fs::remove_dir_all(directory).ok();
     }
 
