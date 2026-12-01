@@ -712,14 +712,12 @@ impl Machine<'_> {
         emitter.vertices[usize::from(vertex_id)] = attributes;
 
         if emitter.state.primitive_emit {
-            let vertices = std::mem::replace(
-                &mut emitter.vertices,
-                [Vec::new(), Vec::new(), Vec::new()],
-            );
-            emitter.emitted_primitives.push(PicaGeometryEmittedPrimitive {
-                vertices,
-                winding_reversed: emitter.state.winding,
-            });
+            emitter
+                .emitted_primitives
+                .push(PicaGeometryEmittedPrimitive {
+                    vertices: emitter.vertices.clone(),
+                    winding_reversed: emitter.state.winding,
+                });
         }
         self.output_bank ^= 1;
         Ok(())
@@ -1574,6 +1572,9 @@ mod tests {
             0x2A << 26,
             set_emit(2, true, true),
             0x2A << 26,
+            format1_unary(0x13, O0, V1),
+            set_emit(0, true, true),
+            0x2A << 26,
             END,
         ];
         let program = PicaGeometryShaderProgram::from_words(
@@ -1586,7 +1587,7 @@ mod tests {
         let second = [5.0, 6.0, 7.0, 8.0];
         let output = program.run(&[first, second]).unwrap();
 
-        assert_eq!(output.emitted_primitives.len(), 1);
+        assert_eq!(output.emitted_primitives.len(), 2);
         let primitive = &output.emitted_primitives[0];
         assert_eq!(primitive.vertices[0], vec![first]);
         assert_eq!(primitive.vertices[1], vec![second]);
@@ -1594,6 +1595,14 @@ mod tests {
         // sees the first bank's unchanged value, not the second bank's value.
         assert_eq!(primitive.vertices[2], vec![first]);
         assert!(primitive.winding_reversed);
+
+        // The PICA emitter keeps its three-slot buffer between primitive
+        // callbacks. Updating only slot 0 leaves slots 1 and 2 intact.
+        let reused = &output.emitted_primitives[1];
+        assert_eq!(reused.vertices[0], vec![second]);
+        assert_eq!(reused.vertices[1], vec![second]);
+        assert_eq!(reused.vertices[2], vec![first]);
+        assert!(reused.winding_reversed);
         assert_eq!(output.executed_instructions, code.len());
     }
 
