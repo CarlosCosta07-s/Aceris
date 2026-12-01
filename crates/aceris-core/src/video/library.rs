@@ -3661,7 +3661,7 @@ impl Library {
         height: u32,
         logical_height: f32,
     ) -> ClickResult {
-        use super::console_ui::{geometry, Hint, HintAction, InputMethod};
+        use super::console_ui::{Hint, HintAction, InputMethod, geometry};
 
         // The rail shares its geometry with the renderer. Slot 2 is Import;
         // the final power glyph is intentionally decorative until a host
@@ -5835,13 +5835,14 @@ impl Library {
                 .and_then(|value| value.to_str())
                 .unwrap_or("3ds")
                 .to_ascii_uppercase();
-            let icon = self.cover_images.get(&entry.path).map(|cover| {
-                super::console_ui::CardImage {
-                    width: cover.width,
-                    height: cover.height,
-                    pixels_rgba8: &cover.pixels_rgba8,
-                }
-            });
+            let icon =
+                self.cover_images
+                    .get(&entry.path)
+                    .map(|cover| super::console_ui::CardImage {
+                        width: cover.width,
+                        height: cover.height,
+                        pixels_rgba8: &cover.pixels_rgba8,
+                    });
             cards.push(super::console_ui::CardContent::Game {
                 title: &entry.title,
                 extension,
@@ -5906,12 +5907,8 @@ impl Library {
             status: &status,
             message: self.status.as_deref(),
         };
-        let mut canvas = super::console_ui::Canvas::new(
-            frame,
-            width as usize,
-            height as usize,
-            scale,
-        );
+        let mut canvas =
+            super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
         super::console_ui::render_home_on_background(&mut canvas, &view);
     }
 
@@ -15978,7 +15975,8 @@ mod virtual_control_profile_tests {
         assert!(!library.game_has_control_override());
         assert!(!game_virtual_control_layout_path(&directory.join(".aceris"), title).exists());
         fs::remove_dir_all(directory).ok();
-    } 
+    }
+
     #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
@@ -15992,7 +15990,10 @@ mod virtual_control_profile_tests {
             .chunks_exact(4)
             .map(|pixel| [pixel[0], pixel[1], pixel[2]])
             .collect::<std::collections::HashSet<_>>();
-        assert!(distinct.len() > 500, "Home must render the console UI, not a blank surface");
+        assert!(
+            distinct.len() > 500,
+            "Home must render the console UI, not a blank surface"
+        );
 
         let (x, y, card_width, card_height) =
             super::super::console_ui::geometry::card_rect(1, height as f32);
