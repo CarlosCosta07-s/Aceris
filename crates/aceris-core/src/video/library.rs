@@ -11914,171 +11914,26 @@ fn render_console_sidebar(
     page: LibraryPage,
     focused_slot: Option<usize>,
 ) {
-    responsive_fill(
+    let active = match page {
+        LibraryPage::Home => 0,
+        LibraryPage::Games | LibraryPage::Recent | LibraryPage::Homebrew => 1,
+        LibraryPage::Favorites => 3,
+        LibraryPage::Settings => 4,
+    };
+    let mut canvas = super::console_ui::Canvas::new(
         frame,
         width as usize,
         height as usize,
-        0.0,
-        0.0,
-        ui::home::SIDEBAR_WIDTH,
-        logical_height,
         scale,
-        brand::SURFACE_HEADER,
     );
-    responsive_fill(
-        frame,
-        width as usize,
-        height as usize,
-        ui::home::SIDEBAR_WIDTH - 1.0,
-        0.0,
-        1.0,
-        logical_height,
-        scale,
-        brand::BORDER,
+    super::console_ui::draw_rail(
+        &mut canvas,
+        super::console_ui::RailState {
+            active: Some(active),
+            focused: focused_slot,
+        },
     );
-    responsive_rounded_fill(
-        frame,
-        width as usize,
-        height as usize,
-        ui::home::SIDEBAR_BRAND_CENTER_X - 23.0,
-        ui::home::SIDEBAR_BRAND_CENTER_Y - 23.0,
-        46.0,
-        46.0,
-        scale,
-        23.0,
-        brand::ACCENT_RED,
-    );
-    render_console_nav_icon(
-        frame,
-        width,
-        height,
-        scale,
-        ui::home::SIDEBAR_BRAND_CENTER_X,
-        ui::home::SIDEBAR_BRAND_CENTER_Y,
-        8,
-        brand::TEXT,
-    );
-
-    let nav_pages = [
-        Some(LibraryPage::Home),
-        Some(LibraryPage::Games),
-        None,
-        Some(LibraryPage::Favorites),
-        Some(LibraryPage::Settings),
-    ];
-    for (slot, destination) in nav_pages.into_iter().enumerate() {
-        let center_y = ui::home::sidebar_item_center_y(slot, logical_height);
-        let selected = destination == Some(page)
-            || (slot == 1 && matches!(page, LibraryPage::Recent | LibraryPage::Homebrew));
-        let focused = focused_slot == Some(slot);
-        if selected || focused {
-            responsive_rounded_fill(
-                frame,
-                width as usize,
-                height as usize,
-                ui::home::SIDEBAR_BRAND_CENTER_X - 22.0,
-                center_y - 22.0,
-                44.0,
-                44.0,
-                scale,
-                22.0,
-                if selected {
-                    brand::ACCENT_RED
-                } else {
-                    brand::SURFACE_SELECTED
-                },
-            );
-            if focused && !selected {
-                responsive_rounded_fill(
-                    frame,
-                    width as usize,
-                    height as usize,
-                    ui::home::SIDEBAR_BRAND_CENTER_X - 24.0,
-                    center_y - 24.0,
-                    48.0,
-                    48.0,
-                    scale,
-                    24.0,
-                    brand::ACCENT_RED_LIGHT,
-                );
-                responsive_rounded_fill(
-                    frame,
-                    width as usize,
-                    height as usize,
-                    ui::home::SIDEBAR_BRAND_CENTER_X - 21.0,
-                    center_y - 21.0,
-                    42.0,
-                    42.0,
-                    scale,
-                    21.0,
-                    brand::SURFACE_SELECTED,
-                );
-            } else if focused {
-                responsive_circle_outline(
-                    frame,
-                    width,
-                    height,
-                    ui::home::SIDEBAR_BRAND_CENTER_X,
-                    center_y,
-                    25.0,
-                    2.2,
-                    scale,
-                    brand::ACCENT_RED_LIGHT,
-                );
-            }
-        } else {
-            responsive_rounded_fill(
-                frame,
-                width as usize,
-                height as usize,
-                ui::home::SIDEBAR_BRAND_CENTER_X - 21.0,
-                center_y - 21.0,
-                42.0,
-                42.0,
-                scale,
-                21.0,
-                brand::SURFACE_RAISED,
-            );
-        }
-        render_console_nav_icon(
-            frame,
-            width,
-            height,
-            scale,
-            ui::home::SIDEBAR_BRAND_CENTER_X,
-            center_y,
-            slot,
-            if selected {
-                brand::TEXT
-            } else {
-                brand::TEXT_MUTED
-            },
-        );
-    }
-
-    let power_y = ui::home::sidebar_power_center_y(logical_height);
-    responsive_rounded_fill(
-        frame,
-        width as usize,
-        height as usize,
-        ui::home::SIDEBAR_BRAND_CENTER_X - 21.0,
-        power_y - 21.0,
-        42.0,
-        42.0,
-        scale,
-        21.0,
-        brand::SURFACE_RAISED,
-    );
-    render_console_nav_icon(
-        frame,
-        width,
-        height,
-        scale,
-        ui::home::SIDEBAR_BRAND_CENTER_X,
-        power_y,
-        7,
-        brand::TEXT_MUTED,
-    );
+    let _ = logical_height;
 }
 
 fn render_console_game_card(
