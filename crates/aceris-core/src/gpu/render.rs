@@ -707,6 +707,128 @@ mod tests {
         assert_eq!(rasterizer.color_at(6, 1), Some(CLEAR));
     }
 
+    /// Full path: VSH output is buffered into the point-mode GSH and rasterized.
+    #[test]
+    fn geometry_shader_draw_emits_pixels_through_the_full_pipeline() {
+        use crate::gpu::{
+            REG_GEOSTAGE_RESERVED_253, REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END,
+            REG_GSH_CODETRANSFER_INDEX, REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG,
+            REG_GSH_ATTRIBUTES_PERMUTATION_LOW, REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX,
+            REG_GSH_OUTMAP_MASK, REG_GS_CONFIG, REG_PRIMITIVE_CONFIG, REG_USE_GEOMETRY_SHADER,
+            REG_VSH_OUTMAP_TOTAL1,
+        };
+
+        const BASE: u32 = FCRAM_BASE + 0x1000;
+        const MOV_O0_V0: u32 = 0x13 << 26;
+        const END: u32 = 0x22 << 26;
+        let mov_output = |input: u32| (0x13 << 26) | (input << 12);
+        let set_emit = |vertex_id: u32| {
+            (0x2B << 26) | (u32::from(vertex_id == 2) << 23) | (vertex_id << 24)
+        };
+        let identity_descriptor = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_ATTRIBBUFFERS_LOC, 0x0BAD_F000)
+            .unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_LOW, 0x1).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_HIGH, 0).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFER0_OFFSET, 0).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 1, 0).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 2, (2 << 16) | (2 << 28))
+            .unwrap();
+        gpu.write_register(REG_VSH_INPUTBUFFER_CONFIG, 0).unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 0)
+            .unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, 0)
+            .unwrap();
+        gpu.write_register(REG_VSH_OPDESCS_INDEX, 0).unwrap();
+        gpu.write_register(REG_VSH_OPDESCS_DATA0, identity_descriptor)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, MOV_O0_V0)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, END).unwrap();
+
+        for index in 0..7u16 {
+            gpu.write_register(REG_SH_OUTMAP_O0 + index, 0x1F1F_1F1F)
+                .unwrap();
+        }
+        gpu.write_register(REG_SH_OUTMAP_O0, 0x0302_0100).unwrap();
+        gpu.write_register(REG_SH_OUTMAP_TOTAL, 1).unwrap();
+        gpu.write_register(REG_VSH_OUTMAP_MASK, 1).unwrap();
+        gpu.write_register(REG_VSH_OUTMAP_TOTAL1, 0).unwrap();
+
+        gpu.write_register(REG_USE_GEOMETRY_SHADER, 2).unwrap();
+        gpu.write_register(REG_GS_CONFIG, 0).unwrap();
+        gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 2 | (0x08 << 24))
+            .unwrap();
+        gpu.write_register(REG_GSH_ENTRYPOINT, 0).unwrap();
+        gpu.write_register(REG_GSH_ATTRIBUTES_PERMUTATION_LOW, 0x210)
+            .unwrap();
+        gpu.write_register(REG_GSH_OUTMAP_MASK, 1).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0).unwrap();
+        let geometry_code = [
+            mov_output(0),
+            set_emit(0),
+            0x2A << 26,
+            mov_output(1),
+            set_emit(1),
+            0x2A << 26,
+            mov_output(2),
+            set_emit(2),
+            0x2A << 26,
+            END,
+        ];
+        for word in geometry_code {
+            gpu.write_register(REG_GSH_CODETRANSFER_DATA0, word)
+                .unwrap();
+        }
+        gpu.write_register(REG_GSH_OPDESCS_INDEX, 0).unwrap();
+        gpu.write_register(REG_GSH_OPDESCS_DATA0, identity_descriptor)
+            .unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_END, 1).unwrap();
+
+        gpu.write_register(REG_PRIMITIVE_CONFIG, 3 << 8).unwrap();
+        gpu.write_register(REG_NUMVERTICES, 3).unwrap();
+        gpu.write_register(REG_DRAWARRAYS, 1).unwrap();
+        let request = gpu.take_draw_requests()[0];
+
+        // Three 2D vertices: lower-left, lower-right, upper-left.
+        let mut memory = GpuPhysicalMemory::new();
+        memory.write(BASE, &[0, 0, 8, 0, 0, 8]).unwrap();
+        let transform = Matrix4::from_column_major([
+            0.25, 0.0, 0.0, 0.0, //
+            0.0, 0.25, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0, //
+            -1.0, -1.0, 0.0, 1.0,
+        ])
+        .unwrap();
+        let pipeline =
+            GeometryPipeline::new(transform, viewport(), ClipDepthRange::NegativeOneToOne);
+        let program = gpu.vertex_shader_program();
+        let mut rasterizer = cleared_rasterizer();
+        let report = gpu
+            .render_draw_request(
+                &request,
+                &memory,
+                BASE,
+                &program,
+                &pipeline,
+                [200, 100, 50, 255],
+                &mut rasterizer,
+                DepthFunction::Less,
+            )
+            .unwrap();
+
+        assert_eq!(report.triangles_submitted, 1);
+        assert_eq!(report.output_triangles, 1);
+        assert_eq!(report.executed_instructions, 16);
+        assert!(report.pixels_written >= 28, "{report:?}");
+        assert_eq!(rasterizer.color_at(1, 6), Some([200, 100, 50, 255]));
+        assert_eq!(rasterizer.color_at(6, 1), Some(CLEAR));
+        let _ = REG_GEOSTAGE_RESERVED_253;
+    }
+
     // ---- render session / command-list integration ----
 
     const VERTEX_BASE: u32 = FCRAM_BASE + 0x1000;
