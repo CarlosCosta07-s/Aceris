@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use aceris_common::brand;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -130,7 +132,14 @@ struct FolderPickerScanResult {
 fn scan_folder_picker_directory(
     root: &Path,
     requested: &Path,
+    cancelled: Option<&AtomicBool>,
 ) -> io::Result<FolderPickerScanResult> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "folder scan superseded",
+        ));
+    }
     let root = fs::canonicalize(root)?;
     let current = fs::canonicalize(requested)?;
     if !current.starts_with(&root) || !current.is_dir() {
@@ -144,6 +153,12 @@ fn scan_folder_picker_directory(
     let mut entries_examined = 0usize;
     let mut truncated = false;
     for entry in fs::read_dir(&current)? {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "folder scan superseded",
+            ));
+        }
         if entries_examined >= MAX_FOLDER_PICKER_ENTRIES {
             truncated = true;
             break;
@@ -208,7 +223,7 @@ impl FolderPickerState {
     }
 
     fn refresh(&mut self) -> io::Result<()> {
-        let scan = scan_folder_picker_directory(&self.root, &self.current)?;
+        let scan = scan_folder_picker_directory(&self.root, &self.current, None)?;
         self.apply_scan(scan);
         Ok(())
     }
@@ -1059,6 +1074,7 @@ pub struct App {
     library_scan_pending: bool,
     folder_picker: Option<FolderPickerState>,
     folder_picker_scan_receiver: Option<Receiver<(u64, io::Result<FolderPickerScanResult>)>>,
+    folder_picker_scan_cancel: Option<Arc<AtomicBool>>,
     folder_picker_scan_generation: u64,
     folder_picker_tap: Option<(i32, i32)>,
     folder_picker_purpose: FolderPickerPurpose,
@@ -1175,6 +1191,7 @@ impl App {
             library_scan_pending: false,
             folder_picker: None,
             folder_picker_scan_receiver: None,
+            folder_picker_scan_cancel: None,
             folder_picker_scan_generation: 0,
             folder_picker_tap: None,
             folder_picker_purpose: FolderPickerPurpose::Library,
@@ -1299,6 +1316,9 @@ impl App {
         let Some(root) = self.folder_picker.as_ref().map(|picker| picker.root.clone()) else {
             return;
         };
+        if let Some(previous) = self.folder_picker_scan_cancel.take() {
+            previous.store(true, Ordering::Relaxed);
+        }
         self.folder_picker_scan_generation =
             self.folder_picker_scan_generation.wrapping_add(1);
         let generation = self.folder_picker_scan_generation;
@@ -1307,16 +1327,26 @@ impl App {
         }
 
         let (sender, receiver) = mpsc::sync_channel(1);
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let worker_cancellation = Arc::clone(&cancellation);
         let spawn = std::thread::Builder::new()
             .name("aceris-folder-picker".to_string())
             .spawn(move || {
-                let result = scan_folder_picker_directory(&root, &target);
+                let result = scan_folder_picker_directory(
+                    &root,
+                    &target,
+                    Some(&worker_cancellation),
+                );
                 let _ = sender.send((generation, result));
             });
 
         match spawn {
-            Ok(_) => self.folder_picker_scan_receiver = Some(receiver),
+            Ok(_) => {
+                self.folder_picker_scan_cancel = Some(cancellation);
+                self.folder_picker_scan_receiver = Some(receiver);
+            }
             Err(error) => {
+                self.folder_picker_scan_cancel = None;
                 self.folder_picker_scan_receiver = None;
                 if let Some(picker) = self.folder_picker.as_mut() {
                     picker.set_notice(format!("NÃO FOI POSSÍVEL LER A PASTA: {error}"));
@@ -1333,6 +1363,7 @@ impl App {
         match result {
             Some(Ok((generation, scan))) => {
                 self.folder_picker_scan_receiver = None;
+                self.folder_picker_scan_cancel = None;
                 if generation != self.folder_picker_scan_generation
                     || !matches!(self.screen, Screen::FolderPicker)
                 {
@@ -1349,6 +1380,7 @@ impl App {
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.folder_picker_scan_receiver = None;
+                self.folder_picker_scan_cancel = None;
                 if matches!(self.screen, Screen::FolderPicker)
                     && let Some(picker) = self.folder_picker.as_mut()
                 {
@@ -3305,6 +3337,10 @@ impl App {
 
     fn close_folder_browser(&mut self) {
         self.folder_picker = None;
+        if let Some(cancellation) = self.folder_picker_scan_cancel.take() {
+            cancellation.store(true, Ordering::Relaxed);
+        }
+        self.folder_picker_scan_receiver = None;
         self.folder_picker_scan_generation =
             self.folder_picker_scan_generation.wrapping_add(1);
         self.folder_picker_scan_receiver = None;
@@ -5628,6 +5664,21 @@ mod tests {
     }
 
     #[test]
+    fn folder_picker_scan_honors_cancellation_before_reading_a_directory() {
+        use std::sync::atomic::AtomicBool;
+
+        let (_app, directory) = app_with_games(0);
+        let root = directory.join("folder-picker-cancel-root");
+        fs::create_dir_all(&root).unwrap();
+        let cancelled = AtomicBool::new(true);
+
+        let error = scan_folder_picker_directory(&root, &root, Some(&cancelled)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
     fn folder_picker_initial_scan_runs_off_the_frame_thread() {
         let (mut app, directory) = app_with_games(0);
         let root = directory.join("folder-picker-async-root");
@@ -5713,7 +5764,8 @@ mod tests {
         assert_eq!(
             app.folder_picker.as_ref().unwrap().directories()[0]
                 .file_name()
-                .unwrap(),
+                .unwrap()
+                .to_string_lossy(),
             "Nested"
         );
 
