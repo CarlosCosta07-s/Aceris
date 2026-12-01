@@ -1610,7 +1610,6 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         // present another frame using the pre-poll Activity state.
         let (
             window,
-            queue,
             resumed,
             destroyed,
             pause_generation,
@@ -1620,7 +1619,6 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             let shared = lock(&host.shared);
             (
                 shared.window,
-                shared.queue,
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
