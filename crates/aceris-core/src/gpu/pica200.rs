@@ -451,22 +451,44 @@ impl PicaClipPlaneState {
     }
 }
 
+/// Input mode selected by GPUREG_GS_CONFIG (0x252).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PicaGeometryInputMode {
+    Point,
+    VariablePrimitive,
+    FixedPrimitive,
+    Unknown(u8),
+}
+
+impl PicaGeometryInputMode {
+    pub const fn from_register(value: u32) -> Self {
+        match value & 0xFF {
+            0 => Self::Point,
+            1 => Self::VariablePrimitive,
+            2 => Self::FixedPrimitive,
+            mode => Self::Unknown(mode as u8),
+        }
+    }
+}
+
 /// Decoded high-level state of the PICA primitive/geometry stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PicaGeometryStageState {
-    /// The documented active encoding is 2; other values remain distinguishable.
-    pub geometry_stage_mode_raw: u8,
+    /// Raw low two bits of GPUREG_USE_GS (0x229); 2 means enabled.
+    pub geometry_shader_activation_raw: u8,
     pub geometry_shader_enabled: bool,
-    pub geometry_shader_configuration_enabled: bool,
-    pub subdivision_enabled: bool,
-    pub triangle_elements_requested: bool,
-    pub draw_arrays_indicator: bool,
-    pub triangle_elements_active: bool,
+    /// Bit 0 of 0x244 selects exclusive configuration for shader unit 3.
+    pub geometry_shader_exclusive_configuration: bool,
+    /// Input buffering mode at 0x252 is independent of use_gs at 0x229.
+    pub input_mode: PicaGeometryInputMode,
+    pub input_mode_raw: u8,
+    pub fixed_primitive_vertex_count: u8,
+    pub variable_primitive_stride: u8,
+    pub variable_primitive_start_index: u8,
+    pub variable_primitive_main_vertex_count_raw: u32,
     pub primitive_mode: PicaPrimitiveMode,
     /// Number of output-map registers emitted by each vertex shader invocation.
     pub vertex_shader_output_attribute_count: u8,
-    pub geometry_misc0_raw: u32,
-    pub subdivision_type_raw: u8,
 }
 
 /// Decoded input/output routing for the PICA geometry shader unit.
@@ -590,18 +612,26 @@ fn sign_extend_10(value: u32) -> i32 {
 pub const REG_COLOR_OPERATION: u16 = 0x100;
 /// First documented geometry-state register.
 pub const REG_ATTRIBUTE_BUFFERS: u16 = 0x200;
-/// Geometry-stage activation, triangle-element and subdivision controls.
-pub const REG_GEOSTAGE_CONFIG: u16 = 0x229;
-/// Selects whether the geometry shader uses its own setup or the vertex setup.
-pub const REG_VSH_COM_MODE: u16 = 0x244;
+/// Selects whether the programmable geometry stage is active (encoding 2 = enabled).
+pub const REG_USE_GEOMETRY_SHADER: u16 = 0x229;
+/// Backward-compatible name for the geometry-stage activation register.
+pub const REG_GEOSTAGE_CONFIG: u16 = REG_USE_GEOMETRY_SHADER;
+/// Selects whether shader unit 3 has an exclusive geometry-shader configuration.
+pub const REG_GS_UNIT_EXCLUSIVE_CONFIGURATION: u16 = 0x244;
+/// Backward-compatible name for the shader-unit configuration selector.
+pub const REG_VSH_COM_MODE: u16 = REG_GS_UNIT_EXCLUSIVE_CONFIGURATION;
 /// Number of vertex-shader output attributes (minus one).
 pub const REG_VSH_OUTMAP_TOTAL1: u16 = 0x24A;
-/// Miscellaneous geometry-stage mode flags.
-pub const REG_GSH_MISC0: u16 = 0x252;
-/// Geometry-stage array/immediate input selector and triangle-element state.
-pub const REG_GEOSTAGE_CONFIG2: u16 = 0x253;
-/// Geometry-stage subdivision algorithm selector.
-pub const REG_GSH_MISC1: u16 = 0x254;
+/// Geometry Shader input mode and fixed/variable primitive configuration.
+pub const REG_GS_CONFIG: u16 = 0x252;
+/// Backward-compatible name for the Geometry Shader configuration register.
+pub const REG_GSH_MISC0: u16 = REG_GS_CONFIG;
+/// Reserved register slot between GS configuration and variable-primitive count.
+pub const REG_GEOSTAGE_RESERVED_253: u16 = 0x253;
+/// Main vertex count minus one for variable-primitive geometry input.
+pub const REG_GS_VARIABLE_PRIMITIVE_MAIN_COUNT: u16 = 0x254;
+/// Backward-compatible name for the variable-primitive main count.
+pub const REG_GSH_MISC1: u16 = REG_GS_VARIABLE_PRIMITIVE_MAIN_COUNT;
 /// Geometry shader boolean constants b0-b15.
 pub const REG_GSH_BOOLUNIFORM: u16 = 0x280;
 /// First geometry shader integer constant i0.
@@ -1156,27 +1186,32 @@ impl Pica200 {
 
     /// Decodes the current primitive/geometry stage controls without executing a shader.
     pub fn geometry_stage_state(&self) -> PicaGeometryStageState {
-        let geometry = self.register(REG_GEOSTAGE_CONFIG).unwrap_or(0);
-        let geometry2 = self.register(REG_GEOSTAGE_CONFIG2).unwrap_or(0);
+        let activation = self.register(REG_USE_GEOMETRY_SHADER).unwrap_or(0);
+        let gs_config = self.register(REG_GS_CONFIG).unwrap_or(0);
         let primitive = self.register(REG_PRIMITIVE_CONFIG).unwrap_or(0);
-        let mode = (geometry & 0x3) as u8;
+        let input_mode_raw = (gs_config & 0xFF) as u8;
         PicaGeometryStageState {
-            geometry_stage_mode_raw: mode,
-            geometry_shader_enabled: mode == 2,
-            geometry_shader_configuration_enabled: self.register(REG_VSH_COM_MODE).unwrap_or(0) & 1
+            geometry_shader_activation_raw: (activation & 0x3) as u8,
+            geometry_shader_enabled: activation & 0x3 == 2,
+            geometry_shader_exclusive_configuration: self
+                .register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION)
+                .unwrap_or(0)
+                & 1
                 != 0,
-            subdivision_enabled: geometry & (1 << 31) != 0,
-            triangle_elements_requested: geometry & (1 << 8) != 0,
-            draw_arrays_indicator: geometry2 & 1 != 0,
-            triangle_elements_active: geometry2 & (1 << 8) != 0,
+            input_mode: PicaGeometryInputMode::from_register(gs_config),
+            input_mode_raw,
+            fixed_primitive_vertex_count: (((gs_config >> 8) & 0xF) + 1) as u8,
+            variable_primitive_stride: (((gs_config >> 12) & 0xF) + 1) as u8,
+            variable_primitive_start_index: ((gs_config >> 16) & 0xFF) as u8,
+            variable_primitive_main_vertex_count_raw: self
+                .register(REG_GS_VARIABLE_PRIMITIVE_MAIN_COUNT)
+                .unwrap_or(0),
             primitive_mode: PicaPrimitiveMode::from_register(primitive),
             vertex_shader_output_attribute_count: ((self
                 .register(REG_VSH_OUTMAP_TOTAL1)
                 .unwrap_or(0)
                 & 0xF)
                 + 1) as u8,
-            geometry_misc0_raw: self.register(REG_GSH_MISC0).unwrap_or(0),
-            subdivision_type_raw: (self.register(REG_GSH_MISC1).unwrap_or(0) & 0x1F) as u8,
         }
     }
 
@@ -2917,39 +2952,44 @@ mod tests {
     }
 
     #[test]
-    fn geometry_stage_registers_decode_activation_subdivision_and_topology() {
+    fn geometry_stage_registers_decode_activation_input_mode_and_topology() {
         let mut gpu = Pica200::new();
-        gpu.write_register(REG_GEOSTAGE_CONFIG, 2 | (1 << 8) | (1 << 31))
-            .unwrap();
-        gpu.write_register(REG_VSH_COM_MODE, 1).unwrap();
-        gpu.write_register(REG_GEOSTAGE_CONFIG2, 1 | (1 << 8))
-            .unwrap();
+        gpu.write_register(REG_USE_GEOMETRY_SHADER, 2).unwrap();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1).unwrap();
         gpu.write_register(REG_PRIMITIVE_CONFIG, 5 | (2 << 8))
             .unwrap();
         gpu.write_register(REG_VSH_OUTMAP_TOTAL1, 3).unwrap();
-        gpu.write_register(REG_GSH_MISC0, 0x0100_4302).unwrap();
-        gpu.write_register(REG_GSH_MISC1, 3).unwrap();
+        gpu.write_register(REG_GS_CONFIG, 1 | (3 << 8) | (1 << 12) | (7 << 16))
+            .unwrap();
+        gpu.write_register(REG_GS_VARIABLE_PRIMITIVE_MAIN_COUNT, 9)
+            .unwrap();
 
         assert_eq!(
             gpu.geometry_stage_state(),
             PicaGeometryStageState {
-                geometry_stage_mode_raw: 2,
+                geometry_shader_activation_raw: 2,
                 geometry_shader_enabled: true,
-                geometry_shader_configuration_enabled: true,
-                subdivision_enabled: true,
-                triangle_elements_requested: true,
-                draw_arrays_indicator: true,
-                triangle_elements_active: true,
+                geometry_shader_exclusive_configuration: true,
+                input_mode: PicaGeometryInputMode::VariablePrimitive,
+                input_mode_raw: 1,
+                fixed_primitive_vertex_count: 4,
+                variable_primitive_stride: 2,
+                variable_primitive_start_index: 7,
+                variable_primitive_main_vertex_count_raw: 9,
                 primitive_mode: PicaPrimitiveMode::TriangleFan,
                 vertex_shader_output_attribute_count: 4,
-                geometry_misc0_raw: 0x0100_4302,
-                subdivision_type_raw: 3,
             }
         );
 
-        gpu.write_register(REG_GEOSTAGE_CONFIG, 1).unwrap();
+        gpu.write_register(REG_USE_GEOMETRY_SHADER, 0).unwrap();
         assert!(!gpu.geometry_stage_state().geometry_shader_enabled);
-        assert_eq!(gpu.geometry_stage_state().geometry_stage_mode_raw, 1);
+        assert_eq!(gpu.geometry_stage_state().geometry_shader_activation_raw, 0);
+
+        gpu.write_register(REG_GS_CONFIG, 2).unwrap();
+        assert_eq!(
+            gpu.geometry_stage_state().input_mode,
+            PicaGeometryInputMode::FixedPrimitive
+        );
     }
 
     #[test]
