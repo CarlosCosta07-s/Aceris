@@ -15919,6 +15919,32 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn console_home_renders_the_selected_card_when_the_shelf_scrolls() {
+        let mut library = library(6);
+        library.select_page(LibraryPage::Home);
+        for _ in 0..5 {
+            library.move_selection_horizontal_responsive(1, 1000, 562);
+        }
+        assert_eq!(library.selected_index(), 5);
+
+        let frame = library.render_responsive(1000, 562);
+        assert_eq!(frame.len(), 1000 * 562 * 4);
+
+        let (x, y, card_width, card_height) =
+            super::super::console_ui::geometry::card_rect(4, 562.0);
+        assert_eq!(
+            library.click_responsive(
+                (x + card_width * 0.5) as i32,
+                (y + card_height * 0.5) as i32,
+                1000,
+                562,
+            ),
+            ClickResult::Activated
+        );
+        assert_eq!(library.selected_index(), 5);
+    }
+
+    #[test]
     fn console_home_hint_actions_toggle_favorites_and_open_settings() {
         let mut library = library(1);
         library.select_page(LibraryPage::Home);
