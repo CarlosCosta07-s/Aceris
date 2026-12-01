@@ -270,14 +270,39 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
             if within_prism_bounds {
                 let prism_edge = segment(p, prism_top, prism_upper_left, prism_width_px)
                     .min(segment(p, prism_top, prism_upper_right, prism_width_px))
-                    .min(segment(p, prism_upper_left, prism_lower_left, prism_width_px))
-                    .min(segment(p, prism_upper_right, prism_lower_right, prism_width_px))
+                    .min(segment(
+                        p,
+                        prism_upper_left,
+                        prism_lower_left,
+                        prism_width_px,
+                    ))
+                    .min(segment(
+                        p,
+                        prism_upper_right,
+                        prism_lower_right,
+                        prism_width_px,
+                    ))
                     .min(segment(p, prism_lower_left, prism_bottom, prism_width_px))
                     .min(segment(p, prism_lower_right, prism_bottom, prism_width_px))
                     .min(segment(p, prism_top, prism_center_vertex, prism_width_px))
-                    .min(segment(p, prism_upper_left, prism_center_vertex, prism_width_px))
-                    .min(segment(p, prism_upper_right, prism_center_vertex, prism_width_px))
-                    .min(segment(p, prism_center_vertex, prism_bottom, prism_width_px));
+                    .min(segment(
+                        p,
+                        prism_upper_left,
+                        prism_center_vertex,
+                        prism_width_px,
+                    ))
+                    .min(segment(
+                        p,
+                        prism_upper_right,
+                        prism_center_vertex,
+                        prism_width_px,
+                    ))
+                    .min(segment(
+                        p,
+                        prism_center_vertex,
+                        prism_bottom,
+                        prism_width_px,
+                    ));
                 let prism_color = mix(green_light, text, 0.52);
                 over(
                     &mut px,

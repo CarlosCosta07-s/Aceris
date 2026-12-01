@@ -7,11 +7,11 @@
 use std::fmt;
 
 use super::DepthFunction;
-use super::output_map::{REG_VSH_ENTRYPOINT, REG_VSH_OUTMAP_MASK};
 use super::draw::{
     MAX_PENDING_DRAW_REQUESTS, PicaCommandListRunError, PicaDrawKind, PicaDrawRequest,
     PicaPrimitiveMode, REG_DRAWARRAYS, REG_DRAWELEMENTS, REG_PRIMITIVE_CONFIG,
 };
+use super::output_map::{REG_VSH_ENTRYPOINT, REG_VSH_OUTMAP_MASK};
 use super::texture::REG_TEXUNIT_CONFIG;
 
 type DrawObserver<'a, E> = dyn FnMut(&Pica200, &PicaDrawRequest) -> Result<(), E> + 'a;
@@ -1309,9 +1309,7 @@ impl Pica200 {
             input_to_uniform_raw: ((input >> 8) & 0xFF) as u8,
             shader_mode_raw: (input >> 24) as u8,
             entry_point: self.register(entry_register).unwrap_or(0) as u16,
-            input_attribute_register_map_low: self
-                .register(permutation_low_register)
-                .unwrap_or(0),
+            input_attribute_register_map_low: self.register(permutation_low_register).unwrap_or(0),
             input_attribute_register_map_high: self
                 .register(permutation_high_register)
                 .unwrap_or(0),
@@ -1739,7 +1737,8 @@ impl Pica200 {
     }
 
     fn mirror_vertex_shader_uploads_to_geometry_shader(&mut self) {
-        self.geometry_shader_code.copy_from_slice(&self.vertex_shader_code);
+        self.geometry_shader_code
+            .copy_from_slice(&self.vertex_shader_code);
         self.geometry_shader_code_uploaded
             .copy_from_slice(&self.vertex_shader_code_uploaded);
         self.geometry_shader_operand_descriptors
@@ -3059,7 +3058,8 @@ mod tests {
     fn geometry_stage_registers_decode_activation_input_mode_and_topology() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_USE_GEOMETRY_SHADER, 2).unwrap();
-        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1).unwrap();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
         gpu.write_register(REG_PRIMITIVE_CONFIG, 5 | (2 << 8))
             .unwrap();
         gpu.write_register(REG_VSH_OUTMAP_TOTAL1, 3).unwrap();
@@ -3219,10 +3219,7 @@ mod tests {
 
         assert_eq!(gpu.geometry_shader_instruction(12), Some(0xDEAD_BEEF));
         assert!(gpu.geometry_shader_program_ready());
-        assert_eq!(
-            gpu.geometry_shader_operand_descriptor(5),
-            Some(0x1234_5678)
-        );
+        assert_eq!(gpu.geometry_shader_operand_descriptor(5), Some(0x1234_5678));
         assert_eq!(gpu.geometry_shader_uniform(9), Some([1.0, 2.0, 3.0, 4.0]));
 
         let config = gpu.geometry_shader_config();

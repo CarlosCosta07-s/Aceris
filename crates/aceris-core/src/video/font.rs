@@ -144,12 +144,7 @@ fn proportional_pixel_size(scale: usize) -> u16 {
     scale.max(1).saturating_mul(10).clamp(8, 160) as u16
 }
 
-fn measure_proportional_text(
-    font: &Font,
-    text: &str,
-    scale: usize,
-    weight: TextWeight,
-) -> usize {
+fn measure_proportional_text(font: &Font, text: &str, scale: usize, weight: TextWeight) -> usize {
     let pixels = f32::from(proportional_pixel_size(scale));
     let mut width = 0.0f32;
     let mut previous = None;
@@ -831,9 +826,7 @@ pub fn draw_text_with_weight(
     }
 
     let drawn = match active_typeface() {
-        Typeface::Inter => {
-            draw_inter_text(canvas, width, height, x, y, scale, text, color, weight)
-        }
+        Typeface::Inter => draw_inter_text(canvas, width, height, x, y, scale, text, color, weight),
         Typeface::AtkinsonHyperlegible => {
             draw_atkinson_text(canvas, width, height, x, y, scale, text, color, weight)
         }
@@ -976,9 +969,7 @@ mod tests {
                 "Atkinson should include the UI character {character:?}"
             );
         }
-        assert!(
-            measure_atkinson_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0
-        );
+        assert!(measure_atkinson_text("Ação Pokémon", 2, TextWeight::Regular).unwrap() > 0);
     }
 
     #[test]
