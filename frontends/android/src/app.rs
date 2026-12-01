@@ -3417,8 +3417,8 @@ impl App {
             return;
         };
         if storage_flag(&self.games_dir, SHARED_GAMES_FOLDER_ADDED_KEY) {
-            // Access may have been regranted; refresh the list from all folders.
-            self.library.reload();
+            // Access may have been regranted; refresh without blocking the UI.
+            self.request_library_scan();
             return;
         }
         if fs::create_dir_all(&folder).is_err() {
@@ -3426,11 +3426,14 @@ impl App {
                 .set_status("NÃO FOI POSSÍVEL CRIAR A PASTA ACERIS/GAMES");
             return;
         }
-        match self.library.add_scan_directory(&folder) {
+        match self.library.add_scan_directory_deferred(&folder) {
             Ok(_) => {
                 let _ = set_storage_flag(&self.games_dir, SHARED_GAMES_FOLDER_ADDED_KEY);
-                self.library
-                    .set_status(format!("JOGOS EM {}", folder.display()));
+                self.request_library_scan();
+                self.library.set_status(format!(
+                    "JOGOS EM {} — ATUALIZANDO A BIBLIOTECA",
+                    folder.display()
+                ));
             }
             Err(_) => self
                 .library
@@ -3440,7 +3443,7 @@ impl App {
 
     fn launch_selected(&mut self) {
         if self.library.page() == library::LibraryPage::Settings {
-            self.library.reload();
+            self.request_library_scan();
             return;
         }
         let Some(entry) = self.library.selected_entry() else {
