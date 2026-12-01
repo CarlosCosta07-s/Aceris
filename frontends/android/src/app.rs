@@ -1436,6 +1436,9 @@ impl App {
                             .set_custom_wallpaper_directory(Some(directory))
                         {
                             Ok(()) => {
+                                // A wallpaper chosen by the user supersedes any
+                                // still-pending startup load of the previous one.
+                                self.wallpaper_load_receiver = None;
                                 self.wallpaper = Some(wallpaper);
                                 self.wallpaper_frame = 0;
                                 self.close_folder_browser();
@@ -5841,6 +5844,14 @@ mod tests {
         )
         .unwrap();
 
+        let (saved_sender, saved_receiver) = mpsc::sync_channel(1);
+        let saved_wallpaper = AndroidWallpaper {
+            frames: vec![vec![12u8; frame_bytes]],
+            fps: AndroidWallpaper::FPS,
+        };
+        saved_sender.send(Ok(saved_wallpaper)).unwrap();
+        app.wallpaper_load_receiver = Some(saved_receiver);
+
         app.folder_picker = Some(FolderPickerState::open(wallpaper_directory.clone()).unwrap());
         app.folder_picker_purpose = FolderPickerPurpose::Wallpaper;
         app.screen = Screen::FolderPicker;
@@ -5861,7 +5872,8 @@ mod tests {
         app.poll_folder_wallpaper_load();
 
         assert!(app.wallpaper_picker_load_receiver.is_none());
-        assert!(app.wallpaper.is_some());
+        app.poll_wallpaper_load();
+        assert_eq!(app.wallpaper.as_ref().unwrap().frame_at(0).unwrap()[0], 73);
         assert_eq!(
             app.library
                 .custom_wallpaper_directory()
@@ -5900,6 +5912,20 @@ mod tests {
             "a stale worker must not replace the current wallpaper"
         );
         fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn android_wallpaper_loader_honors_cancellation_before_directory_access() {
+        let cancelled = AtomicBool::new(true);
+        let result = AndroidWallpaper::load_with_cancellation(
+            Path::new("directory-that-must-not-be-read"),
+            AndroidWallpaper::FPS,
+            Some(&cancelled),
+        );
+        assert!(matches!(
+            result,
+            Err(error) if error.contains("carregamento de papel de parede cancelado")
+        ));
     }
 
     #[test]
