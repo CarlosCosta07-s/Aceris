@@ -765,9 +765,10 @@ impl Pica200 {
             );
 
             if input_batch.len() == attributes_per_primitive {
-                let mut uniforms = std::array::from_fn(|index| {
-                    self.geometry_shader_uniform(index).unwrap_or([0.0; 4])
-                });
+                let mut uniforms: [[f32; 4]; GSH_FLOAT_UNIFORM_COUNT] =
+                    std::array::from_fn(|index| {
+                        self.geometry_shader_uniform(index).unwrap_or([0.0; 4])
+                    });
                 uniforms[uniform_start..uniform_end].copy_from_slice(&input_batch);
 
                 let geometry_output = geometry_program
