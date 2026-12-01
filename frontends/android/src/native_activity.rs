@@ -207,6 +207,7 @@ impl Raw {
 #[derive(Debug, Default)]
 struct Shared {
     window: Raw,
+    window_generation: u64,
     queue: Raw,
     resumed: bool,
     pause_generation: u64,
@@ -1112,6 +1113,7 @@ unsafe extern "C" fn on_window_created(_activity: *mut NativeActivity, window: *
     unsafe { ANativeWindow_acquire(window) };
     update_shared(|shared| {
         let stale = std::mem::replace(&mut shared.window, Raw::new(window));
+        shared.window_generation = shared.window_generation.wrapping_add(1);
         if !stale.is_null() {
             // SAFETY: balances the acquire taken for the replaced window.
             unsafe { ANativeWindow_release(stale.get()) };
@@ -1123,6 +1125,7 @@ unsafe extern "C" fn on_window_destroyed(_activity: *mut NativeActivity, window:
     update_shared(|shared| {
         if shared.window == Raw::new(window) {
             shared.window = Raw::default();
+            shared.window_generation = shared.window_generation.wrapping_add(1);
         }
     });
     // SAFETY: balances the acquire in `on_window_created`. Rendering takes the
@@ -1368,6 +1371,34 @@ fn take_pause_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
+fn take_window_generation_change(observed: &mut u64, current: u64) -> bool {
+    if *observed == current {
+        return false;
+    }
+    *observed = current;
+    true
+}
+
+fn reset_after_native_window_change(
+    gpu_presenter: &mut Option<AndroidGpuPresenter>,
+    gpu_window: &mut Raw,
+    attempted_gpu_window: &mut Raw,
+    size: &mut (u32, u32),
+    cpu_geometry_size: &mut (u32, u32),
+    next_frame: &mut Instant,
+) {
+    android_log(
+        ANDROID_LOG_INFO,
+        "Native window changed; releasing stale graphics surface",
+    );
+    gpu_presenter.take();
+    *gpu_window = Raw::default();
+    *attempted_gpu_window = Raw::default();
+    *size = (0, 0);
+    *cpu_geometry_size = (0, 0);
+    *next_frame = Instant::now() + FRAME_INTERVAL;
+}
+
 fn reset_after_activity_pause(
     app: &mut App,
     pointer_scratch: &mut Vec<Pointer>,
@@ -1447,9 +1478,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut storage_checked_resumed = false;
     let mut last_storage_check = Instant::now();
     let mut observed_pause_generation = 0u64;
+    let mut observed_window_generation = 0u64;
 
     loop {
-        let (window, queue, resumed, destroyed, pause_generation) = {
+        let (window, queue, resumed, destroyed, pause_generation, window_generation) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
@@ -1457,6 +1489,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
+                shared.window_generation,
             )
         };
         if destroyed {
@@ -1470,6 +1503,16 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_activity_pause(
                 &mut app,
                 &mut pointer_scratch,
+                &mut gpu_presenter,
+                &mut gpu_window,
+                &mut attempted_gpu_window,
+                &mut size,
+                &mut cpu_geometry_size,
+                &mut next_frame,
+            );
+        }
+        if take_window_generation_change(&mut observed_window_generation, window_generation) {
+            reset_after_native_window_change(
                 &mut gpu_presenter,
                 &mut gpu_window,
                 &mut attempted_gpu_window,
@@ -1514,13 +1557,14 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
         // present another frame using the pre-poll Activity state.
-        let (window, resumed, destroyed, pause_generation) = {
+        let (window, resumed, destroyed, pause_generation, window_generation) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
+                shared.window_generation,
             )
         };
         if destroyed {
@@ -1531,6 +1575,16 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_activity_pause(
                 &mut app,
                 &mut pointer_scratch,
+                &mut gpu_presenter,
+                &mut gpu_window,
+                &mut attempted_gpu_window,
+                &mut size,
+                &mut cpu_geometry_size,
+                &mut next_frame,
+            );
+        }
+        if take_window_generation_change(&mut observed_window_generation, window_generation) {
+            reset_after_native_window_change(
                 &mut gpu_presenter,
                 &mut gpu_window,
                 &mut attempted_gpu_window,
@@ -1706,6 +1760,33 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn window_generation_detects_recreation_even_when_the_native_handle_is_reused() {
+        let mut shared = Shared::default();
+        let reused_window_handle = Raw(0x1234);
+        shared.window = reused_window_handle;
+        let mut observed = 0;
+
+        assert!(take_window_generation_change(
+            &mut observed,
+            shared.window_generation
+        ));
+        shared.window_generation = shared.window_generation.wrapping_add(1);
+        shared.window = Raw::default();
+        shared.window_generation = shared.window_generation.wrapping_add(1);
+        shared.window = reused_window_handle;
+
+        assert_eq!(shared.window, reused_window_handle);
+        assert!(take_window_generation_change(
+            &mut observed,
+            shared.window_generation
+        ));
+        assert!(!take_window_generation_change(
+            &mut observed,
+            shared.window_generation
+        ));
+    }
 
     #[test]
     fn pause_generation_detects_pause_even_when_activity_resumes_before_poll_returns() {
