@@ -2017,10 +2017,7 @@ unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Po
                 app.set_gamepad_axes(x, y);
                 app.set_gamepad_triggers(left_trigger, right_trigger);
             }
-            MOTION_ACTION_CANCEL => {
-                app.set_gamepad_axes(0.0, 0.0);
-                app.set_gamepad_triggers(0.0, 0.0);
-            }
+            MOTION_ACTION_CANCEL => app.release_gamepad_inputs(),
             _ => {}
         }
         return;
