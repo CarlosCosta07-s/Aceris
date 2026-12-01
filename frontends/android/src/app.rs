@@ -1230,6 +1230,10 @@ impl App {
             )
         {
             let navigation = gamepad_home_navigation_mask(x, -y);
+            if navigation != 0 {
+                self.library
+                    .set_input_method(aceris_core::video::console_ui::InputMethod::Gamepad);
+            }
             let newly_pressed = navigation & !self.gamepad_home_navigation;
             self.gamepad_home_navigation = navigation;
             if newly_pressed & GAMEPAD_HOME_NAV_UP != 0 {
@@ -1314,7 +1318,12 @@ impl App {
             || self.controls_editor
             || self.gamepad_mapping_editor
         {
-            return self.key(android_keycode, pressed);
+            let consumed = self.key(android_keycode, pressed);
+            if matches!(self.screen, Screen::Library) {
+                self.library
+                    .set_input_method(aceris_core::video::console_ui::InputMethod::Gamepad);
+            }
+            return consumed;
         }
         let Some(control) = gamepad_control_from_android_keycode(android_keycode) else {
             return false;
@@ -1339,7 +1348,13 @@ impl App {
                     self.finish_intro();
                 }
             }
-            Screen::Library => self.update_library_touch(&previous),
+            Screen::Library => {
+                if !self.pointers.is_empty() || !previous.is_empty() {
+                    self.library
+                        .set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
+                }
+                self.update_library_touch(&previous);
+            },
             Screen::Game => self.update_game_touch(&previous),
             Screen::GameMenu => self.update_game_menu_touch(&previous),
             Screen::GameMenuConfirm { action } => {
@@ -1352,6 +1367,10 @@ impl App {
 
     /// Handles a hardware key; returns true when the key was consumed.
     pub fn key(&mut self, android_keycode: i32, pressed: bool) -> bool {
+        if matches!(self.screen, Screen::Library) {
+            self.library
+                .set_input_method(aceris_core::video::console_ui::InputMethod::Keyboard);
+        }
         if android_keycode == AKEYCODE_BACK {
             if pressed {
                 match self.screen {
