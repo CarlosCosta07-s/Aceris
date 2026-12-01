@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 
 use aceris_common::brand;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -1224,8 +1224,7 @@ impl App {
         let layout_preferences = ScreenLayoutPreferences::load(&settings_directory);
         library.set_touch_keyboard_enabled(true);
         library.set_custom_wallpaper_picker_available(true);
-        let saved_wallpaper_directory =
-            library.custom_wallpaper_directory().map(Path::to_path_buf);
+        let saved_wallpaper_directory = library.custom_wallpaper_directory().map(Path::to_path_buf);
         let wallpaper = if load_wallpaper_in_background {
             None
         } else {
@@ -1516,10 +1515,7 @@ impl App {
     }
 
     fn poll_library_scan(&mut self) {
-        let result = self
-            .library_scan_receiver
-            .as_ref()
-            .map(Receiver::try_recv);
+        let result = self.library_scan_receiver.as_ref().map(Receiver::try_recv);
         match result {
             Some(Ok((generation, scan))) => {
                 self.library_scan_receiver = None;
@@ -1536,9 +1532,8 @@ impl App {
                     self.library_scan_pending = false;
                     self.request_library_scan();
                 } else {
-                    self.library.set_status(
-                        "A LEITURA DA BIBLIOTECA FOI INTERROMPIDA. TENTE ATUALIZAR.",
-                    );
+                    self.library
+                        .set_status("A LEITURA DA BIBLIOTECA FOI INTERROMPIDA. TENTE ATUALIZAR.");
                 }
             }
             Some(Err(TryRecvError::Empty)) | None => {}
@@ -1549,14 +1544,17 @@ impl App {
     /// result. The render thread only swaps the completed vector into the UI.
     fn request_folder_picker_scan(&mut self, target: PathBuf) {
         self.cancel_folder_wallpaper_load();
-        let Some(root) = self.folder_picker.as_ref().map(|picker| picker.root.clone()) else {
+        let Some(root) = self
+            .folder_picker
+            .as_ref()
+            .map(|picker| picker.root.clone())
+        else {
             return;
         };
         if let Some(previous) = self.folder_picker_scan_cancel.take() {
             previous.store(true, Ordering::Relaxed);
         }
-        self.folder_picker_scan_generation =
-            self.folder_picker_scan_generation.wrapping_add(1);
+        self.folder_picker_scan_generation = self.folder_picker_scan_generation.wrapping_add(1);
         let generation = self.folder_picker_scan_generation;
         if let Some(picker) = self.folder_picker.as_mut() {
             picker.begin_scan(target.clone());
@@ -1568,11 +1566,8 @@ impl App {
         let spawn = std::thread::Builder::new()
             .name("aceris-folder-picker".to_string())
             .spawn(move || {
-                let result = scan_folder_picker_directory(
-                    &root,
-                    &target,
-                    Some(&worker_cancellation),
-                );
+                let result =
+                    scan_folder_picker_directory(&root, &target, Some(&worker_cancellation));
                 let _ = sender.send((generation, result));
             });
 
@@ -1895,7 +1890,7 @@ impl App {
                         .set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
                 }
                 self.update_library_touch(&previous);
-            },
+            }
             Screen::Game => self.update_game_touch(&previous),
             Screen::GameMenu => self.update_game_menu_touch(&previous),
             Screen::GameMenuConfirm { action } => {
@@ -3579,8 +3574,7 @@ impl App {
         if let Some(cancellation) = self.folder_picker_scan_cancel.take() {
             cancellation.store(true, Ordering::Relaxed);
         }
-        self.folder_picker_scan_generation =
-            self.folder_picker_scan_generation.wrapping_add(1);
+        self.folder_picker_scan_generation = self.folder_picker_scan_generation.wrapping_add(1);
         self.folder_picker_tap = None;
         self.folder_picker_purpose = FolderPickerPurpose::Library;
         self.gamepad_home_navigation = 0;
@@ -6104,7 +6098,10 @@ mod tests {
             .unwrap()
             .directories()
             .iter()
-            .position(|path| path.file_name().is_some_and(|name| name.to_string_lossy() == "Games"))
+            .position(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy() == "Games")
+            })
             .unwrap();
         app.folder_picker.as_mut().unwrap().select(games_index);
         app.enter_folder_picker_selection();
