@@ -5826,7 +5826,3 @@ mod tests {
         fs::remove_dir_all(directory).ok();
     }
 }
-        app.storage_access = StorageAccess::Granted;
-        app.storage_root = Some(root.clone());
-        app.screen = Screen::Library;
-        app.open_folder_entry();undefined
