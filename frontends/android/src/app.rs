@@ -157,10 +157,13 @@ impl FolderPickerState {
             if !file_type.is_dir() {
                 continue;
             }
-            let Ok(path) = fs::canonicalize(entry.path()) else {
-                continue;
-            };
-            if path.starts_with(&self.root) && path.is_dir() {
+            // The current directory was canonicalized and checked against the
+            // picker root above. A direct child therefore stays under that root;
+            // file_type() also excludes symlinks without following them. Avoid
+            // canonicalize() + is_dir() for every entry: those extra metadata
+            // lookups made browsing large Android folders noticeably slower.
+            let path = entry.path();
+            if path.starts_with(&self.root) {
                 if directories.len() == MAX_FOLDER_PICKER_DIRECTORIES {
                     truncated = true;
                     break;
@@ -4281,6 +4284,29 @@ mod tests {
         let expected_root = fs::canonicalize(&root).unwrap();
         assert_eq!(picker.current_path(), expected_root.as_path());
         assert!(!picker.go_parent().unwrap());
+
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_picker_does_not_follow_directory_symlinks_outside_root() {
+        use std::os::unix::fs::symlink;
+
+        let (_app, dir) = app_with_games(0);
+        let root = dir.join("folder-picker-safe-root");
+        let outside = dir.join("folder-picker-outside");
+        fs::create_dir_all(root.join("Visible")).unwrap();
+        fs::create_dir_all(outside.join("Private")).unwrap();
+        symlink(&outside, root.join("outside-link")).unwrap();
+
+        let picker = FolderPickerState::open(root).unwrap();
+        let names: Vec<String> = picker
+            .directories()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["Visible".to_string()]);
 
         fs::remove_dir_all(dir).ok();
     }
