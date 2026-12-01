@@ -13584,7 +13584,11 @@ mod tests {
             let offset = (y * 1000 + x) * 4;
             &frame[offset..offset + 3]
         };
-        assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
+        assert_ne!(
+            pixel(8, 8),
+            pixel(90, 8),
+            "the translucent icon rail should shade the gradient behind it"
+        );
         assert_ne!(
             pixel(90, 8),
             &brand::rgb(brand::SURFACE_BASE),
@@ -13914,7 +13918,11 @@ mod tests {
             &frame[offset..offset + 3]
         };
 
-        assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
+        assert_ne!(
+            pixel(8, 8),
+            pixel(90, 8),
+            "the translucent icon rail should shade the gradient behind it"
+        );
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
         assert_eq!(pixel(700, 160), &brand::rgb(brand::SURFACE_PANEL));
     }
@@ -14139,8 +14147,28 @@ mod tests {
             library.click_responsive(538, 120, 1000, 600),
             ClickResult::Activated
         );
+        let hints = [
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Confirm,
+                "Jogar",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Favorite,
+                "Favorito",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::Options,
+                "Configurações",
+            ),
+            super::super::console_ui::Hint::new(
+                super::super::console_ui::HintAction::View,
+                "Visualizar",
+            ),
+        ];
+        let (x, y, w, h) =
+            super::super::console_ui::hint_rects(&hints, library.input_method(), 600.0)[1];
         assert_eq!(
-            library.click_responsive(700, 570, 1000, 600),
+            library.click_responsive((x + w * 0.5) as i32, (y + h * 0.5) as i32, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.favorite_count(), 1);
@@ -14771,7 +14799,11 @@ mod tests {
             &frame[offset..offset + 3]
         };
         let settings_y = ui::home::sidebar_item_center_y(4, 600.0) as usize;
-        assert_eq!(pixel(8, 8), &brand::rgb(brand::SURFACE_HEADER));
+        assert_ne!(
+            pixel(8, 8),
+            pixel(90, 8),
+            "the translucent icon rail should shade the gradient behind it"
+        );
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
         let settings_badge_is_red = ((settings_y as i32 - 22)..(settings_y as i32 + 22))
             .any(|y| (16..60).any(|x| pixel(x, y as usize) == &brand::rgb(brand::ACCENT_RED)));
