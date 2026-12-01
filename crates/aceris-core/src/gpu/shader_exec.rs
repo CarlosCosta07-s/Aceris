@@ -1604,6 +1604,60 @@ mod tests {
     }
 
     #[test]
+    fn geometry_shader_program_executes_the_real_register_upload_snapshot() {
+        use crate::gpu::{
+            REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END, REG_GSH_CODETRANSFER_INDEX,
+            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG,
+            REG_GSH_ATTRIBUTES_PERMUTATION_LOW, REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX,
+            REG_GSH_OUTMAP_MASK,
+        };
+
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 2 | (0x08 << 24))
+            .unwrap();
+        gpu.write_register(REG_GSH_ENTRYPOINT, 0).unwrap();
+        gpu.write_register(REG_GSH_ATTRIBUTES_PERMUTATION_LOW, 0x210)
+            .unwrap();
+        gpu.write_register(REG_GSH_OUTMAP_MASK, 1).unwrap();
+
+        let code = [
+            format1_unary(0x13, O0, V0),
+            set_emit(0, false, false),
+            0x2A << 26,
+            format1_unary(0x13, O0, V1),
+            set_emit(1, false, false),
+            0x2A << 26,
+            format1_unary(0x13, O0, 0x02),
+            set_emit(2, true, true),
+            0x2A << 26,
+            END,
+        ];
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0).unwrap();
+        for word in code {
+            gpu.write_register(REG_GSH_CODETRANSFER_DATA0, word)
+                .unwrap();
+        }
+        gpu.write_register(REG_GSH_OPDESCS_INDEX, 0).unwrap();
+        gpu.write_register(REG_GSH_OPDESCS_DATA0, plain_descriptor(0b1111))
+            .unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_END, 1).unwrap();
+
+        let program = gpu.geometry_shader_program();
+        let first = [1.0, 2.0, 3.0, 4.0];
+        let second = [5.0, 6.0, 7.0, 8.0];
+        let third = [9.0, 10.0, 11.0, 12.0];
+        let output = program.run(&[first, second, third]).unwrap();
+
+        assert_eq!(output.emitted_primitives.len(), 1);
+        assert_eq!(
+            output.emitted_primitives[0].vertices,
+            [vec![first], vec![second], vec![third]]
+        );
+        assert!(output.emitted_primitives[0].winding_reversed);
+        assert_eq!(output.executed_instructions, code.len());
+    }
+
+    #[test]
     fn geometry_shader_rejects_invalid_emit_slots_and_non_point_inputs() {
         let invalid_slot = PicaGeometryShaderProgram::from_words(
             &[set_emit(3, true, false), 0x2A << 26, END],
