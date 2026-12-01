@@ -9,13 +9,13 @@
 //! hardware's reciprocal/transcendental approximation are not yet modeled.
 
 use super::pica200::{
-    Pica200, PicaGeometryShaderConfig, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,
-    GSH_OPDESC_TRANSFER_WORDS, REG_GSH_BOOLUNIFORM, REG_GSH_INTUNIFORM_I0,
-    REG_VSH_BOOLUNIFORM, REG_VSH_INTUNIFORM_I0, VSH_CODE_TRANSFER_WORDS,
-    VSH_FLOAT_UNIFORM_COUNT, VSH_OPDESC_TRANSFER_WORDS,
+    GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT, GSH_OPDESC_TRANSFER_WORDS, Pica200,
+    PicaGeometryShaderConfig, REG_GSH_BOOLUNIFORM, REG_GSH_INTUNIFORM_I0, REG_VSH_BOOLUNIFORM,
+    REG_VSH_INTUNIFORM_I0, VSH_CODE_TRANSFER_WORDS, VSH_FLOAT_UNIFORM_COUNT,
+    VSH_OPDESC_TRANSFER_WORDS,
 };
 use super::vertex_shader::{
-    PicaShaderOperandDescriptor, PicaShaderFormat4Emit, PicaVertexShaderInstruction,
+    PicaShaderFormat4Emit, PicaShaderOperandDescriptor, PicaVertexShaderInstruction,
     PicaVertexShaderInstructionFormat,
 };
 
@@ -270,9 +270,10 @@ impl std::fmt::Display for PicaShaderExecError {
                 formatter,
                 "geometry shader input-to-uniform mode {input_to_uniform} is not supported yet"
             ),
-            Self::GeometryShaderModeNotSelected { mode } => {
-                write!(formatter, "geometry shader mode {mode:#04x} is not selected")
-            }
+            Self::GeometryShaderModeNotSelected { mode } => write!(
+                formatter,
+                "geometry shader mode {mode:#04x} is not selected"
+            ),
             Self::GeometryShaderInputCountMismatch { expected, actual } => write!(
                 formatter,
                 "geometry shader expects {expected} input attributes, received {actual}"
@@ -428,8 +429,7 @@ impl PicaVertexShaderProgram {
         inputs: &[[f32; 4]; SHADER_INPUT_REGISTERS],
         output_mask: u16,
     ) -> Result<PicaGeometryShaderOutput, PicaShaderExecError> {
-        let (output, emitted_primitives) =
-            self.run_internal(entry, inputs, Some(output_mask))?;
+        let (output, emitted_primitives) = self.run_internal(entry, inputs, Some(output_mask))?;
         Ok(PicaGeometryShaderOutput {
             emitted_primitives,
             executed_instructions: output.executed_instructions,
@@ -444,10 +444,8 @@ impl PicaVertexShaderProgram {
         entry: usize,
         inputs: &[[f32; 4]; SHADER_INPUT_REGISTERS],
         geometry_output_mask: Option<u16>,
-    ) -> Result<
-        (PicaVertexShaderOutput, Vec<PicaGeometryEmittedPrimitive>),
-        PicaShaderExecError,
-    > {
+    ) -> Result<(PicaVertexShaderOutput, Vec<PicaGeometryEmittedPrimitive>), PicaShaderExecError>
+    {
         let mut machine = Machine {
             program: self,
             inputs,
@@ -712,12 +710,10 @@ impl Machine<'_> {
         emitter.vertices[usize::from(vertex_id)] = attributes;
 
         if emitter.state.primitive_emit {
-            emitter
-                .emitted_primitives
-                .push(PicaGeometryEmittedPrimitive {
-                    vertices: emitter.vertices.clone(),
-                    winding_reversed: emitter.state.winding,
-                });
+            emitter.emitted_primitives.push(PicaGeometryEmittedPrimitive {
+                vertices: emitter.vertices.clone(),
+                winding_reversed: emitter.state.winding,
+            });
         }
         self.output_bank ^= 1;
         Ok(())
@@ -1540,7 +1536,6 @@ mod tests {
         program.run(0, &inputs(v0, v1)).unwrap().outputs[0]
     }
 
-
     fn set_emit(vertex_id: u32, primitive_emit: bool, winding: bool) -> u32 {
         (0x2B << 26)
             | (u32::from(winding) << 22)
@@ -1651,12 +1646,8 @@ mod tests {
         ];
         let mut config = point_geometry_config(2);
         config.input_attribute_register_map_low = 0x10;
-        let program = PicaGeometryShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-            config,
-        );
+        let program =
+            PicaGeometryShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[], config);
         let first = [1.0, 2.0, 3.0, 4.0];
         let second = [8.0, 7.0, 6.0, 5.0];
         let output = program.run(&[first, second]).unwrap();
@@ -2718,4 +2709,3 @@ impl Pica200 {
         }
     }
 }
-
