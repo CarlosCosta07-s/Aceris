@@ -2468,7 +2468,10 @@ mod tests {
         let power = geometry::rail_item_center_y(geometry::RAIL_ITEMS, height);
         assert!(power > settings + 100.0);
         assert_eq!(height - power, 48.0);
-        assert_eq!(geometry::rail_item_at(power, height), Some(geometry::RAIL_ITEMS));
+        assert_eq!(
+            geometry::rail_item_at(power, height),
+            Some(geometry::RAIL_ITEMS)
+        );
     }
 
     #[test]
