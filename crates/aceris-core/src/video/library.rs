@@ -3375,6 +3375,36 @@ impl Library {
         }
     }
 
+    /// Activates one of the Home shortcuts shown in the keyboard hint strip.
+    ///
+    /// Returns None when the character is not a Home shortcut or when text
+    /// entry has focus, allowing the desktop host to pass it to the search
+    /// field instead.
+    pub fn activate_home_keyboard_shortcut(
+        &mut self,
+        character: char,
+        width: u32,
+        height: u32,
+    ) -> Option<ClickResult> {
+        if self.page != LibraryPage::Home || self.search_focused {
+            return None;
+        }
+        let shortcuts = [
+            super::console_ui::HintAction::Confirm,
+            super::console_ui::HintAction::Favorite,
+            super::console_ui::HintAction::Options,
+            super::console_ui::HintAction::View,
+        ];
+        let selected = shortcuts.iter().position(|action| {
+            action
+                .keyboard_char()
+                .is_some_and(|shortcut| shortcut.eq_ignore_ascii_case(&character))
+        })?;
+        self.home_focus = HomeFocus::Actions;
+        self.home_action_selected = selected;
+        Some(self.activate_home_selection(width, height))
+    }
+
     fn home_first_visible(&self, visible_cards: usize) -> usize {
         let count = self.home_entries().len();
         if count <= visible_cards {
@@ -15913,6 +15943,39 @@ mod virtual_control_profile_tests {
             ClickResult::Ignored
         );
         assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
+    #[test]
+    fn console_home_keyboard_shortcuts_execute_the_visible_actions() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Home);
+        let width = 1000;
+        let height = 562;
+
+        assert_eq!(
+            library.activate_home_keyboard_shortcut('f', width, height),
+            Some(ClickResult::Ignored)
+        );
+        assert!(library.is_favorite(library.selected_entry().unwrap()));
+
+        assert_eq!(
+            library.activate_home_keyboard_shortcut('O', width, height),
+            Some(ClickResult::Ignored)
+        );
+        assert_eq!(library.page(), LibraryPage::Settings);
+    }
+
+    #[test]
+    fn console_home_keyboard_shortcuts_yield_to_search_when_search_is_focused() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Games);
+        library.focus_search();
+        library.select_page(LibraryPage::Home);
+        assert!(library.search_is_focused());
+        assert_eq!(
+            library.activate_home_keyboard_shortcut('f', 1000, 562),
+            None
+        );
     }
 
     #[test]
