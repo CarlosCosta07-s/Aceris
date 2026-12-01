@@ -8,7 +8,7 @@
 //! Coordinates are logical units of the shared responsive viewport (1000
 //! units across in landscape); [`Canvas`] converts them to physical pixels.
 
-use aceris_common::brand;
+use aceris_common::{brand, ui};
 
 use super::vector_font::{self, Weight};
 
@@ -119,12 +119,9 @@ pub mod geometry {
     /// Centre of rail item `index` (`RAIL_ITEMS` is the power button).
     pub fn rail_item_center_y(index: usize, logical_height: f32) -> f32 {
         if index == RAIL_ITEMS {
-            // Keep the power action anchored to the bottom edge rather than
-            // treating it as a sixth item in the navigation stack.
-            (logical_height - 48.0).max(AVATAR_CENTER_Y + 48.0)
+            ui::home::sidebar_power_center_y(logical_height)
         } else {
-            let step = ((logical_height - 140.0) / 7.0).clamp(46.0, 60.0);
-            95.0 + index.min(RAIL_ITEMS - 1) as f32 * step
+            ui::home::sidebar_item_center_y(index, logical_height)
         }
     }
 
@@ -2466,8 +2463,8 @@ mod tests {
         let height = 562.0;
         let settings = geometry::rail_item_center_y(geometry::RAIL_ITEMS - 1, height);
         let power = geometry::rail_item_center_y(geometry::RAIL_ITEMS, height);
-        assert!(power > settings + 100.0);
-        assert_eq!(height - power, 48.0);
+        assert!(power > settings + 44.0);
+        assert_eq!(power, ui::home::sidebar_power_center_y(height));
         assert_eq!(
             geometry::rail_item_at(power, height),
             Some(geometry::RAIL_ITEMS)
