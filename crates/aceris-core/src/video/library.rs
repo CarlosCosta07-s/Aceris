@@ -61,6 +61,15 @@ pub struct Entry {
     pub path: PathBuf,
 }
 
+/// Completed result of a library scan. The heavy directory traversal and
+/// metadata/artwork loading can run on a worker thread; the frontend applies
+/// this value on its normal UI thread once the worker finishes.
+pub struct LibraryScanResult {
+    entries: Vec<Entry>,
+    cover_images: HashMap<PathBuf, CoverImage>,
+    smdh_titles: HashMap<PathBuf, SmdhApplicationTitle>,
+}
+
 /// Cached artwork used by the game library. Embedded SMDH icons and user
 /// supplied cover images share the same renderer and are loaded off the frame path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1539,6 +1548,64 @@ impl Library {
         library
     }
 
+    /// Creates the persistent library model without walking any game folders.
+    ///
+    /// Returns the saved scan configuration separately so a mobile host can
+    /// enumerate files and load game metadata on a worker thread. The library
+    /// is immediately usable and displays an empty/loading state until the
+    /// frontend applies the returned scan result.
+    pub fn from_scan_settings_deferred(
+        settings_directory: &Path,
+        fallback_directory: &Path,
+    ) -> (Self, LibraryScanConfig) {
+        let scan_config = load_library_scan_config(settings_directory, fallback_directory);
+        let mut library = Self::new(Vec::new(), fallback_directory.display().to_string());
+        library.scan_config = scan_config.clone();
+        library.scan_settings_directory = settings_directory.to_path_buf();
+        library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
+        library.performance_mode = load_performance_mode(settings_directory);
+        library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
+        library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
+        library.virtual_controls_opacity = load_virtual_controls_opacity(settings_directory);
+        library.virtual_controls_size_percent =
+            load_virtual_controls_size_percent(settings_directory);
+        library.virtual_controls_preset = load_virtual_controls_preset(settings_directory);
+        let global_virtual_control_positions = load_virtual_control_positions(settings_directory);
+        library.global_virtual_control_positions = global_virtual_control_positions;
+        library.virtual_control_positions = global_virtual_control_positions;
+        let preferences = load_library_preferences(settings_directory);
+        library.sort_descending = preferences.sort_descending;
+        library.view_mode = preferences.view_mode;
+        (library, scan_config)
+    }
+
+    /// Builds a complete scan result without mutating a live library.
+    ///
+    /// This function is safe to run on a dedicated worker thread.
+    pub fn scan_library_config(config: &LibraryScanConfig) -> LibraryScanResult {
+        let mut entries = scan_games_from_config(config);
+        let (cover_images, smdh_titles) = load_game_art_cache(&entries);
+        apply_smdh_titles(&mut entries, &smdh_titles);
+        LibraryScanResult {
+            entries,
+            cover_images,
+            smdh_titles,
+        }
+    }
+
+    /// Applies a worker-produced scan result on the library's owning thread.
+    pub fn apply_scan_result(&mut self, result: LibraryScanResult) {
+        self.entries = result.entries;
+        self.cover_images = result.cover_images;
+        self.smdh_titles = result.smdh_titles;
+        self.selected = 0;
+        self.first_visible = 0;
+        self.status = Some(format!(
+            "BIBLIOTECA ATUALIZADA: {} JOGO(S)",
+            self.entries.len()
+        ));
+    }
+
     /// Whether the opt-in "Desempenho" mode (fast memory without the precise
     /// D-cache model) is selected. Hosts apply it with `System::set_fast_memory`
     /// before loading a game. It is never enabled by default.
@@ -2043,20 +2110,38 @@ impl Library {
         self.status = Some(format!("EXIBINDO PASTAS {first}-{last} DE {total}"));
     }
 
-    /// Adds a game folder and immediately persists and rescans the library.
+    /// Persists a new game folder without scanning it immediately.
     ///
-    /// Returns `Ok(false)` when the folder is already configured.
-    pub fn add_scan_directory(&mut self, directory: impl Into<PathBuf>) -> std::io::Result<bool> {
+    /// Mobile frontends should use this method and run
+    /// `scan_library_config` on a worker thread. Returns `Ok(None)` when the
+    /// folder is already configured.
+    pub fn add_scan_directory_deferred(
+        &mut self,
+        directory: impl Into<PathBuf>,
+    ) -> std::io::Result<Option<LibraryScanConfig>> {
         let mut updated = self.scan_config.clone();
         if !updated.add_directory(directory) {
-            return Ok(false);
+            return Ok(None);
         }
         save_library_scan_config(&self.scan_settings_directory, &updated)?;
         self.scan_config = updated;
         self.scan_directory_offset = self.scan_config.directories.len().saturating_sub(1)
             / VISIBLE_SCAN_DIRECTORIES
             * VISIBLE_SCAN_DIRECTORIES;
-        self.reload();
+        self.status = Some("PASTA ADICIONADA — PREPARANDO A BIBLIOTECA".to_string());
+        Ok(Some(self.scan_config.clone()))
+    }
+
+    /// Adds a game folder and immediately persists and rescans the library.
+    ///
+    /// Desktop callers retain the synchronous convenience API; mobile frontends
+    /// should use `add_scan_directory_deferred` to keep file access off the UI thread.
+    pub fn add_scan_directory(&mut self, directory: impl Into<PathBuf>) -> std::io::Result<bool> {
+        let Some(config) = self.add_scan_directory_deferred(directory)? else {
+            return Ok(false);
+        };
+        let result = Self::scan_library_config(&config);
+        self.apply_scan_result(result);
         self.status = Some("PASTA ADICIONADA À BIBLIOTECA".to_string());
         Ok(true)
     }
@@ -3226,15 +3311,8 @@ impl Library {
 
     /// Re-scans every configured game folder without restarting the application.
     pub fn reload(&mut self) {
-        self.entries = scan_games_from_config(&self.scan_config);
-        (self.cover_images, self.smdh_titles) = load_game_art_cache(&self.entries);
-        apply_smdh_titles(&mut self.entries, &self.smdh_titles);
-        self.selected = 0;
-        self.first_visible = 0;
-        self.status = Some(format!(
-            "BIBLIOTECA ATUALIZADA: {} JOGO(S)",
-            self.entries.len()
-        ));
+        let result = Self::scan_library_config(&self.scan_config);
+        self.apply_scan_result(result);
     }
 
     /// Moves selection using the number of rows actually visible on this surface.
