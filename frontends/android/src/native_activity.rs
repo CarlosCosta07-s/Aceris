@@ -209,6 +209,7 @@ struct Shared {
     window: Raw,
     window_generation: u64,
     queue: Raw,
+    queue_generation: u64,
     resumed: bool,
     pause_generation: u64,
     destroyed: bool,
@@ -1134,13 +1135,17 @@ unsafe extern "C" fn on_window_destroyed(_activity: *mut NativeActivity, window:
 }
 
 unsafe extern "C" fn on_queue_created(_activity: *mut NativeActivity, queue: *mut c_void) {
-    update_shared(|shared| shared.queue = Raw::new(queue));
+    update_shared(|shared| {
+        shared.queue = Raw::new(queue);
+        shared.queue_generation = shared.queue_generation.wrapping_add(1);
+    });
 }
 
 unsafe extern "C" fn on_queue_destroyed(_activity: *mut NativeActivity, queue: *mut c_void) {
     update_shared(|shared| {
         if shared.queue == Raw::new(queue) {
             shared.queue = Raw::default();
+            shared.queue_generation = shared.queue_generation.wrapping_add(1);
         }
     });
 }
@@ -1379,6 +1384,23 @@ fn take_window_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
+fn take_queue_generation_change(observed: &mut u64, current: u64) -> bool {
+    if *observed == current {
+        return false;
+    }
+    *observed = current;
+    true
+}
+
+fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
+    android_log(
+        ANDROID_LOG_INFO,
+        "Android input queue changed; releasing transient host input",
+    );
+    pointer_scratch.clear();
+    app.on_pause();
+}
+
 fn native_window_identity_changed(
     previous_window: Raw,
     previous_generation: u64,
@@ -1492,9 +1514,18 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut last_storage_check = Instant::now();
     let mut observed_pause_generation = 0u64;
     let mut observed_window_generation = 0u64;
+    let mut observed_queue_generation = 0u64;
 
     loop {
-        let (window, queue, resumed, destroyed, pause_generation, window_generation) = {
+        let (
+            window,
+            queue,
+            resumed,
+            destroyed,
+            pause_generation,
+            window_generation,
+            queue_generation,
+        ) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
@@ -1503,6 +1534,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 shared.destroyed,
                 shared.pause_generation,
                 shared.window_generation,
+                shared.queue_generation,
             )
         };
         if destroyed {
@@ -1535,6 +1567,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 &mut next_frame,
                 window_generation,
             );
+        }
+        if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
+            reset_after_input_queue_change(&mut app, &mut pointer_scratch);
+            attached_queue = Raw::default();
         }
         if !resumed {
             storage_checked_resumed = false;
@@ -1572,14 +1608,24 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
         // present another frame using the pre-poll Activity state.
-        let (window, resumed, destroyed, pause_generation, window_generation) = {
+        let (
+            window,
+            queue,
+            resumed,
+            destroyed,
+            pause_generation,
+            window_generation,
+            queue_generation,
+        ) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
+                shared.queue,
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
                 shared.window_generation,
+                shared.queue_generation,
             )
         };
         if destroyed {
@@ -1609,6 +1655,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 &mut next_frame,
                 window_generation,
             );
+        }
+        if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
+            reset_after_input_queue_change(&mut app, &mut pointer_scratch);
+            attached_queue = Raw::default();
         }
         if !resumed {
             storage_checked_resumed = false;
@@ -1778,6 +1828,38 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn input_queue_generation_detects_replacement_when_the_native_handle_is_reused() {
+        let mut shared = Shared::default();
+        let queue = Raw(0x2345);
+        let mut observed = shared.queue_generation;
+
+        assert!(!take_queue_generation_change(
+            &mut observed,
+            shared.queue_generation
+        ));
+        shared.queue = queue;
+        shared.queue_generation = shared.queue_generation.wrapping_add(1);
+        assert!(take_queue_generation_change(
+            &mut observed,
+            shared.queue_generation
+        ));
+
+        shared.queue = Raw::default();
+        shared.queue_generation = shared.queue_generation.wrapping_add(1);
+        shared.queue = queue;
+        shared.queue_generation = shared.queue_generation.wrapping_add(1);
+        assert_eq!(shared.queue, queue);
+        assert!(take_queue_generation_change(
+            &mut observed,
+            shared.queue_generation
+        ));
+        assert!(!take_queue_generation_change(
+            &mut observed,
+            shared.queue_generation
+        ));
+    }
 
     #[test]
     fn native_window_identity_changes_when_generation_changes_but_pointer_is_reused() {
