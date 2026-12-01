@@ -5967,13 +5967,14 @@ impl Library {
                 .and_then(|value| value.to_str())
                 .unwrap_or("3ds")
                 .to_ascii_uppercase();
-            let icon = self.cover_images.get(&entry.path).map(|cover| {
-                super::console_ui::CardImage {
-                    width: cover.width,
-                    height: cover.height,
-                    pixels_rgba8: &cover.pixels_rgba8,
-                }
-            });
+            let icon =
+                self.cover_images
+                    .get(&entry.path)
+                    .map(|cover| super::console_ui::CardImage {
+                        width: cover.width,
+                        height: cover.height,
+                        pixels_rgba8: &cover.pixels_rgba8,
+                    });
             cards.push(super::console_ui::CardContent::Game {
                 title: &entry.title,
                 extension,
@@ -16200,16 +16201,14 @@ mod virtual_control_profile_tests {
         let mut library = library(1);
         library.select_page(LibraryPage::Games);
 
-        let settings_y =
-            super::super::console_ui::geometry::rail_item_center_y(4, 562.0) as i32;
+        let settings_y = super::super::console_ui::geometry::rail_item_center_y(4, 562.0) as i32;
         assert_eq!(
             library.click_responsive(38, settings_y, 1000, 562),
             ClickResult::Ignored
         );
         assert_eq!(library.page(), LibraryPage::Settings);
 
-        let games_y =
-            super::super::console_ui::geometry::rail_item_center_y(1, 562.0) as i32;
+        let games_y = super::super::console_ui::geometry::rail_item_center_y(1, 562.0) as i32;
         assert_eq!(
             library.click_responsive(38, games_y, 1000, 562),
             ClickResult::Ignored
