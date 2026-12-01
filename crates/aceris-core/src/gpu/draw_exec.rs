@@ -23,12 +23,14 @@ use std::collections::HashMap;
 
 use super::{
     GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute, Pica200, PicaDrawError,
-    PicaDrawKind, PicaDrawRequest, PicaShaderExecError, PicaVertexShaderProgram,
-    SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
+    PicaDrawKind, PicaDrawRequest, PicaGeometryShaderProgram, PicaShaderExecError,
+    PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK, SHADER_INPUT_REGISTERS,
+    SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
 };
 
 /// Value of an attribute component that the vertex format does not supply.
 const MISSING_COMPONENT_DEFAULTS: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+const MAX_GEOMETRY_DRAW_PRIMITIVES: usize = 16_384;
 
 /// One vertex after the vertex shader, with its raw o0-o15 outputs.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +72,34 @@ pub enum PicaDrawExecError {
     DuplicateShaderRegister {
         register: u8,
     },
+    /// The draw uses geometry topology but the PICA geometry stage is disabled.
+    GeometryShaderDisabled,
+    /// The geometry shader input count is not a whole number of VSH output groups.
+    GeometryInputCountNotDivisible {
+        input_attributes: usize,
+        attributes_per_vertex: usize,
+    },
+    /// The VSH output count register disagrees with the enabled output-register mask.
+    VertexOutputAttributeCountMismatch {
+        declared: usize,
+        enabled: usize,
+    },
+    /// The draw ended with an incomplete geometry-shader input group.
+    GeometryInputBatchIncomplete {
+        expected: usize,
+        actual: usize,
+    },
+    /// A geometry shader emitted an output group inconsistent with its output mask.
+    GeometryOutputAttributeCountMismatch {
+        expected: usize,
+        actual: usize,
+    },
+    /// The draw exceeded the aggregate geometry-emission safety limit.
+    GeometryDrawPrimitiveBudgetExceeded {
+        budget: usize,
+    },
+    /// The caller attempted to execute the geometry path for another topology.
+    GeometryModeRequired,
     /// The attribute-to-register permutation names a register above v15.
     ShaderRegisterOutOfRange {
         register: u8,
@@ -101,6 +131,35 @@ impl std::fmt::Display for PicaDrawExecError {
                 formatter,
                 "more than one attribute targets shader register v{register}"
             ),
+            Self::GeometryShaderDisabled => {
+                formatter.write_str("PICA geometry shader is disabled for this draw")
+            }
+            Self::GeometryInputCountNotDivisible {
+                input_attributes,
+                attributes_per_vertex,
+            } => write!(
+                formatter,
+                "geometry shader needs {input_attributes} input attributes, which is not divisible by the {attributes_per_vertex} VSH outputs per vertex"
+            ),
+            Self::VertexOutputAttributeCountMismatch { declared, enabled } => write!(
+                formatter,
+                "PICA declares {declared} vertex outputs but the VSH mask enables {enabled}"
+            ),
+            Self::GeometryInputBatchIncomplete { expected, actual } => write!(
+                formatter,
+                "geometry shader input batch ended at {actual} of {expected} attributes"
+            ),
+            Self::GeometryOutputAttributeCountMismatch { expected, actual } => write!(
+                formatter,
+                "geometry shader emitted {actual} output attributes but its mask selects {expected}"
+            ),
+            Self::GeometryDrawPrimitiveBudgetExceeded { budget } => write!(
+                formatter,
+                "geometry draw exceeded the {budget}-primitive safety limit"
+            ),
+            Self::GeometryModeRequired => {
+                formatter.write_str("PICA geometry draw requires geometry primitive mode")
+            }
             Self::ShaderRegisterOutOfRange { register } => {
                 write!(formatter, "shader register v{register} does not exist")
             }
@@ -267,6 +326,234 @@ impl Pica200 {
             executed_instructions,
         })
     }
+    /// Executes a point-mode geometry-shader draw using the current GSH upload state.
+    pub fn shade_geometry_draw_at_registered_entrypoint(
+        &self,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+        vertex_program: &PicaVertexShaderProgram,
+    ) -> Result<PicaShadedDraw, PicaDrawExecError> {
+        let geometry_program = self.geometry_shader_program();
+        self.shade_geometry_draw(
+            request,
+            memory,
+            resolved_physical_byte_base,
+            vertex_program,
+            &geometry_program,
+            self.vertex_shader_entrypoint(),
+        )
+    }
+
+    /// Runs VSH for each draw vertex, groups its outputs as GSH point inputs,
+    /// and expands emitted GS triangles into the shared shaded-draw structure.
+    pub fn shade_geometry_draw(
+        &self,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+        vertex_program: &PicaVertexShaderProgram,
+        geometry_program: &PicaGeometryShaderProgram,
+        vertex_shader_entry: usize,
+    ) -> Result<PicaShadedDraw, PicaDrawExecError> {
+        if request.primitive_mode != super::draw::PicaPrimitiveMode::GeometryPrimitive {
+            return Err(PicaDrawExecError::GeometryModeRequired);
+        }
+        if !self.geometry_stage_state().geometry_shader_enabled {
+            return Err(PicaDrawExecError::GeometryShaderDisabled);
+        }
+
+        let config = geometry_program.config();
+        let geometry_input_count = usize::from(config.input_attribute_count);
+        let vertex_output_count =
+            usize::from(self.geometry_stage_state().vertex_shader_output_attribute_count);
+        let vertex_output_mask = self.register(REG_VSH_OUTMAP_MASK).unwrap_or(0) as u16;
+        let vertex_output_registers: Vec<usize> = (0..SHADER_OUTPUT_REGISTERS)
+            .filter(|register| vertex_output_mask & (1 << register) != 0)
+            .collect();
+
+        if vertex_output_count != vertex_output_registers.len() {
+            return Err(PicaDrawExecError::VertexOutputAttributeCountMismatch {
+                declared: vertex_output_count,
+                enabled: vertex_output_registers.len(),
+            });
+        }
+        if vertex_output_count == 0 || geometry_input_count % vertex_output_count != 0 {
+            return Err(PicaDrawExecError::GeometryInputCountNotDivisible {
+                input_attributes: geometry_input_count,
+                attributes_per_vertex: vertex_output_count,
+            });
+        }
+        if !config.program_upload_complete {
+            return Err(PicaDrawExecError::Shader {
+                source_index: 0,
+                error: PicaShaderExecError::GeometryShaderProgramNotReady,
+            });
+        }
+        if !config.is_geometry_shader_mode() {
+            return Err(PicaDrawExecError::Shader {
+                source_index: 0,
+                error: PicaShaderExecError::GeometryShaderModeNotSelected {
+                    mode: config.shader_mode_raw,
+                },
+            });
+        }
+        if config.input_to_uniform_raw != 0 {
+            return Err(PicaDrawExecError::Shader {
+                source_index: 0,
+                error: PicaShaderExecError::UnsupportedGeometryInputMode {
+                    input_to_uniform: config.input_to_uniform_raw,
+                },
+            });
+        }
+
+        let offset = request.raw_vertex_offset as i32;
+        let raw_indices: Vec<u32> = match request.kind {
+            PicaDrawKind::Arrays => (0..request.vertex_count).collect(),
+            PicaDrawKind::Elements => request.index_buffer.read_indices(
+                memory,
+                resolved_physical_byte_base,
+                0,
+                request.vertex_count as usize,
+            )?,
+        };
+        let shaded_indices = raw_indices
+            .iter()
+            .map(|&index| {
+                u32::try_from(i64::from(index) + i64::from(offset))
+                    .map_err(|_| PicaDrawExecError::VertexIndexOutOfRange { index, offset })
+            })
+            .collect::<Result<Vec<u32>, _>>()?;
+        let input_layout = self.vertex_shader_input_state()?.layout;
+        let geometry_output_mask = config.output_register_mask;
+        let geometry_output_registers: Vec<usize> = (0..SHADER_OUTPUT_REGISTERS)
+            .filter(|register| geometry_output_mask & (1 << register) != 0)
+            .collect();
+
+        let mut cached_outputs: HashMap<u32, [[f32; 4]; SHADER_OUTPUT_REGISTERS]> =
+            HashMap::new();
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        let mut executed_instructions = 0u64;
+        let mut input_batch = Vec::with_capacity(geometry_input_count);
+        let mut input_batch_source = 0u32;
+
+        for source_index in shaded_indices {
+            let outputs = if let Some(outputs) = cached_outputs.get(&source_index) {
+                *outputs
+            } else {
+                let fetched = self.read_numeric_vertex_at_physical_base(
+                    memory,
+                    resolved_physical_byte_base,
+                    source_index,
+                )?;
+                let bindings = input_layout.bind_vertex(&fetched);
+                if bindings.unresolved_fixed_attribute_mask != 0 {
+                    return Err(PicaDrawExecError::UnresolvedFixedAttributes {
+                        mask: bindings.unresolved_fixed_attribute_mask,
+                    });
+                }
+
+                let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
+                let mut bound = [false; SHADER_INPUT_REGISTERS];
+                for binding in &bindings.attributes {
+                    let register = usize::from(binding.shader_register);
+                    if register >= SHADER_INPUT_REGISTERS {
+                        return Err(PicaDrawExecError::ShaderRegisterOutOfRange {
+                            register: binding.shader_register,
+                        });
+                    }
+                    if bound[register] {
+                        return Err(PicaDrawExecError::DuplicateShaderRegister {
+                            register: binding.shader_register,
+                        });
+                    }
+                    bound[register] = true;
+                    inputs[register] = shader_input_vector(&binding.value);
+                }
+
+                let output = vertex_program.run(vertex_shader_entry, &inputs).map_err(|error| {
+                    PicaDrawExecError::Shader {
+                        source_index,
+                        error,
+                    }
+                })?;
+                executed_instructions += output.executed_instructions as u64;
+                cached_outputs.insert(source_index, output.outputs);
+                output.outputs
+            };
+
+            if input_batch.is_empty() {
+                input_batch_source = source_index;
+            }
+            input_batch.extend(
+                vertex_output_registers
+                    .iter()
+                    .map(|register| outputs[*register]),
+            );
+
+            if input_batch.len() == geometry_input_count {
+                let geometry_output = geometry_program
+                    .run(&input_batch)
+                    .map_err(|error| PicaDrawExecError::Shader {
+                        source_index: input_batch_source,
+                        error,
+                    })?;
+                executed_instructions += geometry_output.executed_instructions as u64;
+
+                for primitive in geometry_output.emitted_primitives {
+                    if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
+                        return Err(
+                            PicaDrawExecError::GeometryDrawPrimitiveBudgetExceeded {
+                                budget: MAX_GEOMETRY_DRAW_PRIMITIVES,
+                            },
+                        );
+                    }
+                    let base = vertices.len();
+                    for attributes in primitive.vertices {
+                        if attributes.len() != geometry_output_registers.len() {
+                            return Err(
+                                PicaDrawExecError::GeometryOutputAttributeCountMismatch {
+                                    expected: geometry_output_registers.len(),
+                                    actual: attributes.len(),
+                                },
+                            );
+                        }
+                        let mut outputs = [[0.0; 4]; SHADER_OUTPUT_REGISTERS];
+                        for (attribute, register) in
+                            attributes.into_iter().zip(&geometry_output_registers)
+                        {
+                            outputs[*register] = attribute;
+                        }
+                        vertices.push(PicaShadedVertex {
+                            source_index: input_batch_source,
+                            outputs,
+                        });
+                    }
+                    triangles.push(if primitive.winding_reversed {
+                        [base, base + 2, base + 1]
+                    } else {
+                        [base, base + 1, base + 2]
+                    });
+                }
+                input_batch.clear();
+            }
+        }
+
+        if !input_batch.is_empty() {
+            return Err(PicaDrawExecError::GeometryInputBatchIncomplete {
+                expected: geometry_input_count,
+                actual: input_batch.len(),
+            });
+        }
+
+        Ok(PicaShadedDraw {
+            vertices,
+            triangles,
+            executed_instructions,
+        })
+    }
+
 }
 
 #[cfg(test)]
