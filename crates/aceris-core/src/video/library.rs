@@ -3661,67 +3661,61 @@ impl Library {
         height: u32,
         logical_height: f32,
     ) -> ClickResult {
-        if x < ui::home::SIDEBAR_WIDTH {
-            if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
-                let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
-                (center_y - 24.0..center_y + 24.0).contains(&y)
-            }) {
-                self.home_focus = HomeFocus::Navigation;
-                self.home_navigation_selected = slot;
-                return self.activate_home_selection(width, height);
-            }
-            return ClickResult::Ignored;
-        }
+        use super::console_ui::{geometry, Hint, HintAction, InputMethod};
 
-        let command_y = ui::home::command_bar_top(logical_height);
-        if y >= command_y {
-            let action = if (492.0..622.0).contains(&x) {
-                Some(0)
-            } else if (632.0..776.0).contains(&x) {
-                Some(1)
-            } else if (780.0..904.0).contains(&x) {
-                Some(2)
-            } else if (908.0..1000.0).contains(&x) {
-                Some(3)
-            } else {
-                None
+        // The rail shares its geometry with the renderer. Slot 2 is Import;
+        // the final power glyph is intentionally decorative until a host
+        // shutdown/restart action exists.
+        if x < geometry::RAIL_WIDTH {
+            let Some(slot) = geometry::rail_item_at(y, logical_height) else {
+                return ClickResult::Ignored;
             };
-            if let Some(action) = action {
-                self.home_focus = HomeFocus::Actions;
-                self.home_action_selected = action;
-                return self.activate_home_selection(width, height);
+            if slot >= geometry::RAIL_ITEMS {
+                return ClickResult::Ignored;
             }
-            return ClickResult::Ignored;
+            self.home_focus = HomeFocus::Navigation;
+            self.home_navigation_selected = slot;
+            return self.activate_home_selection(width, height);
         }
 
-        let carousel_top = ui::home::carousel_top(logical_height);
-        let card_height = ui::home::game_card_height(logical_height);
-        if (carousel_top..carousel_top + card_height).contains(&y) && x >= ui::home::CAROUSEL_X {
-            let home_entries = self.home_entries();
-            if home_entries.is_empty() {
+        #[cfg(target_os = "android")]
+        let input = InputMethod::Touch;
+        #[cfg(not(target_os = "android"))]
+        let input = InputMethod::Keyboard;
+        let hints = [
+            Hint::new(HintAction::Confirm, "Jogar"),
+            Hint::new(HintAction::Favorite, "Favorito"),
+            Hint::new(HintAction::Options, "Configurações"),
+            Hint::new(HintAction::View, "Visualizar"),
+        ];
+        if let Some(index) = super::console_ui::hint_at(&hints, input, logical_height, x, y) {
+            self.home_focus = HomeFocus::Actions;
+            self.home_action_selected = index;
+            return self.activate_home_selection(width, height);
+        }
+
+        if let Some(slot) = geometry::shelf_slot_at(x, y, logical_height) {
+            let entries = self.home_entries();
+            if entries.is_empty() {
                 self.request_folder_picker();
                 return ClickResult::Ignored;
             }
-            let offset = x - ui::home::CAROUSEL_X;
-            let slot = (offset / ui::home::GAME_CARD_STEP).floor().max(0.0) as usize;
-            let card_x = ui::home::CAROUSEL_X + slot as f32 * ui::home::GAME_CARD_STEP;
-            if slot < ui::home::VISIBLE_GAME_CARDS && x < card_x + ui::home::GAME_CARD_WIDTH {
-                let index = self.home_first_visible(ui::home::VISIBLE_GAME_CARDS) + slot;
-                if index < home_entries.len() {
-                    self.home_focus = HomeFocus::Games;
-                    if index == self.selected {
-                        return ClickResult::Activated;
-                    }
-                    self.selected = index;
-                    self.status = None;
-                    return ClickResult::Selected;
-                }
+            let index = self.home_first_visible(geometry::VISIBLE_CARDS) + slot;
+            if index >= entries.len() {
+                return ClickResult::Ignored;
             }
-            return ClickResult::Ignored;
+            self.home_focus = HomeFocus::Games;
+            if index == self.selected {
+                return ClickResult::Activated;
+            }
+            self.selected = index;
+            self.status = None;
+            return ClickResult::Selected;
         }
 
-        // The centered title is also an activation target for the selected game.
-        if y < carousel_top && self.selected_entry().is_some() {
+        // The title/header area is also a direct launch target.
+        let shelf_top = geometry::card_rect(0, logical_height).1;
+        if y < shelf_top && self.selected_entry().is_some() {
             self.home_focus = HomeFocus::Games;
             return ClickResult::Activated;
         }
@@ -5816,6 +5810,112 @@ impl Library {
 
     /// Home dashboard following the supplied console concept: fixed vertical rail,
     /// centered selected-title identity, portrait covers and a compact command strip.
+    /// Composes the shared console-style Home from the live library model.
+    ///
+    /// Cover bytes are borrowed from the cache, so rendering does not allocate
+    /// or clone image data on the frame path. Desktop and Android use this
+    /// same renderer through Library::render_responsive_into_with_background.
+    fn render_console_ui_home(
+        &self,
+        frame: &mut [u8],
+        width: u32,
+        height: u32,
+        scale: f32,
+        logical_height: f32,
+        background: Option<&[u8]>,
+    ) {
+        self.render_console_background(frame, width, height, scale, logical_height, background);
+
+        let entries = self.home_entries();
+        let mut cards = Vec::with_capacity(entries.len().max(1));
+        for entry in &entries {
+            let extension = entry
+                .path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("3ds")
+                .to_ascii_uppercase();
+            let icon = self.cover_images.get(&entry.path).map(|cover| {
+                super::console_ui::CardImage {
+                    width: cover.width,
+                    height: cover.height,
+                    pixels_rgba8: &cover.pixels_rgba8,
+                }
+            });
+            cards.push(super::console_ui::CardContent::Game {
+                title: &entry.title,
+                extension,
+                icon,
+                favorite: self.is_favorite(entry),
+            });
+        }
+        if cards.is_empty() {
+            cards.push(super::console_ui::CardContent::Import);
+        }
+
+        let selected = self.selected.min(entries.len().saturating_sub(1));
+        let selected_entry = entries.get(selected).copied();
+        let header_meta = selected_entry.map_or_else(String::new, |entry| {
+            let extension = entry
+                .path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("3ds")
+                .to_ascii_uppercase();
+            if self.is_recent(entry) {
+                format!(".{extension}  •  JOGADO RECENTEMENTE")
+            } else if self.is_favorite(entry) {
+                format!(".{extension}  •  FAVORITO")
+            } else {
+                format!(".{extension}")
+            }
+        });
+
+        let rail_active = Self::console_navigation_slot_for_page(self.page);
+        let rail = super::console_ui::RailState {
+            active: Some(rail_active),
+            focused: (self.home_focus == HomeFocus::Navigation)
+                .then_some(self.home_navigation_selected),
+        };
+        #[cfg(target_os = "android")]
+        let input = super::console_ui::InputMethod::Touch;
+        #[cfg(not(target_os = "android"))]
+        let input = super::console_ui::InputMethod::Keyboard;
+        let hints = vec![
+            super::console_ui::Hint::new(super::console_ui::HintAction::Confirm, "Jogar"),
+            super::console_ui::Hint::new(super::console_ui::HintAction::Favorite, "Favorito"),
+            super::console_ui::Hint::new(super::console_ui::HintAction::Options, "Configurações"),
+            super::console_ui::Hint::new(super::console_ui::HintAction::View, "Visualizar"),
+        ];
+        let status = super::console_ui::SystemStatus {
+            clock: None,
+            battery: None,
+        };
+        let view = super::console_ui::HomeView {
+            cards,
+            first_visible: self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS),
+            focused_card: (self.home_focus == HomeFocus::Games && selected_entry.is_some())
+                .then_some(selected),
+            header_card: selected_entry.map(|_| selected),
+            header_meta,
+            rail,
+            hints,
+            focused_hint: (self.home_focus == HomeFocus::Actions)
+                .then_some(self.home_action_selected.min(3)),
+            input,
+            status: &status,
+            message: self.status.as_deref(),
+        };
+        let mut canvas = super::console_ui::Canvas::new(
+            frame,
+            width as usize,
+            height as usize,
+            scale,
+        );
+        super::console_ui::render_home_on_background(&mut canvas, &view);
+    }
+
+    #[allow(dead_code)]
     fn render_console_home(
         &self,
         frame: &mut [u8],
@@ -7985,7 +8085,7 @@ impl Library {
         let home_entries = self.home_entries();
 
         if self.page == LibraryPage::Home {
-            self.render_console_home(frame, width, height, scale, logical_height, background);
+            self.render_console_ui_home(frame, width, height, scale, logical_height, background);
             return;
         }
         if matches!(
