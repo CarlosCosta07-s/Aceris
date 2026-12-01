@@ -514,6 +514,7 @@ pub struct Library {
     format_filter: LibraryFormatFilter,
     search_query: String,
     search_focused: bool,
+    input_method: super::console_ui::InputMethod,
     scan_path_input_focused: bool,
     folder_picker_requested: bool,
     custom_wallpaper_directory: Option<PathBuf>,
@@ -1484,6 +1485,10 @@ impl Library {
             format_filter: LibraryFormatFilter::All,
             search_query: String::new(),
             search_focused: false,
+            #[cfg(target_os = "android")]
+            input_method: super::console_ui::InputMethod::Touch,
+            #[cfg(not(target_os = "android"))]
+            input_method: super::console_ui::InputMethod::Keyboard,
             scan_path_input_focused: false,
             folder_picker_requested: false,
             custom_wallpaper_directory,
@@ -2255,6 +2260,18 @@ impl Library {
         self.selected = 0;
         self.first_visible = 0;
         self.status = Some(format!("Filtro de formato: {}", self.format_filter.label()));
+    }
+
+    /// Updates the input mode shown by shared launcher command hints.
+    ///
+    /// Hosts call this when keyboard, gamepad, mouse or touch input becomes
+    /// active. It is transient and is never written to user settings.
+    pub fn set_input_method(&mut self, input_method: super::console_ui::InputMethod) {
+        self.input_method = input_method;
+    }
+
+    pub fn input_method(&self) -> super::console_ui::InputMethod {
+        self.input_method
     }
 
     /// Current extension filter applied to collection pages.
@@ -3710,10 +3727,7 @@ impl Library {
             return self.activate_home_selection(width, height);
         }
 
-        #[cfg(target_os = "android")]
-        let input = InputMethod::Touch;
-        #[cfg(not(target_os = "android"))]
-        let input = InputMethod::Keyboard;
+        let input = self.input_method;
         let hints = [
             Hint::new(HintAction::Confirm, "Jogar"),
             Hint::new(HintAction::Favorite, "Favorito"),
@@ -5917,10 +5931,7 @@ impl Library {
             focused: (self.home_focus == HomeFocus::Navigation)
                 .then_some(self.home_navigation_selected),
         };
-        #[cfg(target_os = "android")]
-        let input = super::console_ui::InputMethod::Touch;
-        #[cfg(not(target_os = "android"))]
-        let input = super::console_ui::InputMethod::Keyboard;
+        let input = self.input_method;
         let hints = vec![
             super::console_ui::Hint::new(super::console_ui::HintAction::Confirm, "Jogar"),
             super::console_ui::Hint::new(super::console_ui::HintAction::Favorite, "Favorito"),
