@@ -37,6 +37,7 @@ const GAMEPAD_HOME_NAV_DOWN: u8 = 1 << 1;
 const GAMEPAD_HOME_NAV_LEFT: u8 = 1 << 2;
 const GAMEPAD_HOME_NAV_RIGHT: u8 = 1 << 3;
 const MAX_FOLDER_PICKER_DIRECTORIES: usize = 1024;
+const MAX_FOLDER_PICKER_ENTRIES: usize = 8192;
 
 /// Converts a physical stick position to one console-style navigation direction.
 fn gamepad_home_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
@@ -117,8 +118,71 @@ struct FolderPickerState {
     notice: Option<String>,
 }
 
+#[derive(Debug)]
+struct FolderPickerScanResult {
+    current: PathBuf,
+    directories: Vec<PathBuf>,
+    truncated: bool,
+}
+
+/// Enumerates one directory without following symlinks. This function is run
+/// by the folder-picker worker, never by the Android frame loop.
+fn scan_folder_picker_directory(
+    root: &Path,
+    requested: &Path,
+) -> io::Result<FolderPickerScanResult> {
+    let root = fs::canonicalize(root)?;
+    let current = fs::canonicalize(requested)?;
+    if !current.starts_with(&root) || !current.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a navegação não pode sair da pasta inicial",
+        ));
+    }
+
+    let mut directories = Vec::new();
+    let mut entries_examined = 0usize;
+    let mut truncated = false;
+    for entry in fs::read_dir(&current)? {
+        if entries_examined >= MAX_FOLDER_PICKER_ENTRIES {
+            truncated = true;
+            break;
+        }
+        entries_examined += 1;
+        let Ok(entry) = entry else { continue };
+        // file_type does not follow symbolic links.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        // current is canonical and contained by root, so its direct children
+        // remain within the selected tree. Avoid per-entry canonicalize/stat.
+        let path = entry.path();
+        if path.starts_with(&root) {
+            if directories.len() == MAX_FOLDER_PICKER_DIRECTORIES {
+                truncated = true;
+                break;
+            }
+            directories.push(path);
+        }
+    }
+
+    directories.sort_by_cached_key(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    });
+    Ok(FolderPickerScanResult {
+        current,
+        directories,
+        truncated,
+    })
+}
+
 impl FolderPickerState {
-    fn open(root: PathBuf) -> io::Result<Self> {
+    fn open_deferred(root: PathBuf) -> io::Result<Self> {
         let root = fs::canonicalize(root)?;
         if !root.is_dir() {
             return Err(io::Error::new(
@@ -126,66 +190,58 @@ impl FolderPickerState {
                 "pasta inicial indisponível",
             ));
         }
-        let mut picker = Self {
+        Ok(Self {
             current: root.clone(),
             root,
             directories: Vec::new(),
             selected: 0,
             first_visible: 0,
-            notice: None,
-        };
+            notice: Some("LENDO SUBPASTAS...".to_string()),
+        })
+    }
+
+    /// Synchronous constructor retained for deterministic unit tests.
+    fn open(root: PathBuf) -> io::Result<Self> {
+        let mut picker = Self::open_deferred(root)?;
         picker.refresh()?;
         Ok(picker)
     }
 
     fn refresh(&mut self) -> io::Result<()> {
-        let current = fs::canonicalize(&self.current)?;
-        if !current.starts_with(&self.root) || !current.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "a navegação não pode sair da pasta inicial",
-            ));
-        }
-        let mut directories = Vec::new();
-        let mut truncated = false;
-        for entry in fs::read_dir(&current)? {
-            let Ok(entry) = entry else { continue };
-            // file_type does not follow symbolic links.
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if !file_type.is_dir() {
-                continue;
-            }
-            // The current directory was canonicalized and checked against the
-            // picker root above. A direct child therefore stays under that root;
-            // file_type() also excludes symlinks without following them. Avoid
-            // canonicalize() + is_dir() for every entry: those extra metadata
-            // lookups made browsing large Android folders noticeably slower.
-            let path = entry.path();
-            if path.starts_with(&self.root) {
-                if directories.len() == MAX_FOLDER_PICKER_DIRECTORIES {
-                    truncated = true;
-                    break;
-                }
-                directories.push(path);
-            }
-        }
-        directories.sort_by_cached_key(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        });
-        self.current = current;
-        self.directories = directories;
+        let scan = scan_folder_picker_directory(&self.root, &self.current)?;
+        self.apply_scan(scan);
+        Ok(())
+    }
+
+    fn begin_scan(&mut self, target: PathBuf) {
+        self.current = target;
+        self.directories.clear();
+        self.selected = 0;
+        self.first_visible = 0;
+        self.notice = Some("LENDO SUBPASTAS...".to_string());
+    }
+
+    fn apply_scan(&mut self, scan: FolderPickerScanResult) {
+        self.current = scan.current;
+        self.directories = scan.directories;
         self.selected = self.selected.min(self.directories.len().saturating_sub(1));
         self.first_visible = 0;
-        self.notice = truncated.then(|| {
+        self.notice = scan.truncated.then(|| {
             format!(
-                "MUITAS PASTAS — EXIBINDO ATÉ {MAX_FOLDER_PICKER_DIRECTORIES} ENTRADAS"
+                "LISTA LIMITADA — ATÉ {MAX_FOLDER_PICKER_DIRECTORIES} PASTAS E {MAX_FOLDER_PICKER_ENTRIES} ITENS"
             )
         });
-        Ok(())
+    }
+
+    fn selected_directory(&self) -> Option<PathBuf> {
+        self.directories.get(self.selected).cloned()
+    }
+
+    fn parent_directory(&self) -> Option<PathBuf> {
+        if !self.can_go_parent() {
+            return None;
+        }
+        self.current.parent().map(Path::to_path_buf)
     }
 
     fn current_path(&self) -> &Path {
@@ -217,15 +273,11 @@ impl FolderPickerState {
     }
 
     fn go_parent(&mut self) -> io::Result<bool> {
-        if !self.can_go_parent() {
-            return Ok(false);
-        }
-        let Some(parent) = self.current.parent().map(Path::to_path_buf) else {
+        let Some(parent) = self.parent_directory() else {
             return Ok(false);
         };
         let previous = self.current.clone();
-        self.current = parent;
-        self.selected = 0;
+        self.begin_scan(parent);
         match self.refresh() {
             Ok(()) => Ok(true),
             Err(error) => {
@@ -237,12 +289,12 @@ impl FolderPickerState {
     }
 
     fn enter_selected(&mut self) -> io::Result<bool> {
-        let Some(next) = self.directories.get(self.selected).cloned() else {
+        let Some(next) = self.selected_directory() else {
             self.notice = Some("NENHUMA SUBPASTA DISPONÍVEL".to_string());
             return Ok(false);
         };
         let previous = self.current.clone();
-        self.current = next;
+        self.begin_scan(next);
         match self.refresh() {
             Ok(()) => Ok(true),
             Err(error) => {
@@ -1006,6 +1058,8 @@ pub struct App {
     library_scan_generation: u64,
     library_scan_pending: bool,
     folder_picker: Option<FolderPickerState>,
+    folder_picker_scan_receiver: Option<Receiver<(u64, io::Result<FolderPickerScanResult>)>>,
+    folder_picker_scan_generation: u64,
     folder_picker_tap: Option<(i32, i32)>,
     folder_picker_purpose: FolderPickerPurpose,
     wallpaper: Option<AndroidWallpaper>,
@@ -1120,6 +1174,8 @@ impl App {
             library_scan_generation: 0,
             library_scan_pending: false,
             folder_picker: None,
+            folder_picker_scan_receiver: None,
+            folder_picker_scan_generation: 0,
             folder_picker_tap: None,
             folder_picker_purpose: FolderPickerPurpose::Library,
             wallpaper,
@@ -1231,6 +1287,72 @@ impl App {
                     self.library.set_status(
                         "A LEITURA DA BIBLIOTECA FOI INTERROMPIDA. TENTE ATUALIZAR.",
                     );
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    /// Starts one directory listing on a worker and invalidates any older
+    /// result. The render thread only swaps the completed vector into the UI.
+    fn request_folder_picker_scan(&mut self, target: PathBuf) {
+        let Some(root) = self.folder_picker.as_ref().map(|picker| picker.root.clone()) else {
+            return;
+        };
+        self.folder_picker_scan_generation =
+            self.folder_picker_scan_generation.wrapping_add(1);
+        let generation = self.folder_picker_scan_generation;
+        if let Some(picker) = self.folder_picker.as_mut() {
+            picker.begin_scan(target.clone());
+        }
+
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let spawn = std::thread::Builder::new()
+            .name("aceris-folder-picker".to_string())
+            .spawn(move || {
+                let result = scan_folder_picker_directory(&root, &target);
+                let _ = sender.send((generation, result));
+            });
+
+        match spawn {
+            Ok(_) => self.folder_picker_scan_receiver = Some(receiver),
+            Err(error) => {
+                self.folder_picker_scan_receiver = None;
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    picker.set_notice(format!("NÃO FOI POSSÍVEL LER A PASTA: {error}"));
+                }
+            }
+        }
+    }
+
+    fn poll_folder_picker_scan(&mut self) {
+        let result = self
+            .folder_picker_scan_receiver
+            .as_ref()
+            .map(Receiver::try_recv);
+        match result {
+            Some(Ok((generation, scan))) => {
+                self.folder_picker_scan_receiver = None;
+                if generation != self.folder_picker_scan_generation
+                    || !matches!(self.screen, Screen::FolderPicker)
+                {
+                    return;
+                }
+                if let Some(picker) = self.folder_picker.as_mut() {
+                    match scan {
+                        Ok(scan) => picker.apply_scan(scan),
+                        Err(error) => {
+                            picker.set_notice(format!("NÃO FOI POSSÍVEL LER A PASTA: {error}"));
+                        }
+                    }
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.folder_picker_scan_receiver = None;
+                if matches!(self.screen, Screen::FolderPicker)
+                    && let Some(picker) = self.folder_picker.as_mut()
+                {
+                    picker.set_notice("A LEITURA DA PASTA FOI INTERROMPIDA. TENTE NOVAMENTE.");
                 }
             }
             Some(Err(TryRecvError::Empty)) | None => {}
@@ -1781,6 +1903,7 @@ impl App {
     /// surface has no usable dimensions.
     pub fn step_into(&mut self, output: &mut Vec<u8>) {
         self.poll_library_scan();
+        self.poll_folder_picker_scan();
         if self.width == 0 || self.height == 0 {
             output.clear();
             return;
@@ -3155,13 +3278,15 @@ impl App {
             .storage_root
             .clone()
             .unwrap_or_else(|| self.games_dir.clone());
-        match FolderPickerState::open(root) {
+        match FolderPickerState::open_deferred(root) {
             Ok(picker) => {
+                let initial_directory = picker.current_path().to_path_buf();
                 self.folder_picker = Some(picker);
                 self.folder_picker_tap = None;
                 self.folder_picker_purpose = purpose;
                 self.gamepad_home_navigation = 0;
                 self.screen = Screen::FolderPicker;
+                self.request_folder_picker_scan(initial_directory);
             }
             Err(error) => {
                 if purpose == FolderPickerPurpose::Library {
@@ -3180,6 +3305,9 @@ impl App {
 
     fn close_folder_browser(&mut self) {
         self.folder_picker = None;
+        self.folder_picker_scan_generation =
+            self.folder_picker_scan_generation.wrapping_add(1);
+        self.folder_picker_scan_receiver = None;
         self.folder_picker_tap = None;
         self.folder_picker_purpose = FolderPickerPurpose::Library;
         self.gamepad_home_navigation = 0;
@@ -3193,28 +3321,25 @@ impl App {
     }
 
     fn enter_folder_picker_selection(&mut self) {
-        if let Some(picker) = self.folder_picker.as_mut() {
-            match picker.enter_selected() {
-                Ok(true) => {}
-                Ok(false) => picker.set_notice("NENHUMA SUBPASTA DISPONÍVEL"),
-                Err(error) => picker.set_notice(format!("ERRO AO ABRIR A PASTA: {error}")),
-            }
+        let target = self
+            .folder_picker
+            .as_ref()
+            .and_then(FolderPickerState::selected_directory);
+        if let Some(target) = target {
+            self.request_folder_picker_scan(target);
+        } else if let Some(picker) = self.folder_picker.as_mut() {
+            picker.set_notice("NENHUMA SUBPASTA DISPONÍVEL");
         }
     }
 
     fn go_folder_picker_parent(&mut self) {
-        let result = self
+        let parent = self
             .folder_picker
-            .as_mut()
-            .map(FolderPickerState::go_parent);
-        match result {
-            Some(Ok(true)) => {}
-            Some(Ok(false)) | None => self.close_folder_browser(),
-            Some(Err(error)) => {
-                if let Some(picker) = self.folder_picker.as_mut() {
-                    picker.set_notice(format!("ERRO AO VOLTAR: {error}"));
-                }
-            }
+            .as_ref()
+            .and_then(FolderPickerState::parent_directory);
+        match parent {
+            Some(parent) => self.request_folder_picker_scan(parent),
+            None => self.close_folder_browser(),
         }
     }
 
@@ -5498,6 +5623,99 @@ mod tests {
         assert!(app.library_scan_receiver.is_none());
         assert_eq!(app.library.entries().len(), 1);
         assert_eq!(app.library.entries()[0].title, "sample");
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_initial_scan_runs_off_the_frame_thread() {
+        let (mut app, directory) = app_with_games(0);
+        let root = directory.join("folder-picker-async-root");
+        fs::create_dir_all(root.join("Games")).unwrap();
+        fs::create_dir_all(root.join("Documents")).unwrap();
+
+        app.set_storage_access(true, Some(root.clone()));
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+
+        assert!(app.folder_picker_scan_receiver.is_some());
+        assert!(app.folder_picker.as_ref().unwrap().directories().is_empty());
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().notice(),
+            Some("LENDO SUBPASTAS...")
+        );
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.folder_picker_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_folder_picker_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_folder_picker_scan();
+
+        let names: Vec<String> = app
+            .folder_picker
+            .as_ref()
+            .unwrap()
+            .directories()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["Documents".to_string(), "Games".to_string()]);
+        assert!(app.folder_picker_scan_receiver.is_none());
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_navigation_scans_selected_directories_asynchronously() {
+        let (mut app, directory) = app_with_games(0);
+        let root = directory.join("folder-picker-async-navigation");
+        let games = root.join("Games");
+        fs::create_dir_all(games.join("Nested")).unwrap();
+        fs::create_dir_all(root.join("Documents")).unwrap();
+
+        app.set_storage_access(true, Some(root.clone()));
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.folder_picker_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_folder_picker_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_folder_picker_scan();
+
+        let games_index = app
+            .folder_picker
+            .as_ref()
+            .unwrap()
+            .directories()
+            .iter()
+            .position(|path| path.file_name().is_some_and(|name| name == "Games"))
+            .unwrap();
+        app.folder_picker.as_mut().unwrap().select(games_index);
+        app.enter_folder_picker_selection();
+
+        assert!(app.folder_picker_scan_receiver.is_some());
+        assert!(app.folder_picker.as_ref().unwrap().directories().is_empty());
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.folder_picker_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_folder_picker_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_folder_picker_scan();
+
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            fs::canonicalize(&games).unwrap()
+        );
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().directories()[0]
+                .file_name()
+                .unwrap(),
+            "Nested"
+        );
 
         fs::remove_dir_all(directory).ok();
     }
