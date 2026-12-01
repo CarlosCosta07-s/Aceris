@@ -11,7 +11,6 @@
 use aceris_common::brand;
 
 use super::vector_font::{self, Weight};
-use crate::loader::smdh::SmdhIcon;
 
 /// The device the person is currently using, which decides how command hints
 /// are drawn: controller face buttons, keyboard keys or tappable buttons.
@@ -720,7 +719,7 @@ impl<'a> Canvas<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn image(
         &mut self,
-        icon: &SmdhIcon,
+        icon: &CardImage<'_>,
         x: f32,
         y: f32,
         w: f32,
@@ -757,7 +756,7 @@ impl<'a> Canvas<'a> {
     /// Fills a rounded rectangle with a heavily blurred, darkened enlargement
     /// of `icon`, used as procedural cover art behind the crisp icon.
     #[allow(clippy::too_many_arguments)]
-    pub fn image_backdrop(&mut self, icon: &SmdhIcon, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    pub fn image_backdrop(&mut self, icon: &CardImage<'_>, x: f32, y: f32, w: f32, h: f32, radius: f32) {
         const GRID: usize = 4;
         let (iw, ih) = (icon.width as usize, icon.height as usize);
         if iw < GRID || ih < GRID || icon.pixels_rgba8.len() < iw * ih * 4 {
@@ -1349,11 +1348,20 @@ pub fn draw_hints(canvas: &mut Canvas, hints: &[Hint], input: InputMethod, focus
 
 /// What a shelf or grid card shows.
 #[derive(Clone, Debug)]
+/// Borrowed, decoded cover artwork. Keeping the pixels borrowed avoids copying
+/// every game's SMDH icon on every launcher frame.
+#[derive(Clone, Copy, Debug)]
+pub struct CardImage<'a> {
+    pub width: u16,
+    pub height: u16,
+    pub pixels_rgba8: &'a [u8],
+}
+
 pub enum CardContent<'a> {
     Game {
         title: &'a str,
         extension: String,
-        icon: Option<&'a SmdhIcon>,
+        icon: Option<CardImage<'a>>,
         favorite: bool,
     },
     Folder {
@@ -1501,7 +1509,7 @@ fn draw_game_cover(
     canvas: &mut Canvas,
     title: &str,
     extension: &str,
-    icon: Option<&SmdhIcon>,
+    icon: Option<CardImage<'_>>,
     favorite: bool,
     x: f32,
     y: f32,
@@ -1511,11 +1519,11 @@ fn draw_game_cover(
 ) {
     match icon {
         Some(icon) => {
-            canvas.image_backdrop(icon, x, y, w, h, radius);
+            canvas.image_backdrop(&icon, x, y, w, h, radius);
             let size = (w * 0.56).min(h * 0.46);
             let (ix, iy) = (x + (w - size) * 0.5, y + h * 0.36 - size * 0.5);
             canvas.shadow(ix, iy, size, size, size * 0.16, 10.0, 4.0, 0.6);
-            canvas.image(icon, ix, iy, size, size, size * 0.16, 1.0);
+            canvas.image(&icon, ix, iy, size, size, size * 0.16, 1.0);
         }
         None => {
             let (light, dark) = title_palette(title);
@@ -1738,8 +1746,22 @@ pub struct HomeView<'a> {
 }
 
 pub fn render_home(canvas: &mut Canvas, view: &HomeView) {
+    render_home_with_background(canvas, view, true);
+}
+
+/// Draws the Home on a background already prepared by the shared launcher.
+///
+/// This variant preserves per-user wallpapers and theme gradients rendered by
+/// the library before the console-style foreground is composed.
+pub fn render_home_on_background(canvas: &mut Canvas, view: &HomeView) {
+    render_home_with_background(canvas, view, false);
+}
+
+fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_background: bool) {
     let lh = canvas.logical_height();
-    draw_background(canvas);
+    if paint_background {
+        draw_background(canvas);
+    }
     draw_rail(canvas, view.rail);
     draw_status_bar(canvas, view.status, view.input);
 
