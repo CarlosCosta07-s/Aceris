@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use aceris_common::brand;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -21,7 +22,9 @@ use aceris_core::video::frontend::{
     compute_screen_layout_for_mode,
 };
 use aceris_core::video::layout_preferences::{ScreenLayoutPreferences, ScreenLayoutProfile};
-use aceris_core::video::library::{self, ClickResult, Library, VirtualControlEditScope};
+use aceris_core::video::library::{
+    self, ClickResult, Library, LibraryScanConfig, LibraryScanResult, VirtualControlEditScope,
+};
 use aceris_core::video::wallpaper;
 use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
@@ -33,6 +36,7 @@ const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
 const GAMEPAD_HOME_NAV_DOWN: u8 = 1 << 1;
 const GAMEPAD_HOME_NAV_LEFT: u8 = 1 << 2;
 const GAMEPAD_HOME_NAV_RIGHT: u8 = 1 << 3;
+const MAX_FOLDER_PICKER_DIRECTORIES: usize = 1024;
 
 /// Converts a physical stick position to one console-style navigation direction.
 fn gamepad_home_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
@@ -143,6 +147,7 @@ impl FolderPickerState {
             ));
         }
         let mut directories = Vec::new();
+        let mut truncated = false;
         for entry in fs::read_dir(&current)? {
             let Ok(entry) = entry else { continue };
             // file_type does not follow symbolic links.
@@ -156,6 +161,10 @@ impl FolderPickerState {
                 continue;
             };
             if path.starts_with(&self.root) && path.is_dir() {
+                if directories.len() == MAX_FOLDER_PICKER_DIRECTORIES {
+                    truncated = true;
+                    break;
+                }
                 directories.push(path);
             }
         }
@@ -168,7 +177,11 @@ impl FolderPickerState {
         self.directories = directories;
         self.selected = self.selected.min(self.directories.len().saturating_sub(1));
         self.first_visible = 0;
-        self.notice = None;
+        self.notice = truncated.then(|| {
+            format!(
+                "MUITAS PASTAS — EXIBINDO ATÉ {MAX_FOLDER_PICKER_DIRECTORIES} ENTRADAS"
+            )
+        });
         Ok(())
     }
 
@@ -427,13 +440,14 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     let parent = FolderPickerRect {
         x: panel.x + panel.width.saturating_sub(90 * scale),
         y: panel.y + 42 * scale,
-        width: 72 * scale,
-        height: 26 * scale,
+        width: 84 * scale,
+        height: 36 * scale,
     };
     let list_top = panel.y + 82 * scale;
     let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
-    let row_height = 28 * scale;
-    let row_gap = 4 * scale;
+    // Generous row height makes directory selection reliable on touch screens.
+    let row_height = 40 * scale;
+    let row_gap = 6 * scale;
     let visible_rows =
         ((footer_top.saturating_sub(list_top) + row_gap) / (row_height + row_gap)).max(1);
     let side = 16 * scale;
@@ -444,7 +458,7 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         x: panel.x + side,
         y: button_y,
         width: button_width,
-        height: 28 * scale,
+        height: 36 * scale,
     };
     let cancel = FolderPickerRect {
         x: use_current.x + button_width + gap,
@@ -983,6 +997,11 @@ pub struct App {
     games_dir: PathBuf,
     screen: Screen,
     library: Library,
+    /// Completed scans are applied on the UI thread; disk traversal and game
+    /// metadata reads are performed by the dedicated worker.
+    library_scan_receiver: Option<Receiver<(u64, LibraryScanResult)>>,
+    library_scan_generation: u64,
+    library_scan_pending: bool,
     folder_picker: Option<FolderPickerState>,
     folder_picker_tap: Option<(i32, i32)>,
     folder_picker_purpose: FolderPickerPurpose,
@@ -1018,6 +1037,8 @@ pub struct App {
     gamepad_trigger_axis_mask: u16,
     /// Last analog direction used for edge-triggered Home navigation.
     gamepad_home_navigation: u8,
+    /// Next repeat deadline for held folder-picker analog navigation.
+    folder_picker_navigation_repeat_at: Option<Instant>,
     /// Effective global/per-title physical gamepad mapping.
     gamepad_mapping: GamepadMapping,
     /// Effective global/per-title analog-stick settings.
@@ -1049,12 +1070,29 @@ pub struct App {
 }
 
 impl App {
-    /// Creates the app showing the intro, with games listed from `games_dir`.
+    /// Creates the app with the library loaded synchronously. Tests and
+    /// non-Android harnesses use this deterministic constructor.
     pub fn new(games_dir: &Path) -> Self {
+        let settings_directory = games_dir.join(".aceris");
+        let library = Library::from_scan_settings(&settings_directory, games_dir);
+        Self::with_library(games_dir, library)
+    }
+
+    /// Creates the production Android app without scanning shared storage on
+    /// the NativeActivity frame thread.
+    pub fn new_background(games_dir: &Path) -> Self {
+        let settings_directory = games_dir.join(".aceris");
+        let (library, scan_config) =
+            Library::from_scan_settings_deferred(&settings_directory, games_dir);
+        let mut app = Self::with_library(games_dir, library);
+        app.request_library_scan_with(scan_config);
+        app
+    }
+
+    fn with_library(games_dir: &Path, mut library: Library) -> Self {
         let games_dir_owned = games_dir.to_path_buf();
         let settings_directory = games_dir.join(".aceris");
         let layout_preferences = ScreenLayoutPreferences::load(&settings_directory);
-        let mut library = Library::from_scan_settings(&settings_directory, games_dir);
         library.set_touch_keyboard_enabled(true);
         library.set_custom_wallpaper_picker_available(true);
         let wallpaper = match library.custom_wallpaper_directory().map(Path::to_path_buf) {
@@ -1075,6 +1113,9 @@ impl App {
             games_dir: games_dir_owned,
             screen: Screen::Intro { frame: 0 },
             library,
+            library_scan_receiver: None,
+            library_scan_generation: 0,
+            library_scan_pending: false,
             folder_picker: None,
             folder_picker_tap: None,
             folder_picker_purpose: FolderPickerPurpose::Library,
@@ -1106,6 +1147,7 @@ impl App {
             gamepad_button_mask: 0,
             gamepad_trigger_axis_mask: 0,
             gamepad_home_navigation: 0,
+            folder_picker_navigation_repeat_at: None,
             gamepad_mapping: GamepadMapping::default(),
             gamepad_axis_settings,
             library_tap: None,
@@ -1121,6 +1163,74 @@ impl App {
             storage_prompt_selected: 1,
             turbo_percent: 0,
             first_guest_frame_pending: false,
+        }
+    }
+
+    fn request_library_scan_with(&mut self, config: LibraryScanConfig) {
+        if self.library_scan_receiver.is_some() {
+            // The active scan may finish, but its result is stale when a newer
+            // folder selection arrives. Start one replacement scan afterwards.
+            self.library_scan_pending = true;
+            self.library
+                .set_status("AGUARDANDO A LEITURA ATUAL TERMINAR...");
+            return;
+        }
+
+        self.library_scan_generation = self.library_scan_generation.wrapping_add(1);
+        let generation = self.library_scan_generation;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let spawn = std::thread::Builder::new()
+            .name("aceris-library-scan".to_string())
+            .spawn(move || {
+                let result = Library::scan_library_config(&config);
+                let _ = sender.send((generation, result));
+            });
+
+        match spawn {
+            Ok(_) => {
+                self.library_scan_receiver = Some(receiver);
+                self.library
+                    .set_status("LENDO A BIBLIOTECA EM SEGUNDO PLANO...");
+            }
+            Err(error) => {
+                self.library.set_status(format!(
+                    "NÃO FOI POSSÍVEL INICIAR A LEITURA DA BIBLIOTECA: {error}"
+                ));
+            }
+        }
+    }
+
+    fn request_library_scan(&mut self) {
+        self.request_library_scan_with(self.library.scan_config().clone());
+    }
+
+    fn poll_library_scan(&mut self) {
+        let result = self
+            .library_scan_receiver
+            .as_ref()
+            .map(Receiver::try_recv);
+        match result {
+            Some(Ok((generation, scan))) => {
+                self.library_scan_receiver = None;
+                if self.library_scan_pending {
+                    self.library_scan_pending = false;
+                    self.request_library_scan();
+                } else if generation == self.library_scan_generation {
+                    self.library.apply_scan_result(scan);
+                }
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.library_scan_receiver = None;
+                if self.library_scan_pending {
+                    self.library_scan_pending = false;
+                    self.request_library_scan();
+                } else {
+                    self.library.set_status(
+                        "A LEITURA DA BIBLIOTECA FOI INTERROMPIDA. TENTE ATUALIZAR.",
+                    );
+                }
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
     }
 
@@ -1190,6 +1300,27 @@ impl App {
         self.height = height;
     }
 
+    /// Clears transient input when Android backgrounds the NativeActivity.
+    /// The game, library selection and scan state remain alive in memory.
+    pub fn on_pause(&mut self) {
+        self.pointers.clear();
+        self.library_tap = None;
+        self.folder_picker_tap = None;
+        self.menu_tap = None;
+        self.menu_button_pointer = None;
+        self.control_drag = None;
+        self.control_resize = None;
+        self.key_mask = 0;
+        self.gamepad_button_mask = 0;
+        self.gamepad_trigger_axis_mask = 0;
+        self.gamepad_home_navigation = 0;
+        self.folder_picker_navigation_repeat_at = None;
+        if let Some(system) = self.system.as_mut() {
+            system.input_mut().set_circle_pad(0, 0);
+        }
+        self.apply_game_input();
+    }
+
     /// Applies the primary physical gamepad stick to the emulated Circle Pad.
     ///
     /// Android reports positive Y when the physical stick moves down; the 3DS
@@ -1204,17 +1335,34 @@ impl App {
             let navigation = gamepad_home_navigation_mask(x, -y);
             let newly_pressed = navigation & !self.gamepad_home_navigation;
             self.gamepad_home_navigation = navigation;
-            if newly_pressed & GAMEPAD_HOME_NAV_UP != 0 {
-                self.move_folder_picker_selection(-1);
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_DOWN != 0 {
-                self.move_folder_picker_selection(1);
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_LEFT != 0 {
-                self.go_folder_picker_parent();
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_RIGHT != 0 {
-                self.enter_folder_picker_selection();
+            let now = Instant::now();
+            let should_move = if navigation == 0 {
+                self.folder_picker_navigation_repeat_at = None;
+                false
+            } else if newly_pressed != 0 {
+                self.folder_picker_navigation_repeat_at =
+                    Some(now + std::time::Duration::from_millis(300));
+                true
+            } else if self
+                .folder_picker_navigation_repeat_at
+                .is_some_and(|deadline| now >= deadline)
+            {
+                self.folder_picker_navigation_repeat_at =
+                    Some(now + std::time::Duration::from_millis(95));
+                true
+            } else {
+                false
+            };
+            if should_move {
+                if navigation & GAMEPAD_HOME_NAV_UP != 0 {
+                    self.move_folder_picker_selection(-1);
+                } else if navigation & GAMEPAD_HOME_NAV_DOWN != 0 {
+                    self.move_folder_picker_selection(1);
+                } else if navigation & GAMEPAD_HOME_NAV_LEFT != 0 {
+                    self.go_folder_picker_parent();
+                } else if navigation & GAMEPAD_HOME_NAV_RIGHT != 0 {
+                    self.enter_folder_picker_selection();
+                }
             }
             return true;
         }
@@ -1629,6 +1777,7 @@ impl App {
     /// The buffer keeps its capacity between calls and is cleared when the
     /// surface has no usable dimensions.
     pub fn step_into(&mut self, output: &mut Vec<u8>) {
+        self.poll_library_scan();
         if self.width == 0 || self.height == 0 {
             output.clear();
             return;
@@ -3103,13 +3252,16 @@ impl App {
             return;
         }
 
-        match self.library.add_scan_directory(path.clone()) {
-            Ok(true) => {
+        match self.library.add_scan_directory_deferred(path.clone()) {
+            Ok(Some(_config)) => {
                 self.close_folder_browser();
-                self.library
-                    .set_status(format!("PASTA ADICIONADA: {}", path.display()));
+                self.request_library_scan();
+                self.library.set_status(format!(
+                    "PASTA ADICIONADA: {} — LENDO EM SEGUNDO PLANO",
+                    path.display()
+                ));
             }
-            Ok(false) => {
+            Ok(None) => {
                 if let Some(picker) = self.folder_picker.as_mut() {
                     picker.set_notice("ESTA PASTA JÁ ESTÁ NA BIBLIOTECA");
                 }
