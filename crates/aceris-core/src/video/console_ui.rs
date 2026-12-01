@@ -857,6 +857,7 @@ pub enum Icon {
     Search,
     Gamepad,
     Keyboard,
+    Mouse,
     Touch,
 }
 
@@ -1020,6 +1021,20 @@ pub fn draw_icon(
                 canvas.circle(dx, dy, 0.9 * k, color, alpha);
             }
             canvas.polyline(&[p(8.0, 14.5), p(16.0, 14.5)], stroke, color, alpha);
+        }
+        Icon::Mouse => {
+            canvas.ring(
+                cx - 7.0 * k,
+                cy - 10.0 * k,
+                14.0 * k,
+                20.0 * k,
+                7.0 * k,
+                stroke,
+                color,
+                alpha,
+            );
+            canvas.polyline(&[p(12.0, 4.0), p(12.0, 10.0)], stroke, color, alpha);
+            canvas.polyline(&[p(7.5, 10.0), p(16.5, 10.0)], stroke * 0.8, color, alpha);
         }
         Icon::Touch => {
             canvas.polyline(&[p(10.0, 20.0), p(10.0, 6.5)], stroke * 1.15, color, alpha);
@@ -1209,7 +1224,8 @@ pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputM
     let icon = match input {
         InputMethod::Gamepad => Icon::Gamepad,
         InputMethod::Keyboard => Icon::Keyboard,
-        InputMethod::Mouse | InputMethod::Touch => Icon::Touch,
+        InputMethod::Mouse => Icon::Mouse,
+        InputMethod::Touch => Icon::Touch,
     };
     draw_icon(
         canvas,
