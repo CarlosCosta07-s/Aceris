@@ -16029,6 +16029,28 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn collection_and_settings_pages_share_the_home_rail_hit_areas() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Games);
+
+        let settings_y =
+            super::super::console_ui::geometry::rail_item_center_y(4, 562.0) as i32;
+        assert_eq!(
+            library.click_responsive(38, settings_y, 1000, 562),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Settings);
+
+        let games_y =
+            super::super::console_ui::geometry::rail_item_center_y(1, 562.0) as i32;
+        assert_eq!(
+            library.click_responsive(38, games_y, 1000, 562),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Games);
+    }
+
+    #[test]
     fn console_home_rail_uses_the_shared_settings_destination_geometry() {
         let mut library = library(1);
         library.select_page(LibraryPage::Home);
