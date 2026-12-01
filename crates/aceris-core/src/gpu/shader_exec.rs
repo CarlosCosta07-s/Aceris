@@ -9,11 +9,14 @@
 //! hardware's reciprocal/transcendental approximation are not yet modeled.
 
 use super::pica200::{
-    Pica200, REG_VSH_BOOLUNIFORM, REG_VSH_INTUNIFORM_I0, VSH_CODE_TRANSFER_WORDS,
+    Pica200, PicaGeometryShaderConfig, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,
+    GSH_OPDESC_TRANSFER_WORDS, REG_GSH_BOOLUNIFORM, REG_GSH_INTUNIFORM_I0,
+    REG_VSH_BOOLUNIFORM, REG_VSH_INTUNIFORM_I0, VSH_CODE_TRANSFER_WORDS,
     VSH_FLOAT_UNIFORM_COUNT, VSH_OPDESC_TRANSFER_WORDS,
 };
 use super::vertex_shader::{
-    PicaShaderOperandDescriptor, PicaVertexShaderInstruction, PicaVertexShaderInstructionFormat,
+    PicaShaderOperandDescriptor, PicaShaderFormat4Emit, PicaVertexShaderInstruction,
+    PicaVertexShaderInstructionFormat,
 };
 
 /// Number of shader input registers (v0..v15).
@@ -28,6 +31,7 @@ pub const MAX_SHADER_EXECUTION_INSTRUCTIONS: usize = 1_000_000;
 const CALL_STACK_LIMIT: usize = 4;
 const IF_STACK_LIMIT: usize = 8;
 const LOOP_STACK_LIMIT: usize = 4;
+const GEOMETRY_PRIMITIVE_LIMIT: usize = 4096;
 
 /// Instructions this executor understands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +198,18 @@ pub enum PicaShaderExecError {
     UnsupportedGeometryInstruction { index: usize, opcode: u8 },
     /// A malformed shader exceeded its defensive execution limit.
     InstructionBudgetExceeded { budget: usize },
+    /// The geometry shader program has not been finalized by the guest.
+    GeometryShaderProgramNotReady,
+    /// The geometry shader input buffer is not configured for point-mode input.
+    UnsupportedGeometryInputMode { input_to_uniform: u8 },
+    /// The configured shader mode does not select the geometry shader unit.
+    GeometryShaderModeNotSelected { mode: u8 },
+    /// The provided input attribute count differs from the configured buffer size.
+    GeometryShaderInputCountMismatch { expected: usize, actual: usize },
+    /// SETEMIT selected vertex slot 3, which is outside the three-slot emitter.
+    GeometryVertexIdOutOfRange { index: usize, vertex_id: u8 },
+    /// The geometry shader emitted more primitives than the defensive limit.
+    GeometryPrimitiveBudgetExceeded { budget: usize },
 }
 
 impl std::fmt::Display for PicaShaderExecError {
@@ -247,13 +263,52 @@ impl std::fmt::Display for PicaShaderExecError {
                     "shader exceeded the {budget}-instruction execution budget"
                 )
             }
+            Self::GeometryShaderProgramNotReady => {
+                formatter.write_str("geometry shader program upload is not finalized")
+            }
+            Self::UnsupportedGeometryInputMode { input_to_uniform } => write!(
+                formatter,
+                "geometry shader input-to-uniform mode {input_to_uniform} is not supported yet"
+            ),
+            Self::GeometryShaderModeNotSelected { mode } => {
+                write!(formatter, "geometry shader mode {mode:#04x} is not selected")
+            }
+            Self::GeometryShaderInputCountMismatch { expected, actual } => write!(
+                formatter,
+                "geometry shader expects {expected} input attributes, received {actual}"
+            ),
+            Self::GeometryVertexIdOutOfRange { index, vertex_id } => write!(
+                formatter,
+                "geometry shader EMIT at {index} selected invalid vertex slot {vertex_id}"
+            ),
+            Self::GeometryPrimitiveBudgetExceeded { budget } => write!(
+                formatter,
+                "geometry shader exceeded the {budget}-primitive emission limit"
+            ),
         }
     }
 }
 
 impl std::error::Error for PicaShaderExecError {}
 
-/// Registers produced by one shader run.
+/// One triangle emitted by the PICA geometry shader, in guest output-mask order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaGeometryEmittedPrimitive {
+    pub vertices: [Vec<[f32; 4]>; 3],
+    pub winding_reversed: bool,
+}
+
+/// Result of executing a geometry shader over one assembled point-mode input batch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaGeometryShaderOutput {
+    pub emitted_primitives: Vec<PicaGeometryEmittedPrimitive>,
+    pub executed_instructions: usize,
+    pub comparison_flags: [bool; 2],
+    pub address_registers: [i32; 2],
+    pub loop_counter: i32,
+}
+
+/// Registers produced by one vertex shader run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PicaVertexShaderOutput {
     pub outputs: [[f32; 4]; SHADER_OUTPUT_REGISTERS],
@@ -357,16 +412,49 @@ impl PicaVertexShaderProgram {
     ///
     /// Temporaries and outputs start at zero. Constants that were never
     /// uploaded read as zero.
+    /// Runs the vertex stage. Geometry-only instructions remain rejected here.
     pub fn run(
         &self,
         entry: usize,
         inputs: &[[f32; 4]; SHADER_INPUT_REGISTERS],
     ) -> Result<PicaVertexShaderOutput, PicaShaderExecError> {
+        self.run_internal(entry, inputs, None)
+            .map(|(output, _)| output)
+    }
+
+    fn run_geometry(
+        &self,
+        entry: usize,
+        inputs: &[[f32; 4]; SHADER_INPUT_REGISTERS],
+        output_mask: u16,
+    ) -> Result<PicaGeometryShaderOutput, PicaShaderExecError> {
+        let (output, emitted_primitives) =
+            self.run_internal(entry, inputs, Some(output_mask))?;
+        Ok(PicaGeometryShaderOutput {
+            emitted_primitives,
+            executed_instructions: output.executed_instructions,
+            comparison_flags: output.comparison_flags,
+            address_registers: output.address_registers,
+            loop_counter: output.loop_counter,
+        })
+    }
+
+    fn run_internal(
+        &self,
+        entry: usize,
+        inputs: &[[f32; 4]; SHADER_INPUT_REGISTERS],
+        geometry_output_mask: Option<u16>,
+    ) -> Result<
+        (PicaVertexShaderOutput, Vec<PicaGeometryEmittedPrimitive>),
+        PicaShaderExecError,
+    > {
         let mut machine = Machine {
             program: self,
             inputs,
             temporaries: [[0.0; 4]; SHADER_TEMPORARY_REGISTERS],
-            outputs: [[0.0; 4]; SHADER_OUTPUT_REGISTERS],
+            outputs: [[[0.0; 4]; SHADER_OUTPUT_REGISTERS]; 2],
+            output_bank: 0,
+            geometry_emitter: geometry_output_mask.map(GeometryEmitter::new),
             comparison_flags: [false; 2],
             address_registers: [0; 2],
             loop_counter: 0,
@@ -407,13 +495,22 @@ impl PicaVertexShaderProgram {
             match opcode {
                 PicaShaderOpcode::Nop => {}
                 PicaShaderOpcode::End => {
-                    return Ok(PicaVertexShaderOutput {
-                        outputs: machine.outputs,
-                        executed_instructions,
-                        comparison_flags: machine.comparison_flags,
-                        address_registers: machine.address_registers,
-                        loop_counter: machine.loop_counter,
-                    });
+                    let output_registers = machine.outputs[0];
+                    let emitted_primitives = machine
+                        .geometry_emitter
+                        .take()
+                        .map(|emitter| emitter.emitted_primitives)
+                        .unwrap_or_default();
+                    return Ok((
+                        PicaVertexShaderOutput {
+                            outputs: output_registers,
+                            executed_instructions,
+                            comparison_flags: machine.comparison_flags,
+                            address_registers: machine.address_registers,
+                            loop_counter: machine.loop_counter,
+                        },
+                        emitted_primitives,
+                    ));
                 }
                 PicaShaderOpcode::Break => machine.break_loop(index, &mut next_index)?,
                 PicaShaderOpcode::BreakC
@@ -427,11 +524,23 @@ impl PicaVertexShaderProgram {
                 | PicaShaderOpcode::JmpU => {
                     machine.execute_flow(index, decoded, &mut next_index, &mut jump_target)?;
                 }
-                PicaShaderOpcode::Emit | PicaShaderOpcode::SetEmit => {
-                    return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
-                        index,
-                        opcode: (word >> 26) as u8,
-                    });
+                PicaShaderOpcode::Emit => {
+                    if geometry_output_mask.is_none() {
+                        return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
+                            index,
+                            opcode: (word >> 26) as u8,
+                        });
+                    }
+                    machine.emit_geometry_vertex(index)?;
+                }
+                PicaShaderOpcode::SetEmit => {
+                    if geometry_output_mask.is_none() {
+                        return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
+                            index,
+                            opcode: (word >> 26) as u8,
+                        });
+                    }
+                    machine.set_geometry_emit_state(index, decoded, (word >> 26) as u8)?;
                 }
                 _ => machine.execute(index, decoded)?,
             }
@@ -503,11 +612,38 @@ fn push_bounded<T>(stack: &mut Vec<T>, frame: T, capacity: usize) {
     stack.push(frame);
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct GeometryEmitState {
+    vertex_id: u8,
+    primitive_emit: bool,
+    winding: bool,
+}
+
+struct GeometryEmitter {
+    output_mask: u16,
+    state: GeometryEmitState,
+    vertices: [Vec<[f32; 4]>; 3],
+    emitted_primitives: Vec<PicaGeometryEmittedPrimitive>,
+}
+
+impl GeometryEmitter {
+    fn new(output_mask: u16) -> Self {
+        Self {
+            output_mask,
+            state: GeometryEmitState::default(),
+            vertices: [Vec::new(), Vec::new(), Vec::new()],
+            emitted_primitives: Vec::new(),
+        }
+    }
+}
+
 struct Machine<'a> {
     program: &'a PicaVertexShaderProgram,
     inputs: &'a [[f32; 4]; SHADER_INPUT_REGISTERS],
     temporaries: [[f32; 4]; SHADER_TEMPORARY_REGISTERS],
-    outputs: [[f32; 4]; SHADER_OUTPUT_REGISTERS],
+    outputs: [[[f32; 4]; SHADER_OUTPUT_REGISTERS]; 2],
+    output_bank: usize,
+    geometry_emitter: Option<GeometryEmitter>,
     comparison_flags: [bool; 2],
     address_registers: [i32; 2],
     loop_counter: i32,
@@ -517,6 +653,78 @@ struct Machine<'a> {
 }
 
 impl Machine<'_> {
+    fn set_geometry_emit_state(
+        &mut self,
+        index: usize,
+        decoded: DecodedShaderInstruction,
+        raw_opcode: u8,
+    ) -> Result<(), PicaShaderExecError> {
+        let Some(emitter) = self.geometry_emitter.as_mut() else {
+            return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
+                index,
+                opcode: raw_opcode,
+            });
+        };
+        let Some(PicaVertexShaderInstruction::Format4Emit(PicaShaderFormat4Emit {
+            winding,
+            primitive_emit,
+            vertex_id,
+            ..
+        })) = decoded.instruction
+        else {
+            return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
+                index,
+                opcode: raw_opcode,
+            });
+        };
+        emitter.state = GeometryEmitState {
+            vertex_id,
+            primitive_emit,
+            winding,
+        };
+        Ok(())
+    }
+
+    fn emit_geometry_vertex(&mut self, index: usize) -> Result<(), PicaShaderExecError> {
+        let output_registers = self.outputs[self.output_bank];
+        let Some(emitter) = self.geometry_emitter.as_mut() else {
+            return Err(PicaShaderExecError::UnsupportedGeometryInstruction {
+                index,
+                opcode: PicaShaderOpcode::Emit as u8,
+            });
+        };
+        let vertex_id = emitter.state.vertex_id;
+        if vertex_id >= 3 {
+            return Err(PicaShaderExecError::GeometryVertexIdOutOfRange { index, vertex_id });
+        }
+        if emitter.state.primitive_emit
+            && emitter.emitted_primitives.len() >= GEOMETRY_PRIMITIVE_LIMIT
+        {
+            return Err(PicaShaderExecError::GeometryPrimitiveBudgetExceeded {
+                budget: GEOMETRY_PRIMITIVE_LIMIT,
+            });
+        }
+
+        let attributes = (0..SHADER_OUTPUT_REGISTERS)
+            .filter(|register| emitter.output_mask & (1 << register) != 0)
+            .map(|register| output_registers[register])
+            .collect();
+        emitter.vertices[usize::from(vertex_id)] = attributes;
+
+        if emitter.state.primitive_emit {
+            let vertices = std::mem::replace(
+                &mut emitter.vertices,
+                [Vec::new(), Vec::new(), Vec::new()],
+            );
+            emitter.emitted_primitives.push(PicaGeometryEmittedPrimitive {
+                vertices,
+                winding_reversed: emitter.state.winding,
+            });
+        }
+        self.output_bank ^= 1;
+        Ok(())
+    }
+
     fn execute(
         &mut self,
         index: usize,
@@ -611,7 +819,7 @@ impl Machine<'_> {
         };
 
         let target = if destination < 0x10 {
-            &mut self.outputs[usize::from(destination)]
+            &mut self.outputs[self.output_bank][usize::from(destination)]
         } else {
             &mut self.temporaries[usize::from(destination - 0x10)]
         };
@@ -1332,6 +1540,118 @@ mod tests {
         let program =
             PicaVertexShaderProgram::from_words(&[word, END], &[descriptor_word], &[[0.0; 4]; 96]);
         program.run(0, &inputs(v0, v1)).unwrap().outputs[0]
+    }
+
+
+    fn set_emit(vertex_id: u32, primitive_emit: bool, winding: bool) -> u32 {
+        (0x2B << 26)
+            | (u32::from(winding) << 22)
+            | (u32::from(primitive_emit) << 23)
+            | (vertex_id << 24)
+    }
+
+    fn point_geometry_config(input_attribute_count: u8) -> PicaGeometryShaderConfig {
+        PicaGeometryShaderConfig {
+            input_attribute_count,
+            input_to_uniform_raw: 0,
+            shader_mode_raw: 0x08,
+            entry_point: 0,
+            input_attribute_register_map_low: 0x10,
+            input_attribute_register_map_high: 0,
+            output_register_mask: 1,
+            program_upload_complete: true,
+        }
+    }
+
+    #[test]
+    fn geometry_shader_emits_three_vertices_and_preserves_the_two_output_banks() {
+        let code = [
+            format1_unary(0x13, O0, V0),
+            set_emit(0, false, false),
+            0x2A << 26,
+            format1_unary(0x13, O0, V1),
+            set_emit(1, false, false),
+            0x2A << 26,
+            set_emit(2, true, true),
+            0x2A << 26,
+            END,
+        ];
+        let program = PicaGeometryShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+            point_geometry_config(2),
+        );
+        let first = [1.0, 2.0, 3.0, 4.0];
+        let second = [5.0, 6.0, 7.0, 8.0];
+        let output = program.run(&[first, second]).unwrap();
+
+        assert_eq!(output.emitted_primitives.len(), 1);
+        let primitive = &output.emitted_primitives[0];
+        assert_eq!(primitive.vertices[0], vec![first]);
+        assert_eq!(primitive.vertices[1], vec![second]);
+        // The PICA geometry unit alternates two output banks: the third emit
+        // sees the first bank's unchanged value, not the second bank's value.
+        assert_eq!(primitive.vertices[2], vec![first]);
+        assert!(primitive.winding_reversed);
+        assert_eq!(output.executed_instructions, code.len());
+    }
+
+    #[test]
+    fn geometry_shader_rejects_invalid_emit_slots_and_non_point_inputs() {
+        let invalid_slot = PicaGeometryShaderProgram::from_words(
+            &[set_emit(3, true, false), 0x2A << 26, END],
+            &[],
+            &[],
+            point_geometry_config(1),
+        );
+        assert_eq!(
+            invalid_slot.run(&[[0.0; 4]]),
+            Err(PicaShaderExecError::GeometryVertexIdOutOfRange {
+                index: 1,
+                vertex_id: 3,
+            })
+        );
+
+        let mut unsupported = point_geometry_config(1);
+        unsupported.input_to_uniform_raw = 1;
+        let program = PicaGeometryShaderProgram::from_words(&[END], &[], &[], unsupported);
+        assert_eq!(
+            program.run(&[[0.0; 4]]),
+            Err(PicaShaderExecError::UnsupportedGeometryInputMode {
+                input_to_uniform: 1,
+            })
+        );
+
+        let mut not_ready = point_geometry_config(1);
+        not_ready.program_upload_complete = false;
+        let program = PicaGeometryShaderProgram::from_words(&[END], &[], &[], not_ready);
+        assert_eq!(
+            program.run(&[[0.0; 4]]),
+            Err(PicaShaderExecError::GeometryShaderProgramNotReady)
+        );
+    }
+
+    #[test]
+    fn geometry_shader_input_attribute_permutation_routes_registers() {
+        let code = [
+            format1_unary(0x13, O0, V1),
+            set_emit(0, true, false),
+            0x2A << 26,
+            END,
+        ];
+        let mut config = point_geometry_config(2);
+        config.input_attribute_register_map_low = 0x10;
+        let program = PicaGeometryShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+            config,
+        );
+        let first = [1.0, 2.0, 3.0, 4.0];
+        let second = [8.0, 7.0, 6.0, 5.0];
+        let output = program.run(&[first, second]).unwrap();
+        assert_eq!(output.emitted_primitives[0].vertices[0], vec![second]);
     }
 
     #[test]
@@ -2292,3 +2612,101 @@ mod tests {
         );
     }
 }
+
+/// Snapshot of the separately uploaded PICA geometry shader and its input/output routing.
+#[derive(Clone, Debug)]
+pub struct PicaGeometryShaderProgram {
+    program: PicaVertexShaderProgram,
+    config: PicaGeometryShaderConfig,
+}
+
+impl PicaGeometryShaderProgram {
+    /// Creates a geometry shader from uploaded words and an explicit hardware configuration.
+    pub fn from_words(
+        code: &[u32],
+        descriptors: &[u32],
+        uniforms: &[[f32; 4]],
+        config: PicaGeometryShaderConfig,
+    ) -> Self {
+        Self {
+            program: PicaVertexShaderProgram::from_words(code, descriptors, uniforms),
+            config,
+        }
+    }
+
+    pub const fn config(&self) -> PicaGeometryShaderConfig {
+        self.config
+    }
+
+    /// Runs a point-mode batch of guest output attributes through the geometry shader.
+    pub fn run(
+        &self,
+        input_attributes: &[[f32; 4]],
+    ) -> Result<PicaGeometryShaderOutput, PicaShaderExecError> {
+        if !self.config.program_upload_complete {
+            return Err(PicaShaderExecError::GeometryShaderProgramNotReady);
+        }
+        if !self.config.is_geometry_shader_mode() {
+            return Err(PicaShaderExecError::GeometryShaderModeNotSelected {
+                mode: self.config.shader_mode_raw,
+            });
+        }
+        if self.config.input_to_uniform_raw != 0 {
+            return Err(PicaShaderExecError::UnsupportedGeometryInputMode {
+                input_to_uniform: self.config.input_to_uniform_raw,
+            });
+        }
+        let expected = usize::from(self.config.input_attribute_count);
+        if input_attributes.len() != expected {
+            return Err(PicaShaderExecError::GeometryShaderInputCountMismatch {
+                expected,
+                actual: input_attributes.len(),
+            });
+        }
+
+        let mut inputs = [[0.0; 4]; SHADER_INPUT_REGISTERS];
+        for (attribute, value) in input_attributes.iter().copied().enumerate() {
+            let register = self
+                .config
+                .input_register_for_attribute(attribute)
+                .expect("validated geometry input attribute count");
+            inputs[usize::from(register)] = value;
+        }
+        self.program.run_geometry(
+            usize::from(self.config.entry_point),
+            &inputs,
+            self.config.output_register_mask,
+        )
+    }
+}
+
+impl Pica200 {
+    /// Snapshots the independent geometry shader program, descriptors and uniforms.
+    pub fn geometry_shader_program(&self) -> PicaGeometryShaderProgram {
+        let integer_uniforms = std::array::from_fn(|index| {
+            self.register(REG_GSH_INTUNIFORM_I0 + index as u16)
+                .unwrap_or(0)
+                .to_le_bytes()
+        });
+        let program = PicaVertexShaderProgram::new(
+            (0..GSH_CODE_TRANSFER_WORDS)
+                .map(|index| self.geometry_shader_instruction(index))
+                .collect(),
+            (0..GSH_OPDESC_TRANSFER_WORDS)
+                .map(|index| self.geometry_shader_operand_descriptor(index))
+                .collect(),
+            (0..GSH_FLOAT_UNIFORM_COUNT)
+                .map(|index| self.geometry_shader_uniform(index).unwrap_or([0.0; 4]))
+                .collect(),
+        )
+        .with_special_registers(
+            self.register(REG_GSH_BOOLUNIFORM).unwrap_or(0) as u16,
+            integer_uniforms,
+        );
+        PicaGeometryShaderProgram {
+            program,
+            config: self.geometry_shader_config(),
+        }
+    }
+}
+

@@ -616,7 +616,7 @@ pub const REG_GSH_ATTRIBUTES_PERMUTATION_HIGH: u16 = 0x28C;
 /// Geometry shader output-register mask.
 pub const REG_GSH_OUTMAP_MASK: u16 = 0x28D;
 /// Geometry shader program upload completion register.
-pub const REG_GSH_CODETRANSFER_END: u16 = 0x28F;
+pub const REG_GSH_CODETRANSFER_END: u16 = 0x28E;
 /// Geometry shader float-uniform index/transfer-mode register.
 pub const REG_GSH_FLOATUNIFORM_INDEX: u16 = 0x290;
 /// First of eight geometry shader float-uniform data FIFO registers.
