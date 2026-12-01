@@ -6195,6 +6195,16 @@ mod tests {
     fn android_pause_clears_transient_input_without_discarding_the_app_state() {
         let (mut app, directory) = app_with_games(0);
         app.system = Some(System::new());
+        {
+            let input = app.system.as_mut().unwrap().input_mut();
+            input.set_buttons(pad::A | pad::B);
+            input.set_circle_pad(80, -60);
+            input.touch(24, 32);
+            let before_pause = input.snapshot();
+            assert_eq!(before_pause.held, pad::A | pad::B);
+            assert_eq!(before_pause.circle_pad, (80, -60));
+            assert_eq!(before_pause.touch, Some((24, 32)));
+        }
         app.key_mask = u32::MAX;
         app.gamepad_button_mask = u16::MAX;
         app.gamepad_trigger_axis_mask = u16::MAX;
@@ -6215,6 +6225,11 @@ mod tests {
         assert!(app.library_tap.is_none());
         assert!(app.folder_picker_tap.is_none());
         assert!(app.system.is_some());
+        let after_pause = app.system.as_mut().unwrap().input_mut().snapshot();
+        assert_eq!(after_pause.held, 0);
+        assert_eq!(after_pause.released, pad::A | pad::B);
+        assert_eq!(after_pause.circle_pad, (0, 0));
+        assert_eq!(after_pause.touch, None);
 
         fs::remove_dir_all(directory).ok();
     }
