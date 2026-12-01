@@ -118,8 +118,14 @@ pub mod geometry {
 
     /// Centre of rail item `index` (`RAIL_ITEMS` is the power button).
     pub fn rail_item_center_y(index: usize, logical_height: f32) -> f32 {
-        let step = ((logical_height - 140.0) / 7.0).clamp(46.0, 60.0);
-        95.0 + index.min(RAIL_ITEMS) as f32 * step
+        if index == RAIL_ITEMS {
+            // Keep the power action anchored to the bottom edge rather than
+            // treating it as a sixth item in the navigation stack.
+            (logical_height - 48.0).max(AVATAR_CENTER_Y + 48.0)
+        } else {
+            let step = ((logical_height - 140.0) / 7.0).clamp(46.0, 60.0);
+            95.0 + index.min(RAIL_ITEMS - 1) as f32 * step
+        }
     }
 
     pub fn rail_item_at(y: f32, logical_height: f32) -> Option<usize> {
@@ -2453,6 +2459,16 @@ mod tests {
         );
         assert_eq!(HintAction::Confirm.gamepad_label(), "A");
         assert_eq!(HintAction::Confirm.keyboard_label(), "Enter");
+    }
+
+    #[test]
+    fn power_action_stays_anchored_at_the_bottom_of_the_navigation_rail() {
+        let height = 562.0;
+        let settings = geometry::rail_item_center_y(geometry::RAIL_ITEMS - 1, height);
+        let power = geometry::rail_item_center_y(geometry::RAIL_ITEMS, height);
+        assert!(power > settings + 100.0);
+        assert_eq!(height - power, 48.0);
+        assert_eq!(geometry::rail_item_at(power, height), Some(geometry::RAIL_ITEMS));
     }
 
     #[test]
