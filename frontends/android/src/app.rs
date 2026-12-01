@@ -5678,13 +5678,18 @@ mod tests {
         assert!(app.wallpaper_load_receiver.is_some());
 
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
-        while app.wallpaper_load_receiver.is_some() && Instant::now() < deadline {
+        while (app.wallpaper_load_receiver.is_some() || app.library_scan_receiver.is_some())
+            && Instant::now() < deadline
+        {
             app.poll_wallpaper_load();
+            app.poll_library_scan();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         app.poll_wallpaper_load();
+        app.poll_library_scan();
 
         assert!(app.wallpaper_load_receiver.is_none());
+        assert!(app.library_scan_receiver.is_none());
         assert_eq!(app.wallpaper.as_ref().unwrap().frame_at(0).unwrap()[0], 42);
         fs::remove_dir_all(directory).ok();
     }
