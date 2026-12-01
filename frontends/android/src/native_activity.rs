@@ -1496,6 +1496,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut audio_pause_state = None;
     let mut last_audio_pause_error: Option<String> = None;
     let mut attached_queue = Raw::default();
+    let mut attached_queue_generation = 0u64;
     // Reuse touch-event storage across motion callbacks instead of allocating
     // a new pointer Vec for every movement event.
     let mut pointer_scratch = Vec::with_capacity(10);
@@ -1570,16 +1571,16 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         }
         if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
             reset_after_input_queue_change(&mut app, &mut pointer_scratch);
-            attached_queue = Raw::default();
         }
         if !resumed {
             storage_checked_resumed = false;
         }
 
         // Follow the input queue the UI thread published.
-        if queue != attached_queue {
-            // SAFETY: the queue pointers come from the framework; detaching
-            // happens on this thread before a new queue is attached.
+        if queue != attached_queue || queue_generation != attached_queue_generation {
+            // A replacement can reuse the same raw pointer, so both identity
+            // and generation must match before keeping the existing looper link.
+            // SAFETY: detaching happens on this thread before a new queue is attached.
             unsafe {
                 if !attached_queue.is_null() {
                     AInputQueue_detachLooper(attached_queue.get());
@@ -1595,6 +1596,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 }
             }
             attached_queue = queue;
+            attached_queue_generation = queue_generation;
         }
 
         // Frame pacing doubles as the looper wait, so input wakes us early.
@@ -1656,7 +1658,6 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         }
         if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
             reset_after_input_queue_change(&mut app, &mut pointer_scratch);
-            attached_queue = Raw::default();
         }
         if !resumed {
             storage_checked_resumed = false;
