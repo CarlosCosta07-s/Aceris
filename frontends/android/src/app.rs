@@ -4611,6 +4611,37 @@ mod tests {
     }
 
     #[test]
+    fn library_command_hints_follow_keyboard_gamepad_and_touch_input() {
+        let (mut app, dir) = app_with_games(1);
+        app.resize(1000, 600);
+        app.screen = Screen::Library;
+
+        assert!(app.gamepad_key(19, true));
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Gamepad
+        );
+
+        assert!(app.key(19, true));
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Keyboard
+        );
+
+        app.set_pointers(&[Pointer {
+            id: 1,
+            x: 12.0,
+            y: 12.0,
+        }]);
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Touch
+        );
+        app.set_pointers(&[]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn home_dpad_navigates_rail_and_activates_favorite_and_import() {
         let (mut app, dir) = app_with_games(1);
         app.resize(1000, 600);
