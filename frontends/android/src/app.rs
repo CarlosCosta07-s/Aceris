@@ -275,6 +275,10 @@ impl FolderPickerState {
         self.notice.as_deref()
     }
 
+    fn is_scanning(&self) -> bool {
+        self.notice.as_deref() == Some("LENDO SUBPASTAS...")
+    }
+
     fn set_notice(&mut self, message: impl Into<String>) {
         self.notice = Some(message.into());
     }
@@ -878,6 +882,13 @@ fn render_folder_picker_overlay(
     } else {
         "NENHUMA SUBPASTA NESTE LOCAL"
     };
+    let loading_label = if english {
+        "READING SUBFOLDERS..."
+    } else if spanish {
+        "LEYENDO SUBCARPETAS..."
+    } else {
+        "LENDO SUBPASTAS..."
+    };
     let cancel_label = if english {
         "CANCEL"
     } else if spanish {
@@ -992,7 +1003,11 @@ fn render_folder_picker_overlay(
             layout.list_top + 12 * layout.scale,
             layout.panel.width.saturating_sub(36 * layout.scale),
             layout.text_scale,
-            empty_label,
+            if picker.is_scanning() {
+                loading_label
+            } else {
+                empty_label
+            },
             brand::TEXT_MUTED,
             false,
         );
@@ -5670,6 +5685,23 @@ mod tests {
 
         let error = scan_folder_picker_directory(&root, &root, Some(&cancelled)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_loading_state_clears_when_scan_result_is_applied() {
+        let (_app, directory) = app_with_games(0);
+        let root = directory.join("folder-picker-loading-state");
+        fs::create_dir_all(&root).unwrap();
+
+        let mut picker = FolderPickerState::open_deferred(root.clone()).unwrap();
+        assert!(picker.is_scanning());
+
+        let scan = scan_folder_picker_directory(&root, &root, None).unwrap();
+        picker.apply_scan(scan);
+        assert!(!picker.is_scanning());
+        assert!(picker.directories().is_empty());
 
         fs::remove_dir_all(directory).ok();
     }
