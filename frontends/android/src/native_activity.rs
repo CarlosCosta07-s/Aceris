@@ -1765,17 +1765,24 @@ mod lifecycle_tests {
     fn window_generation_detects_recreation_even_when_the_native_handle_is_reused() {
         let mut shared = Shared::default();
         let reused_window_handle = Raw(0x1234);
-        shared.window = reused_window_handle;
-        let mut observed = 0;
+        let mut observed = shared.window_generation;
 
+        assert!(!take_window_generation_change(
+            &mut observed,
+            shared.window_generation
+        ));
+
+        shared.window = reused_window_handle;
+        shared.window_generation = shared.window_generation.wrapping_add(1);
         assert!(take_window_generation_change(
             &mut observed,
             shared.window_generation
         ));
-        shared.window_generation = shared.window_generation.wrapping_add(1);
+
         shared.window = Raw::default();
         shared.window_generation = shared.window_generation.wrapping_add(1);
         shared.window = reused_window_handle;
+        shared.window_generation = shared.window_generation.wrapping_add(1);
 
         assert_eq!(shared.window, reused_window_handle);
         assert!(take_window_generation_change(
