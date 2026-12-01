@@ -288,14 +288,25 @@ impl Pica200 {
         (raw & 0xFFFF) as usize
     }
 
-    /// Decodes the current output-map rows and guest output-register mask.
+    /// Decodes the output-map rows using the vertex-shader output mask.
     pub fn vertex_output_map(&self) -> Result<PicaVertexOutputMap, PicaOutputMapError> {
+        let output_mask = self.register(REG_VSH_OUTMAP_MASK).unwrap_or(0) as u16;
+        self.vertex_output_map_with_mask(output_mask)
+    }
+
+    /// Decodes the shared semantic rows using an explicit output-register mask.
+    ///
+    /// Geometry-shader output registers use the same semantic rows but their own
+    /// output mask, so the rows must be associated with the enabled GSH registers.
+    pub fn vertex_output_map_with_mask(
+        &self,
+        output_mask: u16,
+    ) -> Result<PicaVertexOutputMap, PicaOutputMapError> {
         let mut registers = [0u32; OUTMAP_REGISTER_COUNT];
         for (index, register) in registers.iter_mut().enumerate() {
             *register = self.register(REG_SH_OUTMAP_O0 + index as u16).unwrap_or(0);
         }
         let output_count = (self.register(REG_SH_OUTMAP_TOTAL).unwrap_or(0) & 0x7) as usize;
-        let output_mask = self.register(REG_VSH_OUTMAP_MASK).unwrap_or(0) as u16;
         PicaVertexOutputMap::from_registers_masked(registers, output_mask, output_count)
     }
 }
