@@ -15575,6 +15575,29 @@ mod virtual_control_profile_tests {
     };
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+    /// Uses an isolated persistence directory so launcher tests can run in parallel.
+    fn test_settings_directory() -> String {
+        static NEXT_DIRECTORY: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-ui-test-{}-{}",
+            std::process::id(),
+            NEXT_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        directory.display().to_string()
+    }
+
+    fn library(count: usize) -> Library {
+        let entries = (0..count)
+            .map(|index| Entry {
+                title: format!("Game {index}"),
+                path: PathBuf::from(format!("game-{index}.3ds")),
+            })
+            .collect();
+        Library::new(entries, test_settings_directory())
+    }
+
 
     fn temporary_directory() -> std::path::PathBuf {
         let nonce = SystemTime::now()
