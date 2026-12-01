@@ -8,7 +8,7 @@
 //! Coordinates are logical units of the shared responsive viewport (1000
 //! units across in landscape); [`Canvas`] converts them to physical pixels.
 
-use aceris_common::{brand, ui};
+use aceris_common::brand;
 
 use super::vector_font::{self, Weight};
 
@@ -107,6 +107,8 @@ pub struct SystemStatus {
 
 /// Landscape Home and browser geometry, transcribed from the approved concept.
 pub mod geometry {
+    use aceris_common::ui;
+
     /// Width of the left navigation rail.
     pub const RAIL_WIDTH: f32 = 76.0;
     pub const RAIL_CENTER_X: f32 = RAIL_WIDTH * 0.5;
