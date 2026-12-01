@@ -1404,9 +1404,7 @@ impl App {
             Err(error) => {
                 self.wallpaper_picker_load_cancel = None;
                 if let Some(picker) = self.folder_picker.as_mut() {
-                    picker.set_notice(format!(
-                        "NÃO FOI POSSÍVEL INICIAR O CARREGAMENTO: {error}"
-                    ));
+                    picker.set_notice(format!("NÃO FOI POSSÍVEL INICIAR O CARREGAMENTO: {error}"));
                 }
             }
         }
@@ -1430,10 +1428,7 @@ impl App {
 
                 match result {
                     Ok(wallpaper) => {
-                        match self
-                            .library
-                            .set_custom_wallpaper_directory(Some(directory))
-                        {
+                        match self.library.set_custom_wallpaper_directory(Some(directory)) {
                             Ok(()) => {
                                 // A wallpaper chosen by the user supersedes any
                                 // still-pending startup load of the previous one.
@@ -1467,9 +1462,7 @@ impl App {
                     && self.folder_picker_purpose == FolderPickerPurpose::Wallpaper
                     && let Some(picker) = self.folder_picker.as_mut()
                 {
-                    picker.set_notice(
-                        "O CARREGAMENTO FOI INTERROMPIDO. TENTE NOVAMENTE.",
-                    );
+                    picker.set_notice("O CARREGAMENTO FOI INTERROMPIDO. TENTE NOVAMENTE.");
                 }
             }
             Some(Err(TryRecvError::Empty)) | None => {}
@@ -5832,11 +5825,7 @@ mod tests {
         let wallpaper_directory = directory.join("picker-wallpaper");
         fs::create_dir_all(&wallpaper_directory).unwrap();
         let frame_bytes = library::WIDTH * library::HEIGHT * 4;
-        fs::write(
-            wallpaper_directory.join("01.rgba"),
-            vec![73u8; frame_bytes],
-        )
-        .unwrap();
+        fs::write(wallpaper_directory.join("01.rgba"), vec![73u8; frame_bytes]).unwrap();
 
         let (saved_sender, saved_receiver) = mpsc::sync_channel(1);
         let saved_wallpaper = AndroidWallpaper {
