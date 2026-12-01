@@ -1367,10 +1367,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     }
     lock(&host.shared).looper = Raw::new(looper);
     android_log(ANDROID_LOG_INFO, "Android looper ready; constructing App");
-    let mut app = App::new(&games_dir);
+    let mut app = App::new_background(&games_dir);
     android_log(
         ANDROID_LOG_INFO,
-        "App::new completed; waiting for native surface",
+        "App::new_background completed; library scan is off the frame thread",
     );
     let settings_directory = games_dir.join(".aceris");
     let gpu_pipeline_cache_directory = settings_directory.join("gpu_pipeline_cache");
@@ -1410,6 +1410,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     // while the prompt is visible.
     let mut storage_checked_resumed = false;
     let mut last_storage_check = Instant::now();
+    let mut was_resumed = false;
 
     loop {
         let (window, queue, resumed, destroyed) = {
@@ -1425,6 +1426,25 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             gpu_presenter.take();
             break;
         }
+
+        // Android may keep the same ANativeWindow pointer while its EGL/Vulkan
+        // context is discarded in the background. Treat every Activity pause
+        // as a graphics lifecycle boundary so the presenter is rebuilt on resume.
+        if was_resumed && !resumed {
+            android_log(
+                ANDROID_LOG_INFO,
+                "Activity paused; releasing graphics surface for safe resume",
+            );
+            gpu_presenter.take();
+            gpu_window = Raw::default();
+            attempted_gpu_window = Raw::default();
+            size = (0, 0);
+            cpu_geometry_size = (0, 0);
+            pointer_scratch.clear();
+            app.on_pause();
+            next_frame = Instant::now() + FRAME_INTERVAL;
+        }
+        was_resumed = resumed;
         if !resumed {
             storage_checked_resumed = false;
         }
