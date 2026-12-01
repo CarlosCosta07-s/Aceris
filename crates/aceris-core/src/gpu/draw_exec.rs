@@ -24,9 +24,8 @@ use std::collections::HashMap;
 use super::{
     GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute, Pica200, PicaDrawError,
     PicaDrawKind, PicaDrawRequest, PicaGeometryInputMode, PicaGeometryShaderProgram,
-    PicaShaderExecError, PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK,
-    SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS, VertexInputError,
-    VertexShaderInputError,
+    PicaShaderExecError, PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK, SHADER_INPUT_REGISTERS,
+    SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
 };
 
 /// Value of an attribute component that the vertex format does not supply.
@@ -100,7 +99,9 @@ pub enum PicaDrawExecError {
         budget: usize,
     },
     /// The configured input buffering mode is not implemented by the current executor.
-    GeometryInputModeUnsupported { mode: u8 },
+    GeometryInputModeUnsupported {
+        mode: u8,
+    },
     /// The caller attempted to execute the geometry path for another topology.
     GeometryModeRequired,
     /// The attribute-to-register permutation names a register above v15.
@@ -378,9 +379,7 @@ impl Pica200 {
 
         let config = geometry_program.config();
         let geometry_input_count = usize::from(config.input_attribute_count);
-        let vertex_output_count = usize::from(
-            geometry_state.vertex_shader_output_attribute_count,
-        );
+        let vertex_output_count = usize::from(geometry_state.vertex_shader_output_attribute_count);
         let vertex_output_mask = self.register(REG_VSH_OUTMAP_MASK).unwrap_or(0) as u16;
         let vertex_output_registers: Vec<usize> = (0..SHADER_OUTPUT_REGISTERS)
             .filter(|register| vertex_output_mask & (1 << register) != 0)
@@ -840,8 +839,7 @@ mod tests {
     fn enable_point_geometry_stage(gpu: &mut Pica200) {
         gpu.write_register(crate::gpu::REG_USE_GEOMETRY_SHADER, 2)
             .unwrap();
-        gpu.write_register(crate::gpu::REG_GS_CONFIG, 0)
-            .unwrap();
+        gpu.write_register(crate::gpu::REG_GS_CONFIG, 0).unwrap();
         gpu.write_register(crate::gpu::REG_VSH_OUTMAP_TOTAL1, 0)
             .unwrap();
         gpu.write_register(crate::gpu::REG_VSH_OUTMAP_MASK, 1)
