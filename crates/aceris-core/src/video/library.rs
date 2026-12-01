@@ -7181,14 +7181,7 @@ impl Library {
         let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale * vertical_scale);
 
         self.render_console_background(frame, width, height, scale, logical_height, background);
-        render_console_sidebar(
-            frame,
-            width,
-            height,
-            scale,
-            LibraryPage::Settings,
-            None,
-        );
+        render_console_sidebar(frame, width, height, scale, LibraryPage::Settings, None);
 
         responsive_text(
             frame,
@@ -11956,12 +11949,7 @@ fn render_console_sidebar(
         LibraryPage::Favorites => 3,
         LibraryPage::Settings => 4,
     };
-    let mut canvas = super::console_ui::Canvas::new(
-        frame,
-        width as usize,
-        height as usize,
-        scale,
-    );
+    let mut canvas = super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
     super::console_ui::draw_rail(
         &mut canvas,
         super::console_ui::RailState {
@@ -11969,7 +11957,6 @@ fn render_console_sidebar(
             focused: focused_slot,
         },
     );
-
 }
 
 fn render_console_game_card(
@@ -15607,7 +15594,6 @@ mod virtual_control_profile_tests {
         Library::new(entries, test_settings_directory())
     }
 
-
     fn temporary_directory() -> std::path::PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -15980,12 +15966,7 @@ mod virtual_control_profile_tests {
 
         let (x, y, w, h) = rects[1];
         assert_eq!(
-            library.click_responsive(
-                (x + w * 0.5) as i32,
-                (y + h * 0.5) as i32,
-                1000,
-                562,
-            ),
+            library.click_responsive((x + w * 0.5) as i32, (y + h * 0.5) as i32, 1000, 562,),
             ClickResult::Ignored
         );
         assert!(library.is_favorite(library.selected_entry().unwrap()));
