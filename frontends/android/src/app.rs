@@ -5665,8 +5665,6 @@ mod tests {
 
     #[test]
     fn folder_picker_scan_honors_cancellation_before_reading_a_directory() {
-        use std::sync::atomic::AtomicBool;
-
         let (_app, directory) = app_with_games(0);
         let root = directory.join("folder-picker-cancel-root");
         fs::create_dir_all(&root).unwrap();
@@ -5725,7 +5723,8 @@ mod tests {
         fs::create_dir_all(games.join("Nested")).unwrap();
         fs::create_dir_all(root.join("Documents")).unwrap();
 
-        app.set_storage_access(true, Some(root.clone()));
+        app.storage_access = StorageAccess::Granted;
+        app.storage_root = Some(root.clone());
         app.screen = Screen::Library;
         app.open_folder_entry();
 
@@ -5827,3 +5826,7 @@ mod tests {
         fs::remove_dir_all(directory).ok();
     }
 }
+        app.storage_access = StorageAccess::Granted;
+        app.storage_root = Some(root.clone());
+        app.screen = Screen::Library;
+        app.open_folder_entry();undefined
