@@ -11,7 +11,8 @@ use super::{
     ClipDepthRange, DepthFunction, GeometryError, GeometryPipeline, GeometryReport, GeometryVertex,
     GpuPhysicalMemory, Matrix4, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBuffering, PicaDepthMap, PicaDepthMode, PicaDrawExecError, PicaDrawRequest,
-    PicaOutputMapError, PicaRenderTargetConfig, PicaRenderTargetError, PicaShadedDraw,
+    PicaOutputMapError, PicaPrimitiveMode, PicaRenderTargetConfig, PicaRenderTargetError,
+    PicaShadedDraw,
     PicaVertexOutputMap, PicaVertexShaderProgram, RasterizerError, SoftwareRasterizer, Viewport,
 };
 
@@ -133,13 +134,24 @@ impl Pica200 {
         rasterizer: &mut SoftwareRasterizer,
         depth_function: DepthFunction,
     ) -> Result<PicaRenderReport, PicaRenderError> {
-        let shaded = self.shade_draw_at_registered_entrypoint(
-            request,
-            memory,
-            resolved_physical_byte_base,
-            program,
-        )?;
-        let map = self.vertex_output_map()?;
+        let (shaded, map) = if request.primitive_mode == PicaPrimitiveMode::GeometryPrimitive {
+            let shaded = self.shade_geometry_draw_at_registered_entrypoint(
+                request,
+                memory,
+                resolved_physical_byte_base,
+                program,
+            )?;
+            let output_mask = self.geometry_shader_config().output_register_mask;
+            (shaded, self.vertex_output_map_with_mask(output_mask)?)
+        } else {
+            let shaded = self.shade_draw_at_registered_entrypoint(
+                request,
+                memory,
+                resolved_physical_byte_base,
+                program,
+            )?;
+            (shaded, self.vertex_output_map()?)
+        };
         pipeline.draw_shaded(&shaded, &map, default_color, rasterizer, depth_function)
     }
 }

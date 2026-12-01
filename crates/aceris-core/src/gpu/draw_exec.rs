@@ -506,6 +506,110 @@ mod tests {
         );
     }
 
+    fn geometry_program_for_three_points() -> PicaGeometryShaderProgram {
+        let set_emit = |vertex_id: u32, primitive_emit: bool, winding: bool| {
+            (0x2B << 26)
+                | (u32::from(winding) << 22)
+                | (u32::from(primitive_emit) << 23)
+                | (vertex_id << 24)
+        };
+        let code = [
+            (0x13 << 26) | (0 << 21) | (0 << 12),
+            set_emit(0, false, false),
+            0x2A << 26,
+            (0x13 << 26) | (0 << 21) | (1 << 12),
+            set_emit(1, false, false),
+            0x2A << 26,
+            (0x13 << 26) | (0 << 21) | (2 << 12),
+            set_emit(2, true, false),
+            0x2A << 26,
+            0x22 << 26,
+        ];
+        PicaGeometryShaderProgram::from_words(
+            &code,
+            &[FULL_IDENTITY_DESCRIPTOR],
+            &[],
+            crate::gpu::PicaGeometryShaderConfig {
+                input_attribute_count: 3,
+                input_to_uniform_raw: 0,
+                shader_mode_raw: 0x08,
+                entry_point: 0,
+                input_attribute_register_map_low: 0x210,
+                input_attribute_register_map_high: 0,
+                output_register_mask: 1,
+                program_upload_complete: true,
+            },
+        )
+    }
+
+    fn enable_point_geometry_stage(gpu: &mut Pica200) {
+        gpu.write_register(crate::gpu::REG_GEOSTAGE_CONFIG, 2)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_VSH_OUTMAP_TOTAL1, 0)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_VSH_OUTMAP_MASK, 1)
+            .unwrap();
+    }
+
+    #[test]
+    fn point_geometry_draw_runs_vsh_groups_inputs_and_emits_a_triangle() {
+        let mut gpu = gpu_with_byte_vertices();
+        enable_point_geometry_stage(&mut gpu);
+        gpu.write_register(REG_PRIMITIVE_CONFIG, 0x300).unwrap();
+        let request = draw_arrays(&mut gpu, 3);
+        let memory = memory_with(&[10, 20, 30], None);
+        let vertex_program = gpu.vertex_shader_program();
+        let geometry_program = geometry_program_for_three_points();
+
+        let draw = gpu
+            .shade_geometry_draw(
+                &request,
+                &memory,
+                BASE,
+                &vertex_program,
+                &geometry_program,
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(draw.vertices.len(), 3);
+        assert_eq!(draw.triangles, vec![[0, 1, 2]]);
+        assert_eq!(
+            draw.vertices
+                .iter()
+                .map(|vertex| vertex.outputs[0][0])
+                .collect::<Vec<_>>(),
+            vec![10.0, 20.0, 30.0]
+        );
+        assert!(draw.executed_instructions > 3);
+    }
+
+    #[test]
+    fn point_geometry_draw_rejects_incomplete_input_groups() {
+        let mut gpu = gpu_with_byte_vertices();
+        enable_point_geometry_stage(&mut gpu);
+        gpu.write_register(REG_PRIMITIVE_CONFIG, 0x300).unwrap();
+        let request = draw_arrays(&mut gpu, 2);
+        let memory = memory_with(&[10, 20], None);
+        let vertex_program = gpu.vertex_shader_program();
+        let geometry_program = geometry_program_for_three_points();
+
+        assert_eq!(
+            gpu.shade_geometry_draw(
+                &request,
+                &memory,
+                BASE,
+                &vertex_program,
+                &geometry_program,
+                0,
+            ),
+            Err(PicaDrawExecError::GeometryInputBatchIncomplete {
+                expected: 3,
+                actual: 2,
+            })
+        );
+    }
+
     #[test]
     fn missing_vertex_memory_reports_a_fetch_error() {
         let mut gpu = gpu_with_byte_vertices();
