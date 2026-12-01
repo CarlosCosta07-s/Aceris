@@ -22,11 +22,10 @@
 use std::collections::HashMap;
 
 use super::{
-    GSH_FLOAT_UNIFORM_COUNT, GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute,
-    Pica200, PicaDrawError, PicaDrawKind, PicaDrawRequest, PicaGeometryInputMode,
-    PicaGeometryShaderProgram, PicaGeometryStageState, PicaShaderExecError,
-    PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK, SHADER_INPUT_REGISTERS,
-    SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
+    GSH_FLOAT_UNIFORM_COUNT, GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute, Pica200,
+    PicaDrawError, PicaDrawKind, PicaDrawRequest, PicaGeometryInputMode, PicaGeometryShaderProgram,
+    PicaGeometryStageState, PicaShaderExecError, PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK,
+    SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
 };
 
 /// Value of an attribute component that the vertex format does not supply.
@@ -635,8 +634,7 @@ impl Pica200 {
             });
         }
 
-        let vertex_output_count =
-            usize::from(geometry_state.vertex_shader_output_attribute_count);
+        let vertex_output_count = usize::from(geometry_state.vertex_shader_output_attribute_count);
         let vertex_output_mask = self.register(REG_VSH_OUTMAP_MASK).unwrap_or(0) as u16;
         let vertex_output_registers: Vec<usize> = (0..SHADER_OUTPUT_REGISTERS)
             .filter(|register| vertex_output_mask & (1 << register) != 0)
@@ -663,13 +661,13 @@ impl Pica200 {
         }
 
         let fixed_vertex_count = usize::from(geometry_state.fixed_primitive_vertex_count);
-        let attributes_per_primitive = fixed_vertex_count
-            .checked_mul(vertex_output_count)
-            .ok_or(PicaDrawExecError::GeometryFixedUniformRangeOutOfBounds {
+        let attributes_per_primitive = fixed_vertex_count.checked_mul(vertex_output_count).ok_or(
+            PicaDrawExecError::GeometryFixedUniformRangeOutOfBounds {
                 start: usize::from(geometry_state.variable_primitive_start_index),
                 count: usize::MAX,
                 available: GSH_FLOAT_UNIFORM_COUNT,
-            })?;
+            },
+        )?;
         let uniform_start = usize::from(geometry_state.variable_primitive_start_index);
         let uniform_end = uniform_start.saturating_add(attributes_per_primitive);
         if uniform_end > GSH_FLOAT_UNIFORM_COUNT {
@@ -702,8 +700,7 @@ impl Pica200 {
             .filter(|register| config.output_register_mask & (1 << register) != 0)
             .collect();
 
-        let mut cached_outputs: HashMap<u32, [[f32; 4]; SHADER_OUTPUT_REGISTERS]> =
-            HashMap::new();
+        let mut cached_outputs: HashMap<u32, [[f32; 4]; SHADER_OUTPUT_REGISTERS]> = HashMap::new();
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
         let mut executed_instructions = 0u64;
@@ -771,12 +768,13 @@ impl Pica200 {
                     });
                 uniforms[uniform_start..uniform_end].copy_from_slice(&input_batch);
 
-                let geometry_output = geometry_program
-                    .run_with_uniforms(&uniforms)
-                    .map_err(|error| PicaDrawExecError::Shader {
-                        source_index: input_batch_source,
-                        error,
-                    })?;
+                let geometry_output =
+                    geometry_program
+                        .run_with_uniforms(&uniforms)
+                        .map_err(|error| PicaDrawExecError::Shader {
+                            source_index: input_batch_source,
+                            error,
+                        })?;
                 executed_instructions += geometry_output.executed_instructions as u64;
 
                 for primitive in geometry_output.emitted_primitives {
@@ -827,7 +825,6 @@ impl Pica200 {
             executed_instructions,
         })
     }
-
 }
 
 #[cfg(test)]
