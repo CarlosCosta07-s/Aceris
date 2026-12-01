@@ -1635,12 +1635,14 @@ mod tests {
     fn geometry_shader_program_executes_the_real_register_upload_snapshot() {
         use crate::gpu::{
             REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END, REG_GSH_CODETRANSFER_INDEX,
-            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG,
+            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG, REG_GS_UNIT_EXCLUSIVE_CONFIGURATION,
             REG_GSH_ATTRIBUTES_PERMUTATION_LOW, REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX,
             REG_GSH_OUTMAP_MASK,
         };
 
         let mut gpu = Pica200::new();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
         gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 2 | (0x08 << 24))
             .unwrap();
         gpu.write_register(REG_GSH_ENTRYPOINT, 0).unwrap();
@@ -2852,8 +2854,19 @@ impl PicaGeometryShaderProgram {
 impl Pica200 {
     /// Snapshots the independent geometry shader program, descriptors and uniforms.
     pub fn geometry_shader_program(&self) -> PicaGeometryShaderProgram {
+        let shared = self.geometry_shader_uses_shared_configuration();
+        let integer_register = if shared {
+            REG_VSH_INTUNIFORM_I0
+        } else {
+            REG_GSH_INTUNIFORM_I0
+        };
+        let boolean_register = if shared {
+            REG_VSH_BOOLUNIFORM
+        } else {
+            REG_GSH_BOOLUNIFORM
+        };
         let integer_uniforms = std::array::from_fn(|index| {
-            self.register(REG_GSH_INTUNIFORM_I0 + index as u16)
+            self.register(integer_register + index as u16)
                 .unwrap_or(0)
                 .to_le_bytes()
         });
@@ -2869,7 +2882,7 @@ impl Pica200 {
                 .collect(),
         )
         .with_special_registers(
-            self.register(REG_GSH_BOOLUNIFORM).unwrap_or(0) as u16,
+            self.register(boolean_register).unwrap_or(0) as u16,
             integer_uniforms,
         );
         PicaGeometryShaderProgram {

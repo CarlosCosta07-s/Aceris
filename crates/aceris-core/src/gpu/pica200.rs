@@ -7,6 +7,7 @@
 use std::fmt;
 
 use super::DepthFunction;
+use super::output_map::{REG_VSH_ENTRYPOINT, REG_VSH_OUTMAP_MASK};
 use super::draw::{
     MAX_PENDING_DRAW_REQUESTS, PicaCommandListRunError, PicaDrawKind, PicaDrawRequest,
     PicaPrimitiveMode, REG_DRAWARRAYS, REG_DRAWELEMENTS, REG_PRIMITIVE_CONFIG,
@@ -624,6 +625,12 @@ pub const REG_GS_UNIT_EXCLUSIVE_CONFIGURATION: u16 = 0x244;
 pub const REG_VSH_COM_MODE: u16 = REG_GS_UNIT_EXCLUSIVE_CONFIGURATION;
 /// Number of vertex-shader output attributes (minus one).
 pub const REG_VSH_OUTMAP_TOTAL1: u16 = 0x24A;
+/// Shared shader-unit input-buffer configuration in the vertex register window.
+pub const REG_VSH_INPUTBUFFER_CONFIG: u16 = 0x2B9;
+/// Low half of the shared vertex shader input-attribute register map.
+pub const REG_VSH_ATTRIBUTES_PERMUTATION_LOW: u16 = 0x2BB;
+/// High half of the shared vertex shader input-attribute register map.
+pub const REG_VSH_ATTRIBUTES_PERMUTATION_HIGH: u16 = 0x2BC;
 /// Geometry Shader input mode and fixed/variable primitive configuration.
 pub const REG_GS_CONFIG: u16 = 0x252;
 /// Backward-compatible name for the Geometry Shader configuration register.
@@ -1256,8 +1263,12 @@ impl Pica200 {
     }
 
     /// Returns whether the guest finalized the current geometry-shader program upload.
-    pub const fn geometry_shader_program_ready(&self) -> bool {
-        self.geometry_shader_program_ready
+    pub fn geometry_shader_program_ready(&self) -> bool {
+        if self.geometry_shader_uses_shared_configuration() {
+            self.vertex_shader_program_ready
+        } else {
+            self.geometry_shader_program_ready
+        }
     }
 
     /// Number of geometry-shader uniform transfer words waiting for a complete vector.
@@ -1266,20 +1277,50 @@ impl Pica200 {
     }
 
     pub fn geometry_shader_config(&self) -> PicaGeometryShaderConfig {
-        let input = self.register(REG_GSH_INPUTBUFFER_CONFIG).unwrap_or(0);
+        let shared = self.geometry_shader_uses_shared_configuration();
+        let input_register = if shared {
+            REG_VSH_INPUTBUFFER_CONFIG
+        } else {
+            REG_GSH_INPUTBUFFER_CONFIG
+        };
+        let input = self.register(input_register).unwrap_or(0);
+        let entry_register = if shared {
+            REG_VSH_ENTRYPOINT
+        } else {
+            REG_GSH_ENTRYPOINT
+        };
+        let permutation_low_register = if shared {
+            REG_VSH_ATTRIBUTES_PERMUTATION_LOW
+        } else {
+            REG_GSH_ATTRIBUTES_PERMUTATION_LOW
+        };
+        let permutation_high_register = if shared {
+            REG_VSH_ATTRIBUTES_PERMUTATION_HIGH
+        } else {
+            REG_GSH_ATTRIBUTES_PERMUTATION_HIGH
+        };
+        let output_mask_register = if shared {
+            REG_VSH_OUTMAP_MASK
+        } else {
+            REG_GSH_OUTMAP_MASK
+        };
         PicaGeometryShaderConfig {
             input_attribute_count: ((input & 0xF) + 1) as u8,
             input_to_uniform_raw: ((input >> 8) & 0xFF) as u8,
             shader_mode_raw: (input >> 24) as u8,
-            entry_point: self.register(REG_GSH_ENTRYPOINT).unwrap_or(0) as u16,
+            entry_point: self.register(entry_register).unwrap_or(0) as u16,
             input_attribute_register_map_low: self
-                .register(REG_GSH_ATTRIBUTES_PERMUTATION_LOW)
+                .register(permutation_low_register)
                 .unwrap_or(0),
             input_attribute_register_map_high: self
-                .register(REG_GSH_ATTRIBUTES_PERMUTATION_HIGH)
+                .register(permutation_high_register)
                 .unwrap_or(0),
-            output_register_mask: self.register(REG_GSH_OUTMAP_MASK).unwrap_or(0) as u16,
-            program_upload_complete: self.register(REG_GSH_CODETRANSFER_END).unwrap_or(0) != 0,
+            output_register_mask: self.register(output_mask_register).unwrap_or(0) as u16,
+            program_upload_complete: if shared {
+                self.vertex_shader_program_ready
+            } else {
+                self.register(REG_GSH_CODETRANSFER_END).unwrap_or(0) != 0
+            },
         }
     }
 
@@ -1398,6 +1439,7 @@ impl Pica200 {
 
     /// Writes one complete internal register.
     pub fn write_register(&mut self, id: u16, value: u32) -> Result<(), PicaCommandError> {
+        let shared_configuration_before = self.geometry_shader_uses_shared_configuration();
         let Some(register) = self.registers.get_mut(usize::from(id)) else {
             return Err(PicaCommandError::InvalidRegister {
                 register: u32::from(id),
@@ -1410,6 +1452,7 @@ impl Pica200 {
         self.apply_geometry_shader_register_write(id);
         self.apply_lookup_register_write(id, 0xF);
         self.apply_draw_trigger_register_write(id, 0xF);
+        self.finish_geometry_shader_configuration_transition(shared_configuration_before);
         self.register_writes = self.register_writes.saturating_add(1);
         Ok(())
     }
@@ -1686,6 +1729,45 @@ impl Pica200 {
         }
     }
 
+    /// True while the vertex and geometry stages share the same shader-unit upload state.
+    ///
+    /// Azahar mirrors VSH uploads into the GSH setup only when USE_GS is No and
+    /// the exclusive-configuration bit is clear.
+    pub(crate) fn geometry_shader_uses_shared_configuration(&self) -> bool {
+        self.registers[usize::from(REG_USE_GEOMETRY_SHADER)] & 0x3 == 0
+            && self.registers[usize::from(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION)] & 1 == 0
+    }
+
+    fn mirror_vertex_shader_uploads_to_geometry_shader(&mut self) {
+        self.geometry_shader_code.copy_from_slice(&self.vertex_shader_code);
+        self.geometry_shader_code_uploaded
+            .copy_from_slice(&self.vertex_shader_code_uploaded);
+        self.geometry_shader_operand_descriptors
+            .copy_from_slice(&self.vertex_shader_operand_descriptors);
+        self.geometry_shader_operand_descriptors_uploaded
+            .copy_from_slice(&self.vertex_shader_operand_descriptors_uploaded);
+        self.geometry_shader_uniforms
+            .copy_from_slice(&self.vertex_shader_uniforms);
+        self.geometry_shader_uniforms_uploaded
+            .copy_from_slice(&self.vertex_shader_uniforms_uploaded);
+        self.geometry_shader_program_ready = self.vertex_shader_program_ready;
+    }
+
+    fn finish_geometry_shader_configuration_transition(&mut self, was_shared: bool) {
+        let is_shared = self.geometry_shader_uses_shared_configuration();
+        if was_shared == is_shared {
+            return;
+        }
+
+        if is_shared {
+            self.mirror_vertex_shader_uploads_to_geometry_shader();
+        } else {
+            // Stop treating the last mirrored VSH upload as a standalone GSH upload.
+            self.geometry_shader_program_ready =
+                self.registers[usize::from(REG_GSH_CODETRANSFER_END)] != 0;
+        }
+    }
+
     fn apply_vertex_shader_register_write(&mut self, id: u16) {
         if id == REG_VSH_CODETRANSFER_INDEX {
             self.registers[usize::from(id)] &= 0x0FFF;
@@ -1698,6 +1780,11 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.vertex_shader_code[index] = self.registers[usize::from(id)];
             self.vertex_shader_code_uploaded[index] = true;
+            if self.geometry_shader_uses_shared_configuration() {
+                self.geometry_shader_code[index] = self.vertex_shader_code[index];
+                self.geometry_shader_code_uploaded[index] = true;
+                self.geometry_shader_program_ready = false;
+            }
             self.registers[index_register] = ((index + 1) % VSH_CODE_TRANSFER_WORDS) as u32;
             self.vertex_shader_program_ready = false;
             return;
@@ -1705,6 +1792,9 @@ impl Pica200 {
 
         if id == REG_VSH_CODETRANSFER_END {
             self.vertex_shader_program_ready = self.registers[usize::from(id)] != 0;
+            if self.geometry_shader_uses_shared_configuration() {
+                self.geometry_shader_program_ready = self.vertex_shader_program_ready;
+            }
             return;
         }
 
@@ -1719,6 +1809,11 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.vertex_shader_operand_descriptors[index] = self.registers[usize::from(id)];
             self.vertex_shader_operand_descriptors_uploaded[index] = true;
+            if self.geometry_shader_uses_shared_configuration() {
+                self.geometry_shader_operand_descriptors[index] =
+                    self.vertex_shader_operand_descriptors[index];
+                self.geometry_shader_operand_descriptors_uploaded[index] = true;
+            }
             self.registers[index_register] = ((index + 1) % VSH_OPDESC_TRANSFER_WORDS) as u32;
             return;
         }
@@ -1758,6 +1853,10 @@ impl Pica200 {
                         .components
                     };
                     self.vertex_shader_uniforms_uploaded[index] = true;
+                    if self.geometry_shader_uses_shared_configuration() {
+                        self.geometry_shader_uniforms[index] = self.vertex_shader_uniforms[index];
+                        self.geometry_shader_uniforms_uploaded[index] = true;
+                    }
                 }
                 self.pending_uniform_words.clear();
                 let next_index = (index_value & 0xFF).saturating_add(1);
@@ -1942,11 +2041,13 @@ impl Pica200 {
                 } else {
                     words[cursor + 1 + parameter_index]
                 };
+                let shared_configuration_before = self.geometry_shader_uses_shared_configuration();
                 apply_byte_mask(&mut self.registers[register as usize], value, byte_mask);
                 self.apply_fixed_attribute_register_write(register as u16);
                 self.apply_vertex_shader_register_write(register as u16);
                 self.apply_geometry_shader_register_write(register as u16);
                 self.apply_lookup_register_write(register as u16, byte_mask);
+                self.finish_geometry_shader_configuration_transition(shared_configuration_before);
                 match observer.as_deref_mut() {
                     Some(on_draw) => {
                         if let Some(request) = self.capture_draw_trigger(register as u16, byte_mask)
@@ -3005,6 +3106,8 @@ mod tests {
     #[test]
     fn geometry_shader_registers_decode_input_routing_and_output_mask() {
         let mut gpu = Pica200::new();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
         gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 11 | (0x2A << 8) | (0x08 << 24))
             .unwrap();
         gpu.write_register(REG_GSH_ENTRYPOINT, 0x1234_5678).unwrap();
@@ -3033,6 +3136,8 @@ mod tests {
     #[test]
     fn geometry_shader_code_and_operand_descriptor_uploads_use_independent_fifos() {
         let mut gpu = Pica200::new();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
         gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0x0FFF)
             .unwrap();
         gpu.write_register(REG_GSH_CODETRANSFER_DATA0, 0x1122_3344)
@@ -3072,6 +3177,113 @@ mod tests {
         assert_eq!(gpu.geometry_shader_instruction(0), None);
         assert_eq!(gpu.geometry_shader_operand_descriptor(0), None);
         assert!(!gpu.geometry_shader_program_ready());
+    }
+
+    #[test]
+    fn shared_shader_configuration_mirrors_vertex_uploads_and_register_window() {
+        let mut gpu = Pica200::new();
+        assert!(gpu.geometry_shader_uses_shared_configuration());
+
+        gpu.write_register(REG_VSH_INPUTBUFFER_CONFIG, 2 | (0xA0 << 24))
+            .unwrap();
+        gpu.write_register(REG_VSH_ENTRYPOINT, 7).unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 0x7654_3210)
+            .unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, 0xFEDC_BA98)
+            .unwrap();
+        gpu.write_register(REG_VSH_OUTMAP_MASK, 0x8005).unwrap();
+
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 12).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0 + 7, 0xDEAD_BEEF)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_END, 1).unwrap();
+
+        gpu.write_register(REG_VSH_OPDESCS_INDEX, 5).unwrap();
+        gpu.write_register(REG_VSH_OPDESCS_DATA0 + 2, 0x1234_5678)
+            .unwrap();
+
+        gpu.write_register(REG_VSH_FLOATUNIFORM_INDEX, 0x8000_0009)
+            .unwrap();
+        gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0, 4.0f32.to_bits())
+            .unwrap();
+        gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + 1, 3.0f32.to_bits())
+            .unwrap();
+        gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + 2, 2.0f32.to_bits())
+            .unwrap();
+        gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + 3, 1.0f32.to_bits())
+            .unwrap();
+
+        gpu.write_register(REG_VSH_BOOLUNIFORM, 0xA55A).unwrap();
+        gpu.write_register(REG_VSH_INTUNIFORM_I0 + 2, 0x1234_5678)
+            .unwrap();
+
+        assert_eq!(gpu.geometry_shader_instruction(12), Some(0xDEAD_BEEF));
+        assert!(gpu.geometry_shader_program_ready());
+        assert_eq!(
+            gpu.geometry_shader_operand_descriptor(5),
+            Some(0x1234_5678)
+        );
+        assert_eq!(gpu.geometry_shader_uniform(9), Some([1.0, 2.0, 3.0, 4.0]));
+
+        let config = gpu.geometry_shader_config();
+        assert_eq!(config.input_attribute_count, 3);
+        assert_eq!(config.shader_mode_raw, 0xA0);
+        assert_eq!(config.entry_point, 7);
+        assert_eq!(config.input_attribute_register_map_low, 0x7654_3210);
+        assert_eq!(config.input_attribute_register_map_high, 0xFEDC_BA98);
+        assert_eq!(config.output_register_mask, 0x8005);
+        assert!(config.program_upload_complete);
+        assert_eq!(gpu.geometry_shader_program().config(), config);
+    }
+
+    #[test]
+    fn shared_shader_configuration_is_disabled_for_exclusive_or_active_geometry() {
+        for (exclusive, use_geometry_shader) in [(1, 0), (0, 2)] {
+            let mut gpu = Pica200::new();
+            gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, exclusive)
+                .unwrap();
+            gpu.write_register(REG_USE_GEOMETRY_SHADER, use_geometry_shader)
+                .unwrap();
+            assert!(!gpu.geometry_shader_uses_shared_configuration());
+
+            gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 4).unwrap();
+            gpu.write_register(REG_VSH_CODETRANSFER_DATA0, 0xCAFE_BABE)
+                .unwrap();
+            gpu.write_register(REG_VSH_CODETRANSFER_END, 1).unwrap();
+
+            assert_eq!(gpu.vertex_shader_instruction(4), Some(0xCAFE_BABE));
+            assert_eq!(gpu.geometry_shader_instruction(4), None);
+            assert!(!gpu.geometry_shader_program_ready());
+        }
+    }
+
+    #[test]
+    fn shader_unit_mode_transitions_restore_dedicated_geometry_upload_state() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 3).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, 0x1111_2222)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_END, 1).unwrap();
+        assert_eq!(gpu.geometry_shader_instruction(3), Some(0x1111_2222));
+        assert!(gpu.geometry_shader_program_ready());
+
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
+        assert!(!gpu.geometry_shader_program_ready());
+        assert_eq!(gpu.geometry_shader_config().shader_mode_raw, 0);
+
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 9).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0 + 5, 0x3333_4444)
+            .unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_END, 1).unwrap();
+        assert_eq!(gpu.geometry_shader_instruction(9), Some(0x3333_4444));
+        assert!(gpu.geometry_shader_program_ready());
+
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 0)
+            .unwrap();
+        assert!(gpu.geometry_shader_uses_shared_configuration());
+        assert_eq!(gpu.geometry_shader_instruction(3), Some(0x1111_2222));
+        assert!(gpu.geometry_shader_program_ready());
     }
 
     #[test]
