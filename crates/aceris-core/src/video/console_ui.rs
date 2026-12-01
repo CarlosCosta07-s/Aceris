@@ -756,7 +756,15 @@ impl<'a> Canvas<'a> {
     /// Fills a rounded rectangle with a heavily blurred, darkened enlargement
     /// of `icon`, used as procedural cover art behind the crisp icon.
     #[allow(clippy::too_many_arguments)]
-    pub fn image_backdrop(&mut self, icon: &CardImage<'_>, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    pub fn image_backdrop(
+        &mut self,
+        icon: &CardImage<'_>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+    ) {
         const GRID: usize = 4;
         let (iw, ih) = (icon.width as usize, icon.height as usize);
         if iw < GRID || ih < GRID || icon.pixels_rgba8.len() < iw * ih * 4 {
