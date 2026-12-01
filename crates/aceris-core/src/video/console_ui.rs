@@ -1346,8 +1346,6 @@ pub fn draw_hints(canvas: &mut Canvas, hints: &[Hint], input: InputMethod, focus
 // Cards
 // ---------------------------------------------------------------------------
 
-/// What a shelf or grid card shows.
-#[derive(Clone, Debug)]
 /// Borrowed, decoded cover artwork. Keeping the pixels borrowed avoids copying
 /// every game's SMDH icon on every launcher frame.
 #[derive(Clone, Copy, Debug)]
@@ -1357,6 +1355,8 @@ pub struct CardImage<'a> {
     pub pixels_rgba8: &'a [u8],
 }
 
+/// What a shelf or grid card shows.
+#[derive(Clone, Debug)]
 pub enum CardContent<'a> {
     Game {
         title: &'a str,
