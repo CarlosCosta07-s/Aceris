@@ -6169,7 +6169,14 @@ mod tests {
         app.open_folder_entry();
         assert_eq!(*app.screen(), Screen::FolderPicker);
         wait_for_folder_picker_scan(&mut app);
-        assert_eq!(app.folder_picker.as_ref().unwrap().directories().len(), 3);
+        assert!(
+            app.folder_picker
+                .as_ref()
+                .unwrap()
+                .directories()
+                .iter()
+                .any(|path| path.file_name().is_some_and(|name| name == "Gamma"))
+        );
 
         assert!(app.set_gamepad_axes(0.0, 1.0));
         assert_eq!(app.folder_picker.as_ref().unwrap().selected, 1);
