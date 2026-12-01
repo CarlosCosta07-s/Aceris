@@ -6,6 +6,7 @@
 
 pub mod font;
 pub mod frontend;
+pub mod console_ui;
 pub mod intro;
 pub mod layout_preferences;
 mod lcd;
