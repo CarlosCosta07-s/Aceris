@@ -3340,10 +3340,8 @@ impl App {
         if let Some(cancellation) = self.folder_picker_scan_cancel.take() {
             cancellation.store(true, Ordering::Relaxed);
         }
-        self.folder_picker_scan_receiver = None;
         self.folder_picker_scan_generation =
             self.folder_picker_scan_generation.wrapping_add(1);
-        self.folder_picker_scan_receiver = None;
         self.folder_picker_tap = None;
         self.folder_picker_purpose = FolderPickerPurpose::Library;
         self.gamepad_home_navigation = 0;
