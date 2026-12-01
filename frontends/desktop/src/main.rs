@@ -652,7 +652,15 @@ fn browse_library(
                     library.backspace_search();
                 }
                 window::WindowEvent::Text(character) => {
-                    library.input_search_char(character);
+                    if let Some(result) = library.activate_home_keyboard_shortcut(
+                        character,
+                        window::CANVAS_WIDTH as u32,
+                        window::CANVAS_HEIGHT as u32,
+                    ) {
+                        activate = result == ClickResult::Activated;
+                    } else {
+                        library.input_search_char(character);
+                    }
                 }
                 window::WindowEvent::Key(window::Key::Up) => library.move_selection_responsive(
                     -1,
