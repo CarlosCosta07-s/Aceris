@@ -3406,7 +3406,10 @@ impl Library {
     }
 
     fn home_first_visible(&self, visible_cards: usize) -> usize {
-        let count = self.home_entries().len();
+        self.home_first_visible_for_count(self.home_entries().len(), visible_cards)
+    }
+
+    fn home_first_visible_for_count(&self, count: usize, visible_cards: usize) -> usize {
         if count <= visible_cards {
             return 0;
         }
@@ -5856,7 +5859,10 @@ impl Library {
         self.render_console_background(frame, width, height, scale, logical_height, background);
 
         let entries = self.home_entries();
-        let first_visible = self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS);
+        let first_visible = self.home_first_visible_for_count(
+            entries.len(),
+            super::console_ui::geometry::VISIBLE_CARDS,
+        );
         let visible_entries = entries
             .iter()
             .skip(first_visible)
