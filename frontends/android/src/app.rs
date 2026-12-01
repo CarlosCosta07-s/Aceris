@@ -1208,7 +1208,7 @@ impl App {
         };
         let gamepad_axis_settings =
             GamepadAxisSettings::load_for_context(&settings_directory, None, None);
-        Self {
+        let mut app = Self {
             games_dir: games_dir_owned,
             screen: Screen::Intro { frame: 0 },
             library,
