@@ -6433,7 +6433,6 @@ impl Library {
             width,
             height,
             scale,
-            logical_height,
             self.page,
             (self.home_focus == HomeFocus::Navigation).then_some(self.home_navigation_selected),
         );
@@ -7147,7 +7146,6 @@ impl Library {
             width,
             height,
             scale,
-            logical_height,
             LibraryPage::Settings,
             None,
         );
@@ -11910,7 +11908,6 @@ fn render_console_sidebar(
     width: u32,
     height: u32,
     scale: f32,
-    logical_height: f32,
     page: LibraryPage,
     focused_slot: Option<usize>,
 ) {
@@ -11933,7 +11930,7 @@ fn render_console_sidebar(
             focused: focused_slot,
         },
     );
-    let _ = logical_height;
+
 }
 
 fn render_console_game_card(
