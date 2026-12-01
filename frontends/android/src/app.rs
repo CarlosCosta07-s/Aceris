@@ -5877,7 +5877,7 @@ mod tests {
             app.library
                 .custom_wallpaper_directory()
                 .map(Path::to_path_buf),
-            Some(wallpaper_directory)
+            Some(fs::canonicalize(&wallpaper_directory).unwrap())
         );
         assert_eq!(*app.screen(), Screen::Library);
         fs::remove_dir_all(directory).ok();
