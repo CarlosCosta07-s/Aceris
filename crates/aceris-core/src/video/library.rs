@@ -15889,6 +15889,31 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn launcher_hint_input_mode_tracks_the_active_frontend_device() {
+        let mut library = library(1);
+        #[cfg(target_os = "android")]
+        assert_eq!(
+            library.input_method(),
+            super::super::console_ui::InputMethod::Touch
+        );
+        #[cfg(not(target_os = "android"))]
+        assert_eq!(
+            library.input_method(),
+            super::super::console_ui::InputMethod::Keyboard
+        );
+
+        for mode in [
+            super::super::console_ui::InputMethod::Gamepad,
+            super::super::console_ui::InputMethod::Mouse,
+            super::super::console_ui::InputMethod::Touch,
+            super::super::console_ui::InputMethod::Keyboard,
+        ] {
+            library.set_input_method(mode);
+            assert_eq!(library.input_method(), mode);
+        }
+    }
+
+    #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
         library.select_page(LibraryPage::Home);
