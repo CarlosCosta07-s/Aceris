@@ -15989,6 +15989,20 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn console_home_view_shortcut_opens_the_collection_in_list_mode() {
+        let mut library = library(1);
+        library.select_page(LibraryPage::Home);
+        assert!(!library.is_list_view());
+
+        assert_eq!(
+            library.activate_home_keyboard_shortcut('v', 1000, 562),
+            Some(ClickResult::Ignored)
+        );
+        assert_eq!(library.page(), LibraryPage::Games);
+        assert!(library.is_list_view());
+    }
+
+    #[test]
     fn console_home_keyboard_shortcuts_yield_to_search_when_search_is_focused() {
         let mut library = library(1);
         library.select_page(LibraryPage::Games);
