@@ -15973,12 +15973,7 @@ mod virtual_control_profile_tests {
 
         let (x, y, w, h) = rects[2];
         assert_eq!(
-            library.click_responsive(
-                (x + w * 0.5) as i32,
-                (y + h * 0.5) as i32,
-                1000,
-                562,
-            ),
+            library.click_responsive((x + w * 0.5) as i32, (y + h * 0.5) as i32, 1000, 562,),
             ClickResult::Ignored
         );
         assert_eq!(library.page(), LibraryPage::Settings);
