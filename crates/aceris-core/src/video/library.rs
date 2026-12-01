@@ -14805,11 +14805,12 @@ mod tests {
             "the translucent icon rail should shade the gradient behind it"
         );
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
-        let settings_badge_is_red = ((settings_y as i32 - 22)..(settings_y as i32 + 22))
-            .any(|y| (16..60).any(|x| pixel(x, y as usize) == &brand::rgb(brand::ACCENT_RED)));
+        let settings_icon_uses_active_foreground =
+            ((settings_y as i32 - 13)..(settings_y as i32 + 13))
+                .any(|y| (26..50).any(|x| pixel(x, y as usize) == &brand::rgb(brand::TEXT)));
         assert!(
-            settings_badge_is_red,
-            "the active Settings badge should use the brand red"
+            settings_icon_uses_active_foreground,
+            "the active Settings icon should use the bright foreground"
         );
 
         // The console rail routes to the Games section and back to Settings.
