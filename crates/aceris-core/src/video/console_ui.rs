@@ -19,6 +19,8 @@ pub enum InputMethod {
     #[default]
     Keyboard,
     Gamepad,
+    /// A desktop pointer or mouse click. Uses the same action pills as touch.
+    Mouse,
     Touch,
 }
 
@@ -297,20 +299,13 @@ pub fn hint_rects(
         let w = match input {
             InputMethod::Gamepad => 22.0 + label,
             InputMethod::Keyboard => key_cap_width(hint.action.keyboard_label()) + 8.0 + label,
-            InputMethod::Touch => label + 36.0,
+            InputMethod::Mouse | InputMethod::Touch => label + 36.0,
         };
-        let h = if input == InputMethod::Touch {
-            38.0
-        } else {
-            26.0
-        };
+        let pointer_hints = matches!(input, InputMethod::Mouse | InputMethod::Touch);
+        let h = if pointer_hints { 38.0 } else { 26.0 };
         right -= w;
         rects[index] = (right, baseline - h * 0.5 - 5.0, w, h);
-        right -= if input == InputMethod::Touch {
-            10.0
-        } else {
-            26.0
-        };
+        right -= if pointer_hints { 10.0 } else { 26.0 };
     }
     rects
 }
@@ -1325,7 +1320,7 @@ pub fn draw_hints(canvas: &mut Canvas, hints: &[Hint], input: InputMethod, focus
                     &hint.label,
                 );
             }
-            InputMethod::Touch => {
+            InputMethod::Mouse | InputMethod::Touch => {
                 canvas.shadow(x, y, w, h, h * 0.5, 6.0, 2.0, 0.35);
                 canvas.rect(
                     x,
@@ -2458,6 +2453,14 @@ mod tests {
         );
         assert_eq!(HintAction::Confirm.gamepad_label(), "A");
         assert_eq!(HintAction::Confirm.keyboard_label(), "Enter");
+    }
+
+    #[test]
+    fn mouse_and_touch_share_pointer_sized_command_hints() {
+        let hints = vec![Hint::new(HintAction::Confirm, "Jogar")];
+        let mouse = hint_rects(&hints, InputMethod::Mouse, 562.0);
+        let touch = hint_rects(&hints, InputMethod::Touch, 562.0);
+        assert_eq!(mouse, touch);
     }
 
     #[test]
