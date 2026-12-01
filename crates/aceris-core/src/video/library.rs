@@ -5856,22 +5856,28 @@ impl Library {
         self.render_console_background(frame, width, height, scale, logical_height, background);
 
         let entries = self.home_entries();
-        let mut cards = Vec::with_capacity(entries.len().max(1));
-        for entry in &entries {
+        let first_visible = self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS);
+        let visible_entries = entries
+            .iter()
+            .skip(first_visible)
+            .take(super::console_ui::geometry::VISIBLE_CARDS);
+        let mut cards = Vec::with_capacity(
+            visible_entries.len().max(usize::from(entries.is_empty())),
+        );
+        for entry in visible_entries {
             let extension = entry
                 .path
                 .extension()
                 .and_then(|value| value.to_str())
                 .unwrap_or("3ds")
                 .to_ascii_uppercase();
-            let icon =
-                self.cover_images
-                    .get(&entry.path)
-                    .map(|cover| super::console_ui::CardImage {
-                        width: cover.width,
-                        height: cover.height,
-                        pixels_rgba8: &cover.pixels_rgba8,
-                    });
+            let icon = self.cover_images.get(&entry.path).map(|cover| {
+                super::console_ui::CardImage {
+                    width: cover.width,
+                    height: cover.height,
+                    pixels_rgba8: &cover.pixels_rgba8,
+                }
+            });
             cards.push(super::console_ui::CardContent::Game {
                 title: &entry.title,
                 extension,
@@ -5883,8 +5889,8 @@ impl Library {
             cards.push(super::console_ui::CardContent::Import);
         }
 
-        let selected = self.selected.min(entries.len().saturating_sub(1));
-        let selected_entry = entries.get(selected).copied();
+        let selected_entry = entries.get(self.selected).copied();
+        let selected_card = self.selected.saturating_sub(first_visible);
         let header_meta = selected_entry.map_or_else(String::new, |entry| {
             let extension = entry
                 .path
@@ -5921,12 +5927,13 @@ impl Library {
             clock: None,
             battery: None,
         };
+        let selected_visible = selected_entry.is_some() && selected_card < cards.len();
         let view = super::console_ui::HomeView {
             cards,
-            first_visible: self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS),
-            focused_card: (self.home_focus == HomeFocus::Games && selected_entry.is_some())
-                .then_some(selected),
-            header_card: selected_entry.map(|_| selected),
+            first_visible: 0,
+            focused_card: (self.home_focus == HomeFocus::Games && selected_visible)
+                .then_some(selected_card),
+            header_card: selected_visible.then_some(selected_card),
             header_meta,
             rail,
             hints,
