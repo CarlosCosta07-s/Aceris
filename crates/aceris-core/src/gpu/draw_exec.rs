@@ -246,9 +246,6 @@ impl std::fmt::Display for PicaDrawExecError {
             Self::GeometryModeRequired => {
                 formatter.write_str("PICA geometry draw requires geometry primitive mode")
             }
-            Self::GeometryModeRequired => {
-                formatter.write_str("PICA geometry draw requires geometry primitive mode")
-            }
             Self::ShaderRegisterOutOfRange { register } => {
                 write!(formatter, "shader register v{register} does not exist")
             }
