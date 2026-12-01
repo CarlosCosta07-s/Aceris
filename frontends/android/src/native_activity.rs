@@ -1971,7 +1971,7 @@ fn render(
     // before releasing the reference.
     let shared = lock(&host.shared);
     let window = shared.window;
-    if window.is_null() {
+    if !shared.resumed || window.is_null() {
         gpu_presenter.take();
         *gpu_window = Raw::default();
         *attempted_gpu_window = Raw::default();
