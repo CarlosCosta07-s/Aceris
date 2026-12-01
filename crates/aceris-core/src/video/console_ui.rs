@@ -1209,7 +1209,7 @@ pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputM
     let icon = match input {
         InputMethod::Gamepad => Icon::Gamepad,
         InputMethod::Keyboard => Icon::Keyboard,
-        InputMethod::Touch => Icon::Touch,
+        InputMethod::Mouse | InputMethod::Touch => Icon::Touch,
     };
     draw_icon(
         canvas,
