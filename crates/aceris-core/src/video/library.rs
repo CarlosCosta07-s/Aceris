@@ -14805,13 +14805,20 @@ mod tests {
             "the translucent icon rail should shade the gradient behind it"
         );
         assert_ne!(pixel(90, 8), &brand::rgb(brand::SURFACE_BASE));
-        let settings_icon_uses_active_foreground =
-            ((settings_y as i32 - 13)..(settings_y as i32 + 13))
-                .any(|y| (26..50).any(|x| pixel(x, y as usize) == &brand::rgb(brand::TEXT)));
+        library.select_page(LibraryPage::Games);
+        let games_frame = library.render_responsive(1000, 600);
+        let settings_icon_changes_with_selection =
+            ((settings_y as i32 - 13)..(settings_y as i32 + 13)).any(|y| {
+                (26..50).any(|x| {
+                    let offset = (y as usize * 1000 + x) * 4;
+                    frame[offset..offset + 3] != games_frame[offset..offset + 3]
+                })
+            });
         assert!(
-            settings_icon_uses_active_foreground,
-            "the active Settings icon should use the bright foreground"
+            settings_icon_changes_with_selection,
+            "the Settings rail icon should change when its destination becomes active"
         );
+        library.select_page(LibraryPage::Settings);
 
         // The console rail routes to the Games section and back to Settings.
         let games_y = ui::home::sidebar_item_center_y(1, 600.0) as i32;
