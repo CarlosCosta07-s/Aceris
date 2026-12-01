@@ -1379,13 +1379,24 @@ fn take_window_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
+fn native_window_identity_changed(
+    previous_window: Raw,
+    previous_generation: u64,
+    current_window: Raw,
+    current_generation: u64,
+) -> bool {
+    previous_window != current_window || previous_generation != current_generation
+}
+
 fn reset_after_native_window_change(
     gpu_presenter: &mut Option<AndroidGpuPresenter>,
     gpu_window: &mut Raw,
+    gpu_window_generation: &mut u64,
     attempted_gpu_window: &mut Raw,
     size: &mut (u32, u32),
     cpu_geometry_size: &mut (u32, u32),
     next_frame: &mut Instant,
+    current_generation: u64,
 ) {
     android_log(
         ANDROID_LOG_INFO,
@@ -1393,6 +1404,7 @@ fn reset_after_native_window_change(
     );
     gpu_presenter.take();
     *gpu_window = Raw::default();
+    *gpu_window_generation = current_generation;
     *attempted_gpu_window = Raw::default();
     *size = (0, 0);
     *cpu_geometry_size = (0, 0);
@@ -1468,6 +1480,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut size = (0u32, 0u32);
     let mut gpu_presenter: Option<AndroidGpuPresenter> = None;
     let mut gpu_window = Raw::default();
+    let mut gpu_window_generation = 0u64;
     let mut attempted_gpu_window = Raw::default();
     let mut cpu_geometry_size = (0u32, 0u32);
     let mut next_frame = Instant::now();
@@ -1515,10 +1528,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_native_window_change(
                 &mut gpu_presenter,
                 &mut gpu_window,
+                &mut gpu_window_generation,
                 &mut attempted_gpu_window,
                 &mut size,
                 &mut cpu_geometry_size,
                 &mut next_frame,
+                window_generation,
             );
         }
         if !resumed {
@@ -1587,10 +1602,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_native_window_change(
                 &mut gpu_presenter,
                 &mut gpu_window,
+                &mut gpu_window_generation,
                 &mut attempted_gpu_window,
                 &mut size,
                 &mut cpu_geometry_size,
                 &mut next_frame,
+                window_generation,
             );
         }
         if !resumed {
@@ -1654,6 +1671,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 &mut size,
                 &mut gpu_presenter,
                 &mut gpu_window,
+                &mut gpu_window_generation,
                 &mut attempted_gpu_window,
                 &mut cpu_geometry_size,
                 &mut performance_monitor,
@@ -1760,6 +1778,14 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn native_window_identity_changes_when_generation_changes_but_pointer_is_reused() {
+        let window = Raw(0x1234);
+        assert!(!native_window_identity_changed(window, 8, window, 8));
+        assert!(native_window_identity_changed(window, 8, window, 10));
+        assert!(native_window_identity_changed(window, 8, Raw(0x5678), 8));
+    }
 
     #[test]
     fn window_generation_detects_recreation_even_when_the_native_handle_is_reused() {
@@ -2047,6 +2073,7 @@ fn render(
     size: &mut (u32, u32),
     gpu_presenter: &mut Option<AndroidGpuPresenter>,
     gpu_window: &mut Raw,
+    gpu_window_generation: &mut u64,
     attempted_gpu_window: &mut Raw,
     cpu_geometry_size: &mut (u32, u32),
     performance_monitor: &mut Option<FramePerformanceMonitor>,
@@ -2059,7 +2086,9 @@ fn render(
     // before releasing the reference.
     let shared = lock(&host.shared);
     let window = shared.window;
+    let window_generation = shared.window_generation;
     if !shared.resumed || window.is_null() {
+        *gpu_window_generation = window_generation;
         gpu_presenter.take();
         *gpu_window = Raw::default();
         *attempted_gpu_window = Raw::default();
@@ -2067,10 +2096,17 @@ fn render(
         *cpu_geometry_size = (0, 0);
         return false;
     }
-    if *gpu_window != window {
-        // Rotation, pause/resume, or surface recreation can replace ANativeWindow.
+    if native_window_identity_changed(
+        *gpu_window,
+        *gpu_window_generation,
+        window,
+        window_generation,
+    ) {
+        // A new generation can reuse the same raw pointer, so pointer equality
+        // alone is not enough to establish that the WGPU surface is still valid.
         gpu_presenter.take();
         *gpu_window = window;
+        *gpu_window_generation = window_generation;
         *attempted_gpu_window = Raw::default();
         *size = (0, 0);
         *cpu_geometry_size = (0, 0);
