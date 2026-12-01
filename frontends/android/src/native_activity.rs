@@ -209,6 +209,7 @@ struct Shared {
     window: Raw,
     queue: Raw,
     resumed: bool,
+    pause_generation: u64,
     destroyed: bool,
     looper: Raw,
 }
@@ -1078,7 +1079,10 @@ unsafe extern "C" fn on_resume(_activity: *mut NativeActivity) {
 }
 
 unsafe extern "C" fn on_pause(_activity: *mut NativeActivity) {
-    update_shared(|shared| shared.resumed = false);
+    update_shared(|shared| {
+        shared.resumed = false;
+        shared.pause_generation = shared.pause_generation.wrapping_add(1);
+    });
 }
 
 unsafe extern "C" fn on_destroy(activity: *mut NativeActivity) {
@@ -1356,6 +1360,38 @@ fn run_startup_probe_thread(host: &Host, games_dir: PathBuf) {
     lock(&host.shared).looper = Raw::default();
 }
 
+fn take_pause_generation_change(observed: &mut u64, current: u64) -> bool {
+    if *observed == current {
+        return false;
+    }
+    *observed = current;
+    true
+}
+
+fn reset_after_activity_pause(
+    app: &mut App,
+    pointer_scratch: &mut Vec<Pointer>,
+    gpu_presenter: &mut Option<AndroidGpuPresenter>,
+    gpu_window: &mut Raw,
+    attempted_gpu_window: &mut Raw,
+    size: &mut (u32, u32),
+    cpu_geometry_size: &mut (u32, u32),
+    next_frame: &mut Instant,
+) {
+    android_log(
+        ANDROID_LOG_INFO,
+        "Activity paused; releasing graphics surface for safe resume",
+    );
+    gpu_presenter.take();
+    *gpu_window = Raw::default();
+    *attempted_gpu_window = Raw::default();
+    *size = (0, 0);
+    *cpu_geometry_size = (0, 0);
+    pointer_scratch.clear();
+    app.on_pause();
+    *next_frame = Instant::now() + FRAME_INTERVAL;
+}
+
 /// The app thread: owns the emulator, input-queue attachment and rendering.
 fn run_app_thread(host: &Host, games_dir: PathBuf) {
     android_log(ANDROID_LOG_INFO, "Application worker entered");
@@ -1410,16 +1446,17 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     // while the prompt is visible.
     let mut storage_checked_resumed = false;
     let mut last_storage_check = Instant::now();
-    let mut was_resumed = false;
+    let mut observed_pause_generation = 0u64;
 
     loop {
-        let (window, queue, resumed, destroyed) = {
+        let (window, queue, resumed, destroyed, pause_generation) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
                 shared.queue,
                 shared.resumed,
                 shared.destroyed,
+                shared.pause_generation,
             )
         };
         if destroyed {
@@ -1427,24 +1464,20 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             break;
         }
 
-        // Android may keep the same ANativeWindow pointer while its EGL/Vulkan
-        // context is discarded in the background. Treat every Activity pause
-        // as a graphics lifecycle boundary so the presenter is rebuilt on resume.
-        if was_resumed && !resumed {
-            android_log(
-                ANDROID_LOG_INFO,
-                "Activity paused; releasing graphics surface for safe resume",
+        // A monotonically increasing pause generation catches quick
+        // pause/resume pairs that a single resumed snapshot could miss.
+        if take_pause_generation_change(&mut observed_pause_generation, pause_generation) {
+            reset_after_activity_pause(
+                &mut app,
+                &mut pointer_scratch,
+                &mut gpu_presenter,
+                &mut gpu_window,
+                &mut attempted_gpu_window,
+                &mut size,
+                &mut cpu_geometry_size,
+                &mut next_frame,
             );
-            gpu_presenter.take();
-            gpu_window = Raw::default();
-            attempted_gpu_window = Raw::default();
-            size = (0, 0);
-            cpu_geometry_size = (0, 0);
-            pointer_scratch.clear();
-            app.on_pause();
-            next_frame = Instant::now() + FRAME_INTERVAL;
         }
-        was_resumed = resumed;
         if !resumed {
             storage_checked_resumed = false;
         }
@@ -1477,6 +1510,38 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             Duration::from_millis(250)
         };
         poll_looper(wait, &mut app, attached_queue, &mut pointer_scratch);
+
+        // Looper polling can process a pause callback. Refresh the shared
+        // lifecycle state before audio or rendering so this iteration cannot
+        // present another frame using the pre-poll Activity state.
+        let (window, resumed, destroyed, pause_generation) = {
+            let shared = lock(&host.shared);
+            (
+                shared.window,
+                shared.resumed,
+                shared.destroyed,
+                shared.pause_generation,
+            )
+        };
+        if destroyed {
+            gpu_presenter.take();
+            break;
+        }
+        if take_pause_generation_change(&mut observed_pause_generation, pause_generation) {
+            reset_after_activity_pause(
+                &mut app,
+                &mut pointer_scratch,
+                &mut gpu_presenter,
+                &mut gpu_window,
+                &mut attempted_gpu_window,
+                &mut size,
+                &mut cpu_geometry_size,
+                &mut next_frame,
+            );
+        }
+        if !resumed {
+            storage_checked_resumed = false;
+        }
 
         // Pause also when the Activity is backgrounded, so queued game audio
         // cannot continue playing behind another app or after the screen closes.
@@ -1638,6 +1703,36 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
 }
 
 /// Waits up to `timeout` for looper events and drains pending input.
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn pause_generation_detects_pause_even_when_activity_resumes_before_poll_returns() {
+        let mut shared = Shared::default();
+        let mut observed = 0;
+
+        assert!(!take_pause_generation_change(
+            &mut observed,
+            shared.pause_generation
+        ));
+
+        shared.resumed = false;
+        shared.pause_generation = shared.pause_generation.wrapping_add(1);
+        shared.resumed = true;
+
+        assert!(shared.resumed, "the test models a completed rapid resume");
+        assert!(take_pause_generation_change(
+            &mut observed,
+            shared.pause_generation
+        ));
+        assert!(!take_pause_generation_change(
+            &mut observed,
+            shared.pause_generation
+        ));
+    }
+}
+
 fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &mut Vec<Pointer>) {
     let mut first = true;
     loop {
