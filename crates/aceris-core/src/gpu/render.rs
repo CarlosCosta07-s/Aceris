@@ -711,10 +711,10 @@ mod tests {
     #[test]
     fn geometry_shader_draw_emits_pixels_through_the_full_pipeline() {
         use crate::gpu::{
-            REG_GEOSTAGE_RESERVED_253, REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END,
-            REG_GSH_CODETRANSFER_INDEX, REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG,
-            REG_GSH_ATTRIBUTES_PERMUTATION_LOW, REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX,
-            REG_GSH_OUTMAP_MASK, REG_GS_CONFIG, REG_PRIMITIVE_CONFIG, REG_USE_GEOMETRY_SHADER,
+            REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_END, REG_GSH_CODETRANSFER_INDEX,
+            REG_GSH_ENTRYPOINT, REG_GSH_INPUTBUFFER_CONFIG, REG_GSH_ATTRIBUTES_PERMUTATION_LOW,
+            REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX, REG_GSH_OUTMAP_MASK, REG_GS_CONFIG,
+            REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, REG_PRIMITIVE_CONFIG, REG_USE_GEOMETRY_SHADER,
             REG_VSH_OUTMAP_TOTAL1,
         };
 
@@ -759,6 +759,8 @@ mod tests {
         gpu.write_register(REG_VSH_OUTMAP_TOTAL1, 0).unwrap();
 
         gpu.write_register(REG_USE_GEOMETRY_SHADER, 2).unwrap();
+        gpu.write_register(REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
         gpu.write_register(REG_GS_CONFIG, 0).unwrap();
         gpu.write_register(REG_GSH_INPUTBUFFER_CONFIG, 2 | (0x08 << 24))
             .unwrap();
@@ -826,7 +828,6 @@ mod tests {
         assert!(report.pixels_written >= 28, "{report:?}");
         assert_eq!(rasterizer.color_at(1, 6), Some([200, 100, 50, 255]));
         assert_eq!(rasterizer.color_at(6, 1), Some(CLEAR));
-        let _ = REG_GEOSTAGE_RESERVED_253;
     }
 
     // ---- render session / command-list integration ----
