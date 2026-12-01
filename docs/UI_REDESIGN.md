@@ -2,6 +2,16 @@
 
 Status: approved direction; implementation is incremental and must be validated on desktop and Android.
 
+## Implementation checkpoint — 2026-12-01
+
+The console-style Home is now connected to the live shared library renderer on the `main` branch. The Home obtains game titles, container extensions, favorite state and cached cover artwork directly from the existing library model. Cover pixel buffers are borrowed from the cache instead of copied into new image objects for every frame.
+
+The same NavigationRail renderer and shared geometry are used by Home, collection pages and Settings. The Home shelf uses the renderer's own card geometry for pointer/touch hit testing, and its command hints are connected to the existing launch, favorite, Settings, view-mode and folder-import actions. The collection and Settings renderers, existing Android folder picker, persistence formats and desktop folder dialog remain in place.
+
+Regression tests now cover Home frame rendering, selecting and activating shelf cards, favorite and Settings shortcuts, the empty-library import action, and shared rail geometry. The previous Home renderer remains in the source as a temporary fallback until visual validation on desktop and a physical Android device is complete.
+
+**Validation status:** Android ARM64 compilation passed on an earlier integration checkpoint before the shared rail adapter and final shortcut tests. The latest CI and Android APK workflows are queued/in progress; this checkpoint is not yet marked green. No physical Android installation or visual test is claimed.
+
 ## Product direction
 
 Rebuild the Aceris application UI from the ground up as a polished console-style library and launcher. The user-provided, unofficial console concept mockup is the direct composition target for the Home screen. Carlos explicitly authorized a close one-to-one recreation of its arrangement and proportions, changing the navigation glyphs to original Aceris symbols. The image is a conceptual reference, not an official console interface.
