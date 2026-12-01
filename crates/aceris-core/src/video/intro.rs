@@ -212,6 +212,7 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
     let red_dark = rgb(brand::ACCENT_RED_DARK);
     let green = rgb(brand::ACCENT_GREEN);
     let green_light = rgb(brand::ACCENT_GREEN_LIGHT);
+    let text = rgb(brand::TEXT);
 
     let fade_in = (f / 12.0).clamp(0.0, 1.0);
     let fade_out = 1.0 - ((f - FADE_START) / (SOURCE_LAST_FRAME - FADE_START)).clamp(0.0, 1.0);
