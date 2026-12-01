@@ -1702,6 +1702,19 @@ impl App {
         self.apply_game_input();
     }
 
+    /// Releases physical-controller state after Android cancels its joystick
+    /// motion stream, without disturbing keyboard or touchscreen input.
+    pub fn release_gamepad_inputs(&mut self) {
+        self.gamepad_button_mask = 0;
+        self.gamepad_trigger_axis_mask = 0;
+        self.gamepad_home_navigation = 0;
+        self.folder_picker_navigation_repeat_at = None;
+        if let Some(system) = self.system.as_mut() {
+            system.input_mut().set_circle_pad(0, 0);
+        }
+        self.apply_game_input();
+    }
+
     /// Applies the primary physical gamepad stick to the emulated Circle Pad.
     ///
     /// Android reports positive Y when the physical stick moves down; the 3DS
@@ -5043,6 +5056,41 @@ mod tests {
             app.system.as_mut().unwrap().input_mut().snapshot().touch,
             None
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_physical_gamepad_stream_releases_only_gamepad_input() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::Game;
+        app.system = Some({
+            let mut system = System::new();
+            system.enable_guest_gpu_rendering();
+            system
+        });
+
+        assert!(app.key(96, true)); // Keyboard A remains held after controller cancellation.
+        assert!(app.gamepad_key(97, true));
+        app.gamepad_trigger_axis_mask = u16::MAX;
+        app.gamepad_home_navigation = GAMEPAD_HOME_NAV_RIGHT;
+        app.folder_picker_navigation_repeat_at = Some(Instant::now());
+        assert!(app.set_gamepad_axes(1.0, 0.0));
+
+        let before = app.system.as_mut().unwrap().input_mut().snapshot();
+        assert_eq!(before.held & (pad::A | pad::B), pad::A | pad::B);
+        assert_ne!(before.circle_pad, (0, 0));
+
+        app.release_gamepad_inputs();
+
+        assert_eq!(app.gamepad_button_mask, 0);
+        assert_eq!(app.gamepad_trigger_axis_mask, 0);
+        assert_eq!(app.gamepad_home_navigation, 0);
+        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        let after = app.system.as_mut().unwrap().input_mut().snapshot();
+        assert_eq!(after.held, pad::A);
+        assert_eq!(after.released & pad::B, pad::B);
+        assert_eq!(after.circle_pad, (0, 0));
+
         fs::remove_dir_all(dir).ok();
     }
 
