@@ -16090,5 +16090,4 @@ mod virtual_control_profile_tests {
         );
         assert_eq!(library.page(), LibraryPage::Settings);
     }
-
 }
