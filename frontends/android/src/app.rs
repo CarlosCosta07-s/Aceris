@@ -5879,6 +5879,25 @@ mod tests {
     }
 
     #[test]
+    fn closing_folder_picker_cancels_pending_wallpaper_load() {
+        let (mut app, directory) = app_with_games(0);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let cancellation = Arc::new(AtomicBool::new(false));
+        app.wallpaper_picker_load_cancel = Some(Arc::clone(&cancellation));
+        app.wallpaper_picker_load_receiver = Some(receiver);
+        app.wallpaper_picker_load_generation = 7;
+
+        app.close_folder_browser();
+
+        assert!(cancellation.load(Ordering::Relaxed));
+        assert!(app.wallpaper_picker_load_cancel.is_none());
+        assert!(app.wallpaper_picker_load_receiver.is_none());
+        assert_eq!(app.wallpaper_picker_load_generation, 8);
+        drop(sender);
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
     fn stale_wallpaper_picker_results_are_ignored() {
         let (mut app, directory) = app_with_games(0);
         let wallpaper_directory = directory.join("stale-wallpaper");
