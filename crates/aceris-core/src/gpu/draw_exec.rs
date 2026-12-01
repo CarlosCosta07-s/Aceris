@@ -98,7 +98,7 @@ pub enum PicaDrawExecError {
     GeometryDrawPrimitiveBudgetExceeded {
         budget: usize,
     },
-    /// The configured input buffering mode is not implemented by the current executor.
+    /// The GS input mode uses an unsupported/reserved encoding.
     GeometryInputModeUnsupported {
         mode: u8,
     },
@@ -1760,7 +1760,7 @@ mod tests {
     }
 
     #[test]
-    fn point_geometry_draw_rejects_non_point_input_mode() {
+    fn variable_input_mode_requires_the_use_gs_variable_primitive_flag() {
         let mut gpu = gpu_with_byte_vertices();
         enable_point_geometry_stage(&mut gpu);
         gpu.write_register(crate::gpu::REG_GS_CONFIG, 1).unwrap();
@@ -1779,7 +1779,10 @@ mod tests {
                 &geometry_program,
                 0,
             ),
-            Err(PicaDrawExecError::GeometryInputModeUnsupported { mode: 1 })
+            Err(PicaDrawExecError::GeometryVariableFlagMismatch {
+                input_mode: 1,
+                variable_primitive: false,
+            })
         );
     }
 
