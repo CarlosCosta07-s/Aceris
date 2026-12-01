@@ -5450,4 +5450,81 @@ mod tests {
 
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn background_library_scan_finishes_without_blocking_app_creation() {
+        let (_initial_app, directory) = app_with_games(0);
+        fs::write(directory.join("sample.3dsx"), b"not a valid executable").unwrap();
+
+        let mut app = App::new_background(&directory);
+        assert!(app.library_scan_receiver.is_some());
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.library_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_library_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_library_scan();
+
+        assert!(app.library_scan_receiver.is_none());
+        assert_eq!(app.library.entries().len(), 1);
+        assert_eq!(app.library.entries()[0].title, "sample");
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_analog_navigation_repeats_while_the_stick_is_held() {
+        let (_initial_app, directory) = app_with_games(0);
+        let root = directory.join("storage");
+        for name in ["Alpha", "Beta", "Gamma"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+
+        let mut app = App::new(&directory);
+        app.set_storage_access(true, Some(root));
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+
+        assert!(app.set_gamepad_axes(0.0, 1.0));
+        assert_eq!(app.folder_picker.as_ref().unwrap().selected, 1);
+
+        app.folder_picker_navigation_repeat_at =
+            Some(Instant::now() - std::time::Duration::from_millis(1));
+        assert!(app.set_gamepad_axes(0.0, 1.0));
+        assert_eq!(app.folder_picker.as_ref().unwrap().selected, 2);
+
+        app.set_gamepad_axes(0.0, 0.0);
+        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn android_pause_clears_transient_input_without_discarding_the_app_state() {
+        let (mut app, directory) = app_with_games(0);
+        app.system = Some(System::new());
+        app.key_mask = u32::MAX;
+        app.gamepad_button_mask = u16::MAX;
+        app.gamepad_trigger_axis_mask = u16::MAX;
+        app.gamepad_home_navigation = GAMEPAD_HOME_NAV_UP;
+        app.folder_picker_navigation_repeat_at = Some(Instant::now());
+        app.pointers.insert(0, (12.0, 34.0));
+        app.library_tap = Some((12, 34));
+        app.folder_picker_tap = Some((12, 34));
+
+        app.on_pause();
+
+        assert_eq!(app.key_mask, 0);
+        assert_eq!(app.gamepad_button_mask, 0);
+        assert_eq!(app.gamepad_trigger_axis_mask, 0);
+        assert_eq!(app.gamepad_home_navigation, 0);
+        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        assert!(app.pointers.is_empty());
+        assert!(app.library_tap.is_none());
+        assert!(app.folder_picker_tap.is_none());
+        assert!(app.system.is_some());
+
+        fs::remove_dir_all(directory).ok();
+    }
 }
