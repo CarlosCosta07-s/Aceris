@@ -224,7 +224,10 @@ impl std::fmt::Display for PicaDrawExecError {
                 formatter.write_str("variable geometry primitives require an indexed draw")
             }
             Self::GeometryVariablePrimitiveCountInvalid { count } => {
-                write!(formatter, "variable geometry primitive count {count} is invalid")
+                write!(
+                    formatter,
+                    "variable geometry primitive count {count} is invalid"
+                )
             }
             Self::GeometryVariableBatchIncomplete {
                 expected_vertices,
@@ -233,34 +236,16 @@ impl std::fmt::Display for PicaDrawExecError {
                 formatter,
                 "variable geometry batch announced {expected_vertices} vertices but only {actual_vertices} remain"
             ),
-            Self::GeometryVariableUniformRangeOutOfBounds { required, available } => write!(
+            Self::GeometryVariableUniformRangeOutOfBounds {
+                required,
+                available,
+            } => write!(
                 formatter,
                 "variable geometry batch needs {required} GSH uniform registers but only {available} are available"
             ),
-            Self::GeometryVariableFlagMismatch {
-                input_mode,
-                variable_primitive,
-            } => write!(
-                formatter,
-                "GS input mode {input_mode} conflicts with variable-primitive flag {variable_primitive}"
-            ),
-            Self::GeometryVariableModeRequiresIndexedDraw => {
-                formatter.write_str("variable geometry primitives require an indexed draw")
+            Self::GeometryModeRequired => {
+                formatter.write_str("PICA geometry draw requires geometry primitive mode")
             }
-            Self::GeometryVariablePrimitiveCountInvalid { count } => {
-                write!(formatter, "variable geometry primitive count {count} is invalid")
-            }
-            Self::GeometryVariableBatchIncomplete {
-                expected_vertices,
-                actual_vertices,
-            } => write!(
-                formatter,
-                "variable geometry batch announced {expected_vertices} vertices but only {actual_vertices} remain"
-            ),
-            Self::GeometryVariableUniformRangeOutOfBounds { required, available } => write!(
-                formatter,
-                "variable geometry batch needs {required} GSH uniform registers but only {available} are available"
-            ),
             Self::GeometryModeRequired => {
                 formatter.write_str("PICA geometry draw requires geometry primitive mode")
             }
@@ -774,8 +759,7 @@ impl Pica200 {
             .variable_primitive_main_vertex_count_raw
             .saturating_add(1) as usize;
         let input_layout = self.vertex_shader_input_state()?.layout;
-        let mut cached_outputs: HashMap<u32, [[f32; 4]; SHADER_OUTPUT_REGISTERS]> =
-            HashMap::new();
+        let mut cached_outputs: HashMap<u32, [[f32; 4]; SHADER_OUTPUT_REGISTERS]> = HashMap::new();
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
         let mut executed_instructions = 0u64;
@@ -807,12 +791,12 @@ impl Pica200 {
                     available: GSH_FLOAT_UNIFORM_COUNT - 1,
                 })?;
             let trailing_attributes = primitive_vertex_count - leading_vertex_count;
-            let required_attributes = leading_attributes
-                .checked_add(trailing_attributes)
-                .ok_or(PicaDrawExecError::GeometryVariableUniformRangeOutOfBounds {
+            let required_attributes = leading_attributes.checked_add(trailing_attributes).ok_or(
+                PicaDrawExecError::GeometryVariableUniformRangeOutOfBounds {
                     required: usize::MAX,
                     available: GSH_FLOAT_UNIFORM_COUNT - 1,
-                })?;
+                },
+            )?;
             let available_attributes = GSH_FLOAT_UNIFORM_COUNT - 1;
             if required_attributes > available_attributes {
                 return Err(PicaDrawExecError::GeometryVariableUniformRangeOutOfBounds {
@@ -863,12 +847,13 @@ impl Pica200 {
                         inputs[register] = shader_input_vector(&binding.value);
                     }
 
-                    let output = vertex_program
-                        .run(vertex_shader_entry, &inputs)
-                        .map_err(|error| PicaDrawExecError::Shader {
-                            source_index,
-                            error,
-                        })?;
+                    let output =
+                        vertex_program
+                            .run(vertex_shader_entry, &inputs)
+                            .map_err(|error| PicaDrawExecError::Shader {
+                                source_index,
+                                error,
+                            })?;
                     executed_instructions += output.executed_instructions as u64;
                     cached_outputs.insert(source_index, output.outputs);
                     output.outputs
@@ -888,20 +873,20 @@ impl Pica200 {
             }
             index_cursor += primitive_vertex_count;
 
-            let mut uniforms: [[f32; 4]; GSH_FLOAT_UNIFORM_COUNT] =
-                std::array::from_fn(|index| {
-                    self.geometry_shader_uniform(index).unwrap_or([0.0; 4])
-                });
+            let mut uniforms: [[f32; 4]; GSH_FLOAT_UNIFORM_COUNT] = std::array::from_fn(|index| {
+                self.geometry_shader_uniform(index).unwrap_or([0.0; 4])
+            });
             let count_value = primitive_vertex_count_raw as f32;
             uniforms[0] = [count_value; 4];
             uniforms[1..1 + buffered_attributes.len()].copy_from_slice(&buffered_attributes);
 
-            let geometry_output = geometry_program
-                .run_with_uniforms(&uniforms)
-                .map_err(|error| PicaDrawExecError::Shader {
-                    source_index: batch_source_index,
-                    error,
-                })?;
+            let geometry_output =
+                geometry_program
+                    .run_with_uniforms(&uniforms)
+                    .map_err(|error| PicaDrawExecError::Shader {
+                        source_index: batch_source_index,
+                        error,
+                    })?;
             executed_instructions += geometry_output.executed_instructions as u64;
 
             for primitive in geometry_output.emitted_primitives {
@@ -1495,9 +1480,8 @@ mod tests {
     }
 
     fn geometry_program_for_variable_primitive() -> PicaGeometryShaderProgram {
-        let mov_constant = |destination: u32, constant: u32| {
-            (0x13 << 26) | (destination << 21) | (constant << 12)
-        };
+        let mov_constant =
+            |destination: u32, constant: u32| (0x13 << 26) | (destination << 21) | (constant << 12);
         let set_emit = |vertex_id: u32, primitive_emit: bool| {
             (0x2B << 26) | (u32::from(primitive_emit) << 23) | (vertex_id << 24)
         };
@@ -1549,11 +1533,7 @@ mod tests {
         // o0 = v0, o1 = v0 + v0; the latter makes main-vertex packing observable.
         gpu.write_register(crate::gpu::REG_VSH_CODETRANSFER_INDEX, 0)
             .unwrap();
-        for word in [
-            0x13 << 26,
-            (1 << 21) | (0 << 12) | (0 << 7),
-            0x22 << 26,
-        ] {
+        for word in [0x13 << 26, (1 << 21) | (0 << 12) | (0 << 7), 0x22 << 26] {
             gpu.write_register(crate::gpu::REG_VSH_CODETRANSFER_DATA0, word)
                 .unwrap();
         }
