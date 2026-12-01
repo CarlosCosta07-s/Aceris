@@ -3535,10 +3535,9 @@ impl Library {
         logical_height: f32,
     ) -> ClickResult {
         if x < ui::home::SIDEBAR_WIDTH {
-            if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
-                let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
-                (center_y - 24.0..center_y + 24.0).contains(&y)
-            }) {
+            if let Some(slot) = super::console_ui::geometry::rail_item_at(y, logical_height)
+                .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
+            {
                 match slot {
                     0 => self.select_page(LibraryPage::Home),
                     1 => self.select_page(LibraryPage::Games),
@@ -7963,10 +7962,9 @@ impl Library {
 
     fn click_console_settings(&mut self, x: f32, y: f32, logical_height: f32) -> ClickResult {
         if x < ui::home::SIDEBAR_WIDTH {
-            if let Some(slot) = (0..ui::home::SIDEBAR_ITEM_COUNT).find(|slot| {
-                let center_y = ui::home::sidebar_item_center_y(*slot, logical_height);
-                (center_y - 24.0..center_y + 24.0).contains(&y)
-            }) {
+            if let Some(slot) = super::console_ui::geometry::rail_item_at(y, logical_height)
+                .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
+            {
                 match slot {
                     0 => self.select_page(LibraryPage::Home),
                     1 => self.select_page(LibraryPage::Games),
