@@ -4524,6 +4524,19 @@ mod tests {
         }
     }
 
+    fn wait_for_folder_picker_scan(app: &mut App) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.folder_picker_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_folder_picker_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_folder_picker_scan();
+        assert!(
+            app.folder_picker_scan_receiver.is_none(),
+            "folder-picker worker should finish before the test continues"
+        );
+    }
+
     #[test]
     fn missing_storage_access_prompts_after_the_opening_and_allow_requests_it() {
         let (mut app, dir) = app_with_games(0);
@@ -4684,6 +4697,7 @@ mod tests {
         app.screen = Screen::Library;
         app.open_folder_entry();
         assert_eq!(*app.screen(), Screen::FolderPicker);
+        wait_for_folder_picker_scan(&mut app);
 
         let picker = app.folder_picker.as_mut().unwrap();
         let index = picker
@@ -4696,6 +4710,7 @@ mod tests {
             .unwrap();
         picker.select(index);
         app.enter_folder_picker_selection();
+        wait_for_folder_picker_scan(&mut app);
 
         let picker = app.folder_picker.as_mut().unwrap();
         let index = picker
@@ -4708,6 +4723,7 @@ mod tests {
             .unwrap();
         picker.select(index);
         app.enter_folder_picker_selection();
+        wait_for_folder_picker_scan(&mut app);
 
         let expected_selected = fs::canonicalize(&selected).unwrap();
         assert_eq!(
@@ -6152,6 +6168,8 @@ mod tests {
         app.screen = Screen::Library;
         app.open_folder_entry();
         assert_eq!(*app.screen(), Screen::FolderPicker);
+        wait_for_folder_picker_scan(&mut app);
+        assert_eq!(app.folder_picker.as_ref().unwrap().directories().len(), 3);
 
         assert!(app.set_gamepad_axes(0.0, 1.0));
         assert_eq!(app.folder_picker.as_ref().unwrap().selected, 1);
