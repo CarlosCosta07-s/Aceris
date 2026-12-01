@@ -710,10 +710,12 @@ impl Machine<'_> {
         emitter.vertices[usize::from(vertex_id)] = attributes;
 
         if emitter.state.primitive_emit {
-            emitter.emitted_primitives.push(PicaGeometryEmittedPrimitive {
-                vertices: emitter.vertices.clone(),
-                winding_reversed: emitter.state.winding,
-            });
+            emitter
+                .emitted_primitives
+                .push(PicaGeometryEmittedPrimitive {
+                    vertices: emitter.vertices.clone(),
+                    winding_reversed: emitter.state.winding,
+                });
         }
         self.output_bank ^= 1;
         Ok(())
