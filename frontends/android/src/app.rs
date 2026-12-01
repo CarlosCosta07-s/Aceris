@@ -1094,6 +1094,7 @@ pub struct App {
     folder_picker_tap: Option<(i32, i32)>,
     folder_picker_purpose: FolderPickerPurpose,
     wallpaper: Option<AndroidWallpaper>,
+    wallpaper_load_receiver: Option<Receiver<Result<AndroidWallpaper, String>>>,
     wallpaper_frame: u64,
     system: Option<System>,
     current_game_path: Option<PathBuf>,
@@ -1163,37 +1164,47 @@ impl App {
     pub fn new(games_dir: &Path) -> Self {
         let settings_directory = games_dir.join(".aceris");
         let library = Library::from_scan_settings(&settings_directory, games_dir);
-        Self::with_library(games_dir, library)
+        Self::with_library(games_dir, library, false)
     }
 
     /// Creates the production Android app without scanning shared storage on
-    /// the NativeActivity frame thread.
+    /// the NativeActivity frame thread. Wallpaper decoding also runs off-thread.
     pub fn new_background(games_dir: &Path) -> Self {
         let settings_directory = games_dir.join(".aceris");
         let (library, scan_config) =
             Library::from_scan_settings_deferred(&settings_directory, games_dir);
-        let mut app = Self::with_library(games_dir, library);
+        let mut app = Self::with_library(games_dir, library, true);
         app.request_library_scan_with(scan_config);
         app
     }
 
-    fn with_library(games_dir: &Path, mut library: Library) -> Self {
+    fn with_library(
+        games_dir: &Path,
+        mut library: Library,
+        load_wallpaper_in_background: bool,
+    ) -> Self {
         let games_dir_owned = games_dir.to_path_buf();
         let settings_directory = games_dir.join(".aceris");
         let layout_preferences = ScreenLayoutPreferences::load(&settings_directory);
         library.set_touch_keyboard_enabled(true);
         library.set_custom_wallpaper_picker_available(true);
-        let wallpaper = match library.custom_wallpaper_directory().map(Path::to_path_buf) {
-            Some(directory) => match AndroidWallpaper::load(&directory, AndroidWallpaper::FPS) {
-                Ok(wallpaper) => Some(wallpaper),
-                Err(error) => {
-                    library.set_status(format!(
-                        "PAPEL DE PAREDE SALVO INDISPONÍVEL; USANDO O TEMA ATUAL: {error}"
-                    ));
-                    None
-                }
-            },
-            None => None,
+        let saved_wallpaper_directory =
+            library.custom_wallpaper_directory().map(Path::to_path_buf);
+        let wallpaper = if load_wallpaper_in_background {
+            None
+        } else {
+            match saved_wallpaper_directory.as_deref() {
+                Some(directory) => match AndroidWallpaper::load(directory, AndroidWallpaper::FPS) {
+                    Ok(wallpaper) => Some(wallpaper),
+                    Err(error) => {
+                        library.set_status(format!(
+                            "PAPEL DE PAREDE SALVO INDISPONÍVEL; USANDO O TEMA ATUAL: {error}"
+                        ));
+                        None
+                    }
+                },
+                None => None,
+            }
         };
         let gamepad_axis_settings =
             GamepadAxisSettings::load_for_context(&settings_directory, None, None);
@@ -1211,6 +1222,7 @@ impl App {
             folder_picker_tap: None,
             folder_picker_purpose: FolderPickerPurpose::Library,
             wallpaper,
+            wallpaper_load_receiver: None,
             wallpaper_frame: 0,
             system: None,
             current_game_path: None,
@@ -1254,6 +1266,57 @@ impl App {
             storage_prompt_selected: 1,
             turbo_percent: 0,
             first_guest_frame_pending: false,
+        };
+        if load_wallpaper_in_background {
+            if let Some(directory) = saved_wallpaper_directory {
+                app.request_saved_wallpaper_load(directory);
+            }
+        }
+        app
+    }
+
+    /// Decodes the saved wallpaper away from the Android frame thread.
+    fn request_saved_wallpaper_load(&mut self, directory: PathBuf) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let spawn = std::thread::Builder::new()
+            .name("aceris-wallpaper-load".to_string())
+            .spawn(move || {
+                let result = AndroidWallpaper::load(&directory, AndroidWallpaper::FPS);
+                let _ = sender.send(result);
+            });
+
+        match spawn {
+            Ok(_) => self.wallpaper_load_receiver = Some(receiver),
+            Err(error) => self.library.set_status(format!(
+                "NÃO FOI POSSÍVEL INICIAR O CARREGAMENTO DO PAPEL DE PAREDE: {error}"
+            )),
+        }
+    }
+
+    fn poll_wallpaper_load(&mut self) {
+        match self
+            .wallpaper_load_receiver
+            .as_ref()
+            .map(Receiver::try_recv)
+        {
+            Some(Ok(Ok(wallpaper))) => {
+                self.wallpaper_load_receiver = None;
+                self.wallpaper = Some(wallpaper);
+                self.wallpaper_frame = 0;
+            }
+            Some(Ok(Err(error))) => {
+                self.wallpaper_load_receiver = None;
+                self.library.set_status(format!(
+                    "PAPEL DE PAREDE SALVO INDISPONÍVEL; USANDO O TEMA ATUAL: {error}"
+                ));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.wallpaper_load_receiver = None;
+                self.library.set_status(
+                    "O CARREGAMENTO DO PAPEL DE PAREDE FOI INTERROMPIDO; USANDO O TEMA ATUAL",
+                );
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
     }
 
@@ -1951,6 +2014,7 @@ impl App {
     pub fn step_into(&mut self, output: &mut Vec<u8>) {
         self.poll_library_scan();
         self.poll_folder_picker_scan();
+        self.poll_wallpaper_load();
         if self.width == 0 || self.height == 0 {
             output.clear();
             return;
@@ -5596,6 +5660,35 @@ mod tests {
         assert_eq!(pad_from_android_keycode(105), None);
         assert_eq!(pad_from_android_keycode(29), None);
     }
+    #[test]
+    fn background_app_decodes_saved_wallpaper_off_the_frame_thread() {
+        let (mut initial_app, directory) = app_with_games(0);
+        let wallpaper_directory = directory.join("saved-wallpaper");
+        fs::create_dir_all(&wallpaper_directory).unwrap();
+        let frame_bytes = library::WIDTH * library::HEIGHT * 4;
+        fs::write(wallpaper_directory.join("01.rgba"), vec![42u8; frame_bytes]).unwrap();
+        initial_app
+            .library
+            .set_custom_wallpaper_directory(Some(wallpaper_directory.clone()))
+            .unwrap();
+        drop(initial_app);
+
+        let mut app = App::new_background(&directory);
+        assert!(app.wallpaper.is_none());
+        assert!(app.wallpaper_load_receiver.is_some());
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.wallpaper_load_receiver.is_some() && Instant::now() < deadline {
+            app.poll_wallpaper_load();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_wallpaper_load();
+
+        assert!(app.wallpaper_load_receiver.is_none());
+        assert_eq!(app.wallpaper.as_ref().unwrap().frame_at(0).unwrap()[0], 42);
+        fs::remove_dir_all(directory).ok();
+    }
+
     #[test]
     fn android_wallpaper_sequence_supports_static_and_animated_rgba_frames() {
         let directory =
