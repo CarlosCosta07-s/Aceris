@@ -1170,7 +1170,11 @@ impl Pica200 {
             draw_arrays_indicator: geometry2 & 1 != 0,
             triangle_elements_active: geometry2 & (1 << 8) != 0,
             primitive_mode: PicaPrimitiveMode::from_register(primitive),
-            vertex_shader_output_attribute_count: ((primitive & 0xF) + 1) as u8,
+            vertex_shader_output_attribute_count: ((self
+                .register(REG_VSH_OUTMAP_TOTAL1)
+                .unwrap_or(0)
+                & 0xF)
+                + 1) as u8,
             geometry_misc0_raw: self.register(REG_GSH_MISC0).unwrap_or(0),
             subdivision_type_raw: (self.register(REG_GSH_MISC1).unwrap_or(0) & 0x1F) as u8,
         }
@@ -2922,6 +2926,7 @@ mod tests {
             .unwrap();
         gpu.write_register(REG_PRIMITIVE_CONFIG, 5 | (2 << 8))
             .unwrap();
+        gpu.write_register(REG_VSH_OUTMAP_TOTAL1, 3).unwrap();
         gpu.write_register(REG_GSH_MISC0, 0x0100_4302).unwrap();
         gpu.write_register(REG_GSH_MISC1, 3).unwrap();
 
@@ -2936,7 +2941,7 @@ mod tests {
                 draw_arrays_indicator: true,
                 triangle_elements_active: true,
                 primitive_mode: PicaPrimitiveMode::TriangleFan,
-                vertex_shader_output_attribute_count: 6,
+                vertex_shader_output_attribute_count: 4,
                 geometry_misc0_raw: 0x0100_4302,
                 subdivision_type_raw: 3,
             }
