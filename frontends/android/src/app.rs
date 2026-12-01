@@ -5683,7 +5683,8 @@ mod tests {
         fs::create_dir_all(root.join("Games")).unwrap();
         fs::create_dir_all(root.join("Documents")).unwrap();
 
-        app.set_storage_access(true, Some(root.clone()));
+        app.storage_access = StorageAccess::Granted;
+        app.storage_root = Some(root.clone());
         app.screen = Screen::Library;
         app.open_folder_entry();
 
@@ -5741,7 +5742,7 @@ mod tests {
             .unwrap()
             .directories()
             .iter()
-            .position(|path| path.file_name().is_some_and(|name| name == "Games"))
+            .position(|path| path.file_name().is_some_and(|name| name.to_string_lossy() == "Games"))
             .unwrap();
         app.folder_picker.as_mut().unwrap().select(games_index);
         app.enter_folder_picker_selection();
