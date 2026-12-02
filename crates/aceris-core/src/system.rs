@@ -1847,6 +1847,49 @@ impl System {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Loads the active title's saved cheat set from a local, versioned store.
+    ///
+    /// Missing files are treated as an empty configuration. Malformed files
+    /// return an error and never replace the in-memory configuration.
+    pub fn load_cheats_for_current_game(
+        &mut self,
+        store: &crate::cheat_store::CheatStore,
+    ) -> std::result::Result<usize, crate::cheat_store::CheatStoreError> {
+        let identity = self
+            .game_identity
+            .filter(|_| self.image.is_some())
+            .ok_or(crate::cheat_store::CheatStoreError::TitleIdentityUnavailable)?;
+        let loaded = store.load(identity)?;
+        let count = loaded.len();
+        self.cheats.insert(identity, loaded);
+        Ok(count)
+    }
+
+    /// Saves the active title's in-memory cheat set to its local versioned file.
+    pub fn save_cheats_for_current_game(
+        &self,
+        store: &crate::cheat_store::CheatStore,
+    ) -> std::result::Result<(), crate::cheat_store::CheatStoreError> {
+        let identity = self
+            .game_identity
+            .filter(|_| self.image.is_some())
+            .ok_or(crate::cheat_store::CheatStoreError::TitleIdentityUnavailable)?;
+        store.save(identity, self.cheats_for_current_game())
+    }
+
+    /// Deletes the active title's persisted cheat file and clears its in-memory set.
+    pub fn delete_cheats_for_current_game(
+        &mut self,
+        store: &crate::cheat_store::CheatStore,
+    ) -> std::result::Result<bool, crate::cheat_store::CheatStoreError> {
+        let identity = self
+            .game_identity
+            .filter(|_| self.image.is_some())
+            .ok_or(crate::cheat_store::CheatStoreError::TitleIdentityUnavailable)?;
+        self.cheats.remove(&identity);
+        store.delete(identity)
+    }
+
     /// Enables or disables one cheat in the active title's local configuration.
     /// Returns false when the title has no identity, no cheat set, or no such index.
     pub fn set_current_game_cheat_enabled(&mut self, index: usize, enabled: bool) -> bool {
@@ -13252,6 +13295,65 @@ mod tests {
             0x3333_3333,
             "the first title's code must not execute on a different Title ID"
         );
+    }
+
+    #[test]
+    fn cheat_sets_load_save_and_delete_per_validated_title() {
+        const FIRST_TITLE: u64 = 0x0004_0000_1234_5600;
+        const SECOND_TITLE: u64 = 0x0004_0000_1234_5601;
+        let directory = std::env::temp_dir().join(format!(
+            "aceris-system-cheats-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = crate::cheat_store::CheatStore::new(&directory);
+        let make_image = |title_id: u64| {
+            let mut image = clear_ncsd_cartridge_fixture();
+            image[0x4000 + 0x118..0x4000 + 0x120]
+                .copy_from_slice(&title_id.to_le_bytes());
+            image
+        };
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(make_image(FIRST_TITLE)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        system
+            .set_cheats_for_current_game("[*First title]\n00102000 DEADBEEF\n")
+            .unwrap();
+        system.save_cheats_for_current_game(&store).unwrap();
+
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(make_image(SECOND_TITLE)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        assert_eq!(system.load_cheats_for_current_game(&store).unwrap(), 0);
+        assert!(system.cheats_for_current_game().is_empty());
+
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(make_image(FIRST_TITLE)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        assert_eq!(system.load_cheats_for_current_game(&store).unwrap(), 1);
+        assert_eq!(system.cheats_for_current_game()[0].name, "First title");
+        assert!(system.delete_cheats_for_current_game(&store).unwrap());
+        assert!(system.cheats_for_current_game().is_empty());
+        assert_eq!(system.load_cheats_for_current_game(&store).unwrap(), 0);
+
+        std::fs::remove_dir_all(directory).ok();
     }
 
     #[test]
