@@ -42,6 +42,9 @@ pub use mpcore_timer::{
 pub use psr::Psr;
 pub use state::CpuStateError;
 pub use thumb_block_cache::ThumbBlockCacheStats;
+
+#[cfg(test)]
+mod mp_stress_tests;
 pub use vfp::Vfp;
 
 use state::{StateReader, StateWriter};
