@@ -95,7 +95,9 @@ impl crate::cheats::CheatMemory for ProcessSessionCheatMemory<'_> {
     }
 
     fn write16(&mut self, address: u32, value: u16) -> bool {
-        self.0.write_memory_bytes(address, &value.to_le_bytes()).is_ok()
+        self.0
+            .write_memory_bytes(address, &value.to_le_bytes())
+            .is_ok()
     }
 
     fn write32(&mut self, address: u32, value: u32) -> bool {
@@ -1814,11 +1816,6 @@ impl System {
     /// Returns mutable access to the active NCSD process session.
     pub fn ncsd_session_mut(&mut self) -> Option<&mut Arm11ProcessSession> {
         self.ncsd_session.as_mut()
-    }
-
-    /// Returns the validated identity of the active executable, when available.
-    pub const fn game_identity(&self) -> Option<GameIdentity> {
-        self.game_identity
     }
 
     /// Replaces the local cheat definitions for the currently loaded title.
@@ -13186,8 +13183,7 @@ mod tests {
         const SECOND_TITLE: u64 = 0x0004_0000_1234_5601;
         let make_image = |title_id: u64| {
             let mut image = clear_ncsd_cartridge_fixture();
-            image[0x4000 + 0x118..0x4000 + 0x120]
-                .copy_from_slice(&title_id.to_le_bytes());
+            image[0x4000 + 0x118..0x4000 + 0x120].copy_from_slice(&title_id.to_le_bytes());
             image
         };
 
