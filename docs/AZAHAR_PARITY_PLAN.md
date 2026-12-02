@@ -1,6 +1,6 @@
 # Plano de paridade funcional com emuladores 3DS maduros
 
-> Revisão em 30/11/2026, com referência estável Azahar 2127.1. Este documento usa somente comportamento observável, documentação pública, notas de versão e compatibilidade publicada; não usa código ou estrutura interna do Azahar como fonte de implementação. Todo código do Aceris continua original e escrito em Rust.
+> Revisão em 02/12/2026, com referência estável Azahar 2127.1. Este documento usa somente comportamento observável, documentação pública, notas de versão e compatibilidade publicada; não usa código ou estrutura interna do Azahar como fonte de implementação. Todo código do Aceris continua original e escrito em Rust.
 
 ## Objetivo
 
@@ -135,3 +135,13 @@ Toda implementação do Aceris permanece 100% original e em Rust, somente na bra
 A auditoria de recursos publicada do Azahar foi atualizada com a referência estável 2127.1. Consulte [Inventário de funcionalidades do Azahar](AZAHAR_FEATURE_AUDIT_2026-11.md) para a cobertura completa por biblioteca, conteúdo, execução, gráficos, controles, sistema, multiplayer e ferramentas.
 
 A referência estável passou a ser Azahar 2127.1. O inventário correspondente foi atualizado em [AZAHAR_FEATURE_AUDIT_2026-11.md](AZAHAR_FEATURE_AUDIT_2026-11.md). A meta P0 continua sendo um título comercial reproduzível com imagem nas duas telas, entrada, áudio e save data. ADPF, ROM Bundles, save states completos, cheats, multiplayer, 3GX e ferramentas avançadas não substituem esses bloqueios. A Home segue o protótipo do mantenedor e a especificação independente em [UI_REDESIGN.md](UI_REDESIGN.md).
+
+
+## Atualização de estado — 02/12/2026
+
+No HEAD `0961d944e5bef617f1821dfe04741f3a2cd687eb`, o Aceris avançou em duas frentes de produto:
+
+1. **Configurações da Home:** já existe interface funcional nas categorias Biblioteca, Desempenho, Controles e Personalização. Inclui idioma PT-BR/inglês/espanhol, 12 temas, seis acentos, fundos procedurais, wallpaper local (seletor limitado ao desktop), dim, motion, status bar, hints e quatro fontes. Isso não equivale a configurações completas de sistema, gráficos, áudio ou perfis universais por jogo.
+2. **Cheats:** existe parser/serializador e interpretador próprios em `aceris-core::cheats`. O motor ainda não foi conectado ao acesso à memória guest/ciclo de frames, ao Title ID, à persistência e à interface de jogador; a funcionalidade permanece parcial e não deve ser exposta como pronta.
+
+A CI mais recente vinculada ao HEAD concluiu com sucesso. Nenhuma dessas alterações muda a prioridade P0: fazer um jogo comercial de propriedade do mantenedor chegar a uma sessão reproduzível com vídeo nas duas telas, entrada guest-side, áudio audível e save data. O comportamento do Azahar continua sendo alvo funcional, nunca fonte de código/asset/estrutura.
