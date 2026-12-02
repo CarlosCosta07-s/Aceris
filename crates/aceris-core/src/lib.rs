@@ -10,6 +10,7 @@ pub mod csnd;
 pub mod dsp;
 pub mod fs;
 pub mod game_identity;
+pub mod game_settings;
 pub mod gpu;
 pub mod hid;
 pub mod input;
