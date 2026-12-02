@@ -251,7 +251,7 @@ Antes de implementar a interface, demonstrar que o estado serializado inclui tod
 
 **Prioridade:** P2 — não bloqueia a primeira experiência completa.
 
-- [ ] Gerenciador de cheats locais por jogo, com origem, descrição e desativar tudo.
+- [~] Motor próprio integrado ao ciclo de quadros, adaptador de memória ARM11, persistência versionada por Title ID e carregamento automático em desktop/Android; falta o gerenciador visual, importação local, metadados de origem, ação de desativar tudo e persistência acionada pelo editor.
 - [~] Screenshot durante a partida já é acionado pelo menu rápido nos dois hosts, grava PNG local da composição atual e mostra confirmação de sucesso/erro no menu. Android usa `.aceris/screenshots` nos dados do app e desktop usa `screenshots` na pasta de configurações. Ainda faltam diálogo para escolher destino, galeria/SAF e validação em hardware.
 - [~] Overlay de diagnóstico durante o jogo no desktop e Android, ativável pelo menu rápido. Exibe PC ARM11, quantidade e primeira requisição IPC não tratada e resumo opcional das medições host; não calcula velocidade guest nem exporta dados.
 - [ ] Exportação de relatórios sanitizados, com prévia dos campos compartilhados, opção de remover caminhos privados e sem anexar jogos, firmware, chaves, saves ou dumps.
@@ -342,3 +342,14 @@ Não iniciar save states, Rewind, filtros gráficos fictícios, instalação per
 - Estado técnico real do núcleo e marcos de emulação: [ROADMAP.md](ROADMAP.md).
 - Diferenças e validação dos hosts PC/Android: [FRONTENDS.md](FRONTENDS.md).
 - Autoria, regras entre agentes e limites de edição: [AI_HANDOFF.md](AI_HANDOFF.md) e [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md).
+
+
+### Continuação — armazenamento de cheats por jogo (02/12/2026)
+
+- [x] Criar armazenamento local versionado por Title ID validado, sem nome ou caminho controlado pelo usuário.
+- [x] Validar cabeçalho, identidade, UTF-8, parsing e limites máximos antes de substituir uma configuração.
+- [x] Expor no `System` as operações de carregar, salvar e excluir os cheats do jogo ativo.
+- [x] Carregar automaticamente no desktop e Android após o boot do executável e no reinício Android.
+- [ ] Criar editor visual comum aos dois frontends, com lista, ativação individual, desativar todos e mensagens de erro.
+- [ ] Integrar a importação de arquivos locais e preservar a origem dos códigos.
+- [ ] Persistir imediatamente cada alteração feita no editor e testar substituição/recuperação em Windows, Android e demais hosts.

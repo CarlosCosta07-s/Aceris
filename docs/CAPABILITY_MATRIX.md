@@ -107,7 +107,7 @@
 | Sink de áudio desktop/Android | Parcial | Existem saídas de host ALSA/WinMM/AudioQueue/AAudio, mas o caminho de áudio guest continua em desenvolvimento; docs/FRONTENDS.md registra falha em Sound.init no homebrew de ensaio e ausência de áudio audível confirmado. |
 | Volume/dispositivo/latência em UI | Não disponível | Não há controle completo na interface. |
 | Relatórios de diagnóstico exportáveis | Não disponível | Há logs locais e mensagens de falha; não há prévia sanitizada e exportação controlada pelo usuário. |
-| Cheats | Parcial — motor no core, sem integração de jogo | `aceris-core::cheats` oferece parser, serializador e interpretador Rust próprio para o formato comunitário documentado. Ainda não está ligado ao ciclo de quadros/memória guest nem a uma interface e persistência por título; portanto, não é um recurso utilizável pelo jogador. |
+| Cheats | Parcial — execução por título, persistência e carga automática; sem editor visual | O motor próprio executa códigos habilitados ao fim de cada quadro pela memória virtual ARM11. `CheatStore` salva arquivos versionados separados por Title ID em `.aceris`; desktop e Android carregam a configuração ao abrir o jogo (Android também ao reiniciar). Ainda faltam editor visual, importação pela interface, metadados de origem e integração de salvamento automático dos toggles do futuro editor. |
 | Substituição de textura | Não disponível | Sem pipeline de substituição apresentado ao usuário. |
 | Câmera, microfone, sensores, NFC e multiplayer | Não disponível | Requerem HLE, integração da plataforma, permissões e validação específica. |
 | HLE `ndm:u` | Parcial | Modela estado exclusivo, bloqueio, suspensão aninhada dos quatro daemons e intervalos; não executa networking nem daemons online. Comandos não suportados são registrados e retornam erro, sem sucesso genérico. |
@@ -182,8 +182,22 @@ O HEAD revisado nesta data é `0961d944e5bef617f1821dfe04741f3a2cd687eb`.
 
 - **Personalização do launcher:** seletor de idioma PT-BR/inglês/espanhol; 12 temas; 6 cores de destaque; fundos Degradê, Aurora, Ondas, Bolhas, Estrelas, Papel de parede e Sem papel de parede; escurecimento do fundo; animações; barra de status; dicas de botões; quatro fontes (Nunito, Inter, Atkinson Hyperlegible e Aceris Pixel). O seletor de pasta de papéis de parede é limitado ao desktop.
 - **Categorias atuais de configuração:** Biblioteca, Desempenho, Controles e Personalização. A página não representa ainda as categorias completas de sistema, gráficos e áudio que um emulador maduro pode oferecer.
-- **Cheats:** o novo módulo `aceris-core::cheats` contém parser/serializador e interpretador próprio, mas o código ainda não está conectado à memória do jogo no ciclo de execução nem a uma interface por título. O recurso permanece indisponível para o jogador.
+- **Cheats:** parser/interpretador próprio integrado ao fim do quadro e à memória virtual ARM11; definições separadas por Title ID, persistência local versionada e carregamento automático no desktop/Android. A interface de gerenciamento, importação pela UI e gravação automática após alterações no futuro editor ainda não existem.
 - **Integração por título:** os overrides de layout e de controles virtuais já têm identidade/Title ID e herança em escopos específicos; isso ainda não constitui um gerenciador universal de configurações por jogo.
 - **Verificação:** o workflow CI mais recente associado ao HEAD listado acima concluiu com sucesso. Esse resultado não valida execução de jogos comerciais nem funcionamento físico em todos os dispositivos.
 
 A matriz separa deliberadamente código presente, interface exposta e validação física. Uma opção só deve ser classificada como disponível quando produzir o efeito declarado no fluxo real.
+
+
+## 12. Persistência de cheats por título — 02/12/2026
+
+No HEAD `a9f51a703ddde5d62c62f7f1f01c9a0a7ce4f49e`:
+
+- `crates/aceris-core/src/cheat_store.rs` implementa `CheatStore`, com arquivo independente por Title ID validado, cabeçalho e versão Aceris próprios, confirmação de que a identidade dentro do arquivo corresponde ao título solicitado, limite de 1 MiB, 256 entradas e 16.384 instruções.
+- O nome do arquivo contém somente dígitos hexadecimais e separadores fixos, sem caminho ou nome de jogo controlado pelo usuário. O formato é `.aceris/cheats_<TitleID>_v1.txt`.
+- A gravação usa arquivo temporário no mesmo diretório e rename; erros de parsing, identidade incompatível, codificação inválida ou limites excedidos não substituem a configuração carregável.
+- `System` oferece carregar, salvar e excluir o conjunto de cheats do título ativo.
+- Desktop e Android carregam o conjunto salvo após a preparação do executável; Android também faz a carga no caminho de reinício.
+- **Ainda não é um gerenciador completo:** faltam tela de listagem/edição, importação por seletor de arquivo, informação de origem, ações de desativar tudo e persistência automática dos toggles do editor quando este existir.
+
+**Validação observada nesta revisão:** Android ARM64 concluiu o job de build, incluindo o app, benchmark e exemplo de perfil de memória. No CI do mesmo HEAD, Rustfmt e build do workspace passaram em Ubuntu e Windows; os testes completos de workspace ainda estavam em execução e o job macOS aguardava runner na última consulta. Não interpretar essa evidência como validação manual em aparelhos físicos ou como compatibilidade de jogos comerciais.

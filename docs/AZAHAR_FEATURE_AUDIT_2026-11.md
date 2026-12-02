@@ -81,7 +81,7 @@ Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos int
 | Save states, quick save/load e slots | **Infraestrutura parcial, recurso de usuário indisponível:** só expor quando o snapshot cobrir CPU, RAM, MMU/cache, GPU/GSP, DSP/CSND, kernel, serviços, timers, arquivos e identidade/versão. |
 | Compatibilidade de save state por versão | Obrigatório para o Aceris quando os snapshots estiverem completos: rejeitar incompatibilidade de formato/versão com mensagem clara e preservar backups anteriores. |
 | Multiplayer sem fio/local por salas | Azahar 2126 documenta criação/entrada em salas e lobby público no Android, com limites de conectividade descritos pelo projeto. **Não disponível no Aceris:** exige implementação UDS/rede e testes de protocolo; não é prioridade antes de um jogo solo jogável. |
-| Cheats por jogo | Recurso conhecido no ecossistema de uso do Azahar; a documentação pública de usuário descreve códigos vinculados ao Title ID. **Parcial no Aceris:** o módulo `aceris-core::cheats` agora possui parser, serializador e interpretador próprio de códigos, mas ainda não está conectado à memória guest/ciclo de quadros nem a uma interface e armazenamento por título; não está utilizável pelo jogador. |
+| Cheats por jogo | Recurso conhecido no ecossistema de uso do Azahar; a documentação pública de usuário descreve códigos vinculados ao Title ID. **Parcial no Aceris:** parser/interpretador próprio integrado ao fim do quadro, execução pela memória virtual ARM11, armazenamento por Title ID e carga automática no desktop/Android. Ainda faltam editor visual, importação pela interface, metadados de origem e gravação automática das mudanças feitas pelo editor futuro. |
 | Plugins 3GX v3 | Suportado pelo Azahar 2127.0. **Não disponível no Aceris:** só considerar após loader, sandbox/contratos e serviços ARM11 necessários. |
 | Free camera e RPC | O changelog 2127.0 documenta free camera controlada via RPC e métodos RPC de save state/input. **Não disponível no Aceris:** candidata para ferramenta de depuração, separada do caminho normal de jogo e com porta local/autenticação seguras. |
 | Estado de bateria do 3DS | Azahar permite definir valor/carregamento ou seguir bateria do host. **Parcial no Aceris:** consultas PTM básicas existem; configuração fiel do estado e LED ainda não. |
@@ -210,3 +210,17 @@ No HEAD `0961d944e5bef617f1821dfe04741f3a2cd687eb`, `aceris-core::cheats` passou
 
 A atualização de launcher e a presença do motor de cheats não mudam o bloqueio principal: nenhum jogo comercial foi confirmado como jogável. Prioridade continua sendo completar a cadeia CPU/kernel/IPC/serviços/PICA200/HID/DSP-CSND/filesystem/save data e medir desempenho de uma sessão real. A CI verde valida compilação e testes automatizados do commit, não compatibilidade de jogos nem execução em aparelhos físicos.
 
+
+
+## 8. Atualização de execução e persistência dos cheats — 02/12/2026
+
+A integração evoluiu além do parser isolado:
+
+1. `System` mantém as definições por `GameIdentity` e executa os códigos habilitados ao final da fase de CPU de cada quadro. O adaptador de memória usa o barramento virtual do processo ARM11 e valida faixas de escrita de 8/16/32 bits.
+2. `CheatStore` grava um arquivo local versionado por Title ID validado em `.aceris`, com validação de identidade, parsing estrito, limites de tamanho/quantidade e gravação por arquivo temporário.
+3. O desktop carrega a configuração após preparar o executável. Android faz o mesmo no lançamento e no reinício. Arquivos inexistentes resultam em conjunto vazio; arquivos inválidos produzem diagnóstico e não interrompem o boot.
+4. O núcleo expõe APIs para carregar, salvar e excluir o conjunto do jogo atual.
+
+**Limites ainda explícitos:** não existe editor visual para listar/editar/importar códigos; o usuário ainda não consegue escolher um arquivo de cheats pela interface; origem e metadados externos não são mantidos; o editor futuro deverá chamar a API de persistência após alterações. Portanto, não anunciar o gerenciador como recurso finalizado.
+
+A CI para o HEAD `a9f51a703ddde5d62c62f7f1f01c9a0a7ce4f49e` confirmou o build Android ARM64 e, nos jobs Linux/Windows, as etapas de formatação e build do workspace. Os testes completos estavam em andamento e macOS aguardava runner na última consulta. A aprovação do CI não substitui teste em hardware físico nem valida compatibilidade comercial.
