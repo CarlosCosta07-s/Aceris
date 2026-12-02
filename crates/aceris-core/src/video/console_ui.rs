@@ -10,7 +10,16 @@
 
 use aceris_common::brand;
 
-use super::vector_font::{self, Weight};
+use super::vector_font::Weight;
+
+/// Maps the layout weights used by this module onto the bundled Nunito faces.
+fn ui_weight(weight: Weight) -> super::text::Weight {
+    match weight {
+        Weight::Light | Weight::Regular => super::text::Weight::Regular,
+        Weight::Medium | Weight::Semibold => super::text::Weight::Semibold,
+        Weight::Bold => super::text::Weight::Bold,
+    }
+}
 
 /// The device the person is currently using, which decides how command hints
 /// are drawn: controller face buttons, keyboard keys or tappable buttons.
@@ -274,7 +283,7 @@ pub fn browser_button_rects(pinned: bool) -> Vec<(BrowserButton, (f32, f32, f32,
     let y = geometry::TOOLBAR_TOP + (geometry::TOOLBAR_HEIGHT - TOOLBAR_BUTTON_HEIGHT) * 0.5;
     let mut rects = Vec::new();
     for button in BrowserButton::ALL.iter().rev() {
-        let text = vector_font::measure(button.label(pinned), TOOLBAR_FONT, Weight::Medium);
+        let text = Canvas::measure(TOOLBAR_FONT, Weight::Medium, button.label(pinned));
         let w = text + 44.0;
         right -= w;
         rects.push((*button, (right, y, w, TOOLBAR_BUTTON_HEIGHT)));
@@ -295,7 +304,7 @@ pub fn hint_rects(
     let mut right = 980.0;
     let mut rects = vec![(0.0, 0.0, 0.0, 0.0); hints.len()];
     for (index, hint) in hints.iter().enumerate().rev() {
-        let label = vector_font::measure(&hint.label, FONT, Weight::Regular);
+        let label = Canvas::measure(FONT, Weight::Regular, &hint.label);
         let w = match input {
             InputMethod::Gamepad => 22.0 + label,
             InputMethod::Keyboard => key_cap_width(hint.action.keyboard_label()) + 8.0 + label,
@@ -311,7 +320,7 @@ pub fn hint_rects(
 }
 
 fn key_cap_width(label: &str) -> f32 {
-    (vector_font::measure(label, 11.5, Weight::Semibold) + 12.0).max(22.0)
+    (Canvas::measure(11.5, Weight::Semibold, label) + 12.0).max(22.0)
 }
 
 pub fn hint_at(
@@ -388,6 +397,8 @@ pub struct Canvas<'a> {
     pub scale: f32,
     /// Optional clip rectangle in physical pixels (x0, y0, x1, y1).
     clip: Option<(f32, f32, f32, f32)>,
+    /// Highlight colour for focus rings and selection markers.
+    pub accent: u32,
 }
 
 impl<'a> Canvas<'a> {
@@ -398,6 +409,7 @@ impl<'a> Canvas<'a> {
             height,
             scale,
             clip: None,
+            accent: brand::ACCENT_RED_LIGHT,
         }
     }
 
@@ -664,25 +676,26 @@ impl<'a> Canvas<'a> {
         text: &str,
     ) -> f32 {
         let s = self.scale;
-        let mut style = vector_font::Style::new(size * s, weight, brand::rgb(color));
-        style.alpha = alpha;
-        if let Some((cx0, cy0, cx1, cy1)) = self.clip {
-            // Text honours the clip by drawing into a scratch copy of the region.
-            let _ = (cx0, cy0, cx1, cy1);
-        }
-        vector_font::draw_top(
+        let px = size * s;
+        let weight = ui_weight(weight);
+        let cap = super::text::line_metrics(px, weight).cap_height;
+        super::text::draw(
             self.frame,
             self.width,
             self.height,
             x * s,
-            top * s,
+            top * s + cap,
             text,
-            style,
+            px,
+            weight,
+            brand::rgb(color),
+            alpha,
+            self.clip,
         ) / s
     }
 
     pub fn measure(size: f32, weight: Weight, text: &str) -> f32 {
-        vector_font::measure(text, size, weight)
+        super::text::measure(text, size, ui_weight(weight))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -859,6 +872,8 @@ pub enum Icon {
     Keyboard,
     Mouse,
     Touch,
+    Gauge,
+    Palette,
 }
 
 pub fn draw_icon(
@@ -1036,6 +1051,22 @@ pub fn draw_icon(
             canvas.polyline(&[p(12.0, 4.0), p(12.0, 10.0)], stroke, color, alpha);
             canvas.polyline(&[p(7.5, 10.0), p(16.5, 10.0)], stroke * 0.8, color, alpha);
         }
+        Icon::Gauge => {
+            let (cx0, cy0) = p(12.0, 14.0);
+            canvas.arc(cx0, cy0, 8.5 * k, 0.0, 180.0, stroke, color, alpha);
+            canvas.polyline(&[p(3.5, 14.0), p(5.0, 14.0)], stroke, color, alpha);
+            canvas.polyline(&[p(19.0, 14.0), p(20.5, 14.0)], stroke, color, alpha);
+            canvas.polyline(&[p(12.0, 14.0), p(16.0, 8.5)], stroke * 1.1, color, alpha);
+            canvas.circle(cx0, cy0, 1.7 * k, color, alpha);
+        }
+        Icon::Palette => {
+            let (cx0, cy0) = p(12.0, 12.0);
+            canvas.arc(cx0, cy0, 8.5 * k, 20.0, 380.0, stroke, color, alpha);
+            for (x, y) in [(8.0, 10.5), (12.0, 7.5), (16.0, 10.5)] {
+                let (dx, dy) = p(x, y);
+                canvas.circle(dx, dy, 1.4 * k, color, alpha);
+            }
+        }
         Icon::Touch => {
             canvas.polyline(&[p(10.0, 20.0), p(10.0, 6.5)], stroke * 1.15, color, alpha);
             let (gx, gy) = p(10.0, 6.5);
@@ -1149,7 +1180,7 @@ pub fn draw_rail(canvas: &mut Canvas, rail: RailState) {
             RAIL_ICON_RADIUS
         };
         if focused {
-            canvas.circle(RAIL_CENTER_X, cy, r + 6.0, brand::ACCENT_RED_LIGHT, 0.18);
+            canvas.circle(RAIL_CENTER_X, cy, r + 6.0, canvas.accent, 0.18);
         }
         canvas.circle(
             RAIL_CENTER_X,
@@ -1183,7 +1214,7 @@ pub fn draw_rail(canvas: &mut Canvas, rail: RailState) {
                 (r + 3.5) * 2.0,
                 r + 3.5,
                 2.4,
-                brand::ACCENT_RED_LIGHT,
+                canvas.accent,
                 1.0,
             );
         }
@@ -1201,7 +1232,7 @@ pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputM
         canvas.rect(x + bw + 1.0, top + 3.5, 2.5, 5.0, 1.0, brand::TEXT, 0.9);
         let fill = (bw - 5.0) * (percent.min(100) as f32 / 100.0);
         let color = if percent <= 15 && !charging {
-            brand::ACCENT_RED_LIGHT
+            canvas.accent
         } else {
             brand::TEXT
         };
@@ -1522,7 +1553,7 @@ pub fn draw_card(
             h + gap * 2.0,
             radius + gap,
             3.2,
-            brand::ACCENT_RED_LIGHT,
+            canvas.accent,
             1.0,
         );
     }
@@ -1541,6 +1572,8 @@ fn draw_game_cover(
     h: f32,
     radius: f32,
 ) {
+    // Everything on the cover, including the decorative shapes, stays inside it.
+    canvas.set_clip(Some((x, y, w, h)));
     match icon {
         Some(icon) => {
             canvas.image_backdrop(&icon, x, y, w, h, radius);
@@ -1640,20 +1673,12 @@ fn draw_game_cover(
     if favorite {
         let (sx, sy) = (x + w - 20.0, y + 20.0);
         canvas.circle(sx, sy, 12.0, brand::SURFACE_SHADOW, 0.55);
-        draw_icon(
-            canvas,
-            Icon::Star,
-            sx,
-            sy,
-            15.0,
-            brand::ACCENT_RED_LIGHT,
-            1.0,
-        );
+        draw_icon(canvas, Icon::Star, sx, sy, 15.0, canvas.accent, 1.0);
     }
 }
 
 fn wrap_two_lines(text: &str, size: f32, weight: Weight, max_width: f32) -> Vec<String> {
-    if vector_font::measure(text, size, weight) <= max_width {
+    if Canvas::measure(size, weight, text) <= max_width {
         return vec![text.to_string()];
     }
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -1665,14 +1690,19 @@ fn wrap_two_lines(text: &str, size: f32, weight: Weight, max_width: f32) -> Vec<
         } else {
             format!("{first} {word}")
         };
-        if vector_font::measure(&candidate, size, weight) > max_width {
+        if Canvas::measure(size, weight, &candidate) > max_width {
             rest_index = index;
             break;
         }
         first = candidate;
     }
     if first.is_empty() {
-        return vec![vector_font::ellipsize(text, size, weight, max_width)];
+        return vec![super::text::ellipsize(
+            text,
+            size,
+            ui_weight(weight),
+            max_width,
+        )];
     }
     let rest = words[rest_index.min(words.len())..].join(" ");
     if rest.is_empty() {
@@ -1680,7 +1710,7 @@ fn wrap_two_lines(text: &str, size: f32, weight: Weight, max_width: f32) -> Vec<
     }
     vec![
         first,
-        vector_font::ellipsize(&rest, size, weight, max_width),
+        super::text::ellipsize(&rest, size, ui_weight(weight), max_width),
     ]
 }
 
@@ -1767,6 +1797,8 @@ pub struct HomeView<'a> {
     pub input: InputMethod,
     pub status: &'a SystemStatus,
     pub message: Option<&'a str>,
+    pub show_status_bar: bool,
+    pub show_hints: bool,
 }
 
 pub fn render_home(canvas: &mut Canvas, view: &HomeView) {
@@ -1787,7 +1819,9 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
         draw_background(canvas);
     }
     draw_rail(canvas, view.rail);
-    draw_status_bar(canvas, view.status, view.input);
+    if view.show_status_bar {
+        draw_status_bar(canvas, view.status, view.input);
+    }
 
     // Header: the selected title set large where the concept shows a logo.
     let center_x = (geometry::RAIL_WIDTH + 1000.0) * 0.5;
@@ -1805,7 +1839,7 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
         Some(CardContent::ParentFolder) => ("..".to_string(), String::new()),
     };
     let title_size = if lh < 480.0 { 34.0 } else { 46.0 };
-    let title = vector_font::ellipsize(&title, title_size, Weight::Bold, 700.0);
+    let title = super::text::ellipsize(&title, title_size, ui_weight(Weight::Bold), 700.0);
     canvas.text_centered(
         center_x,
         title_y - title_size * 0.42,
@@ -1869,13 +1903,15 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
     if let Some(message) = view.message {
         draw_toast(canvas, message);
     }
-    draw_hints(canvas, &view.hints, view.input, view.focused_hint);
+    if view.show_hints {
+        draw_hints(canvas, &view.hints, view.input, view.focused_hint);
+    }
 }
 
 fn draw_toast(canvas: &mut Canvas, message: &str) {
     let lh = canvas.logical_height();
     let size = 14.0;
-    let text = vector_font::ellipsize(message, size, Weight::Regular, 520.0);
+    let text = super::text::ellipsize(message, size, ui_weight(Weight::Regular), 520.0);
     let w = Canvas::measure(size, Weight::Regular, &text) + 36.0;
     let (x, y, h) = (98.0, geometry::hint_baseline_y(lh) - 22.0, 34.0);
     canvas.shadow(x, y, w, h, h * 0.5, 8.0, 2.0, 0.4);
@@ -1995,7 +2031,7 @@ pub fn render_browser(canvas: &mut Canvas, view: &BrowserView) {
                 h + 4.0,
                 (h + 4.0) * 0.5,
                 2.2,
-                brand::ACCENT_RED_LIGHT,
+                canvas.accent,
                 1.0,
             );
         }
@@ -2011,11 +2047,7 @@ pub fn render_browser(canvas: &mut Canvas, view: &BrowserView) {
             x + 17.0,
             y + h * 0.5,
             16.0,
-            if active {
-                brand::ACCENT_RED_LIGHT
-            } else {
-                brand::TEXT
-            },
+            if active { canvas.accent } else { brand::TEXT },
             1.0,
         );
         canvas.text(
@@ -2045,7 +2077,7 @@ pub fn render_browser(canvas: &mut Canvas, view: &BrowserView) {
         );
         x += Canvas::measure(11.5, Weight::Medium, label) + 8.0;
         for pin in view.pins.iter().take(6) {
-            let text = vector_font::ellipsize(pin, 11.5, Weight::Regular, 140.0);
+            let text = super::text::ellipsize(pin, 11.5, ui_weight(Weight::Regular), 140.0);
             let w = canvas.text(
                 x,
                 y + 2.0,
@@ -2224,7 +2256,7 @@ fn draw_tile(
                     ax + art - 12.0,
                     ay + 12.0,
                     14.0,
-                    brand::ACCENT_RED_LIGHT,
+                    canvas.accent,
                     1.0,
                 );
             }
@@ -2276,7 +2308,7 @@ fn draw_tile(
             ("Importar".to_string(), String::new())
         }
     };
-    let name = vector_font::ellipsize(&name, 13.5, Weight::Semibold, w - 16.0);
+    let name = super::text::ellipsize(&name, 13.5, ui_weight(Weight::Semibold), w - 16.0);
     canvas.text_centered(
         x + w * 0.5,
         y + h - label_h + 4.0,
@@ -2303,7 +2335,7 @@ fn draw_tile(
             h + 6.0,
             radius + 3.0,
             3.0,
-            brand::ACCENT_RED_LIGHT,
+            canvas.accent,
             1.0,
         );
     }
@@ -2340,7 +2372,7 @@ fn draw_list_row(
             h + 4.0,
             12.0,
             2.5,
-            brand::ACCENT_RED_LIGHT,
+            canvas.accent,
             1.0,
         );
     }
@@ -2402,7 +2434,12 @@ fn draw_list_row(
         }
         CardContent::Import => ("Importar".to_string(), String::new()),
     };
-    let name = vector_font::ellipsize(&name, 15.0, Weight::Semibold, w - icon_size - 180.0);
+    let name = super::text::ellipsize(
+        &name,
+        15.0,
+        ui_weight(Weight::Semibold),
+        w - icon_size - 180.0,
+    );
     canvas.text(
         ix + icon_size + 14.0,
         y + (h - 15.0 * 0.7) * 0.5,
@@ -2425,7 +2462,7 @@ fn draw_list_row(
 
 /// Ellipsizes from the start, keeping the end of a path visible.
 pub fn tail_ellipsize(text: &str, size: f32, weight: Weight, max_width: f32) -> String {
-    if vector_font::measure(text, size, weight) <= max_width {
+    if Canvas::measure(size, weight, text) <= max_width {
         return text.to_string();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -2433,12 +2470,467 @@ pub fn tail_ellipsize(text: &str, size: f32, weight: Weight, max_width: f32) -> 
         let candidate: String = std::iter::once('…')
             .chain(chars[start..].iter().copied())
             .collect();
-        if vector_font::measure(&candidate, size, weight) <= max_width {
+        if Canvas::measure(size, weight, &candidate) <= max_width {
             return candidate;
         }
     }
     String::new()
 }
+
+// ---------------------------------------------------------------------------
+// System settings (landscape)
+// ---------------------------------------------------------------------------
+
+/// Layout of the settings page, shared by drawing and hit-testing.
+pub mod settings_geometry {
+    use super::geometry::RAIL_WIDTH;
+
+    pub const TAB_X: f32 = RAIL_WIDTH + 24.0;
+    pub const TAB_W: f32 = 226.0;
+    pub const TAB_H: f32 = 56.0;
+    pub const TAB_GAP: f32 = 8.0;
+    pub const TAB_TOP: f32 = 100.0;
+    pub const PANEL_X: f32 = TAB_X + TAB_W + 22.0;
+    pub const PANEL_RIGHT: f32 = 976.0;
+    pub const PANEL_TOP: f32 = 88.0;
+    pub const ROW_H: f32 = 54.0;
+    /// Space above the first row for the section title and description.
+    pub const ROWS_OFFSET: f32 = 74.0;
+    const BOTTOM_MARGIN: f32 = 62.0;
+
+    pub fn tab_rect(index: usize) -> (f32, f32, f32, f32) {
+        (
+            TAB_X,
+            TAB_TOP + index as f32 * (TAB_H + TAB_GAP),
+            TAB_W,
+            TAB_H,
+        )
+    }
+
+    pub fn panel_rect(logical_height: f32) -> (f32, f32, f32, f32) {
+        (
+            PANEL_X,
+            PANEL_TOP,
+            PANEL_RIGHT - PANEL_X,
+            (logical_height - PANEL_TOP - BOTTOM_MARGIN).max(120.0),
+        )
+    }
+
+    /// How many rows fit in the panel.
+    pub fn visible_rows(logical_height: f32) -> usize {
+        let (_, _, _, h) = panel_rect(logical_height);
+        (((h - ROWS_OFFSET - 10.0) / ROW_H).floor() as usize).max(1)
+    }
+
+    /// Rectangle of the `slot`-th visible row.
+    pub fn row_rect(logical_height: f32, slot: usize) -> (f32, f32, f32, f32) {
+        let (x, y, w, _) = panel_rect(logical_height);
+        (
+            x + 10.0,
+            y + ROWS_OFFSET + slot as f32 * ROW_H,
+            w - 20.0,
+            ROW_H - 4.0,
+        )
+    }
+
+    /// First visible row such that `selected` stays in view.
+    pub fn first_visible(total: usize, selected: usize, visible: usize) -> usize {
+        if total <= visible {
+            return 0;
+        }
+        selected.saturating_sub(visible - 1).min(total - visible)
+    }
+
+    pub fn tab_at(x: f32, y: f32, count: usize) -> Option<usize> {
+        (0..count).find(|&index| {
+            let (tx, ty, tw, th) = tab_rect(index);
+            x >= tx && x < tx + tw && y >= ty && y < ty + th
+        })
+    }
+
+    /// The visible slot under a point, if any (`count` = rows on screen).
+    pub fn row_slot_at(logical_height: f32, x: f32, y: f32, count: usize) -> Option<usize> {
+        (0..count).find(|&slot| {
+            let (rx, ry, rw, rh) = row_rect(logical_height, slot);
+            x >= rx && x < rx + rw && y >= ry && y < ry + rh
+        })
+    }
+}
+
+/// One category in the settings list.
+#[derive(Clone, Debug)]
+pub struct SettingsTab {
+    pub icon: Icon,
+    pub label: String,
+    pub detail: String,
+}
+
+/// The value shown on the right of a setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsValue {
+    /// A choice that cycles when activated.
+    Choice(String),
+    /// An on/off switch.
+    Toggle(bool),
+    /// Opens something (a picker, a folder) when activated.
+    Action(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct SettingsRow {
+    pub label: String,
+    pub detail: String,
+    pub value: SettingsValue,
+    pub enabled: bool,
+}
+
+pub struct SettingsView<'a> {
+    pub title: String,
+    pub tabs: Vec<SettingsTab>,
+    pub active_tab: usize,
+    /// True while the category list (not the rows) has controller focus.
+    pub tabs_focused: bool,
+    pub section_title: String,
+    pub section_detail: String,
+    pub rows: Vec<SettingsRow>,
+    pub selected_row: usize,
+    pub footer: Option<String>,
+    pub rail: RailState,
+    pub hints: Vec<Hint>,
+    pub input: InputMethod,
+    pub status: &'a SystemStatus,
+    pub show_status_bar: bool,
+    pub show_hints: bool,
+}
+
+fn draw_toggle(canvas: &mut Canvas, right: f32, cy: f32, on: bool, enabled: bool) {
+    let (w, h) = (42.0, 24.0);
+    let x = right - w;
+    let y = cy - h * 0.5;
+    let alpha = if enabled { 1.0 } else { 0.45 };
+    if on {
+        canvas.rect(x, y, w, h, h * 0.5, canvas.accent, alpha);
+    } else {
+        canvas.rect(x, y, w, h, h * 0.5, brand::TEXT_MUTED, 0.35 * alpha);
+    }
+    let knob_x = if on { x + w - h * 0.5 } else { x + h * 0.5 };
+    canvas.circle(
+        knob_x,
+        cy + 0.8,
+        h * 0.5 - 2.0,
+        brand::SURFACE_SHADOW,
+        0.35 * alpha,
+    );
+    canvas.circle(knob_x, cy, h * 0.5 - 2.5, brand::TEXT, alpha);
+}
+
+/// Draws the System Settings page in the style of current console menus.
+pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
+    use settings_geometry::*;
+    let lh = canvas.logical_height();
+    draw_rail(canvas, view.rail);
+    if view.show_status_bar {
+        draw_status_bar(canvas, view.status, view.input);
+    }
+
+    // Header: round gear badge and page title.
+    let (hx, hy) = (RAIL_X_AFTER + 14.0, 50.0);
+    canvas.circle(hx, hy, 17.0, canvas.accent, 0.95);
+    draw_icon(canvas, Icon::Gear, hx, hy, 19.0, brand::TEXT, 1.0);
+    canvas.text(
+        hx + 28.0,
+        hy - 11.0,
+        25.0,
+        Weight::Bold,
+        brand::TEXT,
+        1.0,
+        &view.title,
+    );
+
+    // Category list.
+    for (index, tab) in view.tabs.iter().enumerate() {
+        let (x, y, w, h) = tab_rect(index);
+        let active = index == view.active_tab;
+        if active {
+            canvas.shadow(x, y, w, h, 16.0, 10.0, 4.0, 0.35);
+            canvas.rect(x, y, w, h, 16.0, brand::TEXT, 0.13);
+            if view.tabs_focused {
+                canvas.ring(
+                    x - 2.0,
+                    y - 2.0,
+                    w + 4.0,
+                    h + 4.0,
+                    18.0,
+                    2.8,
+                    canvas.accent,
+                    1.0,
+                );
+            } else {
+                canvas.rect(x, y + 14.0, 3.5, h - 28.0, 1.75, canvas.accent, 1.0);
+            }
+        }
+        let badge_alpha = if active { 1.0 } else { 0.62 };
+        canvas.circle(
+            x + 30.0,
+            y + h * 0.5,
+            17.0,
+            brand::SURFACE_BUTTON,
+            badge_alpha,
+        );
+        draw_icon(
+            canvas,
+            tab.icon,
+            x + 30.0,
+            y + h * 0.5,
+            19.0,
+            if active {
+                canvas.accent
+            } else {
+                brand::TEXT_MUTED
+            },
+            1.0,
+        );
+        let label = super::text::ellipsize(&tab.label, 15.0, ui_weight(Weight::Semibold), w - 74.0);
+        let detail =
+            super::text::ellipsize(&tab.detail, 11.0, ui_weight(Weight::Regular), w - 74.0);
+        canvas.text(
+            x + 58.0,
+            y + 12.0,
+            15.0,
+            Weight::Semibold,
+            if active {
+                brand::TEXT
+            } else {
+                brand::TEXT_MUTED
+            },
+            1.0,
+            &label,
+        );
+        canvas.text(
+            x + 58.0,
+            y + 33.0,
+            11.0,
+            Weight::Regular,
+            brand::TEXT_SUBTLE,
+            1.0,
+            &detail,
+        );
+    }
+
+    // Right-hand panel.
+    let (px, py, pw, ph) = panel_rect(lh);
+    canvas.shadow(px, py, pw, ph, 22.0, 14.0, 6.0, 0.45);
+    canvas.rect(px, py, pw, ph, 22.0, brand::SURFACE_SHADOW, 0.46);
+    canvas.ring(px, py, pw, ph, 22.0, 1.0, brand::BORDER, 0.4);
+    canvas.text(
+        px + 24.0,
+        py + 20.0,
+        18.0,
+        Weight::Bold,
+        brand::TEXT,
+        1.0,
+        &view.section_title,
+    );
+    let description = super::text::ellipsize(
+        &view.section_detail,
+        12.0,
+        ui_weight(Weight::Regular),
+        pw - 48.0,
+    );
+    canvas.text(
+        px + 24.0,
+        py + 46.0,
+        12.0,
+        Weight::Regular,
+        brand::TEXT_MUTED,
+        1.0,
+        &description,
+    );
+
+    let visible = visible_rows(lh);
+    let first = first_visible(view.rows.len(), view.selected_row, visible);
+    for (slot, row) in view.rows.iter().skip(first).take(visible).enumerate() {
+        let index = first + slot;
+        let (x, y, w, h) = row_rect(lh, slot);
+        let selected = !view.tabs_focused && index == view.selected_row;
+        if selected {
+            canvas.rect(x, y, w, h, 13.0, canvas.accent, 0.16);
+            canvas.ring(x, y, w, h, 13.0, 2.4, canvas.accent, 1.0);
+        } else if slot + 1 < visible && index + 1 < view.rows.len() {
+            canvas.rect(
+                x + 14.0,
+                y + h + 1.5,
+                w - 28.0,
+                1.0,
+                0.5,
+                brand::BORDER,
+                0.28,
+            );
+        }
+        let alpha = if row.enabled { 1.0 } else { 0.45 };
+        let value_room = match &row.value {
+            SettingsValue::Toggle(_) => 70.0,
+            SettingsValue::Choice(text) | SettingsValue::Action(text) => {
+                (Canvas::measure(14.0, Weight::Semibold, text) + 52.0).min(w * 0.5)
+            }
+        };
+        let label = super::text::ellipsize(
+            &row.label,
+            15.0,
+            ui_weight(Weight::Semibold),
+            w - value_room - 36.0,
+        );
+        let detail = super::text::ellipsize(
+            &row.detail,
+            11.5,
+            ui_weight(Weight::Regular),
+            w - value_room - 36.0,
+        );
+        canvas.text(
+            x + 18.0,
+            y + 9.0,
+            15.0,
+            Weight::Semibold,
+            brand::TEXT,
+            alpha,
+            &label,
+        );
+        canvas.text(
+            x + 18.0,
+            y + 30.0,
+            11.5,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            alpha,
+            &detail,
+        );
+        let cy = y + h * 0.5;
+        let right = x + w - 18.0;
+        match &row.value {
+            SettingsValue::Toggle(on) => draw_toggle(canvas, right, cy, *on, row.enabled),
+            SettingsValue::Choice(text) => {
+                let text =
+                    super::text::ellipsize(text, 14.0, ui_weight(Weight::Semibold), w * 0.5 - 40.0);
+                let width = Canvas::measure(14.0, Weight::Semibold, &text);
+                let colour = if selected {
+                    brand::TEXT
+                } else {
+                    brand::TEXT_MUTED
+                };
+                if selected {
+                    canvas.polyline(
+                        &[
+                            (right - width - 32.0, cy - 5.0),
+                            (right - width - 37.0, cy),
+                            (right - width - 32.0, cy + 5.0),
+                        ],
+                        2.0,
+                        canvas.accent,
+                        1.0,
+                    );
+                }
+                canvas.text(
+                    right - width - 14.0,
+                    cy - 5.0,
+                    14.0,
+                    Weight::Semibold,
+                    colour,
+                    alpha,
+                    &text,
+                );
+                canvas.polyline(
+                    &[
+                        (right - 8.0, cy - 5.0),
+                        (right - 3.0, cy),
+                        (right - 8.0, cy + 5.0),
+                    ],
+                    2.0,
+                    if selected {
+                        canvas.accent
+                    } else {
+                        brand::TEXT_SUBTLE
+                    },
+                    alpha,
+                );
+            }
+            SettingsValue::Action(text) => {
+                let width = Canvas::measure(14.0, Weight::Semibold, text);
+                canvas.text(
+                    right - width - 14.0,
+                    cy - 5.0,
+                    14.0,
+                    Weight::Semibold,
+                    canvas.accent,
+                    alpha,
+                    text,
+                );
+                canvas.polyline(
+                    &[
+                        (right - 8.0, cy - 5.0),
+                        (right - 3.0, cy),
+                        (right - 8.0, cy + 5.0),
+                    ],
+                    2.0,
+                    canvas.accent,
+                    alpha,
+                );
+            }
+        }
+    }
+    if view.rows.len() > visible {
+        let track_h = visible as f32 * ROW_H - 8.0;
+        let (_, ty, _, _) = row_rect(lh, 0);
+        let thumb_h = (track_h * visible as f32 / view.rows.len() as f32).max(24.0);
+        let thumb_y = ty + (track_h - thumb_h) * first as f32 / (view.rows.len() - visible) as f32;
+        canvas.rect(px + pw - 8.0, ty, 3.0, track_h, 1.5, brand::TEXT, 0.08);
+        canvas.rect(px + pw - 8.0, thumb_y, 3.0, thumb_h, 1.5, brand::TEXT, 0.4);
+    }
+    if let Some(footer) = &view.footer {
+        let text = super::text::ellipsize(footer, 12.0, ui_weight(Weight::Regular), 520.0);
+        canvas.text(
+            px + 24.0,
+            62.0,
+            12.0,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            1.0,
+            &text,
+        );
+    }
+    if view.show_hints {
+        draw_hints(canvas, &view.hints, view.input, None);
+    }
+}
+
+/// Display name of a background style in the interface language.
+pub fn backdrop_label(
+    style: super::backdrop::BackdropStyle,
+    language: impl BackdropLanguage,
+) -> &'static str {
+    use super::backdrop::BackdropStyle as B;
+    let (pt, en, es) = match style {
+        B::Gradient => ("Degradê Aceris", "Aceris gradient", "Degradado Aceris"),
+        B::Aurora => ("Aurora animada", "Animated aurora", "Aurora animada"),
+        B::Waves => ("Ondas animadas", "Animated waves", "Olas animadas"),
+        B::Bubbles => ("Bolhas animadas", "Animated bubbles", "Burbujas animadas"),
+        B::Stars => ("Céu estrelado", "Starry sky", "Cielo estrellado"),
+        B::Wallpaper => ("Papel de parede", "Wallpaper", "Fondo de pantalla"),
+        B::Plain => (
+            "Sem papel de parede",
+            "No wallpaper",
+            "Sin fondo de pantalla",
+        ),
+    };
+    language.pick(pt, en, es)
+}
+
+/// Lets `backdrop_label` take the library's private language type.
+pub trait BackdropLanguage {
+    fn pick(self, pt: &'static str, en: &'static str, es: &'static str) -> &'static str;
+}
+
+/// Left edge of the content area (just right of the rail).
+const RAIL_X_AFTER: f32 = geometry::RAIL_WIDTH + 24.0;
 
 #[cfg(test)]
 mod tests {
@@ -2549,6 +3041,8 @@ mod tests {
             input: InputMethod::Gamepad,
             status: &status,
             message: None,
+            show_status_bar: true,
+            show_hints: true,
         };
         render_home(&mut canvas, &view);
         assert!(frame.chunks(4).all(|p| p[3] == 255));

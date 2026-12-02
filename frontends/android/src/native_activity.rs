@@ -1610,14 +1610,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
         // present another frame using the pre-poll Activity state.
-        let (
-            window,
-            resumed,
-            destroyed,
-            pause_generation,
-            window_generation,
-            queue_generation,
-        ) = {
+        let (window, resumed, destroyed, pause_generation, window_generation, queue_generation) = {
             let shared = lock(&host.shared);
             (
                 shared.window,

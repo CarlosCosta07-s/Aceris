@@ -40,6 +40,23 @@ fn main() {
             &f,
         );
     }
+    let mut lib = lib;
+    lib.select_page(library::LibraryPage::Settings);
+    save(
+        &dir,
+        "settings_library.png",
+        1280,
+        720,
+        &lib.render_responsive(1280, 720),
+    );
+    lib.request_custom_wallpaper_picker();
+    save(
+        &dir,
+        "settings_personal.png",
+        1280,
+        720,
+        &lib.render_responsive(1280, 720),
+    );
     for frame in [10u32, 40, 70, 95, 110, 120, 140] {
         let f = intro::render_frame(frame, 1280, 720);
         save(&dir, &format!("intro_{frame:03}.png"), 1280, 720, &f);

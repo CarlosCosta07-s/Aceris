@@ -4,9 +4,10 @@
 //! output. The bottom LCD has one buffer. Frontends consume tightly packed
 //! RGBA8 surfaces; the core does not depend on a windowing system.
 
+pub mod backdrop;
+pub mod console_ui;
 pub mod font;
 pub mod frontend;
-pub mod console_ui;
 pub mod intro;
 pub mod layout_preferences;
 mod lcd;
@@ -14,6 +15,7 @@ pub mod library;
 pub mod png;
 mod present;
 pub mod quick_menu;
+pub mod text;
 pub mod vector_font;
 pub mod wallpaper;
 pub use lcd::{

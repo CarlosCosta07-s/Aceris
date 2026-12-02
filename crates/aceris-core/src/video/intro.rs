@@ -104,27 +104,43 @@ fn segment(p: V2, a: V2, b: V2, width: f32) -> f32 {
     length((pa.0 - ba.0 * h, pa.1 - ba.1 * h)) - width / 2.0
 }
 
-/// 5x7 glyphs for the wordmark, one row per entry (bit 4 is the left column).
-const GLYPHS: [[u8; 7]; 6] = [
-    [
-        0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-    ], // A
-    [
-        0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
-    ], // C
-    [
-        0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-    ], // E
-    [
-        0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
-    ], // R
-    [
-        0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111,
-    ], // I
-    [
-        0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
-    ], // S
-];
+const WORDMARK: &str = "ACERIS";
+
+/// Rasterises the wordmark (Nunito, SIL OFL) into a one-channel coverage mask
+/// covering the whole frame width, `rows` tall, letter by letter so each
+/// letter can rise and fade in on its own schedule.
+fn wordmark_mask(f: f32, width: usize, rows: usize, px: f32, left: f32, rise_px: f32) -> Vec<u8> {
+    use super::text::{self, Weight};
+    let mut buffer = vec![0u8; width * rows * 4];
+    for pixel in buffer.chunks_exact_mut(4) {
+        pixel[3] = 255;
+    }
+    let tracking = px * 0.06;
+    let mut x = left;
+    for (slot, letter) in WORDMARK.chars().enumerate() {
+        let text_letter = letter.to_string();
+        let t = ((f - WORD_START - slot as f32 * 4.0) / 14.0).clamp(0.0, 1.0);
+        let advance = text::measure(&text_letter, px, Weight::ExtraBold) + tracking;
+        if t > 0.0 {
+            let rise = (1.0 - ease_out_back(t)) * rise_px;
+            text::draw(
+                &mut buffer,
+                width,
+                rows,
+                x,
+                px * 1.05 + rise,
+                &text_letter,
+                px,
+                Weight::ExtraBold,
+                [255, 255, 255],
+                t,
+                None,
+            );
+        }
+        x += advance;
+    }
+    buffer.chunks_exact(4).map(|pixel| pixel[0]).collect()
+}
 
 /// Height of the fruit's vertical motion and squash for `frame`.
 /// Returns (vertical offset in fruit units, squash amount 0..1).
@@ -196,10 +212,16 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
     // bottom of the screen.
     let lw = w.min(h * LAYOUT_ASPECT_LIMIT);
     let k = lw * 0.40 / 630.0; // pixels per fruit unit
-    let cell = lw * 0.80 / 35.0;
+    let word_px_target = lw * 0.16;
+    let word_natural =
+        super::text::measure(WORDMARK, word_px_target, super::text::Weight::ExtraBold)
+            + word_px_target * 0.06 * (WORDMARK.len() as f32 - 1.0);
+    let word_px = word_px_target * (lw * 0.74 / word_natural).min(1.0);
+    let word_width = word_natural * word_px / word_px_target;
+    let word_rows = (word_px * 1.5).ceil() as usize;
     // Centre the whole group (leaf tip to the bottom of the wordmark).
     let group_above_ground = FRUIT_TOP_UNITS * k;
-    let group_below_ground = WORD_GAP_UNITS * k + 7.0 * cell;
+    let group_below_ground = WORD_GAP_UNITS * k + word_px * 1.05;
     let cx = w * 0.5;
     let ground = h * 0.5 + (group_above_ground - group_below_ground) * 0.5;
     let (offset, squash) = motion(f);
@@ -219,8 +241,10 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
     let brightness = fade_in * fade_out;
 
     // Word-mark layout: 6 glyphs of 5 cells with one cell between them.
-    let word_left = (w - 35.0 * cell) / 2.0;
+    let word_left = (w - word_width) / 2.0;
     let word_top = ground + WORD_GAP_UNITS * k;
+    let word_top_row = word_top.round() as i64;
+    let word_mask = wordmark_mask(f, width, word_rows, word_px, word_left, word_px * 0.35);
 
     // Light sweeping across the fruit.
     let shine_t = ((f - SHINE_START) / (SHINE_END - SHINE_START)).clamp(0.0, 1.0);
@@ -392,22 +416,11 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
             }
 
             // Wordmark, letter by letter.
-            let (lx, ly) = ((p.0 - word_left) / cell, (p.1 - word_top) / cell);
-            if (0.0..35.0).contains(&lx) && (0.0..7.0).contains(&ly) {
-                let slot = (lx / 6.0).floor() as usize;
-                let col = (lx - slot as f32 * 6.0).floor() as usize;
-                if slot < 6 && col < 5 {
-                    let row = ly.floor() as usize;
-                    if GLYPHS[slot][row] >> (4 - col) & 1 == 1 {
-                        let t = ((f - WORD_START - slot as f32 * 4.0) / 14.0).clamp(0.0, 1.0);
-                        if t > 0.0 {
-                            let rise = (1.0 - ease_out_back(t)) * 2.5;
-                            let inside = ((ly - rise) >= 0.0 && (ly - rise) < 7.0) as u8 as f32;
-                            let a = inside * t;
-                            let tint = mix(text, red_light, (1.0 - t) * 0.8);
-                            over(&mut px, tint, a);
-                        }
-                    }
+            let mask_row = y as i64 - word_top_row;
+            if (0..word_rows as i64).contains(&mask_row) {
+                let coverage = f32::from(word_mask[mask_row as usize * width + x]) / 255.0;
+                if coverage > 0.0 {
+                    over(&mut px, text, coverage);
                 }
             }
 

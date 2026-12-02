@@ -24,23 +24,27 @@ pub const ATKINSON_FAMILY_NAME: &str = "Atkinson Hyperlegible Next";
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Typeface {
-    #[default]
     Inter = 0,
     AtkinsonHyperlegible = 1,
     AcerisPixel = 2,
+    /// Rounded default face (SIL OFL 1.1), drawn by [`super::text`].
+    #[default]
+    Nunito = 3,
 }
 
 impl Typeface {
     pub const fn next(self) -> Self {
         match self {
+            Self::Nunito => Self::Inter,
             Self::Inter => Self::AtkinsonHyperlegible,
             Self::AtkinsonHyperlegible => Self::AcerisPixel,
-            Self::AcerisPixel => Self::Inter,
+            Self::AcerisPixel => Self::Nunito,
         }
     }
 
     pub const fn id(self) -> &'static str {
         match self {
+            Self::Nunito => "nunito",
             Self::Inter => "inter",
             Self::AtkinsonHyperlegible => "atkinson-hyperlegible",
             Self::AcerisPixel => "aceris-pixel",
@@ -49,6 +53,7 @@ impl Typeface {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Nunito => "Nunito",
             Self::Inter => "Inter",
             Self::AtkinsonHyperlegible => "Atkinson Hyperlegible",
             Self::AcerisPixel => "Aceris Pixel",
@@ -56,7 +61,7 @@ impl Typeface {
     }
 }
 
-static ACTIVE_TYPEFACE: AtomicU8 = AtomicU8::new(Typeface::Inter as u8);
+static ACTIVE_TYPEFACE: AtomicU8 = AtomicU8::new(Typeface::Nunito as u8);
 
 /// Selects the one active UI face shared by the current frontend.
 pub fn set_typeface(typeface: Typeface) {
@@ -67,8 +72,9 @@ pub fn set_typeface(typeface: Typeface) {
 pub fn active_typeface() -> Typeface {
     match ACTIVE_TYPEFACE.load(Ordering::Relaxed) {
         1 => Typeface::AtkinsonHyperlegible,
+        0 => Typeface::Inter,
         2 => Typeface::AcerisPixel,
-        _ => Typeface::Inter,
+        _ => Typeface::Nunito,
     }
 }
 
@@ -326,6 +332,13 @@ fn draw_proportional_text(
         previous = Some(character);
     }
     true
+}
+
+fn nunito_weight(weight: TextWeight) -> super::text::Weight {
+    match weight {
+        TextWeight::Regular => super::text::Weight::Regular,
+        TextWeight::Semibold => super::text::Weight::Bold,
+    }
 }
 
 /// Weight used by the shared launcher and in-game interface.
@@ -796,6 +809,14 @@ pub fn measure_text_with_weight(text: &str, scale: usize, weight: TextWeight) ->
     match active_typeface() {
         Typeface::Inter => measure_inter_text(text, scale, weight),
         Typeface::AtkinsonHyperlegible => measure_atkinson_text(text, scale, weight),
+        Typeface::Nunito => Some(
+            super::text::measure(
+                text,
+                proportional_pixel_size(scale) as f32,
+                nunito_weight(weight),
+            )
+            .ceil() as usize,
+        ),
         Typeface::AcerisPixel => None,
     }
     .unwrap_or_else(|| measure_pixel_text(text, scale, weight))
@@ -829,6 +850,25 @@ pub fn draw_text_with_weight(
         Typeface::Inter => draw_inter_text(canvas, width, height, x, y, scale, text, color, weight),
         Typeface::AtkinsonHyperlegible => {
             draw_atkinson_text(canvas, width, height, x, y, scale, text, color, weight)
+        }
+        Typeface::Nunito => {
+            let px = proportional_pixel_size(scale) as f32;
+            let weight = nunito_weight(weight);
+            let ascent = super::text::line_metrics(px, weight).ascent;
+            super::text::draw(
+                canvas,
+                width,
+                height,
+                x as f32,
+                (y as f32 + ascent).round(),
+                text,
+                px,
+                weight,
+                color,
+                1.0,
+                None,
+            );
+            true
         }
         Typeface::AcerisPixel => false,
     };
@@ -974,9 +1014,10 @@ mod tests {
 
     #[test]
     fn typeface_cycle_includes_the_high_legibility_option() {
+        assert_eq!(Typeface::Nunito.next(), Typeface::Inter);
         assert_eq!(Typeface::Inter.next(), Typeface::AtkinsonHyperlegible);
         assert_eq!(Typeface::AtkinsonHyperlegible.next(), Typeface::AcerisPixel);
-        assert_eq!(Typeface::AcerisPixel.next(), Typeface::Inter);
+        assert_eq!(Typeface::AcerisPixel.next(), Typeface::Nunito);
     }
 
     #[test]
