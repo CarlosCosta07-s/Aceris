@@ -15,6 +15,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use aceris_common::brand;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use aceris_core::cheat_store::CheatStore;
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
 use aceris_core::loader::crypto_config::UserCryptoConfig;
@@ -3423,6 +3424,19 @@ impl App {
         };
         match system.load_executable_file_with_crypto_config(&path, &crypto) {
             Ok(_) => {
+                let cheat_store = CheatStore::new(&settings_directory);
+                match system.load_cheats_for_current_game(&cheat_store) {
+                    Ok(count) if count > 0 => {
+                        app_log_info(&format!("GAME_CHEATS_LOADED count={count}"));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        app_log_info(&format!("GAME_CHEATS_LOAD_FAILED error={error}"));
+                        self.library.set_status(format!(
+                            "Não foi possível carregar os cheats locais: {error}"
+                        ));
+                    }
+                }
                 let game_identity = system.game_identity();
                 self.gamepad_mapping =
                     GamepadMapping::load_for_context(&settings_directory, None, game_identity);
@@ -3878,6 +3892,19 @@ impl App {
         };
         match system.load_executable_file_with_crypto_config(&path, &crypto) {
             Ok(format) => {
+                let cheat_store = CheatStore::new(&settings_directory);
+                match system.load_cheats_for_current_game(&cheat_store) {
+                    Ok(count) if count > 0 => {
+                        app_log_info(&format!("GAME_CHEATS_LOADED count={count}"));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        app_log_info(&format!("GAME_CHEATS_LOAD_FAILED error={error}"));
+                        self.library.set_status(format!(
+                            "Não foi possível carregar os cheats locais: {error}"
+                        ));
+                    }
+                }
                 let game_identity = system.game_identity();
                 app_log_info(&format!(
                     "GAME_LOAD_EXECUTABLE_READY format={format:?} title_id={game_identity:?} elapsed_ms={}",

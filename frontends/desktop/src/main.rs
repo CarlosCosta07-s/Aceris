@@ -13,6 +13,7 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
+    cheat_store::CheatStore,
     loaded_image::{LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config},
     loader::crypto_config::UserCryptoConfig,
     video::{
@@ -216,6 +217,17 @@ fn load_game(
         .map_err(|err| format!("could not load user decryption material: {err}"))?;
     let loaded = load_executable_file_with_identity_and_crypto_config(system, game, &crypto)
         .map_err(|err| format!("could not prepare {}: {err}", game.display()))?;
+
+    let cheat_store = CheatStore::new(settings_directory);
+    match system.load_cheats_for_current_game(&cheat_store) {
+        Ok(count) if count > 0 => {
+            println!("Loaded {count} local cheat(s) for {:?}", system.game_identity());
+        }
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("Could not load local cheats: {error}");
+        }
+    }
 
     println!(
         "Executable prepared: {:?}; ARM11 entry PC={:#010X}, CPSR={:#010X}",
