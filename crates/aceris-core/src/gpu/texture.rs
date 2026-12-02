@@ -3,8 +3,10 @@
 //! Supported storage includes RGBA8/RGB8, HILO8, packed 16-bit color,
 //! intensity and alpha formats, I4/A4, ETC1 and ETC1A4. Texels use 8x8 Morton
 //! tiles; the sampler supports wrap modes, nearest/bilinear filtering and
-//! mip-level selection/blending. Cube maps and projection/shadow sampling
-//! remain explicit unsupported cases; they are never silently decoded as
+//! mip-level selection/blending. Cube-map face selection and sampling exist
+//! as building blocks ([`cube_face_coordinates`], [`PicaTextureUnit::sample_cube`])
+//! but are not yet connected to the fragment pipeline, so cube and
+//! projection/shadow unit types remain explicit unsupported cases; they are never silently decoded as
 //! another format.
 //!
 //! The fragment pipeline consumes perspective-correct interpolated coordinates
@@ -266,6 +268,81 @@ impl PicaTextureFilter {
     }
 }
 
+/// Register holding the first of the six cube-map face addresses (+X); the
+/// remaining faces follow in -X, +Y, -Y, +Z, -Z order.
+pub const REG_TEXUNIT0_CUBE_FACE_BASE: u16 = 0x085;
+
+/// Cube-map faces in hardware order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PicaCubeFace {
+    PositiveX,
+    NegativeX,
+    PositiveY,
+    NegativeY,
+    PositiveZ,
+    NegativeZ,
+}
+
+impl PicaCubeFace {
+    pub const ALL: [Self; 6] = [
+        Self::PositiveX,
+        Self::NegativeX,
+        Self::PositiveY,
+        Self::NegativeY,
+        Self::PositiveZ,
+        Self::NegativeZ,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Reads the six physical face addresses of texture unit 0 in a cube-map
+/// configuration (8-byte units in the registers, byte addresses here).
+pub fn cube_face_addresses(pica: &Pica200) -> [u32; 6] {
+    let mut addresses = [0u32; 6];
+    for (index, address) in addresses.iter_mut().enumerate() {
+        let register = pica
+            .register(REG_TEXUNIT0_CUBE_FACE_BASE + index as u16)
+            .unwrap_or(0);
+        *address = (register & 0x0FFF_FFFF) << 3;
+    }
+    addresses
+}
+
+/// Maps a direction vector to a cube face and normalized face coordinates
+/// using the conventional major-axis projection. Returns `None` for a zero or
+/// non-finite vector.
+pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f32, f32)> {
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+        return None;
+    }
+    let (ax, ay, az) = (x.abs(), y.abs(), z.abs());
+    let major = ax.max(ay).max(az);
+    if major == 0.0 {
+        return None;
+    }
+    let (face, sc, tc) = if ax >= ay && ax >= az {
+        if x > 0.0 {
+            (PicaCubeFace::PositiveX, -z, -y)
+        } else {
+            (PicaCubeFace::NegativeX, z, -y)
+        }
+    } else if ay >= az {
+        if y > 0.0 {
+            (PicaCubeFace::PositiveY, x, z)
+        } else {
+            (PicaCubeFace::NegativeY, x, -z)
+        }
+    } else if z > 0.0 {
+        (PicaCubeFace::PositiveZ, x, -y)
+    } else {
+        (PicaCubeFace::NegativeZ, -x, -y)
+    };
+    Some((face, 0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0)))
+}
+
 /// Decoded PICA200 texture-unit state for a 2D texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PicaTextureUnit {
@@ -383,6 +460,29 @@ impl PicaTextureUnit {
             lod_bias_fixed: (((lod & 0x1FFF) << 3) as u16 as i16) >> 3,
             border_color,
         })
+    }
+
+    /// Samples a cube map: picks the face for the direction, then samples that
+    /// face's 2D image (same size/format/filters as this unit) at the derived
+    /// coordinates. `faces` holds the six physical byte addresses in
+    /// [`PicaCubeFace`] order.
+    pub fn sample_cube(
+        &self,
+        memory: &GpuPhysicalMemory,
+        faces: &[u32; 6],
+        direction: [f32; 3],
+        lod: f32,
+    ) -> Result<[f32; 4], PicaTextureError> {
+        let [x, y, z] = direction;
+        let Some((face, s, t)) = cube_face_coordinates(x, y, z) else {
+            return Err(PicaTextureError::InvalidCoordinates { s: x, t: y });
+        };
+        let mut face_unit = *self;
+        face_unit.address = faces[face.index()];
+        // Face edges must not wrap into the opposite side of the same image.
+        face_unit.wrap_s = PicaTextureWrap::ClampToEdge;
+        face_unit.wrap_t = PicaTextureWrap::ClampToEdge;
+        face_unit.sample_lod(memory, s.clamp(0.0, 1.0), t.clamp(0.0, 1.0), lod)
     }
 
     /// Samples normalized texture coordinates using the selected min/mag filter.
@@ -963,6 +1063,60 @@ mod tests {
         assert_eq!(unit.minification_filter, PicaTextureFilter::Linear);
         assert!(unit.mipmap_filter_linear);
         assert_eq!(unit.border_color, [0x10, 0x20, 0x40, 0x80]);
+    }
+
+    #[test]
+    fn cube_face_selection_follows_the_major_axis() {
+        use PicaCubeFace::*;
+        let cases = [
+            ([1.0, 0.0, 0.0], PositiveX),
+            ([-2.0, 0.5, 0.5], NegativeX),
+            ([0.1, 3.0, 0.2], PositiveY),
+            ([0.0, -1.0, 0.0], NegativeY),
+            ([0.2, 0.1, 5.0], PositiveZ),
+            ([0.0, 0.0, -1.0], NegativeZ),
+        ];
+        for (direction, expected) in cases {
+            let (face, s, t) =
+                cube_face_coordinates(direction[0], direction[1], direction[2]).unwrap();
+            assert_eq!(face, expected);
+            assert!((0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t));
+        }
+        // The face centre maps to (0.5, 0.5).
+        let (_, s, t) = cube_face_coordinates(0.0, 0.0, 1.0).unwrap();
+        assert_eq!((s, t), (0.5, 0.5));
+        assert!(cube_face_coordinates(0.0, 0.0, 0.0).is_none());
+        assert!(cube_face_coordinates(f32::NAN, 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn cube_sampling_reads_the_selected_face_image() {
+        let mut memory = GpuPhysicalMemory::new();
+        let face_bytes = 8 * 8 * 4;
+        let mut faces = [0u32; 6];
+        for (index, face) in faces.iter_mut().enumerate() {
+            *face = VRAM_BASE + (index * face_bytes) as u32;
+            let texel = [index as u8 + 1, 0, 0, 255];
+            for pixel in 0..64 {
+                memory.write(*face + (pixel * 4) as u32, &texel).unwrap();
+            }
+        }
+        let unit = sample_unit(PicaTextureFormat::Rgba8);
+        for (face, direction) in [
+            (PicaCubeFace::PositiveX, [1.0, 0.0, 0.0]),
+            (PicaCubeFace::NegativeY, [0.0, -1.0, 0.1]),
+            (PicaCubeFace::NegativeZ, [0.1, 0.0, -1.0]),
+        ] {
+            let texel = unit.sample_cube(&memory, &faces, direction, 0.0).unwrap();
+            // Stored as RGBA bytes [index+1, 0, 0, 255] -> alpha first in the
+            // decoded order used by this module.
+            let expected = (face.index() + 1) as f32 / 255.0;
+            assert!(
+                texel.iter().any(|c| (*c - expected).abs() < 1e-6),
+                "face {face:?} produced {texel:?}"
+            );
+        }
+        assert!(unit.sample_cube(&memory, &faces, [0.0; 3], 0.0).is_err());
     }
 
     #[test]
