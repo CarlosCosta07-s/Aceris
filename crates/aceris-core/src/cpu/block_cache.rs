@@ -100,11 +100,8 @@ impl BlockCache {
         ((pc >> 2) as usize ^ mode as usize) & (CACHE_ENTRIES - 1)
     }
 
-    /// Returns a compiled block or constructs one from a proven immutable range.
-    ///
-    /// Fetching is still permission checked by the bus. The range is queried for
-    /// each instruction, so blocks stop at non-contiguous translations, segment
-    /// boundaries, unsupported instructions and precise-dispatch instructions.
+    /// Copying lookup kept for callers and tests that want an owned block.
+    #[allow(dead_code)]
     pub(super) fn block_for<B: Bus + ?Sized>(
         &mut self,
         pc: u32,
@@ -112,6 +109,35 @@ impl BlockCache {
         bus: &mut B,
         decode_cache: &mut DecodeCache,
     ) -> Option<BasicBlock> {
+        let slot = self.lookup_slot(pc, mode, bus, decode_cache)?;
+        self.entries[slot]
+    }
+
+    /// Instruction count of the block in `slot`.
+    #[inline]
+    pub(super) fn len_at(&self, slot: usize) -> usize {
+        self.entries[slot].as_ref().map_or(0, |block| block.len())
+    }
+
+    /// Copies a single entry of the block in `slot` (no whole-block copy).
+    #[inline]
+    pub(super) fn instruction_at(&self, slot: usize, index: usize) -> Option<CachedInstruction> {
+        self.entries[slot]
+            .as_ref()
+            .and_then(|block| block.instruction(index))
+    }
+    /// Returns a compiled block or constructs one from a proven immutable range.
+    ///
+    /// Fetching is still permission checked by the bus. The range is queried for
+    /// each instruction, so blocks stop at non-contiguous translations, segment
+    /// boundaries, unsupported instructions and precise-dispatch instructions.
+    pub(super) fn lookup_slot<B: Bus + ?Sized>(
+        &mut self,
+        pc: u32,
+        mode: u32,
+        bus: &mut B,
+        decode_cache: &mut DecodeCache,
+    ) -> Option<usize> {
         self.stats.lookups = self.stats.lookups.saturating_add(1);
         if pc & 3 != 0 {
             self.stats.record_fallback();
@@ -133,7 +159,7 @@ impl BlockCache {
                     });
                 if valid {
                     self.stats.hits = self.stats.hits.saturating_add(1);
-                    return Some(block);
+                    return Some(slot);
                 }
             }
         }
@@ -193,7 +219,7 @@ impl BlockCache {
             .stats
             .compiled_instructions
             .saturating_add(block.len() as u64);
-        Some(block)
+        Some(slot)
     }
 
     pub(super) fn stats(&self) -> BlockCacheStats {

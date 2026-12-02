@@ -221,7 +221,10 @@ fn load_game(
     let cheat_store = CheatStore::new(settings_directory);
     match system.load_cheats_for_current_game(&cheat_store) {
         Ok(count) if count > 0 => {
-            println!("Loaded {count} local cheat(s) for {:?}", system.game_identity());
+            println!(
+                "Loaded {count} local cheat(s) for {:?}",
+                system.game_identity()
+            );
         }
         Ok(_) => {}
         Err(error) => {

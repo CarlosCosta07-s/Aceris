@@ -13312,8 +13312,7 @@ mod tests {
         let store = crate::cheat_store::CheatStore::new(&directory);
         let make_image = |title_id: u64| {
             let mut image = clear_ncsd_cartridge_fixture();
-            image[0x4000 + 0x118..0x4000 + 0x120]
-                .copy_from_slice(&title_id.to_le_bytes());
+            image[0x4000 + 0x118..0x4000 + 0x120].copy_from_slice(&title_id.to_le_bytes());
             image
         };
 

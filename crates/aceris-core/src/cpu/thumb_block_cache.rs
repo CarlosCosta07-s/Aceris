@@ -81,13 +81,13 @@ impl ThumbBlockCache {
     /// Every halfword is checked for executable backing identity and contiguous
     /// offset. The first unsupported encoding ends the block and is executed by
     /// the normal fast-interpreter fallback.
-    pub(super) fn block_for<B: Bus + ?Sized>(
+    pub(super) fn lookup_slot<B: Bus + ?Sized>(
         &mut self,
         pc: u32,
         mode: u32,
         bus: &mut B,
         decode_cache: &mut ThumbDecodeCache,
-    ) -> Option<ThumbBlock> {
+    ) -> Option<usize> {
         self.stats.lookups = self.stats.lookups.saturating_add(1);
         if pc & 1 != 0 {
             self.record_fallback();
@@ -111,7 +111,7 @@ impl ThumbBlockCache {
                     });
                 if valid {
                     self.stats.hits = self.stats.hits.saturating_add(1);
-                    return Some(block);
+                    return Some(slot);
                 }
             }
         }
@@ -162,7 +162,34 @@ impl ThumbBlockCache {
             .stats
             .compiled_instructions
             .saturating_add(block.len() as u64);
-        Some(block)
+        Some(slot)
+    }
+
+    /// Copying lookup kept for callers and tests that want an owned block.
+    #[allow(dead_code)]
+    pub(super) fn block_for<B: Bus + ?Sized>(
+        &mut self,
+        pc: u32,
+        mode: u32,
+        bus: &mut B,
+        decode_cache: &mut ThumbDecodeCache,
+    ) -> Option<ThumbBlock> {
+        let slot = self.lookup_slot(pc, mode, bus, decode_cache)?;
+        self.entries[slot]
+    }
+
+    /// Instruction count of the block in `slot`.
+    #[inline]
+    pub(super) fn len_at(&self, slot: usize) -> usize {
+        self.entries[slot].as_ref().map_or(0, |block| block.len())
+    }
+
+    /// Copies a single entry of the block in `slot` (no whole-block copy).
+    #[inline]
+    pub(super) fn operation_at(&self, slot: usize, index: usize) -> Option<ThumbFastOp> {
+        self.entries[slot]
+            .as_ref()
+            .and_then(|block| block.operation(index))
     }
 
     fn record_fallback(&mut self) {

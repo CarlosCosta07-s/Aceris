@@ -691,12 +691,16 @@ impl Arm11Core {
             let thumb = self.cpsr.thumb();
             if !thumb {
                 let mode = self.cpsr.mode();
-                if let Some(block) =
+                if let Some(slot) =
                     self.block_cache
-                        .block_for(pc, mode, bus, &mut self.decode_cache)
+                        .lookup_slot(pc, mode, bus, &mut self.decode_cache)
                 {
-                    for index in 0..block.len().min((budget - executed) as usize) {
-                        let Some(cached) = block.instruction(index) else {
+                    for index in 0..self
+                        .block_cache
+                        .len_at(slot)
+                        .min((budget - executed) as usize)
+                    {
+                        let Some(cached) = self.block_cache.instruction_at(slot, index) else {
                             break;
                         };
                         let instruction_pc = self.pc();
@@ -728,12 +732,17 @@ impl Arm11Core {
             }
             if thumb {
                 let mode = self.cpsr.mode();
-                if let Some(block) =
+                if let Some(slot) =
                     self.thumb_block_cache
-                        .block_for(pc, mode, bus, &mut self.thumb_decode_cache)
+                        .lookup_slot(pc, mode, bus, &mut self.thumb_decode_cache)
                 {
-                    for index in 0..block.len().min((budget - executed) as usize) {
-                        let Some(operation) = block.operation(index) else {
+                    for index in 0..self
+                        .thumb_block_cache
+                        .len_at(slot)
+                        .min((budget - executed) as usize)
+                    {
+                        let Some(operation) = self.thumb_block_cache.operation_at(slot, index)
+                        else {
                             break;
                         };
                         let instruction_pc = self.pc();
