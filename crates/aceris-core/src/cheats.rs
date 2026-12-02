@@ -76,6 +76,44 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
+/// Errors while associating local cheat definitions with the active game.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfigurationError {
+    /// No image has been loaded into the system.
+    NoImageLoaded,
+    /// The image has no validated, non-zero Title ID.
+    TitleIdentityUnavailable,
+    /// The supplied cheat text is malformed.
+    Parse(ParseError),
+}
+
+impl fmt::Display for ConfigurationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoImageLoaded => f.write_str("no game image has been loaded"),
+            Self::TitleIdentityUnavailable => {
+                f.write_str("the active game has no validated Title ID")
+            }
+            Self::Parse(error) => write!(f, "invalid cheat configuration: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigurationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Parse(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<ParseError> for ConfigurationError {
+    fn from(error: ParseError) -> Self {
+        Self::Parse(error)
+    }
+}
+
 /// Parses cheat text. Format: `[Name]` starts a cheat (a leading `*` marks it
 /// enabled), `#` lines are comments, other lines are `XXXXXXXX YYYYYYYY`.
 pub fn parse(text: &str) -> Result<Vec<Cheat>, ParseError> {

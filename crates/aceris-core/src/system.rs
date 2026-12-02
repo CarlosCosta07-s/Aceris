@@ -65,6 +65,44 @@ struct PendingServiceLookup {
     service_name: [u8; 8],
 }
 
+
+/// Cheat access uses the same virtual address space and permission checks as
+/// guest ARM11 loads/stores. The multi-byte overrides prevent partial writes
+/// when a code crosses an unmapped or read-only boundary.
+struct ProcessSessionCheatMemory<'a>(&'a mut Arm11ProcessSession);
+
+impl crate::cheats::CheatMemory for ProcessSessionCheatMemory<'_> {
+    fn read8(&mut self, address: u32) -> Option<u8> {
+        let mut bytes = [0u8; 1];
+        self.0.read_memory_bytes(address, &mut bytes).ok()?;
+        Some(bytes[0])
+    }
+
+    fn write8(&mut self, address: u32, value: u8) -> bool {
+        self.0.write_memory_bytes(address, &[value]).is_ok()
+    }
+
+    fn read16(&mut self, address: u32) -> Option<u16> {
+        let mut bytes = [0u8; 2];
+        self.0.read_memory_bytes(address, &mut bytes).ok()?;
+        Some(u16::from_le_bytes(bytes))
+    }
+
+    fn read32(&mut self, address: u32) -> Option<u32> {
+        let mut bytes = [0u8; 4];
+        self.0.read_memory_bytes(address, &mut bytes).ok()?;
+        Some(u32::from_le_bytes(bytes))
+    }
+
+    fn write16(&mut self, address: u32, value: u16) -> bool {
+        self.0.write_memory_bytes(address, &value.to_le_bytes()).is_ok()
+    }
+
+    fn write32(&mut self, address: u32, value: u32) -> bool {
+        self.0.write_memory_bytes(address, &value.to_le_bytes()).is_ok()
+    }
+}
+
 /// Reads the primary NCCH title ID and restores the reader to offset zero.
 ///
 /// The NCCH parser validates the declared container ranges. This metadata is
@@ -353,6 +391,9 @@ pub struct System {
     image: Option<ImageFormat>,
     /// Validated title-level identity for the active executable, when available.
     game_identity: Option<GameIdentity>,
+    /// Local cheat definitions keyed by validated Title ID. Definitions for one
+    /// title are never executed while a different or unidentified title is active.
+    cheats: std::collections::BTreeMap<GameIdentity, Vec<crate::cheats::Cheat>>,
     ncsd_session: Option<Arm11ProcessSession>,
     gsp_service: GspServiceRegistry,
     /// Device-wide GX busy flags; completion interrupts release asynchronous kinds.
@@ -1773,6 +1814,64 @@ impl System {
     /// Returns mutable access to the active NCSD process session.
     pub fn ncsd_session_mut(&mut self) -> Option<&mut Arm11ProcessSession> {
         self.ncsd_session.as_mut()
+    }
+
+    /// Returns the validated identity of the active executable, when available.
+    pub const fn game_identity(&self) -> Option<GameIdentity> {
+        self.game_identity
+    }
+
+    /// Replaces the local cheat definitions for the currently loaded title.
+    ///
+    /// Codes are parsed before the stored set is changed, so a malformed import
+    /// leaves the previous configuration intact. A validated Title ID is
+    /// required to prevent one game's codes from being applied to another.
+    pub fn set_cheats_for_current_game(
+        &mut self,
+        text: &str,
+    ) -> std::result::Result<usize, crate::cheats::ConfigurationError> {
+        if self.image.is_none() {
+            return Err(crate::cheats::ConfigurationError::NoImageLoaded);
+        }
+        let identity = self
+            .game_identity
+            .ok_or(crate::cheats::ConfigurationError::TitleIdentityUnavailable)?;
+        let parsed = crate::cheats::parse(text)?;
+        let count = parsed.len();
+        self.cheats.insert(identity, parsed);
+        Ok(count)
+    }
+
+    /// Returns the cheat definitions for the active title, or an empty slice.
+    pub fn cheats_for_current_game(&self) -> &[crate::cheats::Cheat] {
+        self.game_identity
+            .and_then(|identity| self.cheats.get(&identity))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Enables or disables one cheat in the active title's local configuration.
+    /// Returns false when the title has no identity, no cheat set, or no such index.
+    pub fn set_current_game_cheat_enabled(&mut self, index: usize, enabled: bool) -> bool {
+        let Some(identity) = self.game_identity else {
+            return false;
+        };
+        let Some(cheat) = self
+            .cheats
+            .get_mut(&identity)
+            .and_then(|entries| entries.get_mut(index))
+        else {
+            return false;
+        };
+        cheat.enabled = enabled;
+        true
+    }
+
+    /// Removes the in-memory cheat set for the active title.
+    /// Returns false when the active title has no stored configuration.
+    pub fn clear_cheats_for_current_game(&mut self) -> bool {
+        self.game_identity
+            .and_then(|identity| self.cheats.remove(&identity))
+            .is_some()
     }
 
     /// Returns read-only access to the GSP service registry.
@@ -7479,6 +7578,24 @@ impl System {
         Ok(())
     }
 
+    /// Executes the current title's enabled codes after the guest CPU phase.
+    fn apply_active_cheats(&mut self) {
+        let Some(identity) = self.game_identity else {
+            return;
+        };
+        let Some(definitions) = self.cheats.get(&identity) else {
+            return;
+        };
+        if definitions.is_empty() {
+            return;
+        }
+        let Some(session) = self.ncsd_session.as_mut() else {
+            return;
+        };
+        let mut memory = ProcessSessionCheatMemory(session);
+        crate::cheats::run_frame(definitions, &mut memory);
+    }
+
     /// Advances one frame using a caller-supplied ARM11 instruction budget.
     ///
     /// The budget is deterministic but not cycle-accurate. The development
@@ -7536,6 +7653,8 @@ impl System {
             instructions_executed,
             stop_reason,
         };
+
+        self.apply_active_cheats();
 
         let gpu_command_lists_submitted = self.process_pending_pica_command_buffers()?;
         let lcd_screens_scanned_out = self.scanout_lcd()?;
@@ -13059,6 +13178,104 @@ mod tests {
         assert_eq!(system.display().top_left().pixels().len(), 400 * 240 * 4);
         assert_eq!(system.display().top_right().pixels().len(), 400 * 240 * 4);
         assert_eq!(system.display().bottom().pixels().len(), 320 * 240 * 4);
+    }
+
+    #[test]
+    fn cheats_run_once_per_frame_and_are_isolated_by_validated_title_id() {
+        const FIRST_TITLE: u64 = 0x0004_0000_1234_5600;
+        const SECOND_TITLE: u64 = 0x0004_0000_1234_5601;
+        let make_image = |title_id: u64| {
+            let mut image = clear_ncsd_cartridge_fixture();
+            image[0x4000 + 0x118..0x4000 + 0x120]
+                .copy_from_slice(&title_id.to_le_bytes());
+            image
+        };
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(make_image(FIRST_TITLE)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        assert_eq!(
+            system.game_identity(),
+            GameIdentity::from_title_id(FIRST_TITLE)
+        );
+
+        assert_eq!(
+            system
+                .set_cheats_for_current_game("[*Writable data]\n00102000 DEADBEEF\n")
+                .unwrap(),
+            1
+        );
+        assert_eq!(system.cheats_for_current_game().len(), 1);
+        system.run_frame_with_budget(0).unwrap();
+        assert_eq!(
+            system
+                .ncsd_session_mut()
+                .unwrap()
+                .read_memory_u32(0x0010_2000)
+                .unwrap(),
+            0xDEAD_BEEF
+        );
+
+        assert!(system.set_current_game_cheat_enabled(0, false));
+        system
+            .ncsd_session_mut()
+            .unwrap()
+            .write_memory_u32(0x0010_2000, 0x1122_3344)
+            .unwrap();
+        system.run_frame_with_budget(0).unwrap();
+        assert_eq!(
+            system
+                .ncsd_session_mut()
+                .unwrap()
+                .read_memory_u32(0x0010_2000)
+                .unwrap(),
+            0x1122_3344
+        );
+
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(make_image(SECOND_TITLE)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        assert!(system.cheats_for_current_game().is_empty());
+        system.run_frame_with_budget(0).unwrap();
+        assert_eq!(
+            system
+                .ncsd_session_mut()
+                .unwrap()
+                .read_memory_u32(0x0010_2000)
+                .unwrap(),
+            0x3333_3333,
+            "the first title's code must not execute on a different Title ID"
+        );
+    }
+
+    #[test]
+    fn cheats_require_a_validated_active_title_identity() {
+        let mut system = System::new();
+        assert!(matches!(
+            system.set_cheats_for_current_game("[*test]\n00102000 1\n"),
+            Err(crate::cheats::ConfigurationError::NoImageLoaded)
+        ));
+
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(clear_ncsd_cartridge_fixture()),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        assert!(matches!(
+            system.set_cheats_for_current_game("[*test]\n00102000 1\n"),
+            Err(crate::cheats::ConfigurationError::TitleIdentityUnavailable)
+        ));
     }
 
     fn write_u32(data: &mut [u8], offset: usize, value: u32) {
