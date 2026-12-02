@@ -5,8 +5,8 @@
 //! tiles; the sampler supports wrap modes, nearest/bilinear filtering and
 //! mip-level selection/blending. Cube-map face selection and sampling exist
 //! as building blocks ([`cube_face_coordinates`], [`PicaTextureUnit::sample_cube`])
-//! but are not yet connected to the fragment pipeline, so cube and
-//! projection/shadow unit types remain explicit unsupported cases; they are never silently decoded as
+//! and the fragment pipeline uses them for unit 0 (direction = s, t, texcoord0
+//! w); projection/shadow unit types remain explicit unsupported cases; they are never silently decoded as
 //! another format.
 //!
 //! The fragment pipeline consumes perspective-correct interpolated coordinates
@@ -311,6 +311,15 @@ pub fn cube_face_addresses(pica: &Pica200) -> [u32; 6] {
     addresses
 }
 
+/// Returns the six face addresses when texture unit 0 is configured as a
+/// cube map, otherwise `None`.
+pub fn unit0_cube_faces(pica: &Pica200) -> Option<[u32; 6]> {
+    let enabled = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0) & 1 != 0;
+    let parameters = pica.register(UNIT_REGISTERS[0][2]).unwrap_or(0);
+    (enabled && PicaTextureType::from_register(parameters >> 28) == PicaTextureType::TextureCube)
+        .then(|| cube_face_addresses(pica))
+}
+
 /// Maps a direction vector to a cube face and normalized face coordinates
 /// using the conventional major-axis projection. Returns `None` for a zero or
 /// non-finite vector.
@@ -414,12 +423,15 @@ impl PicaTextureUnit {
         let lod = pica.register(LOD_REGISTERS[unit]).unwrap_or(0);
 
         let texture_type = PicaTextureType::from_register(parameters >> 28);
-        // Only unit 0 consumes this selector. Cube and shadow types remain
-        // explicit unsupported cases rather than falling through to 2D.
+        // Only unit 0 consumes this selector. Cube maps decode like a 2D unit
+        // (the base address is face 0; see `unit0_cube_faces`); shadow types
+        // remain explicit unsupported cases rather than falling through to 2D.
         if unit == 0
             && !matches!(
                 texture_type,
-                PicaTextureType::Texture2D | PicaTextureType::Projection2D
+                PicaTextureType::Texture2D
+                    | PicaTextureType::Projection2D
+                    | PicaTextureType::TextureCube
             )
         {
             return Err(PicaTextureError::UnsupportedType {
@@ -1117,6 +1129,32 @@ mod tests {
             );
         }
         assert!(unit.sample_cube(&memory, &faces, [0.0; 3], 0.0).is_err());
+    }
+
+    #[test]
+    fn unit0_cube_configuration_exposes_six_face_addresses() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+        pica.write_register(0x082, (8 << 16) | 8).unwrap();
+        pica.write_register(0x083, 1 << 28).unwrap();
+        for face in 0..6u32 {
+            pica.write_register(0x085 + face as u16, 0x100 + face)
+                .unwrap();
+        }
+        pica.write_register(0x08E, 0).unwrap();
+        assert!(PicaTextureUnit::from_pica(&pica, 0).is_ok());
+        let faces = unit0_cube_faces(&pica).unwrap();
+        assert_eq!(faces[0], 0x100 << 3);
+        assert_eq!(faces[5], 0x105 << 3);
+        // A plain 2D configuration is not a cube map.
+        pica.write_register(0x083, 0).unwrap();
+        assert!(unit0_cube_faces(&pica).is_none());
+        // Shadow types stay explicitly unsupported.
+        pica.write_register(0x083, 2 << 28).unwrap();
+        assert!(matches!(
+            PicaTextureUnit::from_pica(&pica, 0),
+            Err(PicaTextureError::UnsupportedType { .. })
+        ));
     }
 
     #[test]

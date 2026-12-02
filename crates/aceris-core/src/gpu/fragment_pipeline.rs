@@ -396,6 +396,9 @@ pub struct PicaFragmentPipeline {
     texture2_coordinate_index: usize,
     /// Unit 0 interprets its coordinates as projected 2D when type 3 is selected.
     texture0_projection: bool,
+    /// Face addresses when unit 0 is a cube map; its coordinates are then
+    /// the direction (s, t, texcoord0 w).
+    cube_faces: Option<[u32; 6]>,
     /// Fragment lighting captured from the light environment, when enabled.
     lighting: Option<PicaLightingState>,
 }
@@ -435,6 +438,7 @@ impl PicaFragmentPipeline {
             fog_lut,
             texture2_coordinate_index: if config & (1 << 13) != 0 { 1 } else { 2 },
             texture0_projection,
+            cube_faces: super::texture::unit0_cube_faces(pica),
             lighting: PicaLightingState::from_pica(pica)
                 .map_err(PicaFragmentPipelineError::Lighting)?,
         })
@@ -477,9 +481,17 @@ impl PicaFragmentPipeline {
                 [s, t] = project_texture0_coordinate([s, t], varyings.texcoord0_w)
                     .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
             }
-            inputs.textures[index] = match varyings.texture_lod[index] {
-                Some(lod) => unit.sample_lod(memory, s, t, lod),
-                None => unit.sample(memory, s, t, varyings.minifying[index]),
+            inputs.textures[index] = match (index, self.cube_faces) {
+                (0, Some(faces)) => unit.sample_cube(
+                    memory,
+                    &faces,
+                    [s, t, varyings.texcoord0_w],
+                    varyings.texture_lod[0].unwrap_or(0.0),
+                ),
+                _ => match varyings.texture_lod[index] {
+                    Some(lod) => unit.sample_lod(memory, s, t, lod),
+                    None => unit.sample(memory, s, t, varyings.minifying[index]),
+                },
             }
             .map_err(PicaFragmentPipelineError::Texture)?;
         }
