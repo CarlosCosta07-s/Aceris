@@ -409,8 +409,10 @@ impl SoftwareRasterizer {
                             * f64::from(vertices[2].color[channel])
                             * f64::from(vertices[2].reciprocal_w);
                     let interpolated = numerator / perspective_denominator;
+                    // Clamped first, so adding 0.5 and truncating is exactly
+                    // round-half-up without the software `round` routine.
                     self.color[color_offset + channel] =
-                        interpolated.round().clamp(0.0, 255.0) as u8;
+                        (interpolated.clamp(0.0, 255.0) + 0.5) as u8;
                 }
                 self.depth[index] = fragment_depth;
                 report.pixels_written = report.pixels_written.saturating_add(1);

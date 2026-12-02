@@ -538,6 +538,52 @@ fn profile_cpu(iterations: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs the A32 loop through the production `run_fast` dispatch and checks it
+/// reaches the same architectural state as the precise path.
+fn profile_cpu_a32_fast(iterations: usize) -> Result<std::time::Duration, String> {
+    const CODE_BASE: u32 = 0x3000;
+    // MOV r0,#1; ADD r0,r0,#1; CMP r0,#0x80; MOV r1,r0; B CODE_BASE.
+    const INSTRUCTIONS: [u32; 5] = [
+        0xE3A0_0001,
+        0xE280_0001,
+        0xE350_0080,
+        0xE1A0_1000,
+        0xEAFF_FFFB,
+    ];
+    let code_bytes = (INSTRUCTIONS.len() * 4) as u32;
+    let mut fast_memory = ImmutableThumbTextMemory::new(CODE_BASE, code_bytes);
+    let mut precise_memory = ImmutableThumbTextMemory::new(CODE_BASE, code_bytes);
+    for (index, instruction) in INSTRUCTIONS.iter().copied().enumerate() {
+        let address = CODE_BASE + index as u32 * 4;
+        Bus::write32(&mut fast_memory, address, instruction).map_err(|e| e.to_string())?;
+        Bus::write32(&mut precise_memory, address, instruction).map_err(|e| e.to_string())?;
+    }
+    let mut precise = Arm11Core::new();
+    precise.regs[15] = CODE_BASE;
+    for _ in 0..iterations {
+        precise
+            .step(&mut precise_memory)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut fast = Arm11Core::new();
+    fast.regs[15] = CODE_BASE;
+    let started = Instant::now();
+    let (executed, exit) = fast
+        .run_fast(&mut fast_memory, iterations as u64)
+        .map_err(|e| e.to_string())?;
+    let elapsed = started.elapsed();
+    if executed != iterations as u64 || exit != FastRunExit::Budget {
+        return Err(format!(
+            "A32 fast profile retired {executed}/{iterations}, exit {exit:?}"
+        ));
+    }
+    if precise.regs != fast.regs || precise.cpsr != fast.cpsr {
+        return Err("A32 fast dispatch diverged from precise execution".to_string());
+    }
+    black_box((fast.regs, fast.cpsr.0));
+    Ok(elapsed)
+}
+
 fn profile_cpu_thumb(
     iterations: usize,
 ) -> Result<
@@ -786,6 +832,11 @@ fn run_component_profile_once() -> Result<(), String> {
     println!("IPC messages: {ITERATIONS}");
     println!();
     profile_cpu(ITERATIONS)?;
+    print_operation_rate(
+        "ARM11 run_fast (A32 mix)",
+        ITERATIONS as u64,
+        profile_cpu_a32_fast(ITERATIONS)?,
+    );
     let (thumb_precise_elapsed, thumb_fast_elapsed, thumb_block_stats) =
         profile_cpu_thumb(ITERATIONS)?;
     print_operation_rate(
