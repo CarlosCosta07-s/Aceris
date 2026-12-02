@@ -1,6 +1,6 @@
 # Matriz de capacidades reais do Aceris
 
-> Auditoria de produto e código — revisão 29/11/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
+> Auditoria de produto e código — revisão 02/12/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
 
 **Regra de leitura:** suporte no core, capacidade na ABI e opção disponível na interface são três níveis diferentes. Um tipo, registrador, parser, sink de áudio, helper ou função exportada não significa por si só que o usuário tenha uma opção funcional.
 
@@ -85,7 +85,7 @@
 | Fast Forward/velocidade alternativa | Não disponível | Não há controle de velocidade de emulação na interface; não confundir FPS host com velocidade guest. |
 | FPS/velocidade guest em overlay | Parcial | Overlay apresenta apenas métricas host claramente identificadas (FPS apresentado e tempos host, quando a coleta opt-in está ativa). FPS/velocidade guest ainda não é medido nem exibido. |
 | Mídia externa | Parcial | O host Android pode detectar mídia externa e informar estado à biblioteca; não é oferecido por todas as plataformas e não identifica o conteúdo tocado. |
-| Preferências globais completas | Não disponível | Ainda não há painel de idioma, tema, escala de interface, alto contraste ou conjunto amplo de preferências. |
+| Configurações do launcher | Parcial — interface real disponível | A página de Configurações possui as categorias Biblioteca, Desempenho, Controles e Personalização. Inclui pastas múltiplas, recursão, atualização, Grade/Lista, A–Z/Z–A, Fast Memory, zona morta, opções de controles virtuais e preferências visuais. Ainda não há uma central completa de Sistema, Gráficos, Áudio, Diagnóstico ou perfis gerais por jogo. |
 | Configurações por jogo | Parcial | Overrides de layout por Title ID, com herança global, orientação independente e restauração por título. Categorias gerais de configurações por jogo ainda não existem; 3DSX sem identidade herda o perfil global. |
 | Backup/exportação de configurações | Não disponível | Não há fluxo de exportação/importação. |
 | Save data/extdata do jogo | Parcial | Diretórios de armazenamento por jogo existem nos caminhos HLE atuais. Isso não equivale a suporte completo a todos os serviços de armazenamento do console. |
@@ -107,7 +107,7 @@
 | Sink de áudio desktop/Android | Parcial | Existem saídas de host ALSA/WinMM/AudioQueue/AAudio, mas o caminho de áudio guest continua em desenvolvimento; docs/FRONTENDS.md registra falha em Sound.init no homebrew de ensaio e ausência de áudio audível confirmado. |
 | Volume/dispositivo/latência em UI | Não disponível | Não há controle completo na interface. |
 | Relatórios de diagnóstico exportáveis | Não disponível | Há logs locais e mensagens de falha; não há prévia sanitizada e exportação controlada pelo usuário. |
-| Cheats | Não disponível | Sem gerenciador de códigos por título. |
+| Cheats | Parcial — motor no core, sem integração de jogo | `aceris-core::cheats` oferece parser, serializador e interpretador Rust próprio para o formato comunitário documentado. Ainda não está ligado ao ciclo de quadros/memória guest nem a uma interface e persistência por título; portanto, não é um recurso utilizável pelo jogador. |
 | Substituição de textura | Não disponível | Sem pipeline de substituição apresentado ao usuário. |
 | Câmera, microfone, sensores, NFC e multiplayer | Não disponível | Requerem HLE, integração da plataforma, permissões e validação específica. |
 | HLE `ndm:u` | Parcial | Modela estado exclusivo, bloqueio, suspensão aninhada dos quatro daemons e intervalos; não executa networking nem daemons online. Comandos não suportados são registrados e retornam erro, sem sucesso genérico. |
@@ -130,9 +130,10 @@
 | Seletor nativo de diretórios desktop | Não disponível | Configuração atual pede caminho digitado. |
 | Android SAF e permissões persistentes | Não disponível | A biblioteca trabalha com caminhos de filesystem; URIs de documentos não são tratadas como origem do scanner. |
 | Ciclo de vida Android | Parcial/não validado em hardware | NativeActivity trata callbacks de janela, foco, pause/resume e fila de input; FRONTENDS.md registra ausência de execução em aparelho físico. |
-| Temas claro/escuro | Não disponível | Paleta da interface estática. |
-| Localização selecionável | Não disponível | Textos atuais são essencialmente PT-BR; não há seletor nem sistema completo de tradução. |
-| Escala de UI/alto contraste/tamanho de texto | Não disponível | Não há ajustes de acessibilidade na interface. |
+| Temas e cores do launcher | Disponível no launcher | 12 temas próprios e 6 cores de destaque, com persistência nas preferências da interface. Isso não equivale a um conjunto de temas claro/escuro completo para todo o produto. |
+| Fundos da Home | Disponível no launcher | Degradê, aurora, ondas, bolhas, estrelas, papel de parede e fundo simples; papel de parede escolhido pelo usuário depende do seletor desktop. Imagens e quadros de animação são arquivos locais, não assets do Azahar. |
+| Idioma do launcher | Parcial — seletor disponível | O launcher permite Português (Brasil), inglês e espanhol. A cobertura deve ser validada em todas as páginas, avisos e diálogos antes de anunciar localização integral do aplicativo. |
+| Tipografia e acessibilidade visual | Parcial | Há quatro opções de tipografia, escurecimento de fundo, controle de animações, barra de status e dicas de botões. Escala independente de texto/UI, alto contraste e perfis de acessibilidade ainda não estão disponíveis. |
 | Navegação completa sem mouse | Parcial | A biblioteca recebe alguns comandos direcionais/confirmar; não existe cobertura de teclado/controle para todos os menus e páginas. |
 | Mensagens de erro | Parcial | Há status na biblioteca e diagnóstico de falhas de execução/carregamento; não existe centro de ajuda, histórico estruturado ou ação contextual abrangente. |
 | Atualizador integrado | Não disponível | Não há fluxo integrado de atualização/canais/changelog. |
@@ -173,3 +174,16 @@ A matriz é um retrato conservador do código, não uma promessa de compatibilid
 A Home do Aceris tem uma especificação dedicada em [UI_REDESIGN.md](UI_REDESIGN.md). O protótipo do mantenedor é a referência de composição: rail vertical, título em destaque, shelf horizontal de capas e comandos contextuais no rodapé. O Azahar não é a referência da identidade visual da Home.
 
 A atualização do inventário de recursos visíveis do Azahar, com a comparação Aceris e as prioridades de adoção, está em [AZAHAR_FEATURE_AUDIT_2026-11.md](AZAHAR_FEATURE_AUDIT_2026-11.md). Esta auditoria não autoriza copiar código ou assets.
+
+
+## 11. Atualização da interface e dos cheats — 02/12/2026
+
+O HEAD revisado nesta data é `0961d944e5bef617f1821dfe04741f3a2cd687eb`.
+
+- **Personalização do launcher:** seletor de idioma PT-BR/inglês/espanhol; 12 temas; 6 cores de destaque; fundos Degradê, Aurora, Ondas, Bolhas, Estrelas, Papel de parede e Sem papel de parede; escurecimento do fundo; animações; barra de status; dicas de botões; quatro fontes (Nunito, Inter, Atkinson Hyperlegible e Aceris Pixel). O seletor de pasta de papéis de parede é limitado ao desktop.
+- **Categorias atuais de configuração:** Biblioteca, Desempenho, Controles e Personalização. A página não representa ainda as categorias completas de sistema, gráficos e áudio que um emulador maduro pode oferecer.
+- **Cheats:** o novo módulo `aceris-core::cheats` contém parser/serializador e interpretador próprio, mas o código ainda não está conectado à memória do jogo no ciclo de execução nem a uma interface por título. O recurso permanece indisponível para o jogador.
+- **Integração por título:** os overrides de layout e de controles virtuais já têm identidade/Title ID e herança em escopos específicos; isso ainda não constitui um gerenciador universal de configurações por jogo.
+- **Verificação:** o workflow CI mais recente associado ao HEAD listado acima concluiu com sucesso. Esse resultado não valida execução de jogos comerciais nem funcionamento físico em todos os dispositivos.
+
+A matriz separa deliberadamente código presente, interface exposta e validação física. Uma opção só deve ser classificada como disponível quando produzir o efeito declarado no fluxo real.
