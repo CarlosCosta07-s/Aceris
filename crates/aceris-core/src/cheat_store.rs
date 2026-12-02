@@ -9,7 +9,7 @@ use crate::game_identity::GameIdentity;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FILE_PREFIX: &str = "cheats_";
@@ -44,7 +44,10 @@ impl fmt::Display for CheatStoreError {
             }
             Self::InvalidEncoding => formatter.write_str("cheat file is not valid UTF-8"),
             Self::FileTooLarge => {
-                write!(formatter, "cheat file exceeds the {MAX_STORE_BYTES}-byte limit")
+                write!(
+                    formatter,
+                    "cheat file exceeds the {MAX_STORE_BYTES}-byte limit"
+                )
             }
             Self::TooManyCheats => {
                 write!(formatter, "cheat file exceeds the {MAX_CHEATS}-entry limit")
@@ -122,14 +125,13 @@ impl CheatStore {
         };
 
         let mut bytes = Vec::new();
-        file.by_ref()
+        std::io::Read::by_ref(&mut file)
             .take((MAX_STORE_BYTES + 1) as u64)
             .read_to_end(&mut bytes)?;
         if bytes.len() > MAX_STORE_BYTES {
             return Err(CheatStoreError::FileTooLarge);
         }
-        let contents =
-            String::from_utf8(bytes).map_err(|_| CheatStoreError::InvalidEncoding)?;
+        let contents = String::from_utf8(bytes).map_err(|_| CheatStoreError::InvalidEncoding)?;
         let mut lines = contents.splitn(3, '\n');
         if lines.next() != Some(FILE_MAGIC) {
             return Err(CheatStoreError::InvalidHeader);
@@ -145,11 +147,7 @@ impl CheatStore {
     }
 
     /// Saves one title's codes using a versioned header and same-directory temp file.
-    pub fn save(
-        &self,
-        identity: GameIdentity,
-        entries: &[Cheat],
-    ) -> Result<(), CheatStoreError> {
+    pub fn save(&self, identity: GameIdentity, entries: &[Cheat]) -> Result<(), CheatStoreError> {
         Self::validate_collection(entries)?;
         let payload = cheats::serialize(entries);
         let mut contents = format!("{FILE_MAGIC}\n{}\n{payload}", identity.stable_key());
@@ -167,10 +165,9 @@ impl CheatStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let temporary = self.settings_directory.join(format!(
-            ".{file_name}.tmp-{}-{nonce}",
-            std::process::id()
-        ));
+        let temporary = self
+            .settings_directory
+            .join(format!(".{file_name}.tmp-{}-{nonce}", std::process::id()));
 
         let result = (|| -> Result<(), CheatStoreError> {
             let mut file = OpenOptions::new()
@@ -230,10 +227,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "aceris-cheat-store-{}-{nonce}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("aceris-cheat-store-{}-{nonce}", std::process::id()))
     }
 
     fn identity(title_id: u64) -> GameIdentity {
@@ -256,7 +250,9 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '.')
+                .all(|character| character.is_ascii_alphanumeric()
+                    || character == '_'
+                    || character == '.')
         );
         fs::remove_dir_all(directory).ok();
     }
@@ -317,10 +313,7 @@ mod tests {
             format!("{FILE_MAGIC}\n{}\n[*x]\nZZZZ 1\n", first.stable_key()),
         )
         .unwrap();
-        assert!(matches!(
-            store.load(first),
-            Err(CheatStoreError::Parse(_))
-        ));
+        assert!(matches!(store.load(first), Err(CheatStoreError::Parse(_))));
 
         fs::write(
             store.path_for(first),
