@@ -65,7 +65,6 @@ struct PendingServiceLookup {
     service_name: [u8; 8],
 }
 
-
 /// Cheat access uses the same virtual address space and permission checks as
 /// guest ARM11 loads/stores. The multi-byte overrides prevent partial writes
 /// when a code crosses an unmapped or read-only boundary.
@@ -101,7 +100,9 @@ impl crate::cheats::CheatMemory for ProcessSessionCheatMemory<'_> {
     }
 
     fn write32(&mut self, address: u32, value: u32) -> bool {
-        self.0.write_memory_bytes(address, &value.to_le_bytes()).is_ok()
+        self.0
+            .write_memory_bytes(address, &value.to_le_bytes())
+            .is_ok()
     }
 }
 
