@@ -1,4 +1,4 @@
-# Inventário de funcionalidades do Azahar — revisão 30/11/2026
+# Inventário de funcionalidades do Azahar — revisão 02/12/2026
 
 > Auditoria de superfície funcional baseada em documentação pública, README, Wiki, changelogs e comportamento de uso descrito publicamente. Não é uma engenharia reversa do projeto e não declara que todos os recursos listados estão disponíveis em todas as plataformas ou em todas as versões.
 
@@ -81,7 +81,7 @@ Para o Aceris, a 2127.1 é a referência de comportamento atual. Os recursos int
 | Save states, quick save/load e slots | **Infraestrutura parcial, recurso de usuário indisponível:** só expor quando o snapshot cobrir CPU, RAM, MMU/cache, GPU/GSP, DSP/CSND, kernel, serviços, timers, arquivos e identidade/versão. |
 | Compatibilidade de save state por versão | Obrigatório para o Aceris quando os snapshots estiverem completos: rejeitar incompatibilidade de formato/versão com mensagem clara e preservar backups anteriores. |
 | Multiplayer sem fio/local por salas | Azahar 2126 documenta criação/entrada em salas e lobby público no Android, com limites de conectividade descritos pelo projeto. **Não disponível no Aceris:** exige implementação UDS/rede e testes de protocolo; não é prioridade antes de um jogo solo jogável. |
-| Cheats por jogo | Recurso conhecido no ecossistema de uso do Azahar; a documentação pública de usuário descreve códigos vinculados ao Title ID. **Não disponível no Aceris:** só após identidade, validação de formato e controles de segurança. Fonte de uso secundária; confirmar em build oficial antes de tratar detalhes como contrato. |
+| Cheats por jogo | Recurso conhecido no ecossistema de uso do Azahar; a documentação pública de usuário descreve códigos vinculados ao Title ID. **Parcial no Aceris:** o módulo `aceris-core::cheats` agora possui parser, serializador e interpretador próprio de códigos, mas ainda não está conectado à memória guest/ciclo de quadros nem a uma interface e armazenamento por título; não está utilizável pelo jogador. |
 | Plugins 3GX v3 | Suportado pelo Azahar 2127.0. **Não disponível no Aceris:** só considerar após loader, sandbox/contratos e serviços ARM11 necessários. |
 | Free camera e RPC | O changelog 2127.0 documenta free camera controlada via RPC e métodos RPC de save state/input. **Não disponível no Aceris:** candidata para ferramenta de depuração, separada do caminho normal de jogo e com porta local/autenticação seguras. |
 | Estado de bateria do 3DS | Azahar permite definir valor/carregamento ou seguir bateria do host. **Parcial no Aceris:** consultas PTM básicas existem; configuração fiel do estado e LED ainda não. |
@@ -183,3 +183,30 @@ A ordem é deliberada: não vamos implementar dezenas de opções decorativas ou
 - Guia independente de uso (cheats, layouts e instalação; detalhes devem ser confirmados na versão oficial antes de virar especificação): https://www.owl3d.com/guides/azahar-emulator-setup
 
 **Conclusão:** “paridade” deve significar equivalência de resultado para os recursos realmente implementados e testados, não reprodução da implementação nem promessa de que todo jogo comercial funcionará. O Aceris deve avançar por título e subsistema, com código, interfaces, testes, UI e decisões de engenharia próprios.
+
+
+## 7. Atualização do estado do Aceris — 02/12/2026
+
+A referência funcional continua sendo **Azahar 2127.1**. A diferença desta revisão é a atualização do estado do Aceris após os commits de 02/12.
+
+### Configurações realmente expostas
+
+A Home/launcher passou a ter uma página de configurações organizada em quatro categorias:
+
+- **Biblioteca:** adicionar/remover pastas, atualizar a coleção, incluir subpastas, alternar Grade/Lista e ordenar A–Z/Z–A.
+- **Desempenho:** alternar o modo Fast Memory (com a ressalva de precisão/compatibilidade) e escolher a zona morta do analógico.
+- **Controles:** visibilidade, opacidade, tamanho e distribuição dos controles virtuais Android, conforme disponibilidade do host.
+- **Personalização:** idioma PT-BR/inglês/espanhol; 12 temas; seis cores de destaque; sete fundos (degradê, aurora, ondas, bolhas, estrelas, papel de parede e sem papel de parede); escurecimento; movimento; barra de status; dicas; tipografia. O seletor de pasta de papel de parede está disponível no desktop, não deve ser anunciado como multiplataforma.
+
+A interface ainda não possui uma árvore completa de configurações de Sistema, Gráficos e Áudio, nem um modelo universal de perfis por jogo. As opções não implementadas devem permanecer fora da interface utilizável.
+
+### Motor de cheats próprio
+
+No HEAD `0961d944e5bef617f1821dfe04741f3a2cd687eb`, `aceris-core::cheats` passou a conter um parser/serializador e um interpretador em Rust para códigos no formato comunitário documentado. A implementação cobre um conjunto de operações de escrita, condições, offset, repetição e registradores de dados.
+
+**Estado correto: parcial.** Ainda falta integrar o motor à memória guest e ao ciclo de quadros, associar códigos ao Title ID, implementar importação/edição/ativação na interface, persistência segura e testes de regressão com memória guest controlada. Até essa integração, o Aceris não deve apresentar cheats como recurso disponível durante a partida.
+
+### Limite de compatibilidade
+
+A atualização de launcher e a presença do motor de cheats não mudam o bloqueio principal: nenhum jogo comercial foi confirmado como jogável. Prioridade continua sendo completar a cadeia CPU/kernel/IPC/serviços/PICA200/HID/DSP-CSND/filesystem/save data e medir desempenho de uma sessão real. A CI verde valida compilação e testes automatizados do commit, não compatibilidade de jogos nem execução em aparelhos físicos.
+
