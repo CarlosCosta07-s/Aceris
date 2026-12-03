@@ -3268,7 +3268,8 @@ impl Arm11CodeAddressSpace {
         if u64::from(address) % PAGE_SIZE != 0 {
             return Err(Arm11DynamicMemoryError::MisalignedAddress(address));
         }
-        if permissions > 3 {
+        // Bit 2 grants execute and may not be combined with write (W^X).
+        if permissions > 7 || permissions & 6 == 6 {
             return Err(Arm11DynamicMemoryError::InvalidPermissions(permissions));
         }
         let size = backing
@@ -3341,7 +3342,7 @@ impl Arm11CodeAddressSpace {
         if size == 0 || !size.is_multiple_of(PAGE_SIZE as u32) {
             return Err(Arm11DynamicMemoryError::InvalidSize(size));
         }
-        if permissions > 3 {
+        if permissions > 7 || permissions & 6 == 6 {
             return Err(Arm11DynamicMemoryError::InvalidPermissions(permissions));
         }
         let end = u64::from(address)
@@ -3350,6 +3351,10 @@ impl Arm11CodeAddressSpace {
             .ok_or(Arm11DynamicMemoryError::AddressRangeOverflow { address, size })?;
 
         if address >= APPLICATION_HEAP_BASE && end <= APPLICATION_HEAP_END {
+            // Heap memory is never executable.
+            if permissions > 3 {
+                return Err(Arm11DynamicMemoryError::InvalidPermissions(permissions));
+            }
             if let Some(region) = self.dynamic_regions.iter_mut().find(|region| {
                 region.state == Arm11MemoryState::Private
                     && region.address == address
@@ -4495,9 +4500,12 @@ impl Arm11CodeAddressSpace {
     fn location_is_executable(&self, location: MemoryLocation) -> bool {
         match location {
             MemoryLocation::Static { kind, .. } => self.segment_is_executable(kind),
-            MemoryLocation::Dynamic { .. }
-            | MemoryLocation::Shared { .. }
-            | MemoryLocation::Physical { .. } => false,
+            // Mapped modules (CRO code) execute from read+execute shared mappings.
+            MemoryLocation::Shared { index, .. } => self
+                .shared_regions
+                .get(index)
+                .is_some_and(|region| region.permissions & 5 == 5 && region.permissions & 2 == 0),
+            MemoryLocation::Dynamic { .. } | MemoryLocation::Physical { .. } => false,
         }
     }
 
@@ -6864,8 +6872,12 @@ mod tests {
             Err(Arm11DynamicMemoryError::MisalignedAddress(0x0800_0001))
         );
         assert_eq!(
-            address_space.map_shared_memory_region(0x0800_0000, backing.clone(), 4),
-            Err(Arm11DynamicMemoryError::InvalidPermissions(4))
+            address_space.map_shared_memory_region(0x0800_0000, backing.clone(), 6),
+            Err(Arm11DynamicMemoryError::InvalidPermissions(6))
+        );
+        assert_eq!(
+            address_space.map_shared_memory_region(0x0800_0000, backing.clone(), 8),
+            Err(Arm11DynamicMemoryError::InvalidPermissions(8))
         );
         address_space
             .map_shared_memory_region(0x0800_0000, backing.clone(), 2)
