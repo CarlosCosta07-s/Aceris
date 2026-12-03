@@ -31,6 +31,8 @@ aceris-core = { path = "crates/aceris-core" }
 aceris-graphics = { path = "crates/aceris-graphics" }
 raw-window-handle = "0.6.2"
 fontdue = { version = "0.9.5", default-features = false }
+# AAC-LC decoding for the DSP binary pipe (MPL-2.0, used unmodified as a dependency).
+symphonia = { version = "0.5", default-features = false, features = ["aac"] }
 image = { version = "=0.25.9", default-features = false, features = ["bmp", "png", "jpeg", "webp"] }
 
 [workspace.lints.rust]

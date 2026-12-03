@@ -8,6 +8,7 @@ pub mod cheats;
 pub mod cpu;
 pub mod csnd;
 pub mod dsp;
+pub mod dsp_aac;
 pub mod fs;
 pub mod game_identity;
 pub mod game_settings;

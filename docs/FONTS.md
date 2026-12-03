@@ -23,3 +23,10 @@ O arquivo de licença acompanha a fonte incorporada. A fonte não foi alterada n
 ## Política offline
 
 O Aceris não carrega fontes de Google Fonts ou outros serviços pela rede no momento da inicialização. Atkinson Hyperlegible Next foi obtida do repositório oficial Google Fonts e incorporada ao projeto com sua licença; nenhuma requisição de rede é feita ao abrir o emulador.
+
+## Third-party code: AAC decoding
+
+The DSP binary pipe decodes AAC-LC through the `symphonia` crates
+(`symphonia-codec-aac`, MPL-2.0), used unmodified as a normal Cargo
+dependency. No GPL code (Azahar/Citra) is included; the pipe message layout
+and the DSP mixer/filter behaviour were implemented from documented facts.

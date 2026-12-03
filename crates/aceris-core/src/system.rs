@@ -4663,11 +4663,14 @@ impl System {
                 if session.read_memory_bytes(address, &mut data).is_err() {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
                 }
-                let signal = self
-                    .dsp
-                    .engine
-                    .as_mut()
-                    .is_some_and(|engine| engine.write_pipe(pipe, &data));
+                let mut guest_memory = self.physical_memory.clone();
+                let signal = self.dsp.engine.as_mut().is_some_and(|engine| {
+                    if pipe == 3 {
+                        engine.write_binary_pipe(&data, &mut guest_memory)
+                    } else {
+                        engine.write_pipe(pipe, &data)
+                    }
+                });
                 if signal {
                     self.signal_dsp_pipe_events()?;
                 }

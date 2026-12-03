@@ -18,7 +18,8 @@
 //! (Azahar's `shared_memory.h`, libctru's `ndsp`). NOTHING here is verified on
 //! hardware or against retail games. Not modelled: polyphase
 //! interpolation (linear is used), aux effects (reverb/delay), surround, the
-//! compressor, stereo ADPCM, AAC decoding and the capture path.
+//! compressor, stereo ADPCM and the capture path. AAC decoding is handled by
+//! `dsp_aac` over the binary pipe.
 
 use std::collections::VecDeque;
 
@@ -41,6 +42,8 @@ pub const FRAME_PERIOD_NS: u64 = 4_888_706;
 pub const INTERRUPT_PIPE: u32 = 2;
 /// Audio pipe index.
 pub const AUDIO_PIPE: u32 = 2;
+/// Pipe carrying AAC decode requests and replies.
+const BINARY_PIPE: u32 = 3;
 
 /// Fixed DSP1 container header, including the signature and ten segment records.
 const DSP_FIRMWARE_HEADER_SIZE: usize = 0x300;
@@ -581,6 +584,9 @@ impl Default for Source {
 pub struct Dsp {
     ram: SharedMemoryBacking,
     pipe2: VecDeque<u8>,
+    /// Replies to binary-pipe (AAC) requests.
+    pipe3: VecDeque<u8>,
+    aac: super::dsp_aac::SymphoniaBackend,
     running: bool,
     sources: Vec<Source>,
     master_volume: f32,
@@ -609,6 +615,8 @@ impl Dsp {
         Ok(Self {
             ram: SharedMemoryBacking::zeroed(DSP_RAM_SIZE)?,
             pipe2: VecDeque::new(),
+            pipe3: VecDeque::new(),
+            aac: super::dsp_aac::SymphoniaBackend::default(),
             running: false,
             sources: vec![Source::default(); SOURCE_COUNT],
             master_volume: 1.0,
@@ -673,6 +681,11 @@ impl Dsp {
         }
         match u16::from_le_bytes([data[0], data[1]]) {
             0 | 2 => {
+                if u16::from_le_bytes([data[0], data[1]]) == 0 {
+                    // Initialisation also resets the AAC decoder and its replies.
+                    self.pipe3.clear();
+                    self.aac = super::dsp_aac::SymphoniaBackend::default();
+                }
                 self.running = true;
                 self.frame_accumulator_ns = 0;
                 self.pipe2.clear();
@@ -694,11 +707,23 @@ impl Dsp {
 
     /// Bytes currently readable from a pipe.
     pub fn pipe_readable(&self, pipe: u32) -> usize {
-        if pipe == AUDIO_PIPE {
-            self.pipe2.len()
-        } else {
-            0
+        match pipe {
+            AUDIO_PIPE => self.pipe2.len(),
+            BINARY_PIPE => self.pipe3.len(),
+            _ => 0,
         }
+    }
+
+    /// Handles a binary-pipe (AAC) request; the reply becomes readable on pipe
+    /// 3. Returns whether the guest should be signalled.
+    pub fn write_binary_pipe(&mut self, data: &[u8], memory: &mut GpuPhysicalMemory) -> bool {
+        let Some(request) = super::dsp_aac::BinaryMessage::parse(data) else {
+            return false;
+        };
+        let reply = super::dsp_aac::handle_request(request, &mut self.aac, memory);
+        self.pipe3.clear();
+        self.pipe3.extend(reply.to_bytes());
+        true
     }
 
     /// Returns up to `max` bytes from a pipe without consuming them.
@@ -706,18 +731,23 @@ impl Dsp {
     /// Services can validate and write the guest destination before committing
     /// the read, so a bad guest pointer cannot silently discard pipe data.
     pub fn peek_pipe(&self, pipe: u32, max: usize) -> Vec<u8> {
-        if pipe != AUDIO_PIPE {
-            return Vec::new();
-        }
-        self.pipe2.iter().take(max).copied().collect()
+        let queue = match pipe {
+            AUDIO_PIPE => &self.pipe2,
+            BINARY_PIPE => &self.pipe3,
+            _ => return Vec::new(),
+        };
+        queue.iter().take(max).copied().collect()
     }
 
     /// Removes up to `count` bytes from a pipe after the caller commits them.
     pub fn consume_pipe(&mut self, pipe: u32, count: usize) {
-        if pipe == AUDIO_PIPE {
-            let count = count.min(self.pipe2.len());
-            let _ = self.pipe2.drain(..count);
-        }
+        let queue = match pipe {
+            AUDIO_PIPE => &mut self.pipe2,
+            BINARY_PIPE => &mut self.pipe3,
+            _ => return,
+        };
+        let count = count.min(queue.len());
+        let _ = queue.drain(..count);
     }
 
     /// Reads up to `max` bytes from a pipe.
@@ -1364,6 +1394,27 @@ mod tests {
         // Disabling resets the history.
         filters.enable(false, false);
         assert_eq!(filters.process([7, 7]), [7, 7]);
+    }
+
+    #[test]
+    fn binary_pipe_answers_aac_requests_on_pipe_three() {
+        let mut dsp = Dsp::new().unwrap();
+        let mut memory = GpuPhysicalMemory::new();
+        // Init request: codec 1 (decode AAC), command 0.
+        let mut request = [0u8; 32];
+        request[0] = 1;
+        assert!(dsp.write_binary_pipe(&request, &mut memory));
+        assert_eq!(dsp.pipe_readable(3), 32);
+        let reply = dsp.peek_pipe(3, 32);
+        assert_eq!(&reply[..2], &[1, 0], "codec echoed");
+        assert_eq!(&reply[4..8], &[0, 0, 0, 0], "success");
+        dsp.consume_pipe(3, 32);
+        assert_eq!(dsp.pipe_readable(3), 0);
+        // Wrong sizes are rejected without a reply.
+        assert!(!dsp.write_binary_pipe(&request[..8], &mut memory));
+        assert_eq!(dsp.pipe_readable(3), 0);
+        // Pipe 2 is unaffected.
+        assert_eq!(dsp.pipe_readable(2), 0);
     }
 
     #[test]

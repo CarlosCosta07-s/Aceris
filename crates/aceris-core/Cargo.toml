@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 aceris-common.workspace = true
 fontdue.workspace = true
+symphonia.workspace = true
 image.workspace = true
 
 [lints]
