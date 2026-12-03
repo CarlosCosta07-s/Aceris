@@ -6,6 +6,9 @@
 /// Connects to a kernel-visible service-manager port.
 pub const SVC_CONNECT_TO_PORT: u32 = 0x2D;
 
+/// Replies to a server session request and waits for the next one.
+pub const SVC_REPLY_AND_RECEIVE: u32 = 0x4F;
+
 /// Lists live process IDs.
 pub const SVC_GET_PROCESS_LIST: u32 = 0x65;
 
@@ -301,6 +304,7 @@ mod tests {
             SVC_GET_SYSTEM_TICK,
             SVC_GET_HANDLE_INFO,
             SVC_OPEN_PROCESS,
+            SVC_REPLY_AND_RECEIVE,
             SVC_GET_PROCESS_LIST,
             SVC_TERMINATE_PROCESS,
             SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES,

@@ -571,6 +571,32 @@ impl Arm11KernelObjectTable {
         }
     }
 
+    /// Returns the stable identity of the object behind a handle, shared by
+    /// every duplicate of that handle.
+    pub fn object_identity(&self, handle: u32) -> Option<u32> {
+        self.object_key(handle)
+    }
+
+    /// Returns the peer endpoint identity of a session endpoint and whether
+    /// that peer has been closed.
+    pub fn session_peer(&self, handle: u32) -> Option<(u32, bool)> {
+        match self.object(handle) {
+            Some(KernelObject::SessionEndpoint(endpoint)) => {
+                Some((endpoint.peer_key, endpoint.remote_closed))
+            }
+            _ => None,
+        }
+    }
+
+    /// Reports whether a port handle has at least one queued, unaccepted session.
+    /// Returns `None` when the handle is not a port.
+    pub fn port_has_pending_session(&self, handle: u32) -> Option<bool> {
+        match self.object(handle) {
+            Some(KernelObject::Port(port)) => Some(!port.pending_sessions.is_empty()),
+            _ => None,
+        }
+    }
+
     /// Returns which side of a connected session a guest handle represents.
     pub fn session_role(&self, handle: u32) -> Option<SessionRole> {
         match self.object(handle) {

@@ -6,6 +6,7 @@
 //! resource accounting and peripheral mappings remain outside this bootstrap.
 
 pub mod gsp_service;
+mod guest_ipc;
 pub mod interrupt;
 pub mod ipc;
 pub mod ipc_handles;
@@ -60,10 +61,11 @@ use svc::{
     SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO, SVC_GET_THREAD_PRIORITY,
     SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_KERNEL_SET_STATE, SVC_MAP_MEMORY_BLOCK,
     SVC_OPEN_PROCESS, SVC_OPEN_THREAD, SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY,
-    SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST,
-    SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT,
-    SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_TERMINATE_PROCESS, SVC_UNBIND_INTERRUPT,
-    SVC_UNMAP_MEMORY_BLOCK, SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
+    SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_REPLY_AND_RECEIVE,
+    SVC_SEND_SYNC_REQUEST, SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES, SVC_SET_THREAD_PRIORITY,
+    SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE,
+    SVC_TERMINATE_PROCESS, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
+    SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
 };
 
 /// Main-thread priority used by the current process bootstrap.
@@ -301,6 +303,7 @@ pub struct Arm11ProcessSession {
     multi_waits: BTreeMap<ThreadId, Vec<u32>>,
     /// Handle sets of threads blocked in WaitSynchronizationN wait-all mode.
     wait_all_waits: BTreeMap<ThreadId, Vec<u32>>,
+    guest_ipc: guest_ipc::GuestIpcState,
     gpu_memory: Option<GpuPhysicalMemory>,
     gpu_address_space: Option<GpuDmaAddressSpace>,
     instruction_count: u64,
@@ -332,6 +335,7 @@ impl Arm11ProcessSession {
             arbiter_waiters: Vec::new(),
             multi_waits: BTreeMap::new(),
             wait_all_waits: BTreeMap::new(),
+            guest_ipc: guest_ipc::GuestIpcState::default(),
             gpu_memory: None,
             gpu_address_space: None,
             instruction_count: 0,
@@ -736,7 +740,9 @@ impl Arm11ProcessSession {
         &mut self,
         port_handle: u32,
     ) -> std::result::Result<u32, KernelHandleError> {
-        self.kernel_objects.create_session_to_port(port_handle)
+        let client = self.kernel_objects.create_session_to_port(port_handle)?;
+        self.guest_ipc_notify_port(port_handle);
+        Ok(client)
     }
 
     /// Accepts the oldest server session queued on a service port.
@@ -2491,6 +2497,7 @@ impl Arm11ProcessSession {
             SVC_UNBIND_INTERRUPT => self.svc_unbind_interrupt(caller),
             SVC_CONNECT_TO_PORT => self.svc_connect_to_port(caller),
             SVC_ACCEPT_SESSION => self.svc_accept_session(caller),
+            SVC_REPLY_AND_RECEIVE => self.svc_reply_and_receive(caller),
             SVC_CREATE_PORT => self.svc_create_port(caller),
             SVC_CREATE_SESSION_TO_PORT => self.svc_create_session_to_port(caller),
             SVC_CREATE_SESSION => self.svc_create_session(caller),
@@ -2844,7 +2851,7 @@ impl Arm11ProcessSession {
             .expect("caller context exists")
             .regs[1];
         self.set_svc_handle_output(caller, 0);
-        match self.kernel_objects.create_session_to_port(port) {
+        match self.create_session_to_port(port) {
             Ok(client) => {
                 self.set_svc_handle_output(caller, client);
                 self.write_svc_result(caller, 0)
@@ -2875,6 +2882,9 @@ impl Arm11ProcessSession {
             .expect("caller context exists")
             .regs[0];
         if self.kernel_objects.service_session(handle).is_none() {
+            if self.kernel_objects.session_role(handle) == Some(kernel::SessionRole::Client) {
+                return self.guest_send_request(caller, handle);
+            }
             return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
         }
         SvcRunDisposition::IpcRequest
@@ -4981,6 +4991,121 @@ mod tests {
         session.set_current_register(0, CURRENT_PROCESS_HANDLE);
         session.dispatch_svc(SVC_TERMINATE_PROCESS);
         assert!(session.process_exited());
+    }
+
+    #[test]
+    fn reply_and_receive_carries_requests_and_replies_between_guest_threads() {
+        use crate::memory::Bus;
+        let mut session = test_session();
+        const HANDLES: u32 = 0x0020_0000;
+        let client_thread = session.current_thread_id().unwrap();
+        let (server_handle, client_handle) = session.kernel_objects.create_session_pair().unwrap();
+        let server_thread = session
+            .scheduler
+            .create_thread(0x0010_0000, 0, 0x0020_1000, 0x38, 0)
+            .unwrap();
+        let server_tls = session
+            .address_space
+            .allocate_thread_local_storage()
+            .unwrap();
+        session
+            .scheduler
+            .core_mut(server_thread)
+            .unwrap()
+            .cp15_mut()
+            .set_tpidruro(server_tls);
+        session
+            .address_space
+            .write32(HANDLES, server_handle)
+            .unwrap();
+        let client_tls = session
+            .scheduler
+            .core(client_thread)
+            .unwrap()
+            .cp15()
+            .tpidruro();
+
+        // Client sends command 1 with one normal parameter and blocks.
+        session
+            .address_space
+            .write32(client_tls + 0x80, 0x0001_0041)
+            .unwrap();
+        session
+            .address_space
+            .write32(client_tls + 0x84, 0xABCD)
+            .unwrap();
+        session.set_current_register(0, client_handle);
+        session.dispatch_svc(SVC_SEND_SYNC_REQUEST);
+        assert_eq!(session.current_thread_id(), Some(server_thread));
+
+        // The server receives it immediately.
+        session.set_current_register(0, HANDLES);
+        session.set_current_register(1, 1);
+        session.set_current_register(2, 0);
+        session.dispatch_svc(SVC_REPLY_AND_RECEIVE);
+        let regs = session.current_registers().unwrap();
+        assert_eq!((regs[0], regs[1]), (0, 0));
+        assert_eq!(
+            session.address_space.read32(server_tls + 0x84).unwrap(),
+            0xABCD
+        );
+
+        // It replies and waits again: the client wakes with the reply.
+        session
+            .address_space
+            .write32(server_tls + 0x80, 0x0001_0041)
+            .unwrap();
+        session
+            .address_space
+            .write32(server_tls + 0x84, 0x1234)
+            .unwrap();
+        session.set_current_register(0, HANDLES);
+        session.set_current_register(1, 1);
+        session.set_current_register(2, server_handle);
+        session.dispatch_svc(SVC_REPLY_AND_RECEIVE);
+        assert_eq!(session.current_thread_id(), Some(client_thread));
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+        assert_eq!(
+            session.address_space.read32(client_tls + 0x84).unwrap(),
+            0x1234
+        );
+
+        // A request sent while the server is blocked is delivered directly.
+        session
+            .address_space
+            .write32(client_tls + 0x84, 0x5555)
+            .unwrap();
+        session.set_current_register(0, client_handle);
+        session.dispatch_svc(SVC_SEND_SYNC_REQUEST);
+        assert_eq!(session.current_thread_id(), Some(server_thread));
+        let regs = session.current_registers().unwrap();
+        assert_eq!((regs[0], regs[1]), (0, 0));
+        assert_eq!(
+            session.address_space.read32(server_tls + 0x84).unwrap(),
+            0x5555
+        );
+
+        // Replying with no handles and no reply target is an error; with a
+        // reply and no handles it succeeds.
+        session.set_current_register(0, HANDLES);
+        session.set_current_register(1, 0);
+        session.set_current_register(2, 0);
+        session.dispatch_svc(SVC_REPLY_AND_RECEIVE);
+        assert_eq!(session.current_registers().unwrap()[0], 0xE7E3_FFFF);
+        session.set_current_register(0, HANDLES);
+        session.set_current_register(1, 0);
+        session.set_current_register(2, server_handle);
+        session.dispatch_svc(SVC_REPLY_AND_RECEIVE);
+        assert_eq!(session.current_thread_id(), Some(client_thread));
+        // Replying again to a session with no request in flight is closed.
+        session.set_current_register(0, HANDLES);
+        session.set_current_register(1, 1);
+        session.set_current_register(2, 0xDEAD);
+        session.dispatch_svc(SVC_REPLY_AND_RECEIVE);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_HANDLE
+        );
     }
 
     #[test]
