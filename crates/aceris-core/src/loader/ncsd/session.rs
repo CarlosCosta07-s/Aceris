@@ -50,18 +50,18 @@ use svc::{
     Arm11SvcDispatcher, Arm11SvcDisposition, SVC_ACCEPT_SESSION, SVC_ARBITRATE_ADDRESS,
     SVC_BIND_INTERRUPT, SVC_BREAK, SVC_CANCEL_TIMER, SVC_CLEAR_EVENT, SVC_CLEAR_TIMER,
     SVC_CLOSE_HANDLE, SVC_CONNECT_TO_PORT, SVC_CONTROL_MEMORY, SVC_CREATE_ADDRESS_ARBITER,
-    SVC_CREATE_EVENT, SVC_CREATE_MEMORY_BLOCK, SVC_CREATE_MUTEX, SVC_CREATE_SEMAPHORE,
-    SVC_CREATE_THREAD, SVC_CREATE_TIMER, SVC_DUPLICATE_HANDLE, SVC_EXIT_THREAD,
-    SVC_FLUSH_PROCESS_DATA_CACHE, SVC_GET_HANDLE_INFO, SVC_GET_PROCESS_ID,
-    SVC_GET_PROCESS_ID_OF_THREAD, SVC_GET_PROCESS_INFO, SVC_GET_RESOURCE_LIMIT,
-    SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES, SVC_GET_RESOURCE_LIMIT_LIMIT_VALUES,
-    SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK, SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO,
-    SVC_GET_THREAD_PRIORITY, SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK,
-    SVC_OPEN_PROCESS, SVC_OPEN_THREAD, SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY,
-    SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST,
-    SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD,
-    SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
-    SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
+    SVC_CREATE_EVENT, SVC_CREATE_MEMORY_BLOCK, SVC_CREATE_MUTEX, SVC_CREATE_PORT,
+    SVC_CREATE_SEMAPHORE, SVC_CREATE_SESSION, SVC_CREATE_SESSION_TO_PORT, SVC_CREATE_THREAD,
+    SVC_CREATE_TIMER, SVC_DUPLICATE_HANDLE, SVC_EXIT_THREAD, SVC_FLUSH_PROCESS_DATA_CACHE,
+    SVC_GET_HANDLE_INFO, SVC_GET_PROCESS_ID, SVC_GET_PROCESS_ID_OF_THREAD, SVC_GET_PROCESS_INFO,
+    SVC_GET_RESOURCE_LIMIT, SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES,
+    SVC_GET_RESOURCE_LIMIT_LIMIT_VALUES, SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK,
+    SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO, SVC_GET_THREAD_PRIORITY,
+    SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK, SVC_OPEN_PROCESS, SVC_OPEN_THREAD,
+    SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY, SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX,
+    SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER,
+    SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT,
+    SVC_UNMAP_MEMORY_BLOCK, SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
 };
 
 /// Main-thread priority used by the current process bootstrap.
@@ -2489,6 +2489,9 @@ impl Arm11ProcessSession {
             SVC_UNBIND_INTERRUPT => self.svc_unbind_interrupt(caller),
             SVC_CONNECT_TO_PORT => self.svc_connect_to_port(caller),
             SVC_ACCEPT_SESSION => self.svc_accept_session(caller),
+            SVC_CREATE_PORT => self.svc_create_port(caller),
+            SVC_CREATE_SESSION_TO_PORT => self.svc_create_session_to_port(caller),
+            SVC_CREATE_SESSION => self.svc_create_session(caller),
             SVC_SEND_SYNC_REQUEST => self.svc_send_sync_request(caller),
             SVC_CREATE_MEMORY_BLOCK => self.svc_create_memory_block(caller),
             SVC_CONTROL_MEMORY => self.svc_control_memory(caller),
@@ -2790,6 +2793,71 @@ impl Arm11ProcessSession {
         }
         self.set_svc_handle_output(caller, server_session);
         self.write_svc_result(caller, 0)
+    }
+
+    /// Handles CreatePort: r2 = name pointer (0 for unnamed), r3 = max
+    /// sessions; returns the server port in r1 and the client port in r2.
+    /// Named ports are not modelled; the client handle aliases the same port.
+    fn svc_create_port(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let registers = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs;
+        if registers[2] != 0 {
+            return self.write_svc_result(caller, RESULT_NOT_AUTHORIZED);
+        }
+        let max = registers[3];
+        if max == 0 || max > u32::from(u16::MAX) {
+            return self.write_svc_result(caller, RESULT_OUT_OF_RANGE);
+        }
+        let server = match self.kernel_objects.create_port(max as u16) {
+            Ok(handle) => handle,
+            Err(error) => return self.write_svc_result(caller, kernel_handle_result_code(error)),
+        };
+        let client = match self.kernel_objects.duplicate_handle(server) {
+            Ok(handle) => handle,
+            Err(error) => {
+                let _ = self.close_handle(server);
+                return self.write_svc_result(caller, kernel_handle_result_code(error));
+            }
+        };
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = server;
+            core.regs[2] = client;
+        }
+        self.write_svc_result(caller, 0)
+    }
+
+    /// Handles CreateSessionToPort: r1 = client port handle; client session in r1.
+    fn svc_create_session_to_port(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let port = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs[1];
+        self.set_svc_handle_output(caller, 0);
+        match self.kernel_objects.create_session_to_port(port) {
+            Ok(client) => {
+                self.set_svc_handle_output(caller, client);
+                self.write_svc_result(caller, 0)
+            }
+            Err(error) => self.write_svc_result(caller, kernel_handle_result_code(error)),
+        }
+    }
+
+    /// Handles CreateSession: server session in r1, client session in r2.
+    fn svc_create_session(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        match self.kernel_objects.create_session_pair() {
+            Ok((server, client)) => {
+                if let Some(core) = self.scheduler.core_mut(caller) {
+                    core.regs[1] = server;
+                    core.regs[2] = client;
+                }
+                self.write_svc_result(caller, 0)
+            }
+            Err(error) => self.write_svc_result(caller, kernel_handle_result_code(error)),
+        }
     }
 
     /// Defers the request to the system-level service dispatcher.
@@ -4738,6 +4806,40 @@ mod tests {
 
         session.set_current_register(2, 0xDEAD);
         session.dispatch_svc(SVC_QUERY_PROCESS_MEMORY);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_HANDLE
+        );
+    }
+
+    #[test]
+    fn port_and_session_creation_svcs_connect_endpoints() {
+        let mut session = test_session();
+        session.set_current_register(2, 0);
+        session.set_current_register(3, 2);
+        session.dispatch_svc(SVC_CREATE_PORT);
+        let regs = session.current_registers().unwrap();
+        assert_eq!(regs[0], 0);
+        let (server_port, client_port) = (regs[1], regs[2]);
+
+        session.set_current_register(1, client_port);
+        session.dispatch_svc(SVC_CREATE_SESSION_TO_PORT);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+        let client = session.current_registers().unwrap()[1];
+        assert_ne!(client, 0);
+        assert!(session.accept_service_session(server_port).is_ok());
+
+        session.dispatch_svc(SVC_CREATE_SESSION);
+        let regs = session.current_registers().unwrap();
+        assert_eq!(regs[0], 0);
+        assert_ne!(regs[1], regs[2]);
+
+        session.set_current_register(2, 0);
+        session.set_current_register(3, 0);
+        session.dispatch_svc(SVC_CREATE_PORT);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_OUT_OF_RANGE);
+        session.set_current_register(1, 0xDEAD);
+        session.dispatch_svc(SVC_CREATE_SESSION_TO_PORT);
         assert_eq!(
             session.current_registers().unwrap()[0],
             RESULT_INVALID_HANDLE

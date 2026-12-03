@@ -451,6 +451,27 @@ impl Arm11KernelObjectTable {
         Ok(handle)
     }
 
+    /// Creates an unnamed port and returns its handle (server and client
+    /// sides of a CreatePort pair are two handles to this one object).
+    pub fn create_port(&mut self, max_sessions: u16) -> Result<u32, KernelHandleError> {
+        if max_sessions == 0 {
+            return Err(KernelHandleError::InvalidCount);
+        }
+        self.insert(KernelObject::Port(KernelPort {
+            max_sessions,
+            active_sessions: 0,
+            pending_sessions: VecDeque::new(),
+        }))
+    }
+
+    /// Creates an anonymous connected session pair, returning (server, client).
+    pub fn create_session_pair(&mut self) -> Result<(u32, u32), KernelHandleError> {
+        let port = self.create_port(1)?;
+        let client = self.create_session_to_port(port)?;
+        let server = self.accept_session(port)?;
+        Ok((server, client))
+    }
+
     /// Removes a service-name association without destroying already-open sessions.
     pub fn unregister_service_port(&mut self, name: &[u8; 8]) -> Option<u32> {
         self.service_registry.remove(name)

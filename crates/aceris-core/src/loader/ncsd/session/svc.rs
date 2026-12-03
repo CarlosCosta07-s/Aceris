@@ -6,6 +6,15 @@
 /// Connects to a kernel-visible service-manager port.
 pub const SVC_CONNECT_TO_PORT: u32 = 0x2D;
 
+/// Creates a server/client port pair.
+pub const SVC_CREATE_PORT: u32 = 0x47;
+
+/// Creates a client session on a client port.
+pub const SVC_CREATE_SESSION_TO_PORT: u32 = 0x48;
+
+/// Creates a connected anonymous server/client session pair.
+pub const SVC_CREATE_SESSION: u32 = 0x49;
+
 /// Accepts the oldest pending client connection from a server port.
 pub const SVC_ACCEPT_SESSION: u32 = 0x4A;
 
@@ -277,6 +286,9 @@ mod tests {
             SVC_GET_SYSTEM_TICK,
             SVC_GET_HANDLE_INFO,
             SVC_OPEN_PROCESS,
+            SVC_CREATE_PORT,
+            SVC_CREATE_SESSION_TO_PORT,
+            SVC_CREATE_SESSION,
             SVC_QUERY_PROCESS_MEMORY,
             SVC_OPEN_THREAD,
             SVC_GET_PROCESS_ID,
