@@ -6863,6 +6863,26 @@ mod tests {
     }
 
     #[test]
+    fn shared_memory_with_execute_permission_is_executable_and_fetchable() {
+        let backing = SharedMemoryBacking::zeroed(0x1000).unwrap();
+        let mut address_space = Arm11CodeAddressSpace::from_prepared(prepared_image()).unwrap();
+        address_space
+            .map_shared_memory_region(0x0800_0000, backing.clone(), 5)
+            .unwrap();
+        assert!(address_space.is_executable_address(0x0800_0000));
+        assert!(address_space.is_readable_range(0x0800_0000, 0x1000));
+        assert!(!address_space.is_writable_range(0x0800_0000, 0x1000));
+        assert_eq!(address_space.fetch32(0x0800_0000).unwrap(), 0);
+        address_space
+            .unmap_shared_memory_region(0x0800_0000, 0x1000)
+            .unwrap();
+        address_space
+            .map_shared_memory_region(0x0800_0000, backing, 3)
+            .unwrap();
+        assert!(!address_space.is_executable_address(0x0800_0000));
+    }
+
+    #[test]
     fn shared_memory_mapping_rejects_invalid_ranges_permissions_and_overlaps() {
         let backing = SharedMemoryBacking::zeroed(0x1000).unwrap();
         let mut address_space = Arm11CodeAddressSpace::from_prepared(prepared_image()).unwrap();
