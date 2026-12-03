@@ -9,14 +9,16 @@
 //! memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
 //! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
 //! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
-//! with linear interpolation, writes voice status and final samples back, and
+//! with linear interpolation, per-voice simple/biquad filters, three mixers
+//! (front/rear gains, aux returns mixed straight into the output, mono/stereo
+//! output), writes voice status and final samples back, and
 //! queues the output for the frontend.
 //!
 //! All layouts come from public documentation and open-source emulators
 //! (Azahar's `shared_memory.h`, libctru's `ndsp`). NOTHING here is verified on
-//! hardware or against retail games. Not modelled: biquad/simple filters,
-//! polyphase interpolation, aux busses, reverb/delay effects, surround, the
-//! compressor, stereo ADPCM and the capture path.
+//! hardware or against retail games. Not modelled: polyphase
+//! interpolation (linear is used), aux effects (reverb/delay), surround, the
+//! compressor, stereo ADPCM, AAC decoding and the capture path.
 
 use std::collections::VecDeque;
 
@@ -444,6 +446,94 @@ struct Playing {
     position: f64,
 }
 
+/// Per-voice IIR filters applied to each interpolated sample, simple filter
+/// first and biquad second. Coefficients are signed fixed point: 15 fractional
+/// bits for the simple filter, 14 for the biquad; feedback terms are stored
+/// pre-negated, so both recurrences add them. State is kept per channel.
+#[derive(Clone, Copy, Debug)]
+struct SourceFilters {
+    simple_enabled: bool,
+    biquad_enabled: bool,
+    simple_b0: i32,
+    simple_a1: i32,
+    simple_y1: [i32; 2],
+    biquad: [i32; 5], // b0, b1, b2, a1, a2
+    biquad_x: [[i32; 2]; 2],
+    biquad_y: [[i32; 2]; 2],
+}
+
+impl Default for SourceFilters {
+    fn default() -> Self {
+        Self {
+            simple_enabled: false,
+            biquad_enabled: false,
+            simple_b0: 1 << 15,
+            simple_a1: 0,
+            simple_y1: [0; 2],
+            biquad: [1 << 14, 0, 0, 0, 0],
+            biquad_x: [[0; 2]; 2],
+            biquad_y: [[0; 2]; 2],
+        }
+    }
+}
+
+impl SourceFilters {
+    /// Turning a filter off also clears its history and restores passthrough.
+    fn enable(&mut self, simple: bool, biquad: bool) {
+        let keep = (self.simple_b0, self.simple_a1, self.biquad);
+        if !simple {
+            self.simple_y1 = [0; 2];
+            self.simple_b0 = 1 << 15;
+            self.simple_a1 = 0;
+        }
+        if !biquad {
+            self.biquad_x = [[0; 2]; 2];
+            self.biquad_y = [[0; 2]; 2];
+            self.biquad = [1 << 14, 0, 0, 0, 0];
+        }
+        let _ = keep;
+        self.simple_enabled = simple;
+        self.biquad_enabled = biquad;
+    }
+
+    fn active(&self) -> bool {
+        self.simple_enabled || self.biquad_enabled
+    }
+
+    fn process(&mut self, input: [i16; 2]) -> [i16; 2] {
+        let mut sample = input;
+        if self.simple_enabled {
+            for (channel, value) in sample.iter_mut().enumerate() {
+                let out = (self.simple_b0 * i32::from(*value)
+                    + self.simple_a1 * self.simple_y1[channel])
+                    >> 15;
+                let out = out.clamp(-32768, 32767);
+                self.simple_y1[channel] = out;
+                *value = out as i16;
+            }
+        }
+        if self.biquad_enabled {
+            let [b0, b1, b2, a1, a2] = self.biquad;
+            for (channel, value) in sample.iter_mut().enumerate() {
+                let x0 = i32::from(*value);
+                let out = (b0 * x0
+                    + b1 * self.biquad_x[0][channel]
+                    + b2 * self.biquad_x[1][channel]
+                    + a1 * self.biquad_y[0][channel]
+                    + a2 * self.biquad_y[1][channel])
+                    >> 14;
+                let out = out.clamp(-32768, 32767);
+                self.biquad_x[1][channel] = self.biquad_x[0][channel];
+                self.biquad_x[0][channel] = x0;
+                self.biquad_y[1][channel] = self.biquad_y[0][channel];
+                self.biquad_y[0][channel] = out;
+                *value = out as i16;
+            }
+        }
+        sample
+    }
+}
+
 #[derive(Clone)]
 struct Source {
     enabled: bool,
@@ -451,7 +541,9 @@ struct Source {
     stereo: bool,
     rate: f32,
     nearest: bool,
-    gain: [f32; 2],
+    /// Gains per intermediate mixer: front-left, front-right, rear-left, rear-right.
+    gain: [[f32; 4]; 3],
+    filters: SourceFilters,
     coefficients: [i16; 16],
     queue: VecDeque<QueuedBuffer>,
     playing: Option<Playing>,
@@ -470,7 +562,8 @@ impl Default for Source {
             stereo: false,
             rate: 1.0,
             nearest: false,
-            gain: [0.0; 2],
+            gain: [[0.0; 4]; 3],
+            filters: SourceFilters::default(),
             coefficients: [0; 16],
             queue: VecDeque::new(),
             playing: None,
@@ -491,6 +584,11 @@ pub struct Dsp {
     running: bool,
     sources: Vec<Source>,
     master_volume: f32,
+    /// Return volumes of the two auxiliary mixers (no effects are modelled, so
+    /// their contribution goes straight to the final mix).
+    aux_return_volume: [f32; 2],
+    /// 0 mono, 1 stereo, 2 surround (downmixed like stereo).
+    output_format: u16,
     output: VecDeque<i16>,
     frame_accumulator_ns: u64,
     frames_mixed: u64,
@@ -514,6 +612,8 @@ impl Dsp {
             running: false,
             sources: vec![Source::default(); SOURCE_COUNT],
             master_volume: 1.0,
+            aux_return_volume: [0.0; 2],
+            output_format: 1,
             output: VecDeque::new(),
             frame_accumulator_ns: 0,
             frames_mixed: 0,
@@ -686,6 +786,15 @@ impl Dsp {
         if dirty & (1 << 16) != 0 {
             self.master_volume = read_f32(&bank, config + 4);
         }
+        if dirty & (1 << 24) != 0 {
+            self.aux_return_volume[0] = read_f32(&bank, config + 8);
+        }
+        if dirty & (1 << 25) != 0 {
+            self.aux_return_volume[1] = read_f32(&bank, config + 12);
+        }
+        if dirty & (1 << 26) != 0 {
+            self.output_format = read_u16(&bank, config + 0x16);
+        }
         write_u32(&mut bank, config, 0);
 
         for index in 0..SOURCE_COUNT {
@@ -694,13 +803,31 @@ impl Dsp {
         }
 
         // Mix.
-        let mut accumulator = [0f32; SAMPLES_PER_FRAME * 2];
+        let mut buses = [[[0f32; 4]; SAMPLES_PER_FRAME]; 3];
         for source in &mut self.sources {
-            mix_source(source, physical, &mut accumulator);
+            mix_source(source, physical, &mut buses);
         }
+        let volumes = [
+            self.master_volume,
+            self.aux_return_volume[0],
+            self.aux_return_volume[1],
+        ];
         let mut samples = [0i16; SAMPLES_PER_FRAME * 2];
-        for (out, value) in samples.iter_mut().zip(accumulator) {
-            *out = (value * self.master_volume).clamp(-32768.0, 32767.0) as i16;
+        for sample in 0..SAMPLES_PER_FRAME {
+            let (mut left, mut right) = (0f32, 0f32);
+            for (bus, frame) in buses.iter().enumerate() {
+                let quad = frame[sample];
+                if self.output_format == 0 {
+                    let mono = (quad[0] + quad[1] + quad[2] + quad[3]) * volumes[bus] / 2.0;
+                    left += mono;
+                    right += mono;
+                } else {
+                    left += (quad[0] + quad[2]) * volumes[bus];
+                    right += (quad[1] + quad[3]) * volumes[bus];
+                }
+            }
+            samples[sample * 2] = left.clamp(-32768.0, 32767.0) as i16;
+            samples[sample * 2 + 1] = right.clamp(-32768.0, 32767.0) as i16;
         }
 
         // Publish results into the same bank.
@@ -780,8 +907,26 @@ impl Dsp {
                 1.0
             };
         }
-        if bit(25) {
-            source.gain = [read_f32(bank, offset + 0x04), read_f32(bank, offset + 0x08)];
+        for bus in 0..3 {
+            if bit(25 + bus as u32) {
+                for channel in 0..4 {
+                    source.gain[bus][channel] =
+                        read_f32(bank, offset + 0x04 + bus * 16 + channel * 4);
+                }
+            }
+        }
+        if bit(22) {
+            let enabled = read_u16(bank, offset + 0x3A);
+            source.filters.enable(enabled & 1 != 0, enabled & 2 != 0);
+        }
+        if bit(23) {
+            source.filters.simple_b0 = i32::from(read_u16(bank, offset + 0x3C) as i16);
+            source.filters.simple_a1 = i32::from(read_u16(bank, offset + 0x3E) as i16);
+        }
+        if bit(24) {
+            // Stored a2, a1, b2, b1, b0.
+            let word = |at: usize| i32::from(read_u16(bank, offset + 0x40 + at) as i16);
+            source.filters.biquad = [word(8), word(6), word(4), word(2), word(0)];
         }
         if bit(28) {
             source.sync_count = read_u16(bank, offset + 0xA2);
@@ -841,7 +986,9 @@ impl Dsp {
     }
 }
 
-fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [f32]) {
+type QuadFrame = [[f32; 4]; SAMPLES_PER_FRAME];
+
+fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [QuadFrame; 3]) {
     if !source.enabled {
         return;
     }
@@ -868,8 +1015,22 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [f32]
                 f32::from(current[1]) + (f32::from(next[1]) - f32::from(current[1])) * fraction,
             ]
         };
-        out[sample * 2] += value[0] * source.gain[0];
-        out[sample * 2 + 1] += value[1] * source.gain[1];
+        let value = if source.filters.active() {
+            let filtered = source.filters.process([
+                value[0].round().clamp(-32768.0, 32767.0) as i16,
+                value[1].round().clamp(-32768.0, 32767.0) as i16,
+            ]);
+            [f32::from(filtered[0]), f32::from(filtered[1])]
+        } else {
+            value
+        };
+        for (bus, frame) in out.iter_mut().enumerate() {
+            let gain = &source.gain[bus];
+            frame[sample][0] += value[0] * gain[0];
+            frame[sample][1] += value[1] * gain[1];
+            frame[sample][2] += value[0] * gain[2];
+            frame[sample][3] += value[1] * gain[3];
+        }
 
         playing.position += step;
         if playing.position >= length as f64 {
@@ -1105,6 +1266,104 @@ mod tests {
         // mono (1) | PCM16 (1 << 2)
         put_u16(dsp, region, base + 0xB4, 1 | (1 << 2));
         put_u16(dsp, region, base + 0xBE, 7);
+    }
+
+    fn flat_voice(dsp: &Dsp, region: usize, address: u32, extra_dirty: u32) -> usize {
+        start_pcm16_voice(dsp, region, 0, address, 160, 1.0);
+        let base = OFF_SOURCE_CONFIGURATIONS;
+        put_u32(
+            dsp,
+            region,
+            base,
+            (1 << 0) | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 30) | extra_dirty,
+        );
+        base
+    }
+
+    fn constant_samples(value: i16) -> Vec<u8> {
+        std::iter::repeat_n(value, 160)
+            .flat_map(i16::to_le_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn rear_channels_fold_into_the_stereo_output() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(1000));
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        let base = flat_voice(&dsp, 0, address, 0);
+        // Left rear gain 0.5 adds to the left output; right channels are 1.0.
+        put_f32(&dsp, 0, base + 0x0C, 0.5);
+        dsp.mix_frame(&physical);
+        let out = final_samples(&dsp, 0);
+        assert_eq!((out[0], out[1]), (1500, 1000));
+    }
+
+    #[test]
+    fn auxiliary_mixer_reaches_the_output_through_its_return_volume() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(1000));
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        let base = flat_voice(&dsp, 0, address, 1 << 26);
+        put_f32(&dsp, 0, base + 0x14, 1.0);
+        put_f32(&dsp, 0, base + 0x18, 1.0);
+        dsp.mix_frame(&physical);
+        // Return volume is still zero: only the main mixer is audible.
+        assert_eq!(final_samples(&dsp, 0)[0], 1000);
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
+        put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
+        put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
+        flat_voice(&dsp, 0, address, 1 << 26);
+        put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x14, 1.0);
+        put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x18, 1.0);
+        dsp.mix_frame(&physical);
+        assert_eq!(final_samples(&dsp, 0)[0], 1500);
+    }
+
+    #[test]
+    fn mono_output_format_sums_all_channels_and_halves() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(1000));
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 26);
+        put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x16, 0);
+        flat_voice(&dsp, 0, address, 0);
+        dsp.mix_frame(&physical);
+        let out = final_samples(&dsp, 0);
+        // (1000 + 1000) / 2 on both channels.
+        assert_eq!((out[0], out[1]), (1000, 1000));
+    }
+
+    #[test]
+    fn simple_filter_scales_by_its_fixed_point_coefficient() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(1000));
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        let base = flat_voice(&dsp, 0, address, (1 << 22) | (1 << 23));
+        put_u16(&dsp, 0, base + 0x3A, 1);
+        put_u16(&dsp, 0, base + 0x3C, 1 << 14); // b0 = 0.5
+        put_u16(&dsp, 0, base + 0x3E, 0); // a1 = 0
+        dsp.mix_frame(&physical);
+        assert_eq!(final_samples(&dsp, 0)[10], 500);
+    }
+
+    #[test]
+    fn biquad_filter_history_and_passthrough_follow_the_recurrence() {
+        let mut filters = SourceFilters::default();
+        // Disabled filters never alter a sample.
+        assert_eq!(filters.process([123, -456]), [123, -456]);
+        filters.enable(false, true);
+        // b0 = 1.0, a1 = 0.5 (stored non-negated): y = x + y1 / 2.
+        filters.biquad = [1 << 14, 0, 0, 1 << 13, 0];
+        assert_eq!(filters.process([1000, 0])[0], 1000);
+        assert_eq!(filters.process([0, 0])[0], 500);
+        assert_eq!(filters.process([0, 0])[0], 250);
+        // Clamps instead of wrapping.
+        filters.biquad = [1 << 15, 0, 0, 0, 0];
+        assert_eq!(filters.process([30000, 0])[0], 32767);
+        // Disabling resets the history.
+        filters.enable(false, false);
+        assert_eq!(filters.process([7, 7]), [7, 7]);
     }
 
     #[test]
