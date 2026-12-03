@@ -680,6 +680,38 @@ impl PicaFragmentRasterizer {
                         .map_err(PicaFragmentRasterError::Fragment)
                 };
 
+                // Shadow fragment operation: TEV green is the shadow intensity
+                // and the pixel is written in the shadow-map layout instead of
+                // going through alpha/stencil/depth tests and blending.
+                if let Some((constant_raw, linear_raw)) = pipeline.shadow_write() {
+                    let source = shade_fragment()?;
+                    let depth = (fog_depth * 16_777_215.0) as u32;
+                    let stencil = (source[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    let offset = pixel_index * 4;
+                    let reference = (u32::from(self.color[offset + 3]) << 16)
+                        | (u32::from(self.color[offset + 2]) << 8)
+                        | u32::from(self.color[offset + 1]);
+                    let reference_stencil = self.color[offset];
+                    if depth < reference {
+                        if stencil == 0 {
+                            self.color[offset + 3] = (depth >> 16) as u8;
+                            self.color[offset + 2] = (depth >> 8) as u8;
+                            self.color[offset + 1] = depth as u8;
+                        } else {
+                            let constant = super::procedural_texture::decode_float16(constant_raw);
+                            let linear = super::procedural_texture::decode_float16(linear_raw);
+                            let ratio = depth as f32 / reference as f32;
+                            let scaled = f32::from(stencil) / (constant + linear * ratio);
+                            let attenuated = scaled.clamp(0.0, 255.0) as u8;
+                            if attenuated < reference_stencil {
+                                self.color[offset] = attenuated;
+                            }
+                        }
+                    }
+                    report.shaded_pixels = report.shaded_pixels.saturating_add(1);
+                    continue;
+                }
+
                 // PICA alpha testing is evaluated after TEV and before depth.
                 let source_before_depth = if pipeline.alpha_test_enabled() {
                     let source = shade_fragment()?;
@@ -1253,6 +1285,61 @@ mod tests {
         let decoded = target.read_rgba8(&memory).unwrap();
         let offset = (6 * 8 + 1) * 4;
         assert_eq!(&decoded[offset..offset + 4], &[159, 48, 48, 255]);
+    }
+
+    #[test]
+    fn shadow_operation_writes_depth_and_attenuated_stencil_in_shadow_layout() {
+        let mut pica = super::super::Pica200::new();
+        configure_tev(&mut pica);
+        pica.write_register(REG_COLOR_OPERATION, 3).unwrap();
+        // Constant 1.0, linear 0.0 as float1.5.10.
+        pica.write_register(0x130, 0x3C00).unwrap();
+        let pipeline = pica.fragment_pipeline().unwrap();
+        assert_eq!(pipeline.shadow_write(), Some((0x3C00, 0)));
+
+        let target =
+            PicaRenderTargetConfig::from_registers(VRAM_BASE >> 3, 2, 0, 8 | (7 << 12) | (1 << 24))
+                .unwrap();
+        let memory = GpuPhysicalMemory::new();
+        let mut rasterizer =
+            PicaFragmentRasterizer::from_render_target(target, &memory, 1.0).unwrap();
+        rasterizer.clear([255; 4], 1.0).unwrap();
+        let state = PicaFragmentRasterState::new(
+            Matrix4::identity(),
+            Viewport::new(0.0, 0.0, 8.0, 8.0).unwrap(),
+        );
+        let triangle = |green: f32| {
+            draw([
+                fragment_vertex([-1.0, -1.0, -0.5, 1.0], [0.0, green, 0.0, 1.0]),
+                fragment_vertex([1.0, -1.0, -0.5, 1.0], [0.0, green, 0.0, 1.0]),
+                fragment_vertex([-1.0, 1.0, -0.5, 1.0], [0.0, green, 0.0, 1.0]),
+            ])
+        };
+
+        // Zero intensity only records depth (A,B,G hold 24-bit depth; R is stencil).
+        rasterizer
+            .draw(&triangle(0.0), &pipeline, &memory, state)
+            .unwrap();
+        let [r, g, b, a] = rasterizer.color_at(1, 6).unwrap();
+        let depth = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(g);
+        assert_eq!(r, 255);
+        assert!(depth < 0xFF_FFFF && depth > 0, "depth {depth:#x}");
+
+        // The same depth is not nearer, so a stencil draw changes nothing.
+        let before = rasterizer.color_at(1, 6).unwrap();
+        rasterizer
+            .draw(&triangle(128.0 / 255.0), &pipeline, &memory, state)
+            .unwrap();
+        assert_eq!(rasterizer.color_at(1, 6).unwrap(), before);
+
+        // A nearer fragment with intensity attenuates the stored stencil.
+        let nearer = draw([
+            fragment_vertex([-1.0, -1.0, -0.75, 1.0], [0.0, 128.0 / 255.0, 0.0, 1.0]),
+            fragment_vertex([1.0, -1.0, -0.75, 1.0], [0.0, 128.0 / 255.0, 0.0, 1.0]),
+            fragment_vertex([-1.0, 1.0, -0.75, 1.0], [0.0, 128.0 / 255.0, 0.0, 1.0]),
+        ]);
+        rasterizer.draw(&nearer, &pipeline, &memory, state).unwrap();
+        assert_eq!(rasterizer.color_at(1, 6).unwrap()[0], 128);
     }
 
     #[test]

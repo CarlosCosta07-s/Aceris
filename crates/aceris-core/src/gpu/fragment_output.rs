@@ -419,7 +419,10 @@ impl PicaFragmentOutputState {
         let color_operation = pica.register(REG_COLOR_OPERATION).unwrap_or(0);
         let raw_operation = color_operation & 0x3;
         let operation = PicaFragmentOperation::from_register(raw_operation);
-        if operation != PicaFragmentOperation::Default {
+        if !matches!(
+            operation,
+            PicaFragmentOperation::Default | PicaFragmentOperation::Shadow
+        ) {
             return Err(PicaFragmentOutputError::UnsupportedFragmentOperation {
                 value: raw_operation as u8,
             });
@@ -823,7 +826,14 @@ mod tests {
             assert_eq!(PicaFragmentOperation::from_register(selector as u32), mode);
         }
 
-        for selector in 1..=3 {
+        // Gas and the reserved selector stay unsupported; Shadow is decoded.
+        let mut pica = Pica200::new();
+        pica.write_register(REG_COLOR_OPERATION, 3).unwrap();
+        assert_eq!(
+            pica.fragment_output_state().unwrap().operation,
+            PicaFragmentOperation::Shadow
+        );
+        for selector in 1..=2 {
             let mut pica = Pica200::new();
             pica.write_register(REG_COLOR_OPERATION, selector).unwrap();
             assert_eq!(

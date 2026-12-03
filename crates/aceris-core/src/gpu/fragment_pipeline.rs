@@ -32,6 +32,8 @@ const FOG_MODE_LUT: u32 = 5;
 const FOG_Z_FLIP: u32 = 1 << 16;
 const TEXTURE0_PARAM_REGISTER: u16 = 0x083;
 const TEXTURE0_PROJECTION_TYPE: u32 = 3;
+const REG_COLOR_OPERATION_SHADOW: u16 = 0x100;
+const REG_FRAGOP_SHADOW: u16 = 0x130;
 const TEXTURE0_W_EPSILON: f32 = 1.0e-8;
 
 /// Fog/gas selector stored in GPUREG_TEXENV_UPDATE_BUFFER bits 0..2.
@@ -401,6 +403,11 @@ pub struct PicaFragmentPipeline {
     cube_faces: Option<[u32; 6]>,
     /// Fragment lighting captured from the light environment, when enabled.
     lighting: Option<PicaLightingState>,
+    /// Unit 0 shadow-map comparison, when it is a Shadow2D texture.
+    shadow_texture: Option<super::texture::PicaShadowTexture>,
+    /// Shadow-map write parameters (GPUREG_FRAGOP_SHADOW) when the fragment
+    /// operation is Shadow: raw float1.5.10 constant and linear terms.
+    shadow_write: Option<(u16, u16)>,
 }
 
 impl PicaFragmentPipeline {
@@ -441,6 +448,13 @@ impl PicaFragmentPipeline {
             cube_faces: super::texture::unit0_cube_faces(pica),
             lighting: PicaLightingState::from_pica(pica)
                 .map_err(PicaFragmentPipelineError::Lighting)?,
+            shadow_texture: super::texture::unit0_shadow_texture(pica),
+            shadow_write: (pica.register(REG_COLOR_OPERATION_SHADOW).unwrap_or(0) & 0x3 == 3).then(
+                || {
+                    let raw = pica.register(REG_FRAGOP_SHADOW).unwrap_or(0);
+                    (raw as u16, (raw >> 16) as u16)
+                },
+            ),
         })
     }
 
@@ -480,6 +494,26 @@ impl PicaFragmentPipeline {
             if index == 0 && self.texture0_projection {
                 [s, t] = project_texture0_coordinate([s, t], varyings.texcoord0_w)
                     .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
+            }
+            if let (0, Some(shadow)) = (index, self.shadow_texture) {
+                if !shadow.orthographic {
+                    [s, t] = project_texture0_coordinate([s, t], varyings.texcoord0_w)
+                        .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
+                }
+                // Depth is stored in the texel, so it is never filtered.
+                let mut nearest = *unit;
+                nearest.magnification_filter = super::texture::PicaTextureFilter::Nearest;
+                nearest.minification_filter = super::texture::PicaTextureFilter::Nearest;
+                let texel = nearest
+                    .sample_lod(memory, s, t, 0.0)
+                    .map_err(PicaFragmentPipelineError::Texture)?;
+                let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as i32;
+                let z = (varyings.texcoord0_w.abs().min(1.0) * 0xFF_FFFF as f32) as i32
+                    - ((shadow.bias as i32) << 1);
+                let reference = (byte(texel[3]) << 16) | (byte(texel[2]) << 8) | byte(texel[1]);
+                let density = if reference >= z { texel[0] } else { 0.0 };
+                inputs.textures[0] = [density; 4];
+                continue;
             }
             inputs.textures[index] = match (index, self.cube_faces) {
                 (0, Some(faces)) => unit.sample_cube(
@@ -659,6 +693,12 @@ impl PicaFragmentPipeline {
     /// Returns whether this draw has alpha testing enabled.
     pub const fn alpha_test_enabled(&self) -> bool {
         self.output_state.alpha_test_enabled
+    }
+
+    /// Shadow-map write terms (raw float1.5.10 constant, linear) when the
+    /// fragment operation is Shadow.
+    pub const fn shadow_write(&self) -> Option<(u16, u16)> {
+        self.shadow_write
     }
 
     /// Returns the guest's stencil-test and stencil-operation snapshot.
@@ -955,6 +995,46 @@ mod tests {
             pipeline.shade_fragment(&memory, &varyings).unwrap(),
             [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 40.0 / 255.0]
         );
+    }
+
+    #[test]
+    fn shadow2d_texture_compares_projected_depth_with_the_stored_map() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+        configure_texture(&mut pica, 0, VRAM_BASE, 8, 8);
+        // Shadow2D, clamp-to-edge, perspective divide enabled.
+        pica.write_register(0x083, 2 << 28).unwrap();
+        pica.write_register(0x08B, 0).unwrap();
+        configure_tev(&mut pica, PicaTevSource::Texture0);
+
+        // Bytes are A,B,G,R: stored depth 0x800000 and density 200.
+        let mut memory = GpuPhysicalMemory::new();
+        let mut texture = Vec::new();
+        for _ in 0..64 {
+            texture.extend_from_slice(&[0x80, 0x00, 0x00, 200]);
+        }
+        memory.write(VRAM_BASE, &texture).unwrap();
+
+        let shade = |pica: &Pica200, w: f32| {
+            pica.fragment_pipeline()
+                .unwrap()
+                .shade_fragment(
+                    &memory,
+                    &PicaFragmentVaryings {
+                        texture_coordinates: [[0.5 * w, 0.5 * w]; 3],
+                        texcoord0_w: w,
+                        ..PicaFragmentVaryings::default()
+                    },
+                )
+                .unwrap()
+        };
+        let lit = 200.0 / 255.0;
+        // Nearer than the stored depth: density passes. Farther: shadowed.
+        assert_eq!(shade(&pica, 0.25), [lit; 4]);
+        assert_eq!(shade(&pica, 0.75), [0.0; 4]);
+        // A bias moves the comparison depth toward the light.
+        pica.write_register(0x08B, 0x7F_FFFF << 1).unwrap();
+        assert_eq!(shade(&pica, 0.75), [lit; 4]);
     }
 
     #[test]

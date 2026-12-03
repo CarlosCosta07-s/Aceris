@@ -320,6 +320,29 @@ pub fn unit0_cube_faces(pica: &Pica200) -> Option<[u32; 6]> {
         .then(|| cube_face_addresses(pica))
 }
 
+/// Shadow-map sampling parameters for texture unit 0 (GPUREG_TEXUNIT0_SHADOW).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicaShadowTexture {
+    /// When set the coordinates are not divided by texcoord0 w.
+    pub orthographic: bool,
+    /// 23-bit depth bias, applied at 24-bit depth scale as `bias << 1`.
+    pub bias: u32,
+}
+
+/// Returns the shadow-sampling parameters when unit 0 is a Shadow2D texture.
+pub fn unit0_shadow_texture(pica: &Pica200) -> Option<PicaShadowTexture> {
+    let enabled = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0) & 1 != 0;
+    let parameters = pica.register(UNIT_REGISTERS[0][2]).unwrap_or(0);
+    if !enabled || PicaTextureType::from_register(parameters >> 28) != PicaTextureType::Shadow2D {
+        return None;
+    }
+    let shadow = pica.register(0x08B).unwrap_or(0);
+    Some(PicaShadowTexture {
+        orthographic: shadow & 1 != 0,
+        bias: (shadow >> 1) & 0x7F_FFFF,
+    })
+}
+
 /// Maps a direction vector to a cube face and normalized face coordinates
 /// using the conventional major-axis projection. Returns `None` for a zero or
 /// non-finite vector.
@@ -432,6 +455,7 @@ impl PicaTextureUnit {
                 PicaTextureType::Texture2D
                     | PicaTextureType::Projection2D
                     | PicaTextureType::TextureCube
+                    | PicaTextureType::Shadow2D
             )
         {
             return Err(PicaTextureError::UnsupportedType {
@@ -1149,8 +1173,8 @@ mod tests {
         // A plain 2D configuration is not a cube map.
         pica.write_register(0x083, 0).unwrap();
         assert!(unit0_cube_faces(&pica).is_none());
-        // Shadow types stay explicitly unsupported.
-        pica.write_register(0x083, 2 << 28).unwrap();
+        // Shadow cube stays explicitly unsupported.
+        pica.write_register(0x083, 4 << 28).unwrap();
         assert!(matches!(
             PicaTextureUnit::from_pica(&pica, 0),
             Err(PicaTextureError::UnsupportedType { .. })

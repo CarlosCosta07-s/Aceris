@@ -331,7 +331,7 @@ impl PicaProceduralTextureSampler {
 
 /// Decodes an IEEE-754 binary16 value from its guest register representation.
 /// Subnormals are preserved, matching the inspected software reference.
-fn decode_float16(raw: u16) -> f32 {
+pub(super) fn decode_float16(raw: u16) -> f32 {
     let sign = if raw & 0x8000 != 0 { 0x8000_0000 } else { 0 };
     let exponent = (raw >> 10) & 0x1F;
     let mantissa = u32::from(raw & 0x03FF);
