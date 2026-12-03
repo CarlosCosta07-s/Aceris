@@ -129,6 +129,9 @@ pub const SVC_OPEN_PROCESS: u32 = 0x33;
 /// Open a handle to a thread by ID within a process.
 pub const SVC_OPEN_THREAD: u32 = 0x34;
 
+/// Query a memory region of a process.
+pub const SVC_QUERY_PROCESS_MEMORY: u32 = 0x7D;
+
 /// Resolve the PID for a process handle.
 pub const SVC_GET_PROCESS_ID: u32 = 0x35;
 
@@ -274,6 +277,7 @@ mod tests {
             SVC_GET_SYSTEM_TICK,
             SVC_GET_HANDLE_INFO,
             SVC_OPEN_PROCESS,
+            SVC_QUERY_PROCESS_MEMORY,
             SVC_OPEN_THREAD,
             SVC_GET_PROCESS_ID,
             SVC_GET_PROCESS_ID_OF_THREAD,

@@ -58,10 +58,10 @@ use svc::{
     SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK, SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO,
     SVC_GET_THREAD_PRIORITY, SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK,
     SVC_OPEN_PROCESS, SVC_OPEN_THREAD, SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY,
-    SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY,
-    SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE,
-    SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK, SVC_WAIT_SYNCHRONIZATION_N,
-    SVC_WAIT_SYNCHRONIZATION1,
+    SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST,
+    SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD,
+    SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
+    SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
 };
 
 /// Main-thread priority used by the current process bootstrap.
@@ -2516,6 +2516,7 @@ impl Arm11ProcessSession {
             SVC_DUPLICATE_HANDLE => self.svc_duplicate_handle(caller),
             SVC_GET_HANDLE_INFO => self.svc_get_handle_info(caller),
             SVC_OPEN_PROCESS => self.svc_open_process(caller),
+            SVC_QUERY_PROCESS_MEMORY => self.svc_query_process_memory(caller),
             SVC_OPEN_THREAD => self.svc_open_thread(caller),
             SVC_GET_PROCESS_ID => self.svc_get_process_id(caller),
             SVC_GET_PROCESS_ID_OF_THREAD => self.svc_get_process_id_of_thread(caller),
@@ -4237,6 +4238,44 @@ impl Arm11ProcessSession {
         self.write_svc_result(caller, 0)
     }
 
+    /// Handles QueryProcessMemory: r0 = MemoryInfo output pointer (base, size,
+    /// permissions, state), r1 = PageInfo flags output pointer, r2 = process
+    /// handle, r3 = address. Only the current process is queryable.
+    fn svc_query_process_memory(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let registers = self
+            .scheduler
+            .core(caller)
+            .expect("current thread context exists")
+            .regs;
+        if registers[2] != CURRENT_PROCESS_HANDLE {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
+        }
+        let region = self.address_space.query_memory(registers[3]);
+        let info = [
+            region.base_address,
+            region.size_bytes,
+            region.permissions,
+            region.state as u32,
+        ];
+        for (index, word) in info.into_iter().enumerate() {
+            if self
+                .address_space
+                .write32(registers[0] + 4 * index as u32, word)
+                .is_err()
+            {
+                return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+            }
+        }
+        if self
+            .address_space
+            .write32(registers[1], region.page_flags)
+            .is_err()
+        {
+            return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+        }
+        self.write_svc_result(caller, 0)
+    }
+
     /// Handles OpenProcess: r1 = PID, returns the handle in r1.
     ///
     /// Only the single modelled application process is visible; its handle is
@@ -4673,6 +4712,36 @@ mod tests {
         assert!(session.restore_runtime_state_section(&malformed).is_err());
         assert_eq!(session.encode_runtime_state_section().unwrap(), before);
         assert!(session.external_irq_asserted);
+    }
+
+    #[test]
+    fn query_process_memory_matches_query_memory_for_current_process() {
+        let mut session = test_session();
+        const INFO: u32 = 0x0020_0000;
+        const PAGE: u32 = 0x0020_0020;
+        let address = 0x0010_0000;
+        session.set_current_register(2, address);
+        session.dispatch_svc(SVC_QUERY_MEMORY);
+        let regs = session.current_registers().unwrap();
+        let expected = [regs[1], regs[2], regs[3], regs[4], regs[5]];
+
+        session.set_current_register(0, INFO);
+        session.set_current_register(1, PAGE);
+        session.set_current_register(2, CURRENT_PROCESS_HANDLE);
+        session.set_current_register(3, address);
+        session.dispatch_svc(SVC_QUERY_PROCESS_MEMORY);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+        for (i, want) in expected[..4].iter().enumerate() {
+            assert_eq!(session.read_memory_u32(INFO + 4 * i as u32).unwrap(), *want);
+        }
+        assert_eq!(session.read_memory_u32(PAGE).unwrap(), expected[4]);
+
+        session.set_current_register(2, 0xDEAD);
+        session.dispatch_svc(SVC_QUERY_PROCESS_MEMORY);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_HANDLE
+        );
     }
 
     #[test]
