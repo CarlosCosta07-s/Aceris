@@ -57,10 +57,11 @@ use svc::{
     SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES, SVC_GET_RESOURCE_LIMIT_LIMIT_VALUES,
     SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK, SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO,
     SVC_GET_THREAD_PRIORITY, SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK,
-    SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE,
-    SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT,
-    SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK,
-    SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
+    SVC_OPEN_PROCESS, SVC_OPEN_THREAD, SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY,
+    SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY,
+    SVC_SET_TIMER, SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE,
+    SVC_UNBIND_INTERRUPT, SVC_UNMAP_MEMORY_BLOCK, SVC_WAIT_SYNCHRONIZATION_N,
+    SVC_WAIT_SYNCHRONIZATION1,
 };
 
 /// Main-thread priority used by the current process bootstrap.
@@ -80,6 +81,12 @@ pub const RESULT_MISALIGNED_ADDRESS: u32 = 0xD8E0_07F1;
 
 /// Nintendo 3DS result: invalid or unknown handle.
 pub const RESULT_INVALID_HANDLE: u32 = 0xD8E0_07F7;
+
+/// Kernel result: no process with the requested PID exists.
+pub const RESULT_PROCESS_NOT_FOUND: u32 = 0xD880_07FA;
+
+/// Kernel result: no live thread with the requested ID exists.
+pub const RESULT_THREAD_NOT_FOUND: u32 = 0xD900_1819;
 
 /// Kernel result for an interrupt ID that already has a binding.
 const RESULT_INTERRUPT_ALREADY_BOUND: u32 = 0xD8E0_07F0;
@@ -2508,6 +2515,8 @@ impl Arm11ProcessSession {
             SVC_CLOSE_HANDLE => self.svc_close_handle(caller),
             SVC_DUPLICATE_HANDLE => self.svc_duplicate_handle(caller),
             SVC_GET_HANDLE_INFO => self.svc_get_handle_info(caller),
+            SVC_OPEN_PROCESS => self.svc_open_process(caller),
+            SVC_OPEN_THREAD => self.svc_open_thread(caller),
             SVC_GET_PROCESS_ID => self.svc_get_process_id(caller),
             SVC_GET_PROCESS_ID_OF_THREAD => self.svc_get_process_id_of_thread(caller),
             SVC_GET_THREAD_ID => self.svc_get_thread_id(caller),
@@ -4228,6 +4237,63 @@ impl Arm11ProcessSession {
         self.write_svc_result(caller, 0)
     }
 
+    /// Handles OpenProcess: r1 = PID, returns the handle in r1.
+    ///
+    /// Only the single modelled application process is visible; its handle is
+    /// the current-process pseudo-handle.
+    fn svc_open_process(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let pid = self
+            .scheduler
+            .core(caller)
+            .expect("current thread context exists")
+            .regs[1];
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = 0;
+        }
+        if pid != self.process_id {
+            return self.write_svc_result(caller, RESULT_PROCESS_NOT_FOUND);
+        }
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = CURRENT_PROCESS_HANDLE;
+        }
+        self.write_svc_result(caller, 0)
+    }
+
+    /// Handles OpenThread: r1 = process handle, r2 = thread ID; handle in r1.
+    fn svc_open_thread(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let registers = self
+            .scheduler
+            .core(caller)
+            .expect("current thread context exists")
+            .regs;
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = 0;
+        }
+        if registers[1] == 0 {
+            return self.write_svc_result(caller, RESULT_THREAD_NOT_FOUND);
+        }
+        if registers[1] != CURRENT_PROCESS_HANDLE {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
+        }
+        let id = ThreadId::from_raw(registers[2]);
+        let live = self
+            .scheduler
+            .thread_info(id)
+            .is_some_and(|info| info.state != ThreadState::Exited);
+        if !live {
+            return self.write_svc_result(caller, RESULT_THREAD_NOT_FOUND);
+        }
+        match self.kernel_objects.insert_thread(id) {
+            Ok(handle) => {
+                if let Some(core) = self.scheduler.core_mut(caller) {
+                    core.regs[1] = handle;
+                }
+                self.write_svc_result(caller, 0)
+            }
+            Err(error) => self.write_svc_result(caller, kernel_handle_result_code(error)),
+        }
+    }
+
     /// Handles GetProcessId: r0 = writable PID output pointer, r1 = process handle.
     ///
     /// The current bootstrap models one application process. Its virtual PID is
@@ -4607,6 +4673,57 @@ mod tests {
         assert!(session.restore_runtime_state_section(&malformed).is_err());
         assert_eq!(session.encode_runtime_state_section().unwrap(), before);
         assert!(session.external_irq_asserted);
+    }
+
+    #[test]
+    fn open_process_and_open_thread_resolve_known_ids_only() {
+        let mut session = test_session();
+        let pid = session.process_id;
+        session.set_current_register(1, pid);
+        session.dispatch_svc(SVC_OPEN_PROCESS);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+        assert_eq!(
+            session.current_registers().unwrap()[1],
+            CURRENT_PROCESS_HANDLE
+        );
+        session.set_current_register(1, pid + 1);
+        session.dispatch_svc(SVC_OPEN_PROCESS);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_PROCESS_NOT_FOUND
+        );
+
+        let child = session
+            .scheduler
+            .create_thread(0x0010_0000, 0, 0x0020_0000, 0x20, 0)
+            .unwrap();
+        session.set_current_register(1, CURRENT_PROCESS_HANDLE);
+        session.set_current_register(2, child.raw());
+        session.dispatch_svc(SVC_OPEN_THREAD);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+        let handle = session.current_registers().unwrap()[1];
+        assert_eq!(session.thread_id_for_handle(handle), Some(child));
+
+        session.set_current_register(1, 0);
+        session.set_current_register(2, child.raw());
+        session.dispatch_svc(SVC_OPEN_THREAD);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_THREAD_NOT_FOUND
+        );
+        session.set_current_register(1, 0xDEAD);
+        session.dispatch_svc(SVC_OPEN_THREAD);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_HANDLE
+        );
+        session.set_current_register(1, CURRENT_PROCESS_HANDLE);
+        session.set_current_register(2, 0x7FFF);
+        session.dispatch_svc(SVC_OPEN_THREAD);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_THREAD_NOT_FOUND
+        );
     }
 
     #[test]
