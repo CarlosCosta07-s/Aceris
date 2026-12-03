@@ -674,6 +674,10 @@ struct AptService {
     /// Parameter delivered by the HOME-menu side (first: a Wakeup signal).
     pending_parameter: Option<AptParameter>,
     cpu_time_limit: u32,
+    /// Argument stored by SendDeliverArg: (parameter bytes, HMAC bytes).
+    deliver_arg: Option<(Vec<u8>, Vec<u8>)>,
+    /// Screen-capture buffer info stored by SendCaptureBufferInfo.
+    capture_buffer: Vec<u8>,
 }
 
 /// One APT parameter transfer as seen by `ReceiveParameter`/`GlanceParameter`.
@@ -4901,6 +4905,29 @@ impl System {
         }
     }
 
+    /// Reads the contents of every static-buffer translate parameter of a request.
+    fn apt_static_buffers(&mut self, message: &IpcMessage<'_>) -> Vec<Vec<u8>> {
+        let Ok(translations) = message.translation_parameters() else {
+            return Vec::new();
+        };
+        let mut buffers = Vec::new();
+        for parameter in translations {
+            if let crate::loader::ncsd::session::ipc::IpcTranslationParameter::StaticBuffer {
+                size_bytes,
+                source_address,
+                ..
+            } = parameter
+            {
+                let mut data = vec![0u8; size_bytes.min(0x1000) as usize];
+                if let Some(session) = self.ncsd_session.as_mut() {
+                    let _ = session.read_memory_bytes(source_address, &mut data);
+                }
+                buffers.push(data);
+            }
+        }
+        buffers
+    }
+
     /// Handles `apt:U` requests: initialization, lock, notification, parameters.
     ///
     /// ReceiveParameter/GlanceParameter, sleep queries and applet switching are
@@ -4948,6 +4975,8 @@ impl System {
                 initialized: false,
                 enabled: false,
                 pending_parameter: None,
+                deliver_arg: None,
+                capture_buffer: Vec::new(),
                 cpu_time_limit: 0,
             });
         }
@@ -5063,7 +5092,22 @@ impl System {
             // AppletUtility(utility id, input size, output size, input buffer):
             // the utility ids are not documented well enough to model, so the
             // call succeeds and the output buffer is left untouched.
-            APPLET_UTILITY => Ok(vec![0x004B_0040, 0]),
+            // AppletUtility(command, input size, output size, input buffer):
+            // returns the kernel result, the utility result and an output
+            // buffer. Command 6 (TryLockTransition) reports success.
+            APPLET_UTILITY => {
+                let parameters = message.normal_parameters();
+                let command = parameters.first().copied().unwrap_or(0);
+                let output_size = parameters.get(2).copied().unwrap_or(0).min(0x1000) as usize;
+                let mut out = vec![0u8; output_size];
+                if command == 6 && output_size > 0 {
+                    out[0] = 1;
+                }
+                match self.reply_static_buffer(0, &out) {
+                    Some((descriptor, address)) => Ok(vec![0x004B_0082, 0, 0, descriptor, address]),
+                    None => Ok(vec![0x004B_0040, 0]),
+                }
+            }
             // CheckNew3DS: this HLE presents an Old 3DS (see config memory).
             CHECK_NEW_3DS => Ok(vec![0x0102_0080, 0, 0]),
             SET_APPLICATION_CPU_TIME_LIMIT => {
@@ -5211,6 +5255,101 @@ impl System {
             0x0103_0000 => Ok(vec![0x0103_0080, 0, 0]),
             // IsStandardMemoryLayout.
             0x0104_0000 => Ok(vec![0x0104_0080, 0, 1]),
+            // CancelApplication / OrderToCloseApplication /
+            // PrepareToCloseApplication / CloseApplication: acknowledged; the
+            // frontend ends the session when the user quits.
+            0x001D_0000 | 0x0021_0000 | 0x0022_0040 => {
+                Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, 0])
+            }
+            _ if raw_header >> 16 == 0x0027 => Ok(vec![0x0027_0040, 0]),
+            // PrepareToDoApplicationJump / DoApplicationJump: there is no other
+            // title to start, so the request is accepted and ignored.
+            _ if matches!(raw_header >> 16, 0x0031 | 0x0032) => {
+                Ok(vec![(raw_header & 0xFFFF_0000) | 0x40, 0])
+            }
+            // GetProgramIdOnApplicationJump: current title, media, next title, media.
+            0x0033_0000 => {
+                let title_id = self
+                    .game_identity
+                    .map(|identity| identity.title_id())
+                    .unwrap_or(0);
+                Ok(vec![
+                    0x0033_01C0,
+                    0,
+                    title_id as u32,
+                    (title_id >> 32) as u32,
+                    2,
+                    0,
+                    0,
+                    0,
+                ])
+            }
+            // SendDeliverArg(param size, hmac size, param buffer, hmac buffer).
+            _ if raw_header >> 16 == 0x0034 => {
+                let buffers = self.apt_static_buffers(&message);
+                if let Some(apt) = self.apt.as_mut() {
+                    let mut buffers = buffers.into_iter();
+                    apt.deliver_arg = Some((
+                        buffers.next().unwrap_or_default(),
+                        buffers.next().unwrap_or_default(),
+                    ));
+                }
+                Ok(vec![0x0034_0040, 0])
+            }
+            // ReceiveDeliverArg(param size, hmac size): source program id, flag, buffers.
+            0x0035_0080 => {
+                let parameters = message.normal_parameters();
+                let param_size = parameters.first().copied().unwrap_or(0).min(0x1000) as usize;
+                let hmac_size = parameters.get(1).copied().unwrap_or(0).min(0x20) as usize;
+                let (mut param, mut hmac) = self
+                    .apt
+                    .as_mut()
+                    .and_then(|apt| apt.deliver_arg.take())
+                    .unwrap_or_default();
+                param.resize(param_size, 0);
+                hmac.resize(hmac_size, 0);
+                let first = self.reply_static_buffer(0, &param);
+                let second = self.reply_static_buffer(1, &hmac);
+                match (first, second) {
+                    (Some((d0, a0)), Some((d1, a1))) => {
+                        Ok(vec![0x0035_0104, 0, 0, 0, 1, d0, a0, d1, a1])
+                    }
+                    _ => Ok(vec![0x0035_0040, RESULT_INVALID_HANDLE]),
+                }
+            }
+            // SendCaptureBufferInfo(size, buffer).
+            _ if raw_header >> 16 == 0x0040 => {
+                let buffers = self.apt_static_buffers(&message);
+                if let Some(apt) = self.apt.as_mut() {
+                    apt.capture_buffer = buffers.into_iter().next().unwrap_or_default();
+                }
+                Ok(vec![0x0040_0040, 0])
+            }
+            // ReceiveCaptureBufferInfo(size) / GetCaptureInfo(size): real size + buffer.
+            _ if matches!(raw_header >> 16, 0x0041 | 0x004A) => {
+                let size = message
+                    .normal_parameters()
+                    .first()
+                    .copied()
+                    .unwrap_or(0)
+                    .min(0x1000);
+                let mut data = self
+                    .apt
+                    .as_ref()
+                    .map(|apt| apt.capture_buffer.clone())
+                    .unwrap_or_default();
+                let real = (data.len() as u32).min(size);
+                data.resize(size as usize, 0);
+                let command = raw_header & 0xFFFF_0000;
+                match self.reply_static_buffer(0, &data) {
+                    Some((descriptor, address)) => {
+                        Ok(vec![command | 0x82, 0, real, descriptor, address])
+                    }
+                    None => Ok(vec![command | 0x40, RESULT_INVALID_HANDLE]),
+                }
+            }
+            // IsTitleAllowed(title id, media type): everything is allowed.
+            _ if raw_header >> 16 == 0x0105 => Ok(vec![0x0105_0080, 0, 1]),
             _ => Ok(self.unimplemented_command("APT", message.header().raw(), RESULT_INVALID_ENUM)),
         }
     }
@@ -15147,9 +15286,10 @@ mod tests {
             &[0x004B_00C2, 7, 4, 1, (4 << 14) | 0x402, 0x0800_9410],
         );
         run_one_ipc_svc(&mut system);
+        // The utility reply now carries the output static buffer as well.
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
-            [0x004B_0040, 0]
+            [0x004B_0082, 0]
         );
 
         // ControlArchive action 1 (timestamp) zero-fills the 8-byte output.
@@ -15196,6 +15336,111 @@ mod tests {
             .read_memory_bytes(scratch, &mut out)
             .unwrap();
         assert_eq!(out, [0; 8]);
+    }
+
+    #[test]
+    fn apt_deliver_arg_capture_info_and_applet_utility_use_static_buffers() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(13)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let apt = open_hle_service(&mut system, b"APT:U");
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0001_0040, 0]);
+        run_one_ipc_svc(&mut system);
+        let _ = read_tls_ipc_response(&mut system, reply, 2);
+        let tls = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap();
+        let (input, receive0, receive1) = (tls + 0x400, tls + 0x500, tls + 0x600);
+        fn session(system: &mut System) -> &mut crate::loader::ncsd::session::Arm11ProcessSession {
+            system.ncsd_session.as_mut().unwrap()
+        }
+        session(&mut system)
+            .write_memory_bytes(input, &[1, 2, 3, 4, 9, 9, 9, 9])
+            .unwrap();
+        write_tls_static_buffer(&mut system, 0, 0x100, receive0);
+        write_tls_static_buffer(&mut system, 1, 0x100, receive1);
+
+        // SendDeliverArg(param 4 bytes, hmac 4 bytes) then ReceiveDeliverArg.
+        let reply = write_tls_ipc_request(
+            &mut system,
+            apt,
+            &[
+                0x0034_0084,
+                4,
+                4,
+                (4 << 14) | 2,
+                input,
+                (4 << 14) | (1 << 10) | 2,
+                input + 4,
+            ],
+        );
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0034_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0035_0080, 4, 4]);
+        run_one_ipc_svc(&mut system);
+        let words = read_tls_ipc_response(&mut system, reply, 9);
+        assert_eq!((words[0], words[1], words[4]), (0x0035_0104, 0, 1));
+        let mut out = [0u8; 4];
+        session(&mut system)
+            .read_memory_bytes(receive0, &mut out)
+            .unwrap();
+        assert_eq!(out, [1, 2, 3, 4]);
+        session(&mut system)
+            .read_memory_bytes(receive1, &mut out)
+            .unwrap();
+        assert_eq!(out, [9, 9, 9, 9]);
+
+        // SendCaptureBufferInfo then ReceiveCaptureBufferInfo(size 8).
+        let reply =
+            write_tls_ipc_request(&mut system, apt, &[0x0040_0042, 4, (4 << 14) | 2, input]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0040_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0041_0040, 8]);
+        run_one_ipc_svc(&mut system);
+        let words = read_tls_ipc_response(&mut system, reply, 5);
+        assert_eq!((words[0], words[1], words[2]), (0x0041_0082, 0, 4));
+
+        // AppletUtility 6 (TryLockTransition) writes a true byte.
+        session(&mut system)
+            .write_memory_bytes(receive0, &[0; 4])
+            .unwrap();
+        let reply = write_tls_ipc_request(
+            &mut system,
+            apt,
+            &[0x004B_00C2, 6, 4, 1, (4 << 14) | (1 << 10) | 2, input],
+        );
+        run_one_ipc_svc(&mut system);
+        let words = read_tls_ipc_response(&mut system, reply, 5);
+        assert_eq!((words[0], words[1], words[2]), (0x004B_0082, 0, 0));
+        session(&mut system)
+            .read_memory_bytes(receive0, &mut out)
+            .unwrap();
+        assert_eq!(out[0], 1);
+
+        // IsTitleAllowed and the application-jump pair.
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0105_00C0, 0, 0, 2]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0105_0080, 0, 1]
+        );
+        let reply = write_tls_ipc_request(&mut system, apt, &[0x0033_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(read_tls_ipc_response(&mut system, reply, 2)[1], 0);
     }
 
     #[test]
