@@ -5554,7 +5554,9 @@ impl System {
             .and_then(|resolved| self.apply_gsp_framebuffer_info(resolved))
         {
             Ok(()) => {
-                eprintln!("SetBufferSwap ok words={words:x?}");
+                if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                    eprintln!("SetBufferSwap ok words={words:x?}");
+                }
                 0
             }
             Err(error) => {
