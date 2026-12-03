@@ -49,18 +49,20 @@ use kernel::{
 use svc::{
     Arm11SvcDispatcher, Arm11SvcDisposition, SVC_ACCEPT_SESSION, SVC_ARBITRATE_ADDRESS,
     SVC_BIND_INTERRUPT, SVC_BREAK, SVC_CANCEL_TIMER, SVC_CLEAR_EVENT, SVC_CLEAR_TIMER,
-    SVC_CLOSE_HANDLE, SVC_CONNECT_TO_PORT, SVC_CONTROL_MEMORY, SVC_CREATE_ADDRESS_ARBITER,
-    SVC_CREATE_EVENT, SVC_CREATE_MEMORY_BLOCK, SVC_CREATE_MUTEX, SVC_CREATE_PORT,
-    SVC_CREATE_SEMAPHORE, SVC_CREATE_SESSION, SVC_CREATE_SESSION_TO_PORT, SVC_CREATE_THREAD,
-    SVC_CREATE_TIMER, SVC_DUPLICATE_HANDLE, SVC_EXIT_THREAD, SVC_FLUSH_PROCESS_DATA_CACHE,
-    SVC_GET_HANDLE_INFO, SVC_GET_PROCESS_ID, SVC_GET_PROCESS_ID_OF_THREAD, SVC_GET_PROCESS_INFO,
+    SVC_CLOSE_HANDLE, SVC_CONNECT_TO_PORT, SVC_CONTROL_MEMORY, SVC_CONVERT_VA_TO_PA,
+    SVC_CREATE_ADDRESS_ARBITER, SVC_CREATE_EVENT, SVC_CREATE_MEMORY_BLOCK, SVC_CREATE_MUTEX,
+    SVC_CREATE_PORT, SVC_CREATE_SEMAPHORE, SVC_CREATE_SESSION, SVC_CREATE_SESSION_TO_PORT,
+    SVC_CREATE_THREAD, SVC_CREATE_TIMER, SVC_DUPLICATE_HANDLE, SVC_EXIT_THREAD,
+    SVC_FLUSH_PROCESS_DATA_CACHE, SVC_GET_HANDLE_INFO, SVC_GET_PROCESS_ID,
+    SVC_GET_PROCESS_ID_OF_THREAD, SVC_GET_PROCESS_INFO, SVC_GET_PROCESS_LIST,
     SVC_GET_RESOURCE_LIMIT, SVC_GET_RESOURCE_LIMIT_CURRENT_VALUES,
     SVC_GET_RESOURCE_LIMIT_LIMIT_VALUES, SVC_GET_SYSTEM_INFO, SVC_GET_SYSTEM_TICK,
     SVC_GET_THREAD_ID, SVC_GET_THREAD_INFO, SVC_GET_THREAD_PRIORITY,
-    SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_MAP_MEMORY_BLOCK, SVC_OPEN_PROCESS, SVC_OPEN_THREAD,
-    SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY, SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX,
-    SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER,
-    SVC_SIGNAL_EVENT, SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_UNBIND_INTERRUPT,
+    SVC_INVALIDATE_PROCESS_DATA_CACHE, SVC_KERNEL_SET_STATE, SVC_MAP_MEMORY_BLOCK,
+    SVC_OPEN_PROCESS, SVC_OPEN_THREAD, SVC_OUTPUT_DEBUG_STRING, SVC_QUERY_MEMORY,
+    SVC_QUERY_PROCESS_MEMORY, SVC_RELEASE_MUTEX, SVC_RELEASE_SEMAPHORE, SVC_SEND_SYNC_REQUEST,
+    SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES, SVC_SET_THREAD_PRIORITY, SVC_SET_TIMER, SVC_SIGNAL_EVENT,
+    SVC_SLEEP_THREAD, SVC_STORE_PROCESS_DATA_CACHE, SVC_TERMINATE_PROCESS, SVC_UNBIND_INTERRUPT,
     SVC_UNMAP_MEMORY_BLOCK, SVC_WAIT_SYNCHRONIZATION_N, SVC_WAIT_SYNCHRONIZATION1,
 };
 
@@ -2519,6 +2521,11 @@ impl Arm11ProcessSession {
             SVC_DUPLICATE_HANDLE => self.svc_duplicate_handle(caller),
             SVC_GET_HANDLE_INFO => self.svc_get_handle_info(caller),
             SVC_OPEN_PROCESS => self.svc_open_process(caller),
+            SVC_GET_PROCESS_LIST => self.svc_get_process_list(caller),
+            SVC_TERMINATE_PROCESS => self.svc_terminate_process(caller),
+            SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES => self.svc_set_resource_limit_values(caller),
+            SVC_KERNEL_SET_STATE => self.write_svc_result(caller, 0),
+            SVC_CONVERT_VA_TO_PA => self.svc_convert_va_to_pa(caller),
             SVC_QUERY_PROCESS_MEMORY => self.svc_query_process_memory(caller),
             SVC_OPEN_THREAD => self.svc_open_thread(caller),
             SVC_GET_PROCESS_ID => self.svc_get_process_id(caller),
@@ -4344,6 +4351,105 @@ impl Arm11ProcessSession {
         self.write_svc_result(caller, 0)
     }
 
+    /// Handles GetProcessList: r1 = output PID array, r2 = capacity; count in r1.
+    fn svc_get_process_list(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let registers = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs;
+        self.set_svc_handle_output(caller, 0);
+        if !self.address_space.is_writable_range(registers[1], 4) {
+            return self.write_svc_result(caller, RESULT_INVALID_POINTER);
+        }
+        let written = u32::from((registers[2] as i32) > 0);
+        if written == 1
+            && self
+                .address_space
+                .write32(registers[1], self.process_id)
+                .is_err()
+        {
+            return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+        }
+        self.set_svc_handle_output(caller, written);
+        self.write_svc_result(caller, 0)
+    }
+
+    /// Handles TerminateProcess: r0 = process handle. Only the current
+    /// process exists, so this is equivalent to ExitProcess.
+    fn svc_terminate_process(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let handle = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs[0];
+        if handle != CURRENT_PROCESS_HANDLE {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
+        }
+        let mut registers = [0; 16];
+        match self
+            .svc_dispatcher
+            .dispatch(svc::SVC_EXIT_PROCESS, &mut registers)
+        {
+            Arm11SvcDisposition::ProcessExited => SvcRunDisposition::ProcessExited,
+            _ => self.write_svc_result(caller, 0),
+        }
+    }
+
+    /// Handles SetResourceLimitLimitValues: r0 = resource limit handle,
+    /// r1 = names, r2 = 64-bit values, r3 = count. Arguments are validated
+    /// but the modelled limits are fixed, so values are not stored.
+    fn svc_set_resource_limit_values(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let registers = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs;
+        if !self.kernel_objects.is_resource_limit_handle(registers[0]) {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
+        }
+        for index in 0..registers[3] {
+            let Ok(name) = self
+                .address_space
+                .read32(registers[1].wrapping_add(index * 4))
+            else {
+                return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+            };
+            if name >= 10 {
+                return self.write_svc_result(caller, RESULT_INVALID_ENUM);
+            }
+            let Ok(high) = self
+                .address_space
+                .read32(registers[2].wrapping_add(index * 8 + 4))
+            else {
+                return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+            };
+            if (high as i32) < 0 {
+                return self.write_svc_result(caller, RESULT_OUT_OF_RANGE);
+            }
+        }
+        self.write_svc_result(caller, 0)
+    }
+
+    /// Handles ConvertVaToPa: r0 = virtual address; physical address in r0,
+    /// or 0 when the address is not backed by linear FCRAM.
+    fn svc_convert_va_to_pa(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        let address = self
+            .scheduler
+            .core(caller)
+            .expect("caller context exists")
+            .regs[0];
+        let physical = self
+            .address_space
+            .linear_physical_chunks_for_range(address, 1)
+            .and_then(|chunks| chunks.first().map(|chunk| chunk.0))
+            .unwrap_or(0);
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[0] = physical;
+        }
+        SvcRunDisposition::Resume
+    }
+
     /// Handles OpenProcess: r1 = PID, returns the handle in r1.
     ///
     /// Only the single modelled application process is visible; its handle is
@@ -4844,6 +4950,37 @@ mod tests {
             session.current_registers().unwrap()[0],
             RESULT_INVALID_HANDLE
         );
+    }
+
+    #[test]
+    fn process_management_svcs_follow_the_single_process_model() {
+        let mut session = test_session();
+        const BUF: u32 = 0x0020_0000;
+        session.set_current_register(1, BUF);
+        session.set_current_register(2, 4);
+        session.dispatch_svc(SVC_GET_PROCESS_LIST);
+        let regs = session.current_registers().unwrap();
+        assert_eq!((regs[0], regs[1]), (0, 1));
+        assert_eq!(session.read_memory_u32(BUF).unwrap(), session.process_id);
+
+        session.set_current_register(0, 0xDEAD);
+        session.dispatch_svc(SVC_TERMINATE_PROCESS);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_HANDLE
+        );
+
+        session.set_current_register(0, 7);
+        session.dispatch_svc(SVC_KERNEL_SET_STATE);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+
+        session.set_current_register(0, 0x0010_0000);
+        session.dispatch_svc(SVC_CONVERT_VA_TO_PA);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+
+        session.set_current_register(0, CURRENT_PROCESS_HANDLE);
+        session.dispatch_svc(SVC_TERMINATE_PROCESS);
+        assert!(session.process_exited());
     }
 
     #[test]

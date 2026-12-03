@@ -6,6 +6,21 @@
 /// Connects to a kernel-visible service-manager port.
 pub const SVC_CONNECT_TO_PORT: u32 = 0x2D;
 
+/// Lists live process IDs.
+pub const SVC_GET_PROCESS_LIST: u32 = 0x65;
+
+/// Terminates a process through its handle.
+pub const SVC_TERMINATE_PROCESS: u32 = 0x76;
+
+/// Sets resource-limit maxima.
+pub const SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES: u32 = 0x79;
+
+/// Privileged kernel state changes.
+pub const SVC_KERNEL_SET_STATE: u32 = 0x7C;
+
+/// Converts a virtual address to its physical address.
+pub const SVC_CONVERT_VA_TO_PA: u32 = 0x90;
+
 /// Creates a server/client port pair.
 pub const SVC_CREATE_PORT: u32 = 0x47;
 
@@ -286,6 +301,11 @@ mod tests {
             SVC_GET_SYSTEM_TICK,
             SVC_GET_HANDLE_INFO,
             SVC_OPEN_PROCESS,
+            SVC_GET_PROCESS_LIST,
+            SVC_TERMINATE_PROCESS,
+            SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES,
+            SVC_KERNEL_SET_STATE,
+            SVC_CONVERT_VA_TO_PA,
             SVC_CREATE_PORT,
             SVC_CREATE_SESSION_TO_PORT,
             SVC_CREATE_SESSION,
