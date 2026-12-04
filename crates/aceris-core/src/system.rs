@@ -370,6 +370,8 @@ pub struct System {
     ldr: crate::services::ldr::LdrState,
     /// `nfc:u` (communication mode, device state); no tag is ever present.
     nfc: (u32, u32),
+    /// `soc:U` initialized flag (no network is ever reachable).
+    soc_initialized: bool,
     /// `cam:u` camera-less capture state.
     cam: crate::services::cam::Cam,
     /// Events handed out by offline stub services, keyed by service/purpose.
@@ -523,7 +525,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("nim:u", StubKind::Unsupported),
     ("cam:u", StubKind::Cam),
     ("nfc:u", StubKind::Nfc),
-    ("soc:U", StubKind::Unsupported),
+    ("soc:U", StubKind::Soc),
     ("ssl:C", StubKind::Unsupported),
     ("http:C", StubKind::Unsupported),
     ("nwm::UDS", StubKind::Unsupported),
@@ -560,6 +562,8 @@ enum StubKind {
     Nfc,
     /// `cam:u`: cameras that capture a black frame.
     Cam,
+    /// `soc:U`: BSD sockets with no reachable network.
+    Soc,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -885,6 +889,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -930,6 +935,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1071,6 +1077,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1182,6 +1189,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1300,6 +1308,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1586,6 +1595,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.soc_initialized = false;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -3695,6 +3705,46 @@ impl System {
         })
     }
 
+    /// `soc:U` for an offline console: the lifecycle works, no socket can be created.
+    fn dispatch_soc_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        const NOT_INITIALIZED: u32 = 0xD8E0_7006;
+        const ALREADY_INITIALIZED: u32 = 0xC8A0_700B;
+        const ENETDOWN: u32 = (-38i32) as u32;
+        const EBADF: u32 = (-8i32) as u32;
+        let command = message.header().raw() >> 16;
+        let with_value = |result, value| vec![(command << 16) | 0x80, result, value];
+        if command != 0x01 && !self.soc_initialized {
+            // ShutdownSockets reports the missing initialization with a bare result.
+            return match command {
+                0x19 | 0x21 => Some(vec![(command << 16) | 0x40, NOT_INITIALIZED]),
+                0x02..=0x14 | 0x16..=0x18 | 0x20 => Some(with_value(NOT_INITIALIZED, 0)),
+                _ => None,
+            };
+        }
+        Some(match command {
+            0x01 => {
+                let result = if self.soc_initialized {
+                    ALREADY_INITIALIZED
+                } else {
+                    0
+                };
+                self.soc_initialized = true;
+                vec![0x0001_0040, result]
+            }
+            0x19 => {
+                self.soc_initialized = false;
+                vec![0x0019_0040, 0]
+            }
+            // Socket: the network is down.
+            0x02 => with_value(0, ENETDOWN),
+            // Listen, Accept, Bind, Connect, Close, Shutdown, Fcntl: no such descriptor.
+            0x03..=0x06 | 0x0B | 0x0C | 0x13 => with_value(0, EBADF),
+            // GetHostId: no address.
+            0x16 => with_value(0, 0),
+            _ => return None,
+        })
+    }
+
     /// `nfc:u` without a tag: the lifecycle works, tag operations report an invalid state.
     fn dispatch_nfc_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         const INVALID_OPERATION: u32 = 0xC8A1_7600;
@@ -3719,6 +3769,7 @@ impl System {
                     error(INVALID_OPERATION)
                 } else {
                     self.nfc = (0, 0);
+                    self.soc_initialized = false;
                     self.cam = Default::default();
                     ok
                 }
@@ -3834,6 +3885,7 @@ impl System {
             StubKind::Y2r => self.dispatch_y2r_request(&message),
             StubKind::Nfc => self.dispatch_nfc_request(&message),
             StubKind::Cam => self.dispatch_cam_request(&message),
+            StubKind::Soc => self.dispatch_soc_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8564,6 +8616,7 @@ mod tests {
             b"mic:u",
             b"nfc:u",
             b"cam:u",
+            b"soc:U",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -16019,6 +16072,37 @@ mod tests {
             ]
         );
         assert_eq!(call(&mut system, &[0x0008_0040, 1], 3), [0x0008_0080, 0, 1]);
+    }
+
+    #[test]
+    fn soc_u_initializes_but_never_creates_sockets() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let soc = open_hle_service(&mut system, b"soc:U");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, soc, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(
+            call(&mut system, &[0x0002_00C2, 2, 1, 0, 0x20, 0], 3),
+            [0x0002_0080, 0xD8E0_7006, 0]
+        );
+        assert_eq!(
+            call(&mut system, &[0x0001_0044, 0x1000, 0x20, 0, 0, 0], 2),
+            [0x0001_0040, 0]
+        );
+        assert_eq!(
+            call(&mut system, &[0x0002_00C2, 2, 1, 0, 0x20, 0], 3),
+            [0x0002_0080, 0, (-38i32) as u32]
+        );
+        assert_eq!(call(&mut system, &[0x0019_0000], 2), [0x0019_0040, 0]);
     }
 
     #[test]
