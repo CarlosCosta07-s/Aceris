@@ -749,11 +749,20 @@ struct CsndAudio {
     unit: crate::csnd::SoundUnit,
     /// Virtual time not yet converted into whole output samples.
     pending_ns: u64,
+    /// CSND samples waiting to be mixed into the next DSP output frame.
     output: std::collections::VecDeque<i16>,
+    /// Frames already mixed (DSP + CSND) and ready for the host audio sink.
+    mixed_output: std::collections::VecDeque<i16>,
+    /// DSP sample frames produced since the last CSND audio callback.
+    dsp_samples_since_csnd_frame: usize,
+    /// Number of CSND callback frames seen without an intervening DSP frame.
+    csnd_frames_without_dsp: u32,
 }
 
-/// Longest CSND backlog kept when no frontend drains audio (about 0.5 s).
-const CSND_MAX_QUEUED_SAMPLES: usize = 32_768;
+/// Longest mixed host-output backlog kept when the frontend stops draining.
+const AUDIO_MAX_QUEUED_SAMPLES: usize = 32_768;
+/// Azahar holds at most four 160-sample CSND frames while the DSP may still mix them.
+const CSND_MAX_PENDING_SAMPLES: usize = 4 * crate::dsp::SAMPLES_PER_FRAME * 2;
 
 /// Rounds the guest-requested CSND shared-memory size to a page boundary.
 /// Returns None rather than overflowing when the guest supplies an invalid size.
@@ -4849,35 +4858,7 @@ impl System {
     ///
     /// Frontends call this after each frame and feed their audio device.
     pub fn take_audio_samples(&mut self, out: &mut Vec<i16>) {
-        let start = out.len();
-        let dsp_running = self
-            .dsp
-            .engine
-            .as_ref()
-            .is_some_and(crate::dsp::Dsp::is_running);
-        if let Some(engine) = self.dsp.engine.as_mut() {
-            engine.take_samples(out);
-        }
-        // CSND and the DSP feed the codec on separate lines that are summed.
-        let csnd = &mut self.csnd_audio.output;
-        let dsp_len = out.len() - start;
-        if dsp_running {
-            let overlap = dsp_len.min(csnd.len());
-            for (slot, extra) in out[start..start + overlap]
-                .iter_mut()
-                .zip(csnd.drain(..overlap))
-            {
-                *slot = slot.saturating_add(extra);
-            }
-        } else {
-            for (slot, extra) in out[start..]
-                .iter_mut()
-                .zip(csnd.drain(..dsp_len.min(csnd.len())))
-            {
-                *slot = slot.saturating_add(extra);
-            }
-            out.extend(csnd.drain(..));
-        }
+        out.extend(self.csnd_audio.mixed_output.drain(..));
     }
 
     /// Output sample rate of [`System::take_audio_samples`] in Hz.
