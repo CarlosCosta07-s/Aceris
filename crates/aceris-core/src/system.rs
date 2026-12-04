@@ -2218,9 +2218,6 @@ impl System {
                         format!("invalid ARM11 IPC handle translation: {error:?}"),
                     ))
                 })?;
-            if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
-                eprintln!("  ipc handle={:#x} words={request_words:x?}", registers[0]);
-            }
             let service_handle = registers[0];
             let service_kind = session
                 .service_session_kind(service_handle)
@@ -2228,6 +2225,11 @@ impl System {
                     io::ErrorKind::InvalidInput,
                     format!("SVC SendSyncRequest used non-service handle 0x{service_handle:08X}"),
                 )))?;
+            if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                eprintln!(
+                    "  ipc service={service_kind:?} handle={service_handle:#x} request={request_words:x?}"
+                );
+            }
             (
                 request_thread,
                 service_handle,
@@ -2290,6 +2292,12 @@ impl System {
             || self.pending_service_lookups.len() > pending_service_before
         {
             return Ok(true);
+        }
+
+        if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+            eprintln!(
+                "  ipc service={service_kind:?} handle={service_handle:#x} response={response_words:x?}"
+            );
         }
 
         if response_words.len() > ARM11_IPC_BUFFER_WORDS {
