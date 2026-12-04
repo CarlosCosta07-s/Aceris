@@ -6,8 +6,8 @@
 //! mip-level selection/blending. Cube-map face selection and sampling exist
 //! as building blocks ([`cube_face_coordinates`], [`PicaTextureUnit::sample_cube`])
 //! and the fragment pipeline uses them for unit 0 (direction = s, t, texcoord0
-//! w); projection/shadow unit types remain explicit unsupported cases; they are never silently decoded as
-//! another format.
+//! w); 2D/cube shadow comparison and projected 2D coordinates are handled by
+//! the fragment pipeline. Reserved unit types remain explicit unsupported cases.
 //!
 //! The fragment pipeline consumes perspective-correct interpolated coordinates
 //! and screen-derivative LOD values to connect texture sampling to TEV.
@@ -311,34 +311,48 @@ pub fn cube_face_addresses(pica: &Pica200) -> [u32; 6] {
     addresses
 }
 
-/// Returns the six face addresses when texture unit 0 is configured as a
-/// cube map, otherwise `None`.
+/// Returns the six face addresses when texture unit 0 is configured as
+/// TextureCube or ShadowCube, otherwise `None`.
 pub fn unit0_cube_faces(pica: &Pica200) -> Option<[u32; 6]> {
     let enabled = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0) & 1 != 0;
     let parameters = pica.register(UNIT_REGISTERS[0][2]).unwrap_or(0);
-    (enabled && PicaTextureType::from_register(parameters >> 28) == PicaTextureType::TextureCube)
-        .then(|| cube_face_addresses(pica))
+    matches!(
+        PicaTextureType::from_register(parameters >> 28),
+        PicaTextureType::TextureCube | PicaTextureType::ShadowCube
+    )
+    .then_some(enabled)
+    .filter(|enabled| *enabled)
+    .map(|_| cube_face_addresses(pica))
 }
 
 /// Shadow-map sampling parameters for texture unit 0 (GPUREG_TEXUNIT0_SHADOW).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PicaShadowTexture {
-    /// When set the coordinates are not divided by texcoord0 w.
+    /// Shadow2D coordinates may be divided by texcoord0 W; ShadowCube always
+    /// derives its face, UVs and comparison depth from the 3D direction.
     pub orthographic: bool,
+    /// True when the depth map is stored across the six cube faces.
+    pub cube: bool,
     /// 23-bit depth bias, applied at 24-bit depth scale as `bias << 1`.
     pub bias: u32,
 }
 
-/// Returns the shadow-sampling parameters when unit 0 is a Shadow2D texture.
+/// Returns the shadow-sampling parameters for Shadow2D and ShadowCube unit 0.
 pub fn unit0_shadow_texture(pica: &Pica200) -> Option<PicaShadowTexture> {
     let enabled = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0) & 1 != 0;
     let parameters = pica.register(UNIT_REGISTERS[0][2]).unwrap_or(0);
-    if !enabled || PicaTextureType::from_register(parameters >> 28) != PicaTextureType::Shadow2D {
+    let cube = match PicaTextureType::from_register(parameters >> 28) {
+        PicaTextureType::Shadow2D => false,
+        PicaTextureType::ShadowCube => true,
+        _ => return None,
+    };
+    if !enabled {
         return None;
     }
     let shadow = pica.register(0x08B).unwrap_or(0);
     Some(PicaShadowTexture {
         orthographic: shadow & 1 != 0,
+        cube,
         bias: (shadow >> 1) & 0x7F_FFFF,
     })
 }
@@ -355,13 +369,16 @@ pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f3
     if major == 0.0 {
         return None;
     }
-    let (face, sc, tc) = if ax >= ay && ax >= az {
+    // Match the PICA face selector: X wins only when strictly greater
+    // than both other axes, then Y wins when strictly greater than Z;
+    // ties fall through to Z.
+    let (face, sc, tc) = if ax > ay && ax > az {
         if x > 0.0 {
             (PicaCubeFace::PositiveX, -z, -y)
         } else {
             (PicaCubeFace::NegativeX, z, -y)
         }
-    } else if ay >= az {
+    } else if ay > az {
         if y > 0.0 {
             (PicaCubeFace::PositiveY, x, z)
         } else {
@@ -446,9 +463,9 @@ impl PicaTextureUnit {
         let lod = pica.register(LOD_REGISTERS[unit]).unwrap_or(0);
 
         let texture_type = PicaTextureType::from_register(parameters >> 28);
-        // Only unit 0 consumes this selector. Cube maps decode like a 2D unit
-        // (the base address is face 0; see `unit0_cube_faces`); shadow types
-        // remain explicit unsupported cases rather than falling through to 2D.
+        // Only unit 0 consumes this selector. Cube maps and shadow maps
+        // decode their common 2D image layout here; the fragment pipeline
+        // applies face selection and depth comparison from the captured type.
         if unit == 0
             && !matches!(
                 texture_type,
@@ -456,6 +473,7 @@ impl PicaTextureUnit {
                     | PicaTextureType::Projection2D
                     | PicaTextureType::TextureCube
                     | PicaTextureType::Shadow2D
+                    | PicaTextureType::ShadowCube
             )
         {
             return Err(PicaTextureError::UnsupportedType {
@@ -1121,6 +1139,11 @@ mod tests {
         // The face centre maps to (0.5, 0.5).
         let (_, s, t) = cube_face_coordinates(0.0, 0.0, 1.0).unwrap();
         assert_eq!((s, t), (0.5, 0.5));
+        // PICA resolves equal major-axis magnitudes to the Z face.
+        assert_eq!(
+            cube_face_coordinates(1.0, 1.0, 1.0).unwrap().0,
+            PositiveZ
+        );
         assert!(cube_face_coordinates(0.0, 0.0, 0.0).is_none());
         assert!(cube_face_coordinates(f32::NAN, 0.0, 1.0).is_none());
     }
