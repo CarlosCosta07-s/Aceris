@@ -701,8 +701,9 @@ fn clamp_coordinate(
 mod tests {
     use super::*;
     use crate::gpu::{
-        GpuPhysicalMemory, PicaFragmentPipeline, PicaFragmentVaryings, PicaProceduralTextureLut,
-        REG_PROCTEX_LUT, REG_PROCTEX_LUT_DATA0, REG_TEXUNIT_CONFIG, REG_TEXUNIT3_PROCTEX0,
+        GpuPhysicalMemory, PicaFragmentPipeline, PicaFragmentVaryings, PicaFragmentVertex,
+        PicaProceduralTextureLut, REG_PROCTEX_LUT, REG_PROCTEX_LUT_DATA0, REG_TEXUNIT_CONFIG,
+        REG_TEXUNIT3_PROCTEX0,
         REG_TEXUNIT3_PROCTEX1, REG_TEXUNIT3_PROCTEX2, REG_TEXUNIT3_PROCTEX3, REG_TEXUNIT3_PROCTEX4,
         REG_TEXUNIT3_PROCTEX5, TEXENV_STAGE_SOURCE_REGISTERS,
     };
@@ -770,6 +771,19 @@ mod tests {
             let expected = f32::from(expected[channel]) / 255.0;
             assert!((actual[channel] - expected).abs() < 1.0e-6);
         }
+    }
+
+    fn write_color_entry(pica: &mut Pica200, index: u8, color: [u8; 4]) {
+        write(
+            pica,
+            REG_PROCTEX_LUT,
+            ((PicaProceduralTextureLut::Color as u32) << 8) | u32::from(index),
+        );
+        let packed = u32::from(color[0])
+            | (u32::from(color[1]) << 8)
+            | (u32::from(color[2]) << 16)
+            | (u32::from(color[3]) << 24);
+        write(pica, REG_PROCTEX_LUT_DATA0, packed);
     }
 
     #[test]
@@ -978,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn mipmap_filter_modes_use_the_software_reference_level_zero_fallback() {
+    fn mipmap_filter_modes_default_to_level_zero_without_derivatives() {
         let samples = [
             (
                 PicaProceduralTextureFilter::NearestMipmapNearest,
@@ -1004,6 +1018,128 @@ mod tests {
             let color = sampler.sample(&[[0.5, 0.25], [0.0; 2], [0.0; 2]]).unwrap();
             assert_color(color, expected);
         }
+    }
+
+    #[test]
+    fn mipmap_nearest_uses_selected_level_and_guest_offsets() {
+        let mut pica = fixture(false, PicaProceduralTextureFilter::NearestMipmapNearest);
+        write(
+            &mut pica,
+            REG_TEXUNIT3_PROCTEX4,
+            (16 << 11) | (2 << 7) | 2 | (0x3C << 19),
+        );
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write_color_entry(&mut pica, 27, [20, 40, 60, 80]);
+        write_color_entry(&mut pica, 43, [100, 120, 140, 160]);
+
+        let sampler = PicaProceduralTextureSampler::from_pica(&pica).unwrap();
+        assert_color(
+            sampler.sample_color_table(1.0, Some(1.0)).unwrap(),
+            [20, 40, 60, 80],
+        );
+        assert_color(
+            sampler.sample_color_table(1.0, Some(2.0)).unwrap(),
+            [100, 120, 140, 160],
+        );
+    }
+
+    #[test]
+    fn mipmap_linear_blends_neighboring_levels() {
+        let mut pica = fixture(false, PicaProceduralTextureFilter::NearestMipmapLinear);
+        write(
+            &mut pica,
+            REG_TEXUNIT3_PROCTEX4,
+            (16 << 11) | (2 << 7) | 4 | (0x3C << 19),
+        );
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write_color_entry(&mut pica, 27, [20, 40, 60, 80]);
+        write_color_entry(&mut pica, 43, [100, 120, 140, 160]);
+
+        let sampler = PicaProceduralTextureSampler::from_pica(&pica).unwrap();
+        assert_color(
+            sampler.sample_color_table(1.0, Some(1.5)).unwrap(),
+            [60, 80, 100, 120],
+        );
+    }
+
+    #[test]
+    fn procedural_lod_uses_uv_derivatives_bias_and_guest_limits() {
+        let mut pica = fixture(false, PicaProceduralTextureFilter::NearestMipmapNearest);
+        write(
+            &mut pica,
+            REG_TEXUNIT3_PROCTEX4,
+            (16 << 11) | (2 << 7) | (1 << 3) | 2 | (0x3C << 19),
+        );
+        let sampler = PicaProceduralTextureSampler::from_pica(&pica).unwrap();
+        let current = [[0.25, 0.25], [0.0; 2], [0.0; 2]];
+        let dx = [[0.3125, 0.25], [0.0; 2], [0.0; 2]];
+        let dy = [[0.25, 0.3125], [0.0; 2], [0.0; 2]];
+        assert_eq!(
+            sampler.lod_from_derivatives(&current, &dx, &dy),
+            Some(1.0)
+        );
+
+        let large_dx = [[0.375, 0.25], [0.0; 2], [0.0; 2]];
+        let large_dy = [[0.25, 0.375], [0.0; 2], [0.0; 2]];
+        assert_eq!(
+            sampler.lod_from_derivatives(&current, &large_dx, &large_dy),
+            Some(2.0),
+            "the computed LOD is clamped to the configured maximum"
+        );
+        assert_eq!(
+            sampler.lod_from_derivatives(&current, &current, &current),
+            Some(1.0),
+            "the configured minimum LOD is respected when there is no footprint"
+        );
+    }
+
+    #[test]
+    fn procedural_texture_mipmap_selection_reaches_tev_from_raster_derivatives() {
+        let mut pica = fixture(false, PicaProceduralTextureFilter::NearestMipmapNearest);
+        write(
+            &mut pica,
+            REG_TEXUNIT3_PROCTEX4,
+            (16 << 11) | (2 << 7) | 2 | (0x3C << 19),
+        );
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write_color_entry(&mut pica, 42, [130, 140, 150, 160]);
+        for (stage, base) in TEXENV_STAGE_SOURCE_REGISTERS.iter().copied().enumerate() {
+            let source = if stage == 0 { 6 | (6 << 16) } else { 15 | (15 << 16) };
+            write(&mut pica, base, source);
+            write(&mut pica, base + 1, 0);
+            write(&mut pica, base + 2, 0);
+        }
+
+        let pipeline = PicaFragmentPipeline::from_pica(&pica).unwrap();
+        let vertex = |position: [f32; 4], coordinate: [f32; 2]| PicaFragmentVertex {
+            clip_position: position,
+            primary_color: [1.0; 4],
+            fragment_primary_color: [1.0; 4],
+            fragment_secondary_color: [0.0; 4],
+            texture_coordinates: [coordinate, [0.0; 2], [0.0; 2]],
+            texcoord0_w: 1.0,
+            quaternion: [0.0, 0.0, 0.0, 1.0],
+            view: [0.0, 0.0, 1.0],
+        };
+        let vertices = [
+            vertex([-1.0, -1.0, 0.0, 1.0], [0.0, 0.0]),
+            vertex([1.0, -1.0, 0.0, 1.0], [1.0, 0.0]),
+            vertex([0.0, 1.0, 0.0, 1.0], [0.0, 1.0]),
+        ];
+        let barycentric = [1.0 / 3.0; 3];
+        let barycentric_dx = [1.0 / 3.0 - 0.125, 1.0 / 3.0 + 0.125, 1.0 / 3.0];
+        let barycentric_dy = [1.0 / 3.0 - 0.125, 1.0 / 3.0, 1.0 / 3.0 + 0.125];
+        let actual = pipeline
+            .shade_triangle_sample_with_derivatives(
+                &GpuPhysicalMemory::new(),
+                vertices,
+                barycentric,
+                barycentric_dx,
+                barycentric_dy,
+                [false; 3],
+            )
+            .unwrap();
+        assert_color(actual, [130, 140, 150, 160]);
     }
 
     #[test]
