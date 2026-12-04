@@ -1456,7 +1456,7 @@ impl IpcTemporaryMappingRegion {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemoryLocation {
     Static {
         kind: Arm11SegmentKind,
@@ -1474,6 +1474,75 @@ enum MemoryLocation {
         index: usize,
         address: u32,
     },
+}
+
+const LOCATE_PAGE_SHIFT: u32 = 12;
+const LOCATE_PAGE_MASK: u32 = (1 << LOCATE_PAGE_SHIFT) - 1;
+const LOCATE_CACHE_SLOTS: usize = 256;
+
+/// Direct-mapped cache of page-base locations.
+#[derive(Debug)]
+struct LocateCache {
+    entries: [Option<(u32, MemoryLocation)>; LOCATE_CACHE_SLOTS],
+}
+
+impl LocateCache {
+    fn new() -> Self {
+        Self {
+            entries: [None; LOCATE_CACHE_SLOTS],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries = [None; LOCATE_CACHE_SLOTS];
+    }
+}
+
+impl MemoryLocation {
+    fn advanced(self, delta: u32) -> Self {
+        let delta_usize = delta as usize;
+        match self {
+            Self::Static { kind, offset } => Self::Static {
+                kind,
+                offset: offset + delta_usize,
+            },
+            Self::Dynamic { index, offset } => Self::Dynamic {
+                index,
+                offset: offset + delta_usize,
+            },
+            Self::Shared { index, offset } => Self::Shared {
+                index,
+                offset: offset + delta_usize,
+            },
+            Self::Physical { index, address } => Self::Physical {
+                index,
+                address: address.wrapping_add(delta),
+            },
+        }
+    }
+
+    /// The location `delta` bytes earlier in the same region, if it exists.
+    fn retreated(self, delta: u32) -> Option<Self> {
+        let delta_usize = delta as usize;
+        Some(match self {
+            Self::Static { kind, offset } => Self::Static {
+                kind,
+                offset: offset.checked_sub(delta_usize)?,
+            },
+            Self::Dynamic { index, offset } => Self::Dynamic {
+                index,
+                offset: offset.checked_sub(delta_usize)?,
+            },
+            Self::Shared { index, offset } => Self::Shared {
+                index,
+                offset: offset.checked_sub(delta_usize)?,
+            },
+            Self::Physical { index, address } => Self::Physical {
+                index,
+                address: address.checked_sub(delta)?,
+            },
+        })
+    }
 }
 
 /// Avoids a heap allocation for the small memory stores emitted by ARM11
@@ -1861,6 +1930,8 @@ pub struct Arm11CodeAddressSpace {
     /// Index of the static segment that resolved the last address (`locate`
     /// tries it first; the layout never changes after construction).
     static_segment_hint: std::cell::Cell<u8>,
+    /// Direct-mapped page -> region-location cache for `locate`; cleared on every mapping change.
+    locate_cache: std::cell::RefCell<LocateCache>,
     /// Occupancy of each 0x200-byte thread-local-storage slot.
     tls_slots_in_use: Vec<bool>,
     /// Temporary IPC aliases and their surrounding unmapped guard pages.
@@ -2748,8 +2819,11 @@ impl Arm11CodeAddressSpace {
         self.fast_memory = fast_memory;
         self.interrupt_state_touched.set(interrupt_state_touched);
         self.published_smp_mode = published_smp_mode;
+        self.locate_cache.borrow_mut().clear();
         self.dynamic_regions = dynamic_regions;
+        self.locate_cache.borrow_mut().clear();
         self.shared_regions = shared_regions;
+        self.locate_cache.borrow_mut().clear();
         self.linear_regions = linear_regions;
         self.data_cache = data_cache;
         self.data_cache_lru = data_cache_lru;
@@ -2902,6 +2976,7 @@ impl Arm11CodeAddressSpace {
             write_buffer: VecDeque::with_capacity(ARM11_WRITE_BUFFER_CAPACITY),
             exclusive_versions: BTreeMap::new(),
             static_segment_hint: std::cell::Cell::new(4),
+            locate_cache: std::cell::RefCell::new(LocateCache::new()),
             tls_slots_in_use: Vec::new(),
             ipc_temporary_regions: Vec::new(),
         })
@@ -3005,6 +3080,7 @@ impl Arm11CodeAddressSpace {
             write_buffer: VecDeque::with_capacity(ARM11_WRITE_BUFFER_CAPACITY),
             exclusive_versions: BTreeMap::new(),
             static_segment_hint: std::cell::Cell::new(4),
+            locate_cache: std::cell::RefCell::new(LocateCache::new()),
             tls_slots_in_use: Vec::new(),
             ipc_temporary_regions: Vec::new(),
         })
@@ -3316,6 +3392,7 @@ impl Arm11CodeAddressSpace {
         self.shared_regions
             .try_reserve(1)
             .map_err(|error| Arm11DynamicMemoryError::AllocationFailure(error.to_string()))?;
+        self.locate_cache.borrow_mut().clear();
         self.shared_regions.push(SharedMemoryRegion {
             address,
             backing,
@@ -3556,6 +3633,7 @@ impl Arm11CodeAddressSpace {
         self.drain_arm11_write_buffer()
             .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
         self.invalidate_exclusive_range(address, size as usize);
+        self.locate_cache.borrow_mut().clear();
         Ok(self.shared_regions.remove(index).backing)
     }
 
@@ -3658,6 +3736,7 @@ impl Arm11CodeAddressSpace {
         self.linear_regions
             .try_reserve(1)
             .map_err(|error| Arm11DynamicMemoryError::AllocationFailure(error.to_string()))?;
+        self.locate_cache.borrow_mut().clear();
         self.linear_regions.push(LinearMemoryRegion {
             virtual_base,
             physical_base,
@@ -3690,6 +3769,7 @@ impl Arm11CodeAddressSpace {
         self.drain_arm11_write_buffer()
             .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
         self.invalidate_exclusive_range(virtual_base, size as usize);
+        self.locate_cache.borrow_mut().clear();
         self.linear_regions.remove(index);
         Ok(())
     }
@@ -3820,6 +3900,7 @@ impl Arm11CodeAddressSpace {
         self.dynamic_regions
             .try_reserve(1)
             .map_err(|error| Arm11DynamicMemoryError::AllocationFailure(error.to_string()))?;
+        self.locate_cache.borrow_mut().clear();
         self.dynamic_regions.push(DynamicMemoryRegion {
             address,
             backing: DynamicMemoryBacking::Private(backing),
@@ -3901,6 +3982,7 @@ impl Arm11CodeAddressSpace {
         self.dynamic_regions
             .try_reserve(1)
             .map_err(|error| Arm11DynamicMemoryError::AllocationFailure(error.to_string()))?;
+        self.locate_cache.borrow_mut().clear();
         self.dynamic_regions.push(DynamicMemoryRegion {
             address,
             backing: DynamicMemoryBacking::Private(backing),
@@ -3935,6 +4017,7 @@ impl Arm11CodeAddressSpace {
                     self.dynamic_regions.try_reserve(1).map_err(|error| {
                         Arm11DynamicMemoryError::AllocationFailure(error.to_string())
                     })?;
+                    self.locate_cache.borrow_mut().clear();
                     self.dynamic_regions.push(DynamicMemoryRegion {
                         address,
                         backing: DynamicMemoryBacking::Private(
@@ -4040,6 +4123,7 @@ impl Arm11CodeAddressSpace {
         self.drain_arm11_write_buffer()
             .map_err(|error| Arm11DynamicMemoryError::WritebackFailure(error.to_string()))?;
         self.invalidate_exclusive_range(address, size as usize);
+        self.locate_cache.borrow_mut().clear();
         self.dynamic_regions.remove(index);
         Ok(())
     }
@@ -4388,6 +4472,26 @@ impl Arm11CodeAddressSpace {
     }
 
     fn locate(&self, address: u32) -> Option<MemoryLocation> {
+        let page = address >> LOCATE_PAGE_SHIFT;
+        let slot = (page as usize) & (LOCATE_CACHE_SLOTS - 1);
+        if let Some((tag, base)) = self.locate_cache.borrow().entries[slot]
+            && tag == page
+        {
+            return Some(base.advanced(address & LOCATE_PAGE_MASK));
+        }
+        let location = self.locate_uncached(address)?;
+        if let Some(base) = location.retreated(address & LOCATE_PAGE_MASK) {
+            let page_base = address & !LOCATE_PAGE_MASK;
+            // Cache only pages that lie wholly inside one contiguous region.
+            let last = page_base | LOCATE_PAGE_MASK;
+            if self.locate_uncached(last) == Some(base.advanced(LOCATE_PAGE_MASK)) {
+                self.locate_cache.borrow_mut().entries[slot] = Some((page, base));
+            }
+        }
+        Some(location)
+    }
+
+    fn locate_uncached(&self, address: u32) -> Option<MemoryLocation> {
         // Static segments are disjoint, so trying the last hit first returns
         // the same location the in-order scan would.
         let hint = self.static_segment_hint.get();
