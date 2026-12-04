@@ -6,21 +6,18 @@
 
 Acelerar o Aceris usando especificações públicas, documentação de hardware, descrições independentes de formatos e protocolos, testes próprios e comportamento observável. O resultado de cada pesquisa deve ser uma especificação verificável que oriente uma implementação original em Rust.
 
-A pesquisa não é um atalho para incorporar implementações existentes. Código-fonte open source pode ser consultado como referência após auditoria de licença; documentação pública independente, testes próprios e observações externas continuam sendo evidências importantes. Converter o entendimento obtido em especificações e testes próprios, sem incorporar a implementação consultada.
+Azahar e outras referências podem ser estudados para identificar funcionalidades e semânticas do Nintendo 3DS. O Aceris implementa esses comportamentos em Rust, com código próprio; otimizações podem seguir as mesmas ideias, mas não o mesmo código.
 
-## 2. Limites obrigatórios
+## 2. Política atual de consulta e implementação
 
-- É permitido consultar código-fonte de Azahar, Citra, Lime3DS e outros emuladores somente quando o projeto e o arquivo consultado forem efetivamente open source e suas licenças tiverem sido verificadas.
-- A pesquisa pode usar documentação pública independente de hardware, formatos, APIs e protocolos, comportamento observável e código-fonte open source de outros emuladores, desde que a licença do projeto e do arquivo seja verificada e a consulta seja registrada.
-- Não faça tradução linha a linha nem reproduza a estrutura expressiva do código consultado. A implementação do Aceris deve ter arquitetura, interfaces, nomes, testes e código próprios, escritos em Rust.
-- Não incorpore commits, patches, dependências, assets ou outros recursos de implementação desses projetos. Não trate nomes de funções privadas ou a organização de arquivos como especificação do hardware.
-- Registre projeto, URL, arquivo ou área consultada, commit/revisão, licença, data e pergunta técnica. Registre a conclusão conceitual em uma especificação independente, sem colar trechos de código.
-- A licença de cada referência deve ser identificada. Se houver dúvida sobre compatibilidade de licença ou risco de obra derivada, pare antes de aplicar aquele conhecimento na implementação e peça orientação a Carlos Costa.
-- Cruze conclusões relevantes com documentação pública independente, testes originais do Aceris e, quando possível, comportamento observado em hardware legítimo. Código de um emulador não é, por si só, prova do comportamento físico correto.
-- Assets e recursos visuais/sonoros de terceiros continuam proibidos. Novas dependências que forneçam implementação do emulador continuam sujeitas à autorização explícita do mantenedor.
-- Toda funcionalidade do produto continua sendo implementada em Rust. Permanecem em vigor o uso exclusivo de `main`, o isolamento entre agentes, a autoria própria e a proteção de jogos, firmware, chaves e dumps.
-
-Estas regras complementam `docs/REGRAS_PARA_IA.md` e `CONTRIBUTING.md`; não criam exceções às demais regras.
+- Use o Azahar como referência principal para inventariar capacidades, comandos, opções, registradores, formatos, valores, estados e comportamentos do Nintendo 3DS que estejam ausentes ou incompletos no Aceris.
+- É permitido reproduzir funcionalidades e semânticas relacionadas ao 3DS. A implementação do Aceris deve ser escrita em Rust.
+- Não copie código-fonte de terceiros. Não faça tradução linha a linha nem porte corpos de funções. Reimplemente a funcionalidade com código Rust próprio.
+- Estratégias de otimização podem ser estudadas e aplicadas como padrões gerais; o código e a implementação concreta devem ser independentes e o ganho deve ser medido no Aceris.
+- Registre o projeto, a revisão, o caminho consultado e a licença declarada no arquivo. A raiz do Azahar declara GPL-3.0; arquivos individuais podem indicar outra licença, como GPL-2.0.
+- Diferencie comportamento de hardware do 3DS de escolhas próprias do Azahar, como opções de interface, backend e conveniência.
+- Cruze conclusões relevantes com documentação técnica do 3DS, testes próprios e, quando possível, hardware legítimo. Uma implementação de referência ajuda a formular hipóteses, mas não prova sozinha a precisão em hardware.
+- Marque explicitamente o que foi implementado, testado sinteticamente, exercitado por um guest real ou confirmado em hardware.
 
 ## 3. Processo de pesquisa
 
