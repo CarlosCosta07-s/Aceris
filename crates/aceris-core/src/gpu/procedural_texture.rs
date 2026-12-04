@@ -1,11 +1,10 @@
-//! PICA200 procedural texture unit 3, with explicit support boundaries.
+//! PICA200 procedural texture unit 3.
 //!
-//! This backend snapshots the guest LUTs at draw setup, transforms the
-//! selected interpolated coordinate pair, evaluates the configured base-shape
-//! functions, and samples the RGB and optional alpha maps. Mipmap filter modes
-//! use the software-reference level-zero nearest/linear fallback; actual LOD
-//! selection is not implemented. Noise uses the public Citra/Azahar reference
-//! algorithm; exact equivalence to the physical PICA noise generator is unknown.
+//! Guest register state and lookup tables are captured at draw setup. The
+//! sampler applies coordinate transforms, evaluates mapping curves and
+//! supports the configured color-LUT mip selection using rasterizer derivatives.
+//! Procedural noise remains a deterministic software model and has not been
+//! verified bit-for-bit against the physical PICA200 generator.
 
 use std::fmt;
 
@@ -24,7 +23,9 @@ const COLOR_LUT_SIZE: usize = 256;
 pub enum PicaProceduralTextureError {
     InvalidNoiseParameters,
     FilterUnsupported(PicaProceduralTextureFilter),
-    TextureBiasUnsupported,
+    InvalidTextureBias,
+    InvalidLodRange { min: u8, max: u8 },
+    InvalidLevelOfDetail,
     CoordinateSourceUnsupported,
     ClampModeUnsupported(PicaProceduralTextureClamp),
     ShiftModeUnsupported(PicaProceduralTextureShift),
@@ -48,8 +49,15 @@ impl fmt::Display for PicaProceduralTextureError {
                     "procedural texture filter {filter:?} is reserved"
                 )
             }
-            Self::TextureBiasUnsupported => {
-                formatter.write_str("non-zero procedural texture bias is not implemented")
+            Self::InvalidTextureBias => {
+                formatter.write_str("procedural texture LOD bias is not a finite binary16 value")
+            }
+            Self::InvalidLodRange { min, max } => write!(
+                formatter,
+                "procedural texture LOD range {min}..={max} is invalid for its color LUT"
+            ),
+            Self::InvalidLevelOfDetail => {
+                formatter.write_str("procedural texture LOD is not finite")
             }
             Self::CoordinateSourceUnsupported => {
                 formatter.write_str("procedural texture coordinate selector is reserved")
@@ -153,6 +161,7 @@ impl ProceduralNoiseState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PicaProceduralTextureSampler {
     config: PicaProceduralTextureConfig,
+    texture_bias: f32,
     noise: Option<ProceduralNoiseState>,
     rgb_mapping: [PicaProceduralTextureCurveEntry; CURVE_LUT_SIZE],
     alpha_mapping: [PicaProceduralTextureCurveEntry; CURVE_LUT_SIZE],
@@ -161,10 +170,7 @@ pub struct PicaProceduralTextureSampler {
 }
 
 impl PicaProceduralTextureSampler {
-    /// Captures a procedural texture setup using the level-zero filter fallback.
-    ///
-    /// Mipmap selectors retain their within-level nearest/linear behavior, but
-    /// choosing mip levels and applying offsets 1–3 remain unimplemented.
+    /// Captures a procedural texture setup, including its mip levels and LOD bias.
     pub fn from_pica(pica: &Pica200) -> Result<Self, PicaProceduralTextureError> {
         let config = pica.procedural_texture_config();
 
@@ -176,8 +182,12 @@ impl PicaProceduralTextureSampler {
                 config.minification_filter,
             ));
         }
-        if config.texture_bias_lower != 0 || config.texture_bias_upper != 0 {
-            return Err(PicaProceduralTextureError::TextureBiasUnsupported);
+        let texture_bias = decode_float16(u16::from_le_bytes([
+            config.texture_bias_lower,
+            config.texture_bias_upper,
+        ]));
+        if !texture_bias.is_finite() {
+            return Err(PicaProceduralTextureError::InvalidTextureBias);
         }
         if matches!(
             config.coordinate_source,
@@ -195,17 +205,29 @@ impl PicaProceduralTextureSampler {
         }
 
         let width = usize::from(config.texture_width);
-        let offset = usize::from(config.mip_offsets[0]);
         if width == 0 {
             return Err(PicaProceduralTextureError::InvalidTextureWidth(
                 config.texture_width,
             ));
         }
-        if offset + width > COLOR_LUT_SIZE {
-            return Err(PicaProceduralTextureError::InvalidColorTableRange {
-                offset: config.mip_offsets[0],
-                width: config.texture_width,
+        let mipmapped = is_mipmapped(config.minification_filter);
+        let max_lod = config.max_lod.min(7);
+        let last_level = if mipmapped { usize::from(max_lod) } else { 0 };
+        if mipmapped && config.min_lod > max_lod {
+            return Err(PicaProceduralTextureError::InvalidLodRange {
+                min: config.min_lod,
+                max: max_lod,
             });
+        }
+        for level in 0..=last_level {
+            let level_width = width >> level;
+            let offset = mip_offset(&config, level);
+            if level_width == 0 || offset + level_width > COLOR_LUT_SIZE {
+                return Err(PicaProceduralTextureError::InvalidLodRange {
+                    min: config.min_lod,
+                    max: max_lod,
+                });
+            }
         }
 
         let noise = if config.noise_enabled {
@@ -232,6 +254,7 @@ impl PicaProceduralTextureSampler {
 
         Ok(Self {
             config,
+            texture_bias,
             noise,
             rgb_mapping,
             alpha_mapping,
@@ -240,11 +263,64 @@ impl PicaProceduralTextureSampler {
         })
     }
 
-    /// Evaluates one procedural texel from the three perspective-correct UV
-    /// pairs carried by the fragment pipeline.
+    /// Evaluates one procedural texel, defaulting to the base color-LUT level.
     pub fn sample(
         &self,
         texture_coordinates: &[[f32; 2]; 3],
+    ) -> Result<[f32; 4], PicaProceduralTextureError> {
+        self.sample_with_lod(texture_coordinates, None)
+    }
+
+    /// Estimates procedural texture LOD from perspective-correct UV derivatives
+    /// measured one pixel to the right and one pixel down.
+    ///
+    /// PICA uses the larger derivative per axis, then scales their sum by the
+    /// configured LUT width and guest bias. A zero bias selects level zero.
+    pub fn lod_from_derivatives(
+        &self,
+        texture_coordinates: &[[f32; 2]; 3],
+        coordinates_dx: &[[f32; 2]; 3],
+        coordinates_dy: &[[f32; 2]; 3],
+    ) -> Option<f32> {
+        let current = self.config.select_coordinates(texture_coordinates)?;
+        let dx = self.config.select_coordinates(coordinates_dx)?;
+        let dy = self.config.select_coordinates(coordinates_dy)?;
+        if current
+            .iter()
+            .chain(dx.iter())
+            .chain(dy.iter())
+            .any(|value| !value.is_finite())
+        {
+            return None;
+        }
+
+        let du = (dx[0] - current[0]).abs().max((dy[0] - current[0]).abs());
+        let dv = (dx[1] - current[1]).abs().max((dy[1] - current[1]).abs());
+        let rho = f32::from(self.config.texture_width) * self.texture_bias.abs() * (du + dv);
+        let raw_lod = if self.texture_bias == 0.0 {
+            0.0
+        } else if rho == 0.0 {
+            f32::NEG_INFINITY
+        } else {
+            rho.log2()
+        };
+        let (min_lod, max_lod) = if is_mipmapped(self.config.minification_filter) {
+            (
+                f32::from(self.config.min_lod),
+                f32::from(self.config.max_lod.min(7)),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        Some(raw_lod.clamp(min_lod, max_lod))
+    }
+
+    /// Evaluates one procedural texel using an optional screen-space LOD.
+    /// A missing LOD is intentionally equivalent to selecting level zero.
+    pub fn sample_with_lod(
+        &self,
+        texture_coordinates: &[[f32; 2]; 3],
+        lod: Option<f32>,
     ) -> Result<[f32; 4], PicaProceduralTextureError> {
         let [mut u, mut v] = self
             .config
@@ -281,9 +357,7 @@ impl PicaProceduralTextureSampler {
                 self.config.rgb_mapping_function,
             ))?;
         let rgb_lookup = lookup_curve(&self.rgb_mapping, rgb_shape)?;
-        let color_position = f32::from(self.config.mip_offsets[0])
-            + rgb_lookup * f32::from(self.config.texture_width.saturating_sub(1));
-        let mut color = self.sample_color_table(color_position)?;
+        let mut color = self.sample_color_table(rgb_lookup, lod)?;
 
         if self.config.separate_alpha {
             let alpha_shape = self
@@ -299,23 +373,86 @@ impl PicaProceduralTextureSampler {
         Ok(color)
     }
 
-    fn sample_color_table(&self, position: f32) -> Result<[f32; 4], PicaProceduralTextureError> {
-        if !position.is_finite() || !(0.0..=(COLOR_LUT_SIZE - 1) as f32).contains(&position) {
-            return Err(PicaProceduralTextureError::ColorLookupOutOfRange);
+    fn sample_color_table(
+        &self,
+        coordinate: f32,
+        lod: Option<f32>,
+    ) -> Result<[f32; 4], PicaProceduralTextureError> {
+        if !coordinate.is_finite() || !(0.0..=1.0).contains(&coordinate) {
+            return Err(PicaProceduralTextureError::MappingCoordinateOutOfRange);
         }
 
+        let filter = self.config.minification_filter;
+        let requested_lod = lod.unwrap_or(0.0);
+        if is_mipmapped(filter) && !requested_lod.is_finite() {
+            return Err(PicaProceduralTextureError::InvalidLevelOfDetail);
+        }
+        let (min_lod, max_lod) = if is_mipmapped(filter) {
+            (
+                f32::from(self.config.min_lod),
+                f32::from(self.config.max_lod.min(7)),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let lod = requested_lod.clamp(min_lod, max_lod);
+
+        match filter {
+            PicaProceduralTextureFilter::Nearest
+            | PicaProceduralTextureFilter::Linear => self.sample_color_level(coordinate, 0),
+            PicaProceduralTextureFilter::NearestMipmapNearest
+            | PicaProceduralTextureFilter::LinearMipmapNearest => {
+                self.sample_color_level(coordinate, lod.round() as usize)
+            }
+            PicaProceduralTextureFilter::NearestMipmapLinear
+            | PicaProceduralTextureFilter::LinearMipmapLinear => {
+                let lower = lod.floor();
+                let level0 = lower as usize;
+                let level1 = (level0 + 1).min(self.config.max_lod.min(7) as usize);
+                let fraction = lod - lower;
+                let first = self.sample_color_level(coordinate, level0)?;
+                if level0 == level1 || fraction == 0.0 {
+                    return Ok(first);
+                }
+                let second = self.sample_color_level(coordinate, level1)?;
+                Ok(std::array::from_fn(|channel| {
+                    first[channel] + (second[channel] - first[channel]) * fraction
+                }))
+            }
+            reserved @ PicaProceduralTextureFilter::Reserved(_) => {
+                Err(PicaProceduralTextureError::FilterUnsupported(reserved))
+            }
+        }
+    }
+
+    fn sample_color_level(
+        &self,
+        coordinate: f32,
+        level: usize,
+    ) -> Result<[f32; 4], PicaProceduralTextureError> {
+        let level_width = usize::from(self.config.texture_width) >> level;
+        let offset = mip_offset(&self.config, level);
+        if level_width == 0 || offset + level_width > COLOR_LUT_SIZE {
+            return Err(PicaProceduralTextureError::InvalidLodRange {
+                min: self.config.min_lod,
+                max: self.config.max_lod.min(7),
+            });
+        }
+        let position = offset as f32 + coordinate * (level_width - 1) as f32;
         let (index, fraction) = match self.config.minification_filter {
             PicaProceduralTextureFilter::Nearest
             | PicaProceduralTextureFilter::NearestMipmapNearest
-            | PicaProceduralTextureFilter::NearestMipmapLinear => (position.round() as usize, 0.0),
+            | PicaProceduralTextureFilter::NearestMipmapLinear => {
+                (position.round() as usize, 0.0)
+            }
             PicaProceduralTextureFilter::Linear
             | PicaProceduralTextureFilter::LinearMipmapNearest
             | PicaProceduralTextureFilter::LinearMipmapLinear => {
                 let lower = position.floor();
                 (lower as usize, position - lower)
             }
-            filter @ PicaProceduralTextureFilter::Reserved(_) => {
-                return Err(PicaProceduralTextureError::FilterUnsupported(filter));
+            reserved @ PicaProceduralTextureFilter::Reserved(_) => {
+                return Err(PicaProceduralTextureError::FilterUnsupported(reserved));
             }
         };
 
@@ -326,6 +463,26 @@ impl PicaProceduralTextureSampler {
                 .clamp(0.0, 255.0)
                 / 255.0
         }))
+    }
+}
+
+fn is_mipmapped(filter: PicaProceduralTextureFilter) -> bool {
+    matches!(
+        filter,
+        PicaProceduralTextureFilter::NearestMipmapNearest
+            | PicaProceduralTextureFilter::LinearMipmapNearest
+            | PicaProceduralTextureFilter::NearestMipmapLinear
+            | PicaProceduralTextureFilter::LinearMipmapLinear
+    )
+}
+
+/// PICA exposes four guest-programmable mip offsets; upper levels occupy the
+/// fixed tail of the 256-entry color table.
+fn mip_offset(config: &PicaProceduralTextureConfig, level: usize) -> usize {
+    match level {
+        0..=3 => usize::from(config.mip_offsets[level]),
+        4..=7 => [0xF0, 0xF8, 0xFC, 0xFE][level - 4],
+        _ => COLOR_LUT_SIZE,
     }
 }
 
