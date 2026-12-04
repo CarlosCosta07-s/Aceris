@@ -1144,30 +1144,30 @@ mod tests {
         pica.write_register(0x08B, 0x7F_FFFF << 1).unwrap();
         let biased = pica.fragment_pipeline().unwrap();
         assert!(biased.shadow_texture.unwrap().cube);
-        let x_face = biased
-            .shade_fragment(
-                &memory,
-                &PicaFragmentVaryings {
-                    texture_coordinates: [[1.0, 0.0]; 3],
-                    texcoord0_w: 0.5,
-                    ..PicaFragmentVaryings::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(x_face, [200.0 / 255.0; 4]);
-
-        // +Y must address face 2, rather than reusing the +X base image.
-        let y_face = biased
-            .shade_fragment(
-                &memory,
-                &PicaFragmentVaryings {
-                    texture_coordinates: [[0.0, 1.0]; 3],
-                    texcoord0_w: 0.5,
-                    ..PicaFragmentVaryings::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(y_face, [202.0 / 255.0; 4]);
+        // Every face must use its own low-22-bit address register and the
+        // correct PICA direction-to-face mapping.
+        let directions = [
+            ([[1.0, 0.0]; 3], 0.5),  // +X, base address
+            ([[-1.0, 0.0]; 3], 0.5), // -X
+            ([[0.0, 1.0]; 3], 0.5),  // +Y
+            ([[0.0, -1.0]; 3], 0.5), // -Y
+            ([[0.0, 0.0]; 3], 1.0),  // +Z
+            ([[0.0, 0.0]; 3], -1.0), // -Z
+        ];
+        for (face, (coordinates, w)) in directions.into_iter().enumerate() {
+            let output = biased
+                .shade_fragment(
+                    &memory,
+                    &PicaFragmentVaryings {
+                        texture_coordinates: coordinates,
+                        texcoord0_w: w,
+                        ..PicaFragmentVaryings::default()
+                    },
+                )
+                .unwrap();
+            let density = (200 + face as u8) as f32 / 255.0;
+            assert_eq!(output, [density; 4], "wrong ShadowCube face {face}");
+        }
     }
 
     #[test]
