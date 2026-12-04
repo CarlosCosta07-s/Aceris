@@ -771,3 +771,16 @@ A estrutura de um registrador ou a presença de um campo no Azahar não prova qu
 ### 8.4 Limite da referência
 
 A implementação do Azahar também contém simplificações e recursos não emulados. A ausência de síntese PSG e de captura no CSND é explicitamente indicada nos arquivos consultados. Portanto, paridade com o Azahar deve ser distinguida de precisão integral do hardware; itens que não existam ou estejam incompletos nessa referência precisam de documentação do 3DS, investigação adicional e testes próprios.
+
+
+### 8.5 Iluminação e máscaras de sombra PICA200
+
+Na revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`, foram consultados `src/video_core/renderer_software/sw_lighting.cpp` e `src/video_core/pica/regs_lighting.h`; ambos declaram GPLv2 nos cabeçalhos. A inspeção confirma o contrato funcional das máscaras de sombra da iluminação:
+
+- A configuração habilita o recurso, seleciona uma das quatro unidades de textura e pode inverter RGBA.
+- A máscara RGB pode afetar separadamente a contribuição difusa direta e a contribuição especular de cada luz.
+- A máscara alpha pode afetar separadamente o alpha primário e secundário quando esses canais estão habilitados.
+- O registrador de desativação por luz permite excluir luzes individuais do efeito de sombra.
+- A contribuição ambiente da luz não deve ser confundida com a contribuição difusa direta mascarada.
+
+O Aceris passou a capturar a unidade de textura selecionada, encaminhar seu RGBA ao avaliador de iluminação e aplicar os quatro grupos de controles em Rust. Testes próprios verificam máscara difusa preservando ambiente, máscara especular, alpha com inversão, seleção da unidade 3 e desativação por luz. Isso é evidência sintética E3; comparação com PICA200 físico continua pendente.
