@@ -784,3 +784,28 @@ Na revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`, foram consultados `src/v
 - A contribuição ambiente da luz não deve ser confundida com a contribuição difusa direta mascarada.
 
 O Aceris passou a capturar a unidade de textura selecionada, encaminhar seu RGBA ao avaliador de iluminação e aplicar os quatro grupos de controles em Rust. Testes próprios verificam máscara difusa preservando ambiente, máscara especular, alpha com inversão, seleção da unidade 3 e desativação por luz. Isso é evidência sintética E3; comparação com PICA200 físico continua pendente.
+
+
+### 8.6 Textura procedural PICA200: mipmaps e LOD
+
+**Referência:** Azahar na revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`. Foram consultados:
+
+- `src/video_core/pica/regs_texturing.h` — GPLv2 no cabeçalho; descreve o filtro procedural, os campos de min/max LOD, largura e offsets dos quatro primeiros níveis, além dos bytes de bias.
+- `src/video_core/shader/generator/glsl_fs_shader_gen.cpp` — GPLv3 no cabeçalho; o caminho de shader OpenGL calcula o nível de detalhe com derivatives de tela, largura da LUT e bias, limita o resultado à faixa configurada, seleciona os níveis e combina dois níveis quando o filtro pede interpolação entre mipmaps.
+- `src/video_core/renderer_software/sw_proctex.cpp` — GPLv2 no cabeçalho; o rasterizador de software mantém a amostragem no nível zero e identifica o mipmapping como pendente. Portanto, a capacidade observada no Azahar depende do backend OpenGL; ela não está presente no caminho de software consultado.
+
+**Contrato técnico aplicado ao Aceris:**
+
+- Os três valores de coordenadas enviados pelo vertex shader são interpolados em perspectiva. O rasterizador já fornece barycentrics do pixel atual e dos vizinhos horizontal/vertical; os derivatives da coordenada escolhida por PROCTEX são derivados desses três pontos.
+- Antes da estimativa, a unidade procedural usa o valor absoluto das coordenadas. O footprint por eixo considera o maior módulo entre os derivatives horizontal e vertical.
+- O bias dos registradores PROCTEX0/PROCTEX4 é reconstruído como binary16. A estimativa combina largura da LUT, módulo do bias e soma dos footprints U/V; bias zero mantém LOD zero.
+- A faixa efetiva usa o mínimo configurado e o máximo limitado ao último nível endereçável pelo seletor. A configuração inválida é rejeitada em vez de ler fora da LUT.
+- Os offsets dos níveis 0–3 vêm dos quatro bytes de PROCTEX5. O caminho OpenGL consultado usa offsets fixos `0xF0`, `0xF8`, `0xFC` e `0xFE` para os níveis 4–7.
+- Os modos mip-nearest selecionam o nível inteiro mais próximo. Os modos mip-linear fazem a amostragem nos dois níveis adjacentes e interpolam os resultados. O seletor nearest/linear continua governando a amostragem dentro de cada nível.
+- A unidade de alpha separado continua usando sua própria curva de mapeamento, sem passar pela LUT de cor RGB.
+
+**Implementação Aceris:** `PicaProceduralTextureSampler` agora captura o bias, estima LOD, seleciona níveis e respeita offsets e larguras por nível. `PicaFragmentVaryings` carrega o LOD procedural calculado pelo caminho de derivatives, e `PicaFragmentPipeline` o entrega ao sampler quando o rasterizador cobre pixels reais. Chamadas sem derivatives continuam selecionando o nível zero.
+
+**Testes próprios adicionados:** seleção de nível por offset, interpolação entre níveis, faixa min/max do LOD, estimativa de LOD a partir de derivatives e integração do resultado pelo pipeline TEV. Esses testes são evidência sintética E3; ainda falta comparação de imagens com hardware 3DS e confirmação visual em jogos que usem a textura procedural com mipmapping.
+
+**Limite importante:** o Azahar não é uma referência de confirmação física para esse comportamento. O software renderer consultado não implementa mipmapping; a implementação do Aceris segue o comportamento observável do shader OpenGL de referência e precisa de validação independente em hardware.
