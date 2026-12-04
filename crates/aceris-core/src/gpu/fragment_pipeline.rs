@@ -1105,7 +1105,8 @@ mod tests {
         pica.write_register(0x08B, 0).unwrap();
         for face in 1..6u32 {
             let face_address = ((VRAM_BASE >> 3) + face * 32) & 0x003F_FFFF;
-            pica.write_register(0x085 + face as u16, face_address).unwrap();
+            pica.write_register(0x085 + face as u16, face_address)
+                .unwrap();
         }
         configure_tev(&mut pica, PicaTevSource::Texture0);
 
