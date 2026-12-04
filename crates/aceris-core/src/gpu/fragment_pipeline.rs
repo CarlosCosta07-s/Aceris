@@ -1172,6 +1172,55 @@ mod tests {
     }
 
     #[test]
+    fn shadow_cube_density_reaches_fragment_lighting() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+        configure_texture(&mut pica, 0, VRAM_BASE, 8, 8);
+        pica.write_register(0x083, 4 << 28).unwrap();
+        pica.write_register(0x08B, 0).unwrap();
+
+        // A +Z-facing directional light has red diffuse and red scene ambient.
+        pica.write_register(0x08F, 1).unwrap();
+        pica.write_register(0x1C0, 51 << 20).unwrap();
+        pica.write_register(0x142, 255 << 20).unwrap();
+        pica.write_register(0x145, 0x3C00).unwrap();
+        pica.write_register(0x149, 1).unwrap();
+        pica.write_register(0x1C2, 0).unwrap();
+        // Enable the shadow mask on primary diffuse; disable spot/distance LUTs.
+        pica.write_register(0x1C3, 1 | (1 << 16)).unwrap();
+        pica.write_register(0x1C4, 0xFF00_FF00 | (1 << 19))
+            .unwrap();
+        pica.write_register(0x1D9, 0).unwrap();
+        configure_tev(&mut pica, PicaTevSource::FragmentPrimaryColor);
+
+        // +X face stores a fully passing depth and a 64/255 shadow density.
+        let mut memory = GpuPhysicalMemory::new();
+        let mut shadow_map = Vec::with_capacity(8 * 8 * 4);
+        for _ in 0..64 {
+            shadow_map.extend_from_slice(&[64, 255, 255, 255]);
+        }
+        memory.write(VRAM_BASE, &shadow_map).unwrap();
+
+        let pipeline = pica.fragment_pipeline().unwrap();
+        let output = pipeline
+            .shade_fragment(
+                &memory,
+                &PicaFragmentVaryings {
+                    texture_coordinates: [[1.0, 0.0]; 3],
+                    texcoord0_w: 0.5,
+                    ..PicaFragmentVaryings::default()
+                },
+            )
+            .unwrap();
+
+        let expected_red = (51.0 + 64.0) / 255.0;
+        assert!((output[0] - expected_red).abs() < 1e-4);
+        assert_eq!(output[1], 0.0);
+        assert_eq!(output[2], 0.0);
+        assert_eq!(output[3], 1.0);
+    }
+
+    #[test]
     fn projected_texture0_divides_uv_by_texcoord0_w() {
         let mut pica = Pica200::new();
         pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
