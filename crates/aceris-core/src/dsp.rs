@@ -380,6 +380,7 @@ const OFF_DSP_STATUS: usize = 0x0800;
 const OFF_FINAL_SAMPLES: usize = 0x0A80;
 const OFF_SOURCE_STATUSES: usize = 0x0D00;
 const OFF_DSP_CONFIGURATION: usize = 0x2860;
+const OFF_INTERMEDIATE_MIX_SAMPLES: usize = 0x2924;
 const OFF_SOURCE_CONFIGURATIONS: usize = 0x3D24;
 const OFF_ADPCM_COEFFICIENTS: usize = 0x4F24;
 const OFF_FRAME_COUNTER: usize = 0x7FFE;
@@ -956,47 +957,52 @@ impl Dsp {
         u16::from_le_bytes(bytes)
     }
 
-    /// Picks the bank with the newer frame counter (handling 16-bit wrap).
+    /// Picks the bank with the newer frame counter (including the 16-bit wrap).
     fn current_region(&self) -> usize {
         let (c0, c1) = (self.frame_counter(0), self.frame_counter(1));
         if c0 == 0xFFFF && c1 != 0xFFFE {
-            return 0;
-        }
-        if c1 == 0xFFFF && c0 != 0xFFFE {
             return 1;
         }
-        usize::from(c1 > c0)
+        if c1 == 0xFFFF && c0 != 0xFFFE {
+            return 0;
+        }
+        usize::from(c0 <= c1)
     }
 
-    /// Mixes one DSP frame from the current bank. Returns the bank index used.
+    /// Mixes one frame from the newest application bank and publishes DSP
+    /// results into the opposite bank. Returns the output bank index.
     pub fn mix_frame(&mut self, physical: &GpuPhysicalMemory) -> usize {
-        let region = self.current_region();
-        let base = REGION_OFFSETS[region];
-        let mut bank = self.read_region(region);
+        let read_region = self.current_region();
+        let write_region = read_region ^ 1;
+        let read_base = REGION_OFFSETS[read_region];
+        let write_base = REGION_OFFSETS[write_region];
+        let mut read_bank = self.read_region(read_region);
+        let mut write_bank = self.read_region(write_region);
 
-        // Global configuration.
+        // Global DSP configuration is guest-authored in the current bank.
         let config = OFF_DSP_CONFIGURATION;
-        let dirty = read_u32(&bank, config);
+        let dirty = read_u32(&read_bank, config);
         if dirty & (1 << 16) != 0 {
-            self.master_volume = read_f32(&bank, config + 4);
+            self.master_volume = read_f32(&read_bank, config + 4);
         }
         if dirty & (1 << 24) != 0 {
-            self.aux_return_volume[0] = read_f32(&bank, config + 8);
+            self.aux_return_volume[0] = read_f32(&read_bank, config + 8);
         }
         if dirty & (1 << 25) != 0 {
-            self.aux_return_volume[1] = read_f32(&bank, config + 12);
+            self.aux_return_volume[1] = read_f32(&read_bank, config + 12);
         }
         if dirty & (1 << 26) != 0 {
-            self.output_format = read_u16(&bank, config + 0x16);
+            self.output_format = read_u16(&read_bank, config + 0x16);
         }
-        write_u32(&mut bank, config, 0);
+        write_u32(&mut read_bank, config, 0);
 
+        // Source::Tick consumes dirty flags in the application input bank.
         for index in 0..SOURCE_COUNT {
             let offset = OFF_SOURCE_CONFIGURATIONS + index * SOURCE_CONFIG_SIZE;
-            self.apply_source_config(index, &mut bank, offset);
+            self.apply_source_config(index, &mut read_bank, offset);
         }
 
-        // Mix.
+        // Generate the three DSP source buses.
         let mut buses = [[[0f32; 4]; SAMPLES_PER_FRAME]; 3];
         for source in &mut self.sources {
             mix_source(source, physical, &mut buses);
@@ -1024,26 +1030,41 @@ impl Dsp {
             samples[sample * 2 + 1] = right.clamp(-32768.0, 32767.0) as i16;
         }
 
-        // Publish results into the same bank.
+        // Publish DSP-owned data to the output bank. Intermediate mix buses
+        // use PCM32 (four channels x 160 samples for each auxiliary mixer).
+        for mix in 0..2 {
+            for channel in 0..4 {
+                for sample in 0..SAMPLES_PER_FRAME {
+                    let offset = OFF_INTERMEDIATE_MIX_SAMPLES
+                        + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample) * 4;
+                    let value = buses[mix + 1][sample][channel]
+                        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+                    write_u32(&mut write_bank, offset, value as u32);
+                }
+            }
+        }
         for (i, sample) in samples.iter().enumerate() {
-            bank[OFF_FINAL_SAMPLES + i * 2..OFF_FINAL_SAMPLES + i * 2 + 2]
+            write_bank[OFF_FINAL_SAMPLES + i * 2..OFF_FINAL_SAMPLES + i * 2 + 2]
                 .copy_from_slice(&sample.to_le_bytes());
         }
         for (index, source) in self.sources.iter_mut().enumerate() {
             let status = OFF_SOURCE_STATUSES + index * SOURCE_STATUS_SIZE;
             let position = source.playing.as_ref().map_or(0, |p| p.position as u32);
-            bank[status] = u8::from(source.enabled);
-            bank[status + 1] = u8::from(source.buffer_finished);
-            bank[status + 2..status + 4].copy_from_slice(&source.sync_count.to_le_bytes());
-            write_u32(&mut bank, status + 4, encode_u32_dsp(position));
-            bank[status + 8..status + 10].copy_from_slice(&source.current_buffer_id.to_le_bytes());
-            bank[status + 10..status + 12].copy_from_slice(&source.last_buffer_id.to_le_bytes());
+            write_bank[status] = u8::from(source.enabled);
+            write_bank[status + 1] = u8::from(source.buffer_finished);
+            write_bank[status + 2..status + 4].copy_from_slice(&source.sync_count.to_le_bytes());
+            write_u32(&mut write_bank, status + 4, encode_u32_dsp(position));
+            write_bank[status + 8..status + 10]
+                .copy_from_slice(&source.current_buffer_id.to_le_bytes());
+            write_bank[status + 10..status + 12]
+                .copy_from_slice(&source.last_buffer_id.to_le_bytes());
             source.buffer_finished = false;
         }
-        // Dropped frames stay zero.
-        bank[OFF_DSP_STATUS + 2..OFF_DSP_STATUS + 4].copy_from_slice(&0u16.to_le_bytes());
+        write_bank[OFF_DSP_STATUS + 2..OFF_DSP_STATUS + 4]
+            .copy_from_slice(&0u16.to_le_bytes());
 
-        let _ = self.ram.write_bytes(base, &bank);
+        let _ = self.ram.write_bytes(read_base, &read_bank);
+        let _ = self.ram.write_bytes(write_base, &write_bank);
 
         for pair in samples {
             if self.output.len() >= MAX_QUEUED_OUTPUT_FRAMES * 2 {
@@ -1052,7 +1073,7 @@ impl Dsp {
             self.output.push_back(pair);
         }
         self.frames_mixed += 1;
-        region
+        write_region
     }
 
     fn apply_source_config(&mut self, index: usize, bank: &mut [u8], offset: usize) {
@@ -1481,6 +1502,22 @@ mod tests {
     }
 
     #[test]
+    fn dsp_reads_newest_bank_and_publishes_into_the_other_bank() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(3210));
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
+        // The input bank's final-sample buffer is not owned by the DSP.
+        put(&dsp, 0, OFF_FINAL_SAMPLES, &[0x34, 0x12]);
+
+        assert_eq!(dsp.mix_frame(&physical), 1);
+        assert_eq!(final_samples(&dsp, 1)[0], 3210);
+        assert_eq!(get(&dsp, 0, OFF_FINAL_SAMPLES, 2), [0x34, 0x12]);
+        assert_eq!(get(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 4), [0, 0, 0, 0]);
+        assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1), [1]);
+    }
+
+    #[test]
     fn rear_channels_fold_into_the_stereo_output() {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(1000));
@@ -1489,7 +1526,7 @@ mod tests {
         // Left rear gain 0.5 adds to the left output; right channels are 1.0.
         put_f32(&dsp, 0, base + 0x0C, 0.5);
         dsp.mix_frame(&physical);
-        let out = final_samples(&dsp, 0);
+        let out = final_samples(&dsp, 1);
         assert_eq!((out[0], out[1]), (1500, 1000));
     }
 
@@ -1648,14 +1685,14 @@ mod tests {
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 5);
         start_pcm16_voice(&dsp, 0, 3, address, 200, 0.5);
         let region = dsp.mix_frame(&physical);
-        assert_eq!(region, 0);
+        assert_eq!(region, 1);
         let mix = final_samples(&dsp, 0);
         assert_eq!(mix[0], 0);
         assert_eq!(mix[2], 50); // 100 * 0.5
         assert_eq!(mix[2 * 159], 7950); // 15900 * 0.5
         assert_eq!(mix[2 * 159 + 1], 7950);
         let status = OFF_SOURCE_STATUSES + 3 * SOURCE_STATUS_SIZE;
-        let raw = get(&dsp, 0, status, 12);
+        let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 1, "enabled");
         assert_eq!(decode_u32_dsp(read_u32(&raw, 4)), 160);
         assert_eq!(read_u16(&raw, 8), 7);
@@ -1667,7 +1704,7 @@ mod tests {
         let mix = final_samples(&dsp, 0);
         assert_eq!(mix[2 * 39], 9950); // sample 199 * 100 * 0.5
         assert_eq!(mix[2 * 40], 0, "silence after the buffer ends");
-        let raw = get(&dsp, 0, status, 12);
+        let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 0, "voice disabled when queue empties");
         assert_eq!(raw[1], 1, "buffer finished flag");
         assert_eq!(read_u16(&raw, 10), 7, "last buffer id");
@@ -1699,7 +1736,7 @@ mod tests {
         assert_eq!(dsp.current_region(), 0);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 0xFFFF);
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
-        assert_eq!(dsp.current_region(), 0, "0xFFFF precedes the wrapped 2");
+        assert_eq!(dsp.current_region(), 1, "wrapped counter 2 follows 0xFFFF");
     }
 
     #[test]
@@ -1766,7 +1803,7 @@ mod tests {
         let mix = final_samples(&dsp, 0);
         assert_eq!(mix[2 * 50], 1, "restarts at the first sample");
         assert_eq!(mix[2 * 159], 10, "159 % 50 = 9 -> sample value 10");
-        let raw = get(&dsp, 0, OFF_SOURCE_STATUSES, 12);
+        let raw = get(&dsp, 1, OFF_SOURCE_STATUSES, 12);
         assert_eq!(raw[0], 1, "still enabled");
     }
 
@@ -1799,10 +1836,10 @@ mod tests {
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
         start_pcm16_voice(&dsp, 0, 0, address, 1000, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(get(&dsp, 0, OFF_SOURCE_STATUSES, 1)[0], 1);
+        assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1)[0], 1);
         put_u32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 1 << 29);
         dsp.mix_frame(&physical);
-        assert_eq!(get(&dsp, 0, OFF_SOURCE_STATUSES, 1)[0], 0);
+        assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1)[0], 0);
         assert_eq!(final_samples(&dsp, 0)[0], 0);
     }
 
