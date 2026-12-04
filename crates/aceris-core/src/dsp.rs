@@ -1540,7 +1540,7 @@ mod tests {
         put_f32(&dsp, 0, base + 0x18, 1.0);
         dsp.mix_frame(&physical);
         // Return volume is still zero: only the main mixer is audible.
-        assert_eq!(final_samples(&dsp, 0)[0], 1000);
+        assert_eq!(final_samples(&dsp, 1)[0], 1000);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
@@ -1548,7 +1548,7 @@ mod tests {
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x14, 1.0);
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x18, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 0)[0], 1500);
+        assert_eq!(final_samples(&dsp, 1)[0], 1500);
     }
 
     #[test]
@@ -1560,7 +1560,7 @@ mod tests {
         put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x16, 0);
         flat_voice(&dsp, 0, address, 0);
         dsp.mix_frame(&physical);
-        let out = final_samples(&dsp, 0);
+        let out = final_samples(&dsp, 1);
         // (1000 + 1000) / 2 on both channels.
         assert_eq!((out[0], out[1]), (1000, 1000));
     }
@@ -1575,7 +1575,7 @@ mod tests {
         put_u16(&dsp, 0, base + 0x3C, 1 << 14); // b0 = 0.5
         put_u16(&dsp, 0, base + 0x3E, 0); // a1 = 0
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 0)[10], 500);
+        assert_eq!(final_samples(&dsp, 1)[10], 500);
     }
 
     #[test]
@@ -1686,7 +1686,7 @@ mod tests {
         start_pcm16_voice(&dsp, 0, 3, address, 200, 0.5);
         let region = dsp.mix_frame(&physical);
         assert_eq!(region, 1);
-        let mix = final_samples(&dsp, 0);
+        let mix = final_samples(&dsp, 1);
         assert_eq!(mix[0], 0);
         assert_eq!(mix[2], 50); // 100 * 0.5
         assert_eq!(mix[2 * 159], 7950); // 15900 * 0.5
@@ -1701,7 +1701,7 @@ mod tests {
         assert_eq!(get(&dsp, 0, cfg, 4), vec![0; 4]);
         // Second frame consumes the last 40 samples and finishes the buffer.
         dsp.mix_frame(&physical);
-        let mix = final_samples(&dsp, 0);
+        let mix = final_samples(&dsp, 1);
         assert_eq!(mix[2 * 39], 9950); // sample 199 * 100 * 0.5
         assert_eq!(mix[2 * 40], 0, "silence after the buffer ends");
         let raw = get(&dsp, 1, status, 12);
@@ -1756,7 +1756,7 @@ mod tests {
         put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(400));
         put_u16(&dsp, 0, base + 0xB4, 1); // mono PCM8
         dsp.mix_frame(&physical);
-        let mix = final_samples(&dsp, 0);
+        let mix = final_samples(&dsp, 1);
         assert_eq!(mix[2], 2 << 8, "second output is input sample 2");
         assert_eq!(mix[2 * 10], 20 << 8);
     }
@@ -1782,7 +1782,7 @@ mod tests {
         put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(14));
         put_u16(&dsp, 0, base + 0xB4, 1 | (2 << 2)); // mono ADPCM
         dsp.mix_frame(&physical);
-        let mix = final_samples(&dsp, 0);
+        let mix = final_samples(&dsp, 1);
         // value = (nibble << 11 + 0x400) >> 11 == sign-extended nibble.
         let signed = |n: usize| i16::from(((n as u8) << 4) as i8 >> 4);
         for n in 0..14usize {
@@ -1800,7 +1800,7 @@ mod tests {
         // Looping flag lives in flags2 bit 1 of the embedded buffer.
         put_u16(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0xBC, 2);
         dsp.mix_frame(&physical);
-        let mix = final_samples(&dsp, 0);
+        let mix = final_samples(&dsp, 1);
         assert_eq!(mix[2 * 50], 1, "restarts at the first sample");
         assert_eq!(mix[2 * 159], 10, "159 % 50 = 9 -> sample value 10");
         let raw = get(&dsp, 1, OFF_SOURCE_STATUSES, 12);
@@ -1818,14 +1818,14 @@ mod tests {
         start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
         start_pcm16_voice(&dsp, 0, 1, address, 160, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 0)[0], 32767, "60000 clips");
+        assert_eq!(final_samples(&dsp, 1)[0], 32767, "60000 clips");
         // Halve the master volume next frame.
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 16);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 4, 0.5);
         start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 0)[0], 15000);
+        assert_eq!(final_samples(&dsp, 1)[0], 15000);
     }
 
     #[test]
@@ -1840,7 +1840,7 @@ mod tests {
         put_u32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 1 << 29);
         dsp.mix_frame(&physical);
         assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1)[0], 0);
-        assert_eq!(final_samples(&dsp, 0)[0], 0);
+        assert_eq!(final_samples(&dsp, 1)[0], 0);
     }
 
     #[test]
