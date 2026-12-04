@@ -737,7 +737,8 @@ impl Dsp {
 
     fn write_audio_struct_addresses(&mut self) {
         self.pipe2.clear();
-        self.pipe2.extend((PIPE_STRUCT_OFFSETS.len() as u16).to_le_bytes());
+        self.pipe2
+            .extend((PIPE_STRUCT_OFFSETS.len() as u16).to_le_bytes());
         for offset in PIPE_STRUCT_OFFSETS {
             let address = 0x8000 + (offset as u16) / 2;
             self.pipe2.extend(address.to_le_bytes());
