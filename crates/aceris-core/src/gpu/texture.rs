@@ -1221,6 +1221,39 @@ mod tests {
     }
 
     #[test]
+    fn cube_face_registers_replace_only_the_low_22_shared_address_bits() {
+        const CUBE_FACE_MASK: u32 = 0x003F_FFFF;
+        let base_units = 0x0ABC_DEF0;
+        let face_units = [
+            0x0012_3456,
+            0x0023_4567,
+            0x0004_5678,
+            0x0035_6789,
+            0x0006_789A,
+        ];
+
+        let mut pica = Pica200::new();
+        pica.write_register(0x085, base_units).unwrap();
+        for (index, address) in face_units.into_iter().enumerate() {
+            pica.write_register(
+                REG_TEXUNIT0_CUBE_FACE_BASE + index as u16,
+                address,
+            )
+            .unwrap();
+        }
+
+        let decoded = cube_face_addresses(&pica);
+        assert_eq!(decoded[0], base_units << 3);
+        let shared_high_bits = base_units & !CUBE_FACE_MASK;
+        for (index, address) in face_units.into_iter().enumerate() {
+            assert_eq!(
+                decoded[index + 1],
+                (shared_high_bits | (address & CUBE_FACE_MASK)) << 3
+            );
+        }
+    }
+
+    #[test]
     fn texture_type_selector_table_is_explicit() {
         let expected = [
             PicaTextureType::Texture2D,
