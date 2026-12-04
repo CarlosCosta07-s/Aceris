@@ -590,10 +590,8 @@ struct DspSleepSnapshot {
     sources: Vec<Source>,
     master_volume: f32,
     aux_return_volume: [f32; 2],
-    /// Whether AUX mixer returns are provided by the application shared buffers.
     aux_bus_enable: [bool; 2],
     output_format: u16,
-    aux_bus_enable: [bool; 2],
 }
 
 /// Events produced by one virtual DSP audio-frame tick.
@@ -621,9 +619,10 @@ pub struct Dsp {
     sleep_backup: Option<DspSleepSnapshot>,
     sources: Vec<Source>,
     master_volume: f32,
-    /// Return volumes of the two auxiliary mixers (no effects are modelled, so
-    /// their contribution goes straight to the final mix).
+    /// Return volumes for the two auxiliary mixers.
     aux_return_volume: [f32; 2],
+    /// Whether AUX return samples are read from the shared intermediate buffers.
+    aux_bus_enable: [bool; 2],
     /// 0 mono, 1 stereo, 2 surround (downmixed like stereo).
     output_format: u16,
     output: VecDeque<i16>,
@@ -1039,27 +1038,6 @@ impl Dsp {
             }
         }
         let volumes = [
-            self.master_volume,
-            self.aux_return_volume[0],
-            self.aux_return_volume[1],
-        ];
-        let mut samples = [0i16; SAMPLES_PER_FRAME * 2];
-        for sample in 0..SAMPLES_PER_FRAME {
-            let (mut left, mut right) = (0f32, 0f32);
-            for (bus, frame) in buses.iter().enumerate() {
-                let quad = frame[sample];
-                if self.output_format == 0 {
-                    let mono = (quad[0] + quad[1] + quad[2] + quad[3]) * volumes[bus] / 2.0;
-                    left += mono;
-                    right += mono;
-                } else {
-                    left += (quad[0] + quad[2]) * volumes[bus];
-                    right += (quad[1] + quad[3]) * volumes[bus];
-                }
-            }
-            samples[sample * 2] = left.clamp(-32768.0, 32767.0) as i16;
-            samples[sample * 2 + 1] = right.clamp(-32768.0, 32767.0) as i16;
-        }
             self.master_volume,
             self.aux_return_volume[0],
             self.aux_return_volume[1],
