@@ -131,6 +131,7 @@ struct DspFirmwareSpecialSegment {
 struct DspFirmwareImage {
     segments: Vec<DspFirmwareSegment>,
     special_segment: Option<DspFirmwareSpecialSegment>,
+    recv_data_returns_one: bool,
 }
 
 fn dsp_firmware_u16(bytes: &[u8], offset: usize) -> u16 {
@@ -307,6 +308,7 @@ impl DspFirmwareImage {
         Ok(Self {
             segments,
             special_segment,
+            recv_data_returns_one: bytes[0x10F] & 1 != 0,
         })
     }
 
@@ -588,6 +590,8 @@ pub struct Dsp {
     pipe3: VecDeque<u8>,
     aac: super::dsp_aac::SymphoniaBackend,
     running: bool,
+    /// DSP1 flag requesting a value of one from RecvData registers 0, 1 and 2.
+    recv_data_returns_one: bool,
     sources: Vec<Source>,
     master_volume: f32,
     /// Return volumes of the two auxiliary mixers (no effects are modelled, so
@@ -618,6 +622,7 @@ impl Dsp {
             pipe3: VecDeque::new(),
             aac: super::dsp_aac::SymphoniaBackend::default(),
             running: false,
+            recv_data_returns_one: false,
             sources: vec![Source::default(); SOURCE_COUNT],
             master_volume: 1.0,
             aux_return_volume: [0.0; 2],
@@ -660,7 +665,37 @@ impl Dsp {
         if !self.ram.write_bytes(0, &staged) {
             return Err(DspFirmwareError::MemoryWriteFailed);
         }
+        self.recv_data_returns_one = image.recv_data_returns_one;
         Ok(())
+    }
+
+    /// Returns the guest-visible DSP data-register value.
+    ///
+    /// Register 0 reports the HLE DSP power state: one while off and zero
+    /// while running. DSP1 components with flag bit 0 set require registers
+    /// 0 through 2 to report one during component initialization.
+    pub fn recv_data(&self, register_number: u32) -> Option<u16> {
+        if self.recv_data_returns_one {
+            return (register_number < 3).then_some(1);
+        }
+        (register_number == 0).then_some(u16::from(!self.running))
+    }
+
+    /// Reports whether a DSP data-register read can complete immediately.
+    ///
+    /// Sleep-transition timing is not modelled yet, so supported registers
+    /// are always ready in the current HLE implementation.
+    pub fn recv_data_is_ready(&self, register_number: u32) -> Option<bool> {
+        if self.recv_data_returns_one {
+            return (register_number < 3).then_some(true);
+        }
+        (register_number == 0).then_some(true)
+    }
+
+    /// Clears the DSP1-specific RecvData startup override when the component
+    /// is unloaded. DSP power state is otherwise left unchanged.
+    pub fn unload_component(&mut self) {
+        self.recv_data_returns_one = false;
     }
 
     /// Whether the audio pipe has started the DSP (command 0 or 2, not yet 1 or 3).
@@ -1700,6 +1735,40 @@ mod tests {
             .copy_from_slice(&program);
         image[data_offset..data_offset + data.len()].copy_from_slice(&data);
         image
+    }
+
+    #[test]
+    fn recv_data_reports_the_dsp_power_state() {
+        let mut dsp = Dsp::new().unwrap();
+        assert_eq!(dsp.recv_data(0), Some(1));
+        assert_eq!(dsp.recv_data_is_ready(0), Some(true));
+        assert_eq!(dsp.recv_data(1), None);
+
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert_eq!(dsp.recv_data(0), Some(0));
+        assert_eq!(dsp.recv_data_is_ready(0), Some(true));
+
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
+        assert_eq!(dsp.recv_data(0), Some(1));
+    }
+
+    #[test]
+    fn dsp1_flag_requests_one_from_all_three_recv_data_registers() {
+        let mut dsp = Dsp::new().unwrap();
+        let mut firmware = dsp_firmware_fixture();
+        firmware[0x10F] |= 1;
+
+        dsp.load_component(&firmware, 1, 1).unwrap();
+
+        for register in 0..3 {
+            assert_eq!(dsp.recv_data(register), Some(1));
+            assert_eq!(dsp.recv_data_is_ready(register), Some(true));
+        }
+        assert_eq!(dsp.recv_data(3), None);
+
+        dsp.unload_component();
+        assert_eq!(dsp.recv_data(0), Some(1));
+        assert_eq!(dsp.recv_data(1), None);
     }
 
     #[test]
