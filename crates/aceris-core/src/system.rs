@@ -5235,6 +5235,19 @@ impl System {
             0x003F_0040 => Ok(vec![0x003F_0040, 0]),
             // GetStartupArgument(size, type): no argument was passed.
             0x0051_0080 => Ok(vec![0x0051_0042, 0, 0, 2, 0]),
+            // CountRegisteredApplet: no other applet is registered.
+            _ if raw_header >> 16 == 0x08 => Ok(vec![0x0008_0080, 0, 0]),
+            // SendDspSleep / SendDspWakeUp (sleep-mode DSP handshake): accepted.
+            _ if matches!(raw_header >> 16, 0x3C | 0x3D) => {
+                Ok(vec![raw_header & 0xFFFF_0000 | 0x40, 0])
+            }
+            // CancelLibraryApplet: nothing to cancel.
+            _ if raw_header >> 16 == 0x3B => Ok(vec![0x003B_0080, 0, 0]),
+            // LoadSysMenuArg / StoreSysMenuArg, PrepareToDoApplicationJump,
+            // DoApplicationJump, Reboot: accepted; no title switch is performed.
+            _ if matches!(raw_header >> 16, 0x36 | 0x37 | 0x31 | 0x32 | 0x49) => {
+                Ok(vec![raw_header & 0xFFFF_0000 | 0x40, 0])
+            }
             // Set/GetScreenCapPostPermission.
             0x0055_0040 => Ok(vec![0x0055_0040, 0]),
             0x0056_0000 => Ok(vec![0x0056_0080, 0, 0]),
