@@ -4883,8 +4883,30 @@ impl System {
             })
         };
         match command >> 16 {
-            0x01 => Ok(vec![0x0001_0080, 0, u32::from(self.dsp.component_loaded)]), // RecvData
-            0x02 => Ok(vec![0x0002_0080, 0, 1]), // RecvDataIsReady
+            0x01 => {
+                self.ensure_dsp_engine()?;
+                let value = self
+                    .dsp
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.recv_data(param(0)));
+                match value {
+                    Some(value) => Ok(vec![0x0001_0080, 0, u32::from(value)]),
+                    None => Ok(vec![0x0001_0040, RESULT_INVALID_ENUM]),
+                }
+            }
+            0x02 => {
+                self.ensure_dsp_engine()?;
+                let ready = self
+                    .dsp
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.recv_data_is_ready(param(0)));
+                match ready {
+                    Some(ready) => Ok(vec![0x0002_0080, 0, u32::from(ready)]),
+                    None => Ok(vec![0x0002_0040, RESULT_INVALID_ENUM]),
+                }
+            }
             0x03 => Ok(ok),                      // SendData
             0x04 => Ok(vec![0x0004_0080, 0, 1]), // SendDataIsEmpty
             0x07 => {
@@ -5057,6 +5079,9 @@ impl System {
             }
             0x12 => {
                 self.dsp.component_loaded = false;
+                if let Some(engine) = self.dsp.engine.as_mut() {
+                    engine.unload_component();
+                }
                 Ok(ok)
             }
             0x13 => {
@@ -17367,12 +17392,12 @@ mod tests {
         let event = semaphore[3];
         assert_ne!(event, 0);
 
-        // Before loading, the status register reads 0.
+        // The DSP is powered off before initialization, even before a component is loaded.
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
-            [0x0001_0080, 0, 0]
+            [0x0001_0080, 0, 1]
         );
 
         let scratch = system
@@ -17612,6 +17637,19 @@ mod tests {
                 .unwrap()
                 .event_handle_is_signaled(irq),
             Some(true)
+        );
+
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0001_0080, 0, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0002_0040, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0002_0080, 0, 1]
         );
 
         // The reply is a u16 count followed by 15 u16 DSP addresses.
