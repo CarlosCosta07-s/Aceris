@@ -1214,7 +1214,10 @@ mod tests {
             .unwrap();
 
         let expected_red = (51.0 + 64.0) / 255.0;
-        assert!((output[0] - expected_red).abs() < 1e-4, "output={output:?}, expected red={expected_red}");
+        assert!(
+            (output[0] - expected_red).abs() < 1e-4,
+            "output={output:?}, expected red={expected_red}"
+        );
         assert_eq!(output[1], 0.0);
         assert_eq!(output[2], 0.0);
         assert_eq!(output[3], 1.0);
