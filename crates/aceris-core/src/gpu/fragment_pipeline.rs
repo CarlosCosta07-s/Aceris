@@ -1188,8 +1188,7 @@ mod tests {
         pica.write_register(0x1C2, 0).unwrap();
         // Enable the shadow mask on primary diffuse; disable spot/distance LUTs.
         pica.write_register(0x1C3, 1 | (1 << 16)).unwrap();
-        pica.write_register(0x1C4, 0xFF00_FF00 | (1 << 19))
-            .unwrap();
+        pica.write_register(0x1C4, 0xFF00_FF00 | (1 << 19)).unwrap();
         pica.write_register(0x1D9, 0).unwrap();
         configure_tev(&mut pica, PicaTevSource::FragmentPrimaryColor);
 
