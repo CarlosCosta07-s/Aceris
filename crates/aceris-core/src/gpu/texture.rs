@@ -268,9 +268,9 @@ impl PicaTextureFilter {
     }
 }
 
-/// Register holding the first of the six cube-map face addresses (+X); the
-/// remaining faces follow in -X, +Y, -Y, +Z, -Z order.
-pub const REG_TEXUNIT0_CUBE_FACE_BASE: u16 = 0x085;
+/// Register holding the first additional cube-map face address (-X).
+/// Positive X uses the ordinary texture-unit-0 base-address register.
+pub const REG_TEXUNIT0_CUBE_FACE_BASE: u16 = 0x086;
 
 /// Cube-map faces in hardware order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,15 +298,25 @@ impl PicaCubeFace {
     }
 }
 
-/// Reads the six physical face addresses of texture unit 0 in a cube-map
-/// configuration (8-byte units in the registers, byte addresses here).
+/// Reads the six physical face addresses of texture unit 0.
+///
+/// Positive X uses TEXUNIT0's ordinary base address. The five additional
+/// face registers contain only the low 22 address bits; bits 22..27 are
+/// shared with the base address. Registers store addresses in 8-byte units.
 pub fn cube_face_addresses(pica: &Pica200) -> [u32; 6] {
+    const ADDRESS_MASK: u32 = 0x0FFF_FFFF;
+    const CUBE_FACE_MASK: u32 = 0x003F_FFFF;
+    let base_address = pica.register(UNIT_REGISTERS[0][3]).unwrap_or(0) & ADDRESS_MASK;
+    let shared_high_bits = base_address & !CUBE_FACE_MASK;
     let mut addresses = [0u32; 6];
-    for (index, address) in addresses.iter_mut().enumerate() {
-        let register = pica
-            .register(REG_TEXUNIT0_CUBE_FACE_BASE + index as u16)
-            .unwrap_or(0);
-        *address = (register & 0x0FFF_FFFF) << 3;
+    addresses[0] = base_address << 3;
+
+    for (index, address) in addresses.iter_mut().enumerate().skip(1) {
+        let face_address = pica
+            .register(REG_TEXUNIT0_CUBE_FACE_BASE + (index as u16 - 1))
+            .unwrap_or(0)
+            & CUBE_FACE_MASK;
+        *address = (shared_high_bits | face_address) << 3;
     }
     addresses
 }
@@ -1181,15 +1191,17 @@ mod tests {
         pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
         pica.write_register(0x082, (8 << 16) | 8).unwrap();
         pica.write_register(0x083, 1 << 28).unwrap();
-        for face in 0..6u32 {
-            pica.write_register(0x085 + face as u16, 0x100 + face)
-                .unwrap();
+        let base_address_units = VRAM_BASE >> 3;
+        pica.write_register(0x085, base_address_units).unwrap();
+        for face in 1..6u32 {
+            // Additional face registers carry only the lower 22 address bits.
+            pica.write_register(0x085 + face as u16, face * 32).unwrap();
         }
         pica.write_register(0x08E, 0).unwrap();
         assert!(PicaTextureUnit::from_pica(&pica, 0).is_ok());
         let faces = unit0_cube_faces(&pica).unwrap();
-        assert_eq!(faces[0], 0x100 << 3);
-        assert_eq!(faces[5], 0x105 << 3);
+        assert_eq!(faces[0], VRAM_BASE);
+        assert_eq!(faces[5], VRAM_BASE + 5 * 8 * 8 * 4);
         // A plain 2D configuration is not a cube map.
         pica.write_register(0x083, 0).unwrap();
         assert!(unit0_cube_faces(&pica).is_none());
