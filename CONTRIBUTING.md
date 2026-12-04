@@ -1,43 +1,32 @@
 # Contribuindo com o Aceris
 
-## Regras obrigatórias
+## Regras vigentes
 
-Antes de qualquer contribuição, leia [REGRAS_PARA_IA.md](docs/REGRAS_PARA_IA.md). As regras de isolamento entre IAs, uso exclusivo de `main`, Rust em todo o produto e autoria integral de código e assets são obrigatórias.
+Antes de contribuir, leia [Regras vigentes de desenvolvimento](docs/REGRAS_PARA_IA.md). A política atual é composta por três princípios:
 
-### Política de implementação original e referências técnicas
+1. Todo o emulador deve ser implementado em Rust.
+2. Não copiar código de terceiros. É permitido reproduzir funcionalidades, semânticas, comportamentos e valores técnicos relacionados ao Nintendo 3DS, implementando-os independentemente.
+3. É permitido adotar ideias e padrões de otimização de outros projetos, mas o código da otimização deve ser próprio.
 
-- É permitido consultar código-fonte de emuladores efetivamente open source (Azahar, Citra, Lime3DS e semelhantes) como referência técnica, nos limites da [seção 5 das regras](docs/REGRAS_PARA_IA.md#5-referências-de-código-aberto-de-outros-emuladores): verificar antes a licença do projeto e do arquivo, e nunca incorporar o código consultado.
-- Não copiar, adaptar, traduzir, portar ou reproduzir código, interfaces, estruturas, testes, fixtures, shaders, patches, assets ou organização interna de terceiros.
-- Não faça tradução linha a linha nem reproduza estrutura expressiva de qualquer material de terceiros. Toda implementação do Aceris deve ser concebida independentemente e escrita em Rust, com arquitetura, interfaces, nomes e testes próprios.
-- Registre cada fonte consultada (documentação pública, observação externa ou código open source): título ou projeto, URL, arquivo/área, revisão, licença, data, pergunta técnica, nível de confiança e testes próprios que sustentam a conclusão.
-- Se houver dúvida sobre a independência/procedência de uma fonte ou risco de obra derivada, interrompa a pesquisa e peça orientação a Carlos Costa.
-- Assets e recursos visuais/sonoros de terceiros continuam proibidos. Não adicione dependências que forneçam implementação ou recursos do produto sem autorização explícita do mantenedor.
-- Todo o produto, inclusive núcleo, interface e frontends, deve ser implementado em Rust.
-- Não inclua jogos, firmware, BIOS, chaves ou material protegido no repositório.
+O Azahar é a principal referência técnica para identificar funcionalidades, modos, opções, valores e comportamentos do Nintendo 3DS que ainda faltam no Aceris. Consulte também documentação técnica do console e mantenha os resultados de cada implementação verificáveis.
 
-### Isolamento de agentes
+## Pesquisa e implementação
 
-Cada IA deve respeitar os arquivos e tarefas atribuídos às demais. É proibido alterar trabalho de outra IA sem autorização explícita de Carlos Costa. Se houver dúvida sobre autoria ou sobreposição, interrompa a edição e peça orientação.
+- Compare a funcionalidade existente no Aceris com o comportamento relevante do Azahar.
+- Verifique a licença do repositório e os cabeçalhos dos arquivos consultados para manter rastreabilidade. A licença pode variar entre arquivos.
+- Reproduza a capacidade ou o comportamento do 3DS em Rust; não copie código-fonte, não traduza linha a linha e não porte corpos de função.
+- Para otimizações, identifique a ideia geral, avalie se ela se aplica ao Aceris, escreva uma implementação Rust independente e meça o efeito.
+- Prefira testes próprios que verifiquem resultados e casos-limite do hardware. Separe fatos documentados, hipóteses, resultados sintéticos e observações em hardware.
+- Registre limitações que permaneçam depois da implementação.
 
-## Fluxo de trabalho
+## Verificação recomendada
 
-1. Trabalhe exclusivamente na branch `main`. É proibido criar branches ou usar pull requests como fluxo de desenvolvimento.
-2. Confira o HEAD e o diff antes de editar ou publicar alterações. Nunca sobrescreva commits ou alterações que chegaram depois da sua leitura.
-3. Execute, quando aplicável:
-   ```sh
-   cargo fmt --all --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
-   ```
-4. Informe exatamente quais verificações foram executadas e seus resultados. Não afirme que compilou ou testou o que não foi executado.
+Quando aplicável, execute:
 
-## Estilo
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
-- Código e comentários em inglês; documentação do repositório em português.
-- Prefira testes pequenos e determinísticos.
-- Evite `unsafe`; quando necessário, documente o invariante com `// SAFETY:`.
-
-
-## Estado do projeto
-
-Este arquivo não registra estado de desenvolvimento, para não ficar desatualizado. Consulte o [README](README.md), o [roadmap](docs/ROADMAP.md) e as [notas de transferência](docs/AI_HANDOFF.md).
+Informe exatamente quais verificações foram executadas e seus resultados. O README e o roadmap devem refletir o estado observado, sem anunciar compatibilidade não demonstrada.
