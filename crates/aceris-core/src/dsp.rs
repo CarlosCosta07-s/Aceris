@@ -1943,12 +1943,12 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let firmware = dsp_firmware_fixture();
         assert!(dsp.ram.write_bytes(0x40, &[0x55; 8]));
-        assert!(dsp.ram.write_bytes(DSP_DATA_RAM_OFFSET + 0x20, &[0xAA; 8]));
+        assert!(dsp.ram.write_bytes(DSP_RAM_SIZE / 2 + 0x20, &[0xAA; 8]));
         dsp.load_component(&firmware, 0, 0).unwrap();
         let mut program = [0u8; 8];
         let mut data = [0u8; 8];
         assert!(dsp.ram.read_bytes(0x40, &mut program));
-        assert!(dsp.ram.read_bytes(DSP_DATA_RAM_OFFSET + 0x20, &mut data));
+        assert!(dsp.ram.read_bytes(DSP_RAM_SIZE / 2 + 0x20, &mut data));
         assert_eq!(program, [0x55; 8]);
         assert_eq!(data, [0xAA; 8]);
     }
