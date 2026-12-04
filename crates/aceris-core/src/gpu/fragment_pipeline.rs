@@ -540,10 +540,14 @@ impl PicaFragmentPipeline {
             let bump_texel = lighting
                 .bump_texture_unit()
                 .map(|unit| inputs.textures[unit]);
+            let shadow_texel = lighting
+                .shadow_texture_unit()
+                .map(|unit| inputs.textures[unit]);
             let lit = lighting.evaluate(&PicaLightingInput {
                 quaternion: varyings.quaternion,
                 view: varyings.view,
                 bump_texel,
+                shadow_texel,
             });
             inputs.fragment_primary_color = lit.primary;
             inputs.fragment_secondary_color = lit.secondary;
