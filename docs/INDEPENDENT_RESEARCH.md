@@ -822,3 +822,21 @@ O Aceris passou a capturar a unidade de textura selecionada, encaminhar seu RGBA
 **Conclusão:** os campos e registradores conhecidos são suficientes para testar o parser, FIFO, valores float/fixed e o estado de feedback — trabalho que o Aceris já possui parcialmente. Eles não definem, por si só, a função de densidade, a acumulação por pixel, a atenuação e a mistura final na ordem exata do hardware. Nem a referência Azahar nem a fonte técnica Zitrus fornecem atualmente uma implementação validada de ponta a ponta para completar essa etapa.
 
 **Diretriz:** manter GAS explicitamente incompleto; não simular um efeito visual arbitrário como se fosse compatível com o 3DS. O avanço deve vir de evidência adicional (descrição independente mais completa, experimento de hardware ou amostra guest reproduzível) e de testes próprios que distingam plain/depth density, comparação depth, feedback e LUT.
+
+### 8.8 Geometry shader PICA200: modos de entrada, emissão e integração DRAW
+
+**Referência:** Azahar na revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`. Foram consultados `src/video_core/pica/geometry_pipeline.cpp`, `src/video_core/pica/shader_unit.cpp`, `src/video_core/pica/shader_unit.h` e `src/video_core/pica/regs_pipeline.h`; todos os arquivos consultados declaram GPLv2 no cabeçalho.
+
+**Contrato observado no Azahar:**
+
+- **Point:** agrupa as saídas do VSH até preencher a quantidade de atributos exigida pelo GSH; o registrador de entrada do GSH é selecionado pelo mapa de permutação. Ao completar o grupo, o shader é chamado.
+- **VariablePrimitive:** o primeiro índice de cada grupo é um marcador de quantidade, não um índice de vértice. Esse valor é publicado em c0. As primeiras entradas (main vertices) entregam todos os atributos do VSH; as entradas restantes entregam apenas o primeiro atributo, normalmente posição.
+- **FixedPrimitive:** recebe um número fixo de vértices por execução, com stride e início configuráveis no banco c0–c95 do GSH.
+- **EMIT/SETEMIT:** SETEMIT escolhe o slot de saída (0–2), se o próximo EMIT fecha uma primitiva e a inversão de winding. Cada EMIT copia os registradores o selecionados para o slot. Quando o bit de emissão de primitiva está ativo, os três slots são enviados ao próximo estágio. Os slots persistem entre primitivas.
+- A unidade GSH alterna dois bancos de registradores de saída a cada EMIT; essa alternância faz com que registradores não reescritos possam reter valores de dois EMITs atrás. O cabeçalho do Azahar registra essa característica como observada em hardware real.
+
+**Estado anterior encontrado no Aceris:** já existiam snapshots dos registradores GSH, execução das instruções EMIT/SETEMIT, o emissor de três slots e rotas de preparação para Point/FixedPrimitive/VariablePrimitive. Porém, `PicaFragmentRenderSession::draw` chamava sempre `Pica200::shade_draw_at_registered_entrypoint`, e `Pica200::shade_draw` tentava montar triângulos comuns antes de consultar o modo de primitiva. Assim, GeometryPrimitive era recusada no caminho normal DRAW apesar de as APIs diretas de GSH existirem.
+
+**Correção em 04/12/2026:** `Pica200::shade_draw` agora verifica GeometryPrimitive antes da montagem comum e encaminha a requisição ao programa GSH atual, respeitando o modo de entrada selecionado. Como o renderizador de fragmentos já utiliza `shade_draw_at_registered_entrypoint`, essa é a mesma rota usada pelo consumidor normal do draw. Foi acrescentado o teste `registered_draw_entrypoint_routes_geometry_primitives_through_the_gsh`, que carrega VSH/GSH por registradores, percorre a entrada pública de draw e confirma a emissão de um triângulo. Os testes existentes de FixedPrimitive e VariablePrimitive continuam cobrindo as rotas de buffer/uniformes de modo direto.
+
+**Limitações ainda abertas:** a nova regressão cobre o modo Point pelo entrypoint público, mas não substitui um teste completo com um jogo real que carregue o GSH e envie o draw por uma command list GSP. FixedPrimitive e VariablePrimitive ainda precisam de testes pelo mesmo entrypoint público e de cenas reais. A alternância dos bancos, ordem de saída, winding, limites de primitivas e mapeamentos de atributos continuam sem comparação visual em hardware 3DS. Não declarar compatibilidade de jogos com geometry shader até completar essas validações.
