@@ -880,8 +880,7 @@ impl SoundUnit {
         self.fade_clock += FADE_CLOCK_UNITS_PER_SAMPLE;
         loop {
             let interval_us = if self.fade_steps_in_tick >= FADE_STEPS_PER_TICK {
-                FADE_TICK_INTERVAL_US
-                    - FADE_STEP_INTERVAL_US * u64::from(FADE_STEPS_PER_TICK - 1)
+                FADE_TICK_INTERVAL_US - FADE_STEP_INTERVAL_US * u64::from(FADE_STEPS_PER_TICK - 1)
             } else {
                 FADE_STEP_INTERVAL_US
             };
