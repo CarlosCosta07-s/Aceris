@@ -1196,7 +1196,8 @@ mod tests {
         let mut memory = GpuPhysicalMemory::new();
         let mut shadow_map = Vec::with_capacity(8 * 8 * 4);
         for _ in 0..64 {
-            shadow_map.extend_from_slice(&[64, 255, 255, 255]);
+            // PICA RGBA8 is stored as ABGR bytes; decode to R=64, G=B=A=255.
+            shadow_map.extend_from_slice(&[255, 255, 255, 64]);
         }
         memory.write(VRAM_BASE, &shadow_map).unwrap();
 
