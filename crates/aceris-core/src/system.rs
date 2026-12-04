@@ -133,6 +133,10 @@ fn inspect_ncsd_game_identity<R: Read + Seek>(reader: &mut R) -> Result<Option<G
     Ok(identity)
 }
 
+/// DSP:LoadComponent invalid component (NotAuthorized, DSP module, InvalidArgument, Permanent).
+const RESULT_DSP_INVALID_COMPONENT: u32 =
+    (27 << 27) | (7 << 21) | (41 << 10) | 1002;
+
 const GSP_BUSY_MEMORY_FILL: u8 = 1 << 0;
 const GSP_BUSY_DISPLAY_TRANSFER: u8 = 1 << 1;
 const GSP_BUSY_TEXTURE_COPY: u8 = 1 << 2;
@@ -5159,11 +5163,7 @@ impl System {
                     .ok_or(Error::Unimplemented("DSP engine is unavailable"))?
                     .load_component(&firmware, param(1) as u16, param(2) as u16);
                 if load_result.is_err() {
-                    let mut response = vec![
-                        0x0011_0082,
-                        RESULT_INVALID_ENUM,
-                        u32::from(self.dsp.component_loaded),
-                    ];
+                    let mut response = vec![0x0011_0082, RESULT_DSP_INVALID_COMPONENT, 0];
                     response.extend_from_slice(message.translation_words());
                     return Ok(response);
                 }
