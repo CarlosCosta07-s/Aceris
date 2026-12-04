@@ -324,7 +324,7 @@ impl PicaProceduralTextureSampler {
     }
 
     /// Evaluates one procedural texel using an optional screen-space LOD.
-    /// A missing LOD is intentionally equivalent to selecting level zero.
+    /// A missing LOD supplies a raw level of zero; configured min/max limits still apply.
     pub fn sample_with_lod(
         &self,
         texture_coordinates: &[[f32; 2]; 3],
