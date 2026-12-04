@@ -131,7 +131,7 @@ struct DspFirmwareSpecialSegment {
 struct DspFirmwareImage {
     segments: Vec<DspFirmwareSegment>,
     special_segment: Option<DspFirmwareSpecialSegment>,
-    recv_data_returns_one: bool,
+    recv_data_on_start: bool,
 }
 
 fn dsp_firmware_u16(bytes: &[u8], offset: usize) -> u16 {
@@ -308,7 +308,7 @@ impl DspFirmwareImage {
         Ok(Self {
             segments,
             special_segment,
-            recv_data_returns_one: bytes[0x10F] & 1 != 0,
+            recv_data_on_start: bytes[0x10F] & 1 != 0,
         })
     }
 
@@ -581,6 +581,24 @@ impl Default for Source {
     }
 }
 
+#[derive(Clone, Debug)]
+struct DspSleepSnapshot {
+    ram: Vec<u8>,
+    sources: Vec<Source>,
+    master_volume: f32,
+    aux_return_volume: [f32; 2],
+    output_format: u16,
+}
+
+/// Events produced by one virtual DSP audio-frame tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DspFrameEvents {
+    /// The DSP has updated the audio pipe's shared-memory addresses or frame.
+    pub audio_pipe: bool,
+    /// The delayed sleep-completion event (interrupt type Zero).
+    pub zero: bool,
+}
+
 /// HLE DSP: shared RAM, pipes, voices and the output sample queue.
 #[derive(Debug)]
 pub struct Dsp {
@@ -590,8 +608,11 @@ pub struct Dsp {
     pipe3: VecDeque<u8>,
     aac: super::dsp_aac::SymphoniaBackend,
     running: bool,
-    /// DSP1 flag requesting a value of one from RecvData registers 0, 1 and 2.
-    recv_data_returns_one: bool,
+    /// DSP1 LLE startup flag; HLE does not execute firmware and ignores it.
+    recv_data_on_start: bool,
+    sleep_pending: bool,
+    sleep_reply_frames: u8,
+    sleep_backup: Option<DspSleepSnapshot>,
     sources: Vec<Source>,
     master_volume: f32,
     /// Return volumes of the two auxiliary mixers (no effects are modelled, so
@@ -622,7 +643,10 @@ impl Dsp {
             pipe3: VecDeque::new(),
             aac: super::dsp_aac::SymphoniaBackend::default(),
             running: false,
-            recv_data_returns_one: false,
+            recv_data_on_start: false,
+            sleep_pending: false,
+            sleep_reply_frames: 0,
+            sleep_backup: None,
             sources: vec![Source::default(); SOURCE_COUNT],
             master_volume: 1.0,
             aux_return_volume: [0.0; 2],
@@ -665,37 +689,136 @@ impl Dsp {
         if !self.ram.write_bytes(0, &staged) {
             return Err(DspFirmwareError::MemoryWriteFailed);
         }
-        self.recv_data_returns_one = image.recv_data_returns_one;
+        self.recv_data_on_start = image.recv_data_on_start;
         Ok(())
     }
 
-    /// Returns the guest-visible DSP data-register value.
+    /// Returns the guest-visible DSP data-register value for the HLE contract.
     ///
-    /// Register 0 reports the HLE DSP power state: one while off and zero
-    /// while running. DSP1 components with flag bit 0 set require registers
-    /// 0 through 2 to report one during component initialization.
+    /// Azahar's HLE exposes register 0 as the DSP power/sleep status. The
+    /// DSP1 recv_data_on_start flag belongs to the LLE firmware-startup
+    /// handshake, where actual DSP instructions are executed; it must not be
+    /// faked by returning 1 from all three HLE registers.
     pub fn recv_data(&self, register_number: u32) -> Option<u16> {
-        if self.recv_data_returns_one {
-            return (register_number < 3).then_some(1);
+        if register_number != 0 {
+            return None;
         }
-        (register_number == 0).then_some(u16::from(!self.running))
+        Some(u16::from(
+            !self.running || self.sleep_pending || self.sleep_reply_frames != 0,
+        ))
     }
 
-    /// Reports whether a DSP data-register read can complete immediately.
-    ///
-    /// Sleep-transition timing is not modelled yet, so supported registers
-    /// are always ready in the current HLE implementation.
+    /// Returns whether HLE RecvData(0) can complete without waiting for sleep.
     pub fn recv_data_is_ready(&self, register_number: u32) -> Option<bool> {
-        if self.recv_data_returns_one {
-            return (register_number < 3).then_some(true);
+        if register_number != 0 {
+            return None;
         }
-        (register_number == 0).then_some(true)
+        Some(!self.sleep_pending && self.sleep_reply_frames == 0)
     }
 
-    /// Clears the DSP1-specific RecvData startup override when the component
-    /// is unloaded. DSP power state is otherwise left unchanged.
+    /// HLE does not execute or finalize DSP firmware; unloading the component
+    /// therefore has no DSP-side machine state to tear down.
     pub fn unload_component(&mut self) {
-        self.recv_data_returns_one = false;
+        self.recv_data_on_start = false;
+    }
+
+    /// Whether a DSP audio tick must be scheduled, including deferred sleep.
+    pub fn needs_frame_tick(&self) -> bool {
+        self.running || self.sleep_pending || self.sleep_reply_frames != 0
+    }
+
+    fn reset_pipes(&mut self) {
+        self.pipe2.clear();
+        self.pipe3.clear();
+    }
+
+    fn write_audio_struct_addresses(&mut self) {
+        self.pipe2.clear();
+        self.pipe2.extend((PIPE_STRUCT_OFFSETS.len() as u16).to_le_bytes());
+        for offset in PIPE_STRUCT_OFFSETS {
+            let address = 0x8000 + (offset as u16) / 2;
+            self.pipe2.extend(address.to_le_bytes());
+        }
+    }
+
+    fn reset_for_initialize(&mut self) {
+        // Clear RAM in small chunks to avoid a 512 KiB temporary on the stack.
+        const ZERO_CHUNK: [u8; 4096] = [0; 4096];
+        for offset in (0..DSP_RAM_SIZE).step_by(ZERO_CHUNK.len()) {
+            let _ = self.ram.write_bytes(offset, &ZERO_CHUNK);
+        }
+        for source in &mut self.sources {
+            *source = Source::default();
+        }
+        self.master_volume = 1.0;
+        self.aux_return_volume = [0.0; 2];
+        self.output_format = 1;
+        self.output.clear();
+        self.frame_accumulator_ns = 0;
+        self.frames_mixed = 0;
+        self.sleep_pending = false;
+        self.sleep_reply_frames = 0;
+        self.sleep_backup = None;
+        self.reset_pipes();
+        self.aac = super::dsp_aac::SymphoniaBackend::default();
+    }
+
+    fn save_sleep_state(&mut self) {
+        let mut ram = vec![0u8; DSP_RAM_SIZE];
+        let _ = self.ram.read_bytes(0, &mut ram);
+        self.sleep_backup = Some(DspSleepSnapshot {
+            ram,
+            sources: self.sources.clone(),
+            master_volume: self.master_volume,
+            aux_return_volume: self.aux_return_volume,
+            output_format: self.output_format,
+        });
+    }
+
+    fn finish_pending_sleep(&mut self) -> bool {
+        if !self.sleep_pending {
+            return false;
+        }
+        self.sleep_pending = false;
+        self.save_sleep_state();
+        self.running = false;
+        self.write_audio_struct_addresses();
+        true
+    }
+
+    fn restore_sleep_state(&mut self) {
+        if let Some(snapshot) = self.sleep_backup.take() {
+            let _ = self.ram.write_bytes(0, &snapshot.ram);
+            self.sources = snapshot.sources;
+            self.master_volume = snapshot.master_volume;
+            self.aux_return_volume = snapshot.aux_return_volume;
+            self.output_format = snapshot.output_format;
+        }
+        self.reset_pipes();
+        self.aac = super::dsp_aac::SymphoniaBackend::default();
+        self.output.clear();
+        self.frame_accumulator_ns = 0;
+    }
+
+    /// Advances one emulated DSP audio tick. Sleep is deferred to the next
+    /// tick; completion is reported after two further ticks.
+    pub fn process_frame(&mut self, physical: &GpuPhysicalMemory) -> DspFrameEvents {
+        let mut events = DspFrameEvents::default();
+        if self.sleep_pending {
+            events.audio_pipe = self.finish_pending_sleep();
+            self.sleep_reply_frames = 2;
+        } else if self.sleep_reply_frames != 0 {
+            self.sleep_reply_frames -= 1;
+            if self.sleep_reply_frames == 0 {
+                events.zero = true;
+            }
+        }
+
+        if self.running {
+            self.mix_frame(physical);
+            events.audio_pipe = true;
+        }
+        events
     }
 
     /// Whether the audio pipe has started the DSP (command 0 or 2, not yet 1 or 3).
@@ -708,36 +831,39 @@ impl Dsp {
         self.frames_mixed
     }
 
-    /// Handles a guest write to a DSP pipe. Returns true when the pipe
-    /// interrupt should be signalled (the DSP produced a pipe-2 reply).
+    /// Handles the four-byte DSP audio-pipe state-change message.
+    /// Returns true when pipe 2 must signal an interrupt.
     pub fn write_pipe(&mut self, pipe: u32, data: &[u8]) -> bool {
-        if pipe != AUDIO_PIPE || data.len() < 2 {
+        if pipe != AUDIO_PIPE || data.len() != 4 {
             return false;
         }
-        match u16::from_le_bytes([data[0], data[1]]) {
-            0 | 2 => {
-                if u16::from_le_bytes([data[0], data[1]]) == 0 {
-                    // Initialisation also resets the AAC decoder and its replies.
-                    self.pipe3.clear();
-                    self.aac = super::dsp_aac::SymphoniaBackend::default();
-                }
+
+        // Finish an older pending sleep before processing a new state command.
+        let mut signal_audio_pipe = self.finish_pending_sleep();
+        self.sleep_reply_frames = 0;
+        match data[0] {
+            0 => {
+                self.reset_for_initialize();
                 self.running = true;
-                self.frame_accumulator_ns = 0;
-                self.pipe2.clear();
-                self.pipe2
-                    .extend((PIPE_STRUCT_OFFSETS.len() as u16).to_le_bytes());
-                for offset in PIPE_STRUCT_OFFSETS {
-                    let address = 0x8000 + (offset as u16) / 2;
-                    self.pipe2.extend(address.to_le_bytes());
-                }
-                true
+                self.write_audio_struct_addresses();
+                signal_audio_pipe = true;
             }
-            1 | 3 => {
+            1 => {
                 self.running = false;
-                true
             }
-            _ => false,
+            2 => {
+                self.restore_sleep_state();
+                self.running = true;
+                self.write_audio_struct_addresses();
+                signal_audio_pipe = true;
+            }
+            3 => {
+                // Hardware enters sleep on its next audio tick, not now.
+                self.sleep_pending = true;
+            }
+            _ => {}
         }
+        signal_audio_pipe
     }
 
     /// Bytes currently readable from a pipe.
@@ -792,9 +918,10 @@ impl Dsp {
         data
     }
 
-    /// Advances virtual time and returns how many DSP frames are due.
+    /// Advances virtual time and returns due DSP ticks. Ticks continue while
+    /// a deferred sleep or its two-frame completion response is pending.
     pub fn frames_due(&mut self, elapsed_ns: u64) -> u32 {
-        if !self.running {
+        if !self.needs_frame_tick() {
             return 0;
         }
         self.frame_accumulator_ns = self.frame_accumulator_ns.saturating_add(elapsed_ns);
@@ -1500,7 +1627,7 @@ mod tests {
     fn frames_due_follow_virtual_time_only_while_running() {
         let mut dsp = Dsp::new().unwrap();
         assert_eq!(dsp.frames_due(100_000_000), 0);
-        dsp.write_pipe(AUDIO_PIPE, &[0, 0]);
+        dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]);
         // 16.67 ms video frame: three DSP frames, remainder carried.
         assert_eq!(dsp.frames_due(16_666_667), 3);
         let mut total = 3;
@@ -1738,33 +1865,98 @@ mod tests {
     }
 
     #[test]
-    fn recv_data_reports_the_dsp_power_state() {
+    fn recv_data_reports_hle_power_state_and_rejects_nonzero_registers() {
         let mut dsp = Dsp::new().unwrap();
         assert_eq!(dsp.recv_data(0), Some(1));
         assert_eq!(dsp.recv_data_is_ready(0), Some(true));
         assert_eq!(dsp.recv_data(1), None);
+        assert_eq!(dsp.recv_data_is_ready(2), None);
 
         assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
         assert_eq!(dsp.recv_data(0), Some(0));
         assert_eq!(dsp.recv_data_is_ready(0), Some(true));
 
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0]));
         assert!(dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
         assert_eq!(dsp.recv_data(0), Some(1));
     }
 
     #[test]
-    fn dsp1_flag_requests_one_from_all_three_recv_data_registers() {
+    fn sleep_is_deferred_one_tick_and_completion_is_delayed_two_more_ticks() {
+        let mut dsp = Dsp::new().unwrap();
+        let physical = GpuPhysicalMemory::new();
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert_eq!(dsp.recv_data(0), Some(0));
+
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[3, 0, 0, 0]));
+        assert_eq!(dsp.recv_data(0), Some(1));
+        assert_eq!(dsp.recv_data_is_ready(0), Some(false));
+        assert_eq!(dsp.frames_due(FRAME_PERIOD_NS), 1);
+        let sleep = dsp.process_frame(&physical);
+        assert!(sleep.audio_pipe);
+        assert!(!sleep.zero);
+        assert!(!dsp.is_running());
+        assert_eq!(dsp.recv_data(0), Some(1));
+        assert_eq!(dsp.recv_data_is_ready(0), Some(false));
+
+        assert_eq!(dsp.process_frame(&physical), DspFrameEvents::default());
+        assert_eq!(dsp.recv_data_is_ready(0), Some(false));
+        let reply_tick_two = dsp.process_frame(&physical);
+        assert!(reply_tick_two.zero);
+        assert!(!reply_tick_two.audio_pipe);
+        assert_eq!(dsp.recv_data_is_ready(0), Some(true));
+    }
+
+    #[test]
+    fn wakeup_restores_sleep_state_and_reinitializes_the_audio_pipe() {
+        let mut dsp = Dsp::new().unwrap();
+        let physical = GpuPhysicalMemory::new();
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert!(dsp.ram.write_bytes(0x1200, &[0x5A, 0xA5]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[3, 0, 0, 0]));
+        let _ = dsp.process_frame(&physical);
+        assert!(!dsp.is_running());
+        assert!(dsp.ram.write_bytes(0x1200, &[0x00, 0x00]));
+
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[2, 0, 0, 0]));
+        assert!(dsp.is_running());
+        assert_eq!(dsp.recv_data(0), Some(0));
+        let mut restored = [0u8; 2];
+        assert!(dsp.ram.read_bytes(0x1200, &mut restored));
+        assert_eq!(restored, [0x5A, 0xA5]);
+        assert_eq!(dsp.pipe_readable(AUDIO_PIPE), 32);
+    }
+
+    #[test]
+    fn shutdown_is_immediate_but_sleep_is_not() {
+        let mut dsp = Dsp::new().unwrap();
+        let physical = GpuPhysicalMemory::new();
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
+        assert!(!dsp.is_running());
+        assert_eq!(dsp.recv_data(0), Some(1));
+
+        assert!(dsp.write_pipe(AUDIO_PIPE, &[2, 0, 0, 0]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[3, 0, 0, 0]));
+        assert!(dsp.is_running(), "DSP stays on until the next audio tick");
+        let _ = dsp.process_frame(&physical);
+        assert!(!dsp.is_running());
+    }
+
+    #[test]
+    fn dsp1_recv_data_on_start_flag_is_reserved_for_lle_not_hle_registers() {
         let mut dsp = Dsp::new().unwrap();
         let mut firmware = dsp_firmware_fixture();
         firmware[0x10F] |= 1;
-
         dsp.load_component(&firmware, 1, 1).unwrap();
 
-        for register in 0..3 {
-            assert_eq!(dsp.recv_data(register), Some(1));
-            assert_eq!(dsp.recv_data_is_ready(register), Some(true));
-        }
-        assert_eq!(dsp.recv_data(3), None);
+        // The flag is consumed by the DSP firmware-start handshake in LLE.
+        // HLE still exposes RecvData(0) only as its power/sleep query.
+        assert_eq!(dsp.recv_data(0), Some(1));
+        assert_eq!(dsp.recv_data_is_ready(0), Some(true));
+        assert_eq!(dsp.recv_data(1), None);
+        assert_eq!(dsp.recv_data_is_ready(2), None);
 
         dsp.unload_component();
         assert_eq!(dsp.recv_data(0), Some(1));
