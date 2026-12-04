@@ -131,7 +131,7 @@ fn validate_dsp_firmware_component(bytes: &[u8]) -> Result<(), DspFirmwareError>
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
         let actual_hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&bytes[start..end])
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
-        if bytes[record + 16..record + 48] != actual_hash.as_slice() {
+        if &bytes[record + 16..record + 48] != actual_hash.as_slice() {
             return Err(DspFirmwareError::SegmentHashMismatch { index: index as u8 });
         }
     }
