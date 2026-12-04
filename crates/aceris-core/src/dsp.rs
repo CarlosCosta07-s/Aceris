@@ -43,7 +43,9 @@ pub const INTERRUPT_PIPE: u32 = 2;
 /// Audio pipe index.
 pub const AUDIO_PIPE: u32 = 2;
 /// Pipe carrying AAC decode requests and replies.
-const BINARY_PIPE: u32 = 3;
+pub const BINARY_PIPE: u32 = 3;
+/// DSP interrupt types used by RegisterInterruptEvents.
+pub const INTERRUPT_ZERO: u32 = 0;
 
 /// Fixed DSP1 container header, including the signature and ten segment records.
 const DSP_FIRMWARE_HEADER_SIZE: usize = 0x300;
