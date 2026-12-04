@@ -726,7 +726,6 @@ struct DspService {
     component_loaded: bool,
     semaphore_event: Option<u32>,
     semaphore_mask: u32,
-    last_semaphore: u32,
     /// Registered (interrupt, channel, event handle) triples.
     interrupt_events: Vec<(u32, u32, u32)>,
     engine: Option<crate::dsp::Dsp>,
@@ -4767,14 +4766,14 @@ impl System {
         Ok(())
     }
 
-    /// Signals the events the guest registered for the DSP audio-pipe interrupt.
-    fn signal_dsp_pipe_events(&mut self) -> Result<()> {
+    /// Signals one DSP pipe event registered by the guest.
+    fn signal_dsp_pipe_event(&mut self, pipe: u32) -> Result<()> {
         let handles: Vec<u32> = self
             .dsp
             .interrupt_events
             .iter()
             .filter(|(interrupt, channel, _)| {
-                (*interrupt, *channel) == (crate::dsp::INTERRUPT_PIPE, crate::dsp::AUDIO_PIPE)
+                (*interrupt, *channel) == (crate::dsp::INTERRUPT_PIPE, pipe)
             })
             .map(|(_, _, handle)| *handle)
             .collect();
@@ -4784,30 +4783,66 @@ impl System {
         for handle in handles {
             session.signal_event_handle(handle).map_err(|error| {
                 Error::Io(io::Error::other(format!(
-                    "DSP pipe event signal failed: {error:?}"
+                    "DSP pipe {pipe} event signal failed: {error:?}"
                 )))
             })?;
         }
         Ok(())
     }
 
-    /// Mixes one DSP frame: syncs guest writes, mixes, publishes, signals the pipe event.
-    fn run_dsp_frame(&mut self) -> Result<()> {
-        let Some(engine) = self.dsp.engine.as_mut() else {
+    /// Signals the DSP's shared interrupt-type-Zero event (pipe argument is ignored).
+    fn signal_dsp_zero_event(&mut self) -> Result<()> {
+        let handles: Vec<u32> = self
+            .dsp
+            .interrupt_events
+            .iter()
+            .filter(|(interrupt, _, _)| *interrupt == 0)
+            .map(|(_, _, handle)| *handle)
+            .collect();
+        let Some(session) = self.ncsd_session.as_mut() else {
             return Ok(());
         };
+        for handle in handles {
+            session.signal_event_handle(handle).map_err(|error| {
+                Error::Io(io::Error::other(format!(
+                    "DSP interrupt-zero event signal failed: {error:?}"
+                )))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Advances one HLE DSP tick, commits shared-memory writes, mixes if on,
+    /// and emits the audio-pipe or delayed sleep-completion interrupt.
+    fn run_dsp_frame(&mut self) -> Result<()> {
+        if self.dsp.engine.is_none() {
+            return Ok(());
+        }
         if let Some(session) = self.ncsd_session.as_mut() {
-            // The guest writes the banks through its cache; commit them first.
+            // Guest-written DSP banks are cached by ARM11. Commit before the
+            // DSP tick, including the deferred Sleep transition.
             for bank in [0x1FF5_0000u32, 0x1FF7_0000] {
                 session.flush_process_data_cache(bank, 0x8000)?;
             }
             session.drain_write_buffer()?;
         }
-        engine.mix_frame(&self.physical_memory);
-        if let Some(session) = self.ncsd_session.as_mut() {
-            session.invalidate_shared_backing_cache(engine.ram())?;
+        let events = self
+            .dsp
+            .engine
+            .as_mut()
+            .expect("DSP engine checked above")
+            .process_frame(&self.physical_memory);
+        if events.audio_pipe {
+            let engine = self.dsp.engine.as_ref().expect("DSP engine retained");
+            if let Some(session) = self.ncsd_session.as_mut() {
+                session.invalidate_shared_backing_cache(engine.ram())?;
+            }
+            self.signal_dsp_pipe_event(crate::dsp::AUDIO_PIPE)?;
         }
-        self.signal_dsp_pipe_events()
+        if events.zero {
+            self.signal_dsp_zero_event()?;
+        }
+        Ok(())
     }
 
     /// Moves queued interleaved stereo `i16` samples (about 32728 Hz) into `out`.
@@ -4917,13 +4952,7 @@ impl System {
             }
             0x03 => Ok(ok),                      // SendData
             0x04 => Ok(vec![0x0004_0080, 0, 1]), // SendDataIsEmpty
-            0x07 => {
-                // CPU->DSP direction: SetSemaphore ORs the requested bits.
-                // A host-visible semaphore event is only emitted when the
-                // emulated DSP side acknowledges/raises its own semaphore.
-                self.dsp.last_semaphore |= param(0) & 0xFFFF;
-                Ok(ok)
-            }
+            0x07 => Ok(ok), // HLE DSP SendSemaphore is a no-op; LLE owns firmware semaphore behavior.
             0x0C => {
                 self.ensure_dsp_engine()?;
                 Ok(vec![
@@ -4955,16 +4984,41 @@ impl System {
                 if session.read_memory_bytes(address, &mut data).is_err() {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
                 }
+                // Azahar's public HLE contract normalizes reserved words in
+                // the guest buffer before forwarding it to the audio engine.
+                match pipe {
+                    crate::dsp::AUDIO_PIPE => {
+                        if data.len() < 4 {
+                            return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
+                        }
+                        data[2] = 0;
+                        data[3] = 0;
+                    }
+                    crate::dsp::BINARY_PIPE => {
+                        if data.len() < 8 {
+                            return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
+                        }
+                        data[4..8].copy_from_slice(&[1, 0, 0, 0]);
+                    }
+                    _ => {}
+                }
+                let session = self
+                    .ncsd_session
+                    .as_mut()
+                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
+                if session.write_memory_bytes(address, &data).is_err() {
+                    return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
+                }
                 let mut guest_memory = self.physical_memory.clone();
                 let signal = self.dsp.engine.as_mut().is_some_and(|engine| {
-                    if pipe == 3 {
+                    if pipe == crate::dsp::BINARY_PIPE {
                         engine.write_binary_pipe(&data, &mut guest_memory)
                     } else {
                         engine.write_pipe(pipe, &data)
                     }
                 });
                 if signal {
-                    self.signal_dsp_pipe_events()?;
+                    self.signal_dsp_pipe_event(pipe)?;
                 }
                 Ok(ok)
             }
