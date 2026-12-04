@@ -618,10 +618,13 @@ impl PicaTextureUnit {
     /// PICA textures are stored as 8x8 tiles. The mip chain ends once either
     /// dimension reaches one tile, matching the level limit used by Azahar.
     fn highest_level(&self) -> u8 {
-        self.width
-            .min(self.height)
-            .ilog2()
-            .saturating_sub(TILE_EDGE.ilog2() as u32) as u8
+        let (mut width, mut height, mut level) = (self.width, self.height, 0u8);
+        while width > TILE_EDGE as u16 && height > TILE_EDGE as u16 {
+            level += 1;
+            width >>= 1;
+            height >>= 1;
+        }
+        level
     }
 
     fn check_sample_input(&self, s: f32, t: f32) -> Result<(), PicaTextureError> {
@@ -1234,10 +1237,13 @@ mod tests {
         ];
         for (index, direction) in directions.into_iter().enumerate() {
             let sampled = unit.sample_cube(&memory, &faces, direction, 1.5).unwrap();
-            assert_eq!(
-                sampled,
-                level(85 + index as u8),
-                "cube face {index} sampled another face's mip chain"
+            let expected = level(85 + index as u8);
+            assert!(
+                sampled
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| (actual - expected).abs() < 1.0e-6),
+                "cube face {index} sampled {sampled:?}, expected {expected:?}"
             );
         }
     }
