@@ -5,6 +5,7 @@
 //! documentation and have not been verified on hardware or against a real
 //! console's configuration savegame.
 
+pub mod cam;
 pub mod cfg;
 pub mod cro;
 pub mod ldr;

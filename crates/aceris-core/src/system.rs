@@ -370,6 +370,8 @@ pub struct System {
     ldr: crate::services::ldr::LdrState,
     /// `nfc:u` (communication mode, device state); no tag is ever present.
     nfc: (u32, u32),
+    /// `cam:u` camera-less capture state.
+    cam: crate::services::cam::Cam,
     /// Events handed out by offline stub services, keyed by service/purpose.
     stub_events: std::collections::BTreeMap<&'static str, u32>,
     /// State of the deterministic `ps:ps` random generator.
@@ -519,7 +521,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("news:u", StubKind::Unsupported),
     ("nim:aoc", StubKind::Unsupported),
     ("nim:u", StubKind::Unsupported),
-    ("cam:u", StubKind::Unsupported),
+    ("cam:u", StubKind::Cam),
     ("nfc:u", StubKind::Nfc),
     ("soc:U", StubKind::Unsupported),
     ("ssl:C", StubKind::Unsupported),
@@ -556,6 +558,8 @@ enum StubKind {
     Ldr,
     /// `nfc:u`: an NFC reader that never sees a tag.
     Nfc,
+    /// `cam:u`: cameras that capture a black frame.
+    Cam,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -881,6 +885,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -925,6 +930,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1065,6 +1071,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1175,6 +1182,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1292,6 +1300,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1577,6 +1586,7 @@ impl System {
         self.y2r = Default::default();
         self.ldr = Default::default();
         self.nfc = (0, 0);
+        self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -3658,6 +3668,33 @@ impl System {
         Some(vec![raw_header | 0x80, 0, value])
     }
 
+    /// `cam:u`: see [`crate::services::cam`].
+    fn dispatch_cam_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        use crate::services::cam::{CamReply, RECEIVE_EVENTS};
+        let command = message.header().raw() >> 16;
+        let parameters = message.normal_parameters().to_vec();
+        Some(match self.cam.handle(command, &parameters)? {
+            CamReply::Words(words) => words,
+            CamReply::Event(key) => {
+                let event = self.stub_event(key)?;
+                vec![(command << 16) | 0x42, 0, 0, event]
+            }
+            CamReply::Receive { port, dest, size } => {
+                let frame = self.cam.black_frame(size);
+                let event = self.stub_event(RECEIVE_EVENTS[port])?;
+                let session = self.ncsd_session.as_mut()?;
+                let result = if session.write_memory_bytes(dest, &frame).is_ok() {
+                    self.cam.finish_receive(port);
+                    let _ = session.signal_event_handle(event);
+                    0
+                } else {
+                    0xE0E0_53ED
+                };
+                vec![(command << 16) | 0x42, result, 0, event]
+            }
+        })
+    }
+
     /// `nfc:u` without a tag: the lifecycle works, tag operations report an invalid state.
     fn dispatch_nfc_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         const INVALID_OPERATION: u32 = 0xC8A1_7600;
@@ -3682,6 +3719,7 @@ impl System {
                     error(INVALID_OPERATION)
                 } else {
                     self.nfc = (0, 0);
+                    self.cam = Default::default();
                     ok
                 }
             }
@@ -3795,6 +3833,7 @@ impl System {
             }
             StubKind::Y2r => self.dispatch_y2r_request(&message),
             StubKind::Nfc => self.dispatch_nfc_request(&message),
+            StubKind::Cam => self.dispatch_cam_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8524,6 +8563,7 @@ mod tests {
             b"err:f",
             b"mic:u",
             b"nfc:u",
+            b"cam:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -15929,6 +15969,56 @@ mod tests {
             [0x0011_0300, 0xC8A1_7600]
         );
         assert_eq!(call(&mut system, &[0x0002_0040, 1], 2), [0x0002_0040, 0]);
+    }
+
+    #[test]
+    fn cam_u_delivers_a_black_frame_and_signals_the_receive_event() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let cam = open_hle_service(&mut system, b"cam:u");
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, cam, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(call(&mut system, &[0x0039_0000], 2), [0x0039_0040, 0]);
+        assert_eq!(
+            call(&mut system, &[0x000D_0080, 640, 480], 3),
+            [0x000D_0080, 0, 2560]
+        );
+        let reply = call(
+            &mut system,
+            &[0x0007_0102, scratch, 1, 16, 16, 0x20, 0xFFFF_8001],
+            4,
+        );
+        assert_eq!(&reply[..3], &[0x0007_0042, 0, 0]);
+        let mut frame = [0u8; 16];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(scratch, &mut frame)
+            .unwrap();
+        assert_eq!(
+            frame,
+            [
+                16, 128, 16, 128, 16, 128, 16, 128, 16, 128, 16, 128, 16, 128, 16, 128
+            ]
+        );
+        assert_eq!(call(&mut system, &[0x0008_0040, 1], 3), [0x0008_0080, 0, 1]);
     }
 
     #[test]
