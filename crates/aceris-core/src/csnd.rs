@@ -3,15 +3,17 @@
 //! `csnd:SND` service exposes to applications through shared memory.
 //!
 //! The model is written independently for Aceris. Protocol facts (command IDs,
-//! parameter layout, shared-state layout, timer clock) were cross-checked
+//! parameter layout, shared-state layout and timer clock) were cross-checked
 //! against public 3dbrew pages ("CSND Services", "CSND Registers"), libctru's
-//! public `csnd.h`, and a read-only study of Azahar (GPLv3, revision
-//! `6d6e846afa7b02f3dd85183a968b40cd1561f700`, `src/audio_core/csnd.cpp` and
-//! `src/core/hle/service/csnd/csnd_snd.cpp`). No code was copied or ported.
+//! public `csnd.h`, and Azahar revision
+//! `e1dc327f9cac186b2cf37d6fc9ef59db98613998` (`src/audio_core/csnd.cpp` and
+//! `src/core/hle/service/csnd/csnd_snd.cpp`; GPLv3 headers). The CSND volume
+//! event cadence is modeled independently from the observed 3DS timing values.
+//! No source code was copied or ported.
 //!
-//! Known simplifications: PSG square/noise channels output silence, capture
-//! units are bookkeeping only, and volume fades use an evenly spaced ramp
-//! instead of the exact timer cadence of the system module.
+//! Known simplifications: PSG square/noise channels output silence and capture
+//! units are bookkeeping only. The event cadence is modeled, but must still be
+//! compared against a physical 3DS for hardware-level confirmation.
 
 /// Number of hardware channels.
 pub const CHANNEL_COUNT: usize = 32;
@@ -36,11 +38,19 @@ const TIMER_TICKS_PER_SAMPLE: u32 = 2048;
 const MIN_PERIOD: u32 = 0x42;
 /// Full-scale channel volume (1.0 in 1.15 fixed point).
 const FULL_VOLUME: i32 = 0x8000;
-/// Number of steps a volume fade takes.
+/// Number of volume increments in one complete fade.
 const FADE_STEPS: i32 = 40;
-/// Output samples between two fade steps (~0.42 ms at 32728 Hz, so a full
-/// fade lasts about 16.7 ms).
-const SAMPLES_PER_FADE_STEP: u32 = 14;
+/// CSND/DSP output rate in milli-Hz, derived from the 3DS audio clock:
+/// 67,027,964 Hz / 2,048 timer ticks per output sample.
+const SAMPLE_RATE_MILLI_HZ: u64 = 32_728_498;
+/// The system module schedules four fade updates 200 µs apart, then waits
+/// until the next 1,666 µs timer tick.
+const FADE_STEP_INTERVAL_US: u64 = 200;
+const FADE_TICK_INTERVAL_US: u64 = 1_666;
+const FADE_STEPS_PER_TICK: u8 = 4;
+/// Each produced sample advances the fade clock by one billion scaled units.
+/// This lets sub-sample event boundaries be retained between render calls.
+const FADE_CLOCK_UNITS_PER_SAMPLE: u64 = 1_000_000_000;
 
 const IMA_STEPS: [i16; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
@@ -450,7 +460,9 @@ pub struct SoundUnit {
     master_volume: i32,
     channel_mask_register: u32,
     capture_mask_register: u32,
-    fade_clock: u32,
+    fade_clock: u64,
+    fade_steps_in_tick: u8,
+    fade_scheduled: bool,
     commands_executed: u64,
 }
 
@@ -463,6 +475,8 @@ impl Default for SoundUnit {
             channel_mask_register: 0,
             capture_mask_register: 0,
             fade_clock: 0,
+            fade_steps_in_tick: 0,
+            fade_scheduled: false,
             commands_executed: 0,
         }
     }
@@ -534,6 +548,9 @@ impl SoundUnit {
             channel.fading = false;
             channel.after_fade = None;
         }
+        self.fade_clock = 0;
+        self.fade_steps_in_tick = 0;
+        self.fade_scheduled = false;
     }
 
     /// Walks the command list that starts at `first_offset` inside the shared
@@ -828,21 +845,75 @@ impl SoundUnit {
         }
     }
 
+    /// Applies one system-module fade event and retires the timer when all
+    /// channels have reached their targets.
+    fn apply_fade_event(&mut self) {
+        for channel in &mut self.channels {
+            channel.step_fade();
+        }
+        if !self.channels.iter().any(|channel| channel.fading) {
+            self.fade_clock = 0;
+            self.fade_steps_in_tick = 0;
+            self.fade_scheduled = false;
+        }
+    }
+
+    /// Starts the shared fade timer. Its first callback occurs immediately,
+    /// before the next output sample, as in the 3DS service timing model.
+    fn start_fade_timer_if_needed(&mut self) {
+        if self.fade_scheduled || !self.channels.iter().any(|channel| channel.fading) {
+            return;
+        }
+        self.fade_scheduled = true;
+        self.fade_clock = 0;
+        self.fade_steps_in_tick = 1;
+        self.apply_fade_event();
+    }
+
+    /// Advances the virtual fade timer by one output sample. The clock uses
+    /// fixed-point sample units so fractional-sample event boundaries survive
+    /// across calls to render().
+    fn advance_fade_timer(&mut self) {
+        if !self.fade_scheduled {
+            return;
+        }
+        self.fade_clock = self
+            .fade_clock
+            .saturating_add(FADE_CLOCK_UNITS_PER_SAMPLE);
+        loop {
+            let interval_us = if self.fade_steps_in_tick >= FADE_STEPS_PER_TICK {
+                FADE_TICK_INTERVAL_US
+                    - FADE_STEP_INTERVAL_US * u64::from(FADE_STEPS_PER_TICK - 1)
+            } else {
+                FADE_STEP_INTERVAL_US
+            };
+            let deadline = interval_us * SAMPLE_RATE_MILLI_HZ;
+            if self.fade_clock < deadline {
+                break;
+            }
+            self.fade_clock -= deadline;
+            self.apply_fade_event();
+            if !self.fade_scheduled {
+                break;
+            }
+            self.fade_steps_in_tick = if self.fade_steps_in_tick >= FADE_STEPS_PER_TICK {
+                1
+            } else {
+                self.fade_steps_in_tick + 1
+            };
+        }
+    }
+
     /// Renders interleaved stereo samples into `out` (`out.len() / 2`
     /// frames), advancing every channel and every volume fade.
     pub fn render(&mut self, memory: &dyn SampleMemory, out: &mut [i16]) {
         for frame in out.chunks_exact_mut(2) {
-            self.fade_clock += 1;
-            if self.fade_clock >= SAMPLES_PER_FADE_STEP {
-                self.fade_clock = 0;
-                for channel in &mut self.channels {
-                    channel.step_fade();
-                }
-            }
+            self.start_fade_timer_if_needed();
             let mut mix = [0i32; 2];
             for channel in &mut self.channels {
                 channel.render_one(memory, &mut mix);
             }
+            self.advance_fade_timer();
             for (slot, value) in frame.iter_mut().zip(mix) {
                 let scaled = (i64::from(value) * i64::from(self.master_volume)) >> 15;
                 *slot = scaled.clamp(-0x8000, 0x7FFF) as i16;
@@ -1248,6 +1319,53 @@ mod tests {
         // step 7: diff = 0 + 1 + 3 + 7 = 11; index -> 8 (step 16): diff = 2.
         assert_eq!(out[0], 11);
         assert_eq!(out[2], 13);
+    }
+
+    #[test]
+    fn fade_timer_uses_three_200us_intervals_then_the_1666us_tick() {
+        let memory = FlatMemory {
+            base: BASE,
+            bytes: vec![0; 64],
+        };
+        let mut unit = SoundUnit::new();
+        unit.channels[0].fade_to([FULL_VOLUME, FULL_VOLUME]);
+
+        let mut one = [0i16; 2];
+        unit.render(&memory, &mut one);
+        assert_eq!(unit.channels[0].volume, [819, 819]);
+        assert_eq!(unit.fade_steps_in_tick, 1);
+
+        // The next callback is due after 200 µs, or just over 6.5 samples.
+        let mut five = [0i16; 10];
+        unit.render(&memory, &mut five);
+        assert_eq!(unit.channels[0].volume, [819, 819]);
+        unit.render(&memory, &mut one);
+        assert_eq!(unit.channels[0].volume, [1_638, 1_638]);
+        assert_eq!(unit.fade_steps_in_tick, 2);
+
+        // The second 200 µs interval crosses after seven more samples.
+        let mut six = [0i16; 12];
+        unit.render(&memory, &mut six);
+        assert_eq!(unit.channels[0].volume, [1_638, 1_638]);
+        unit.render(&memory, &mut one);
+        assert_eq!(unit.channels[0].volume, [2_457, 2_457]);
+        assert_eq!(unit.fade_steps_in_tick, 3);
+
+        // The third 200 µs interval crosses after six more samples.
+        let mut six = [0i16; 10];
+        unit.render(&memory, &mut six);
+        assert_eq!(unit.channels[0].volume, [2_457, 2_457]);
+        unit.render(&memory, &mut one);
+        assert_eq!(unit.channels[0].volume, [3_276, 3_276]);
+        assert_eq!(unit.fade_steps_in_tick, 4);
+
+        // The fourth callback is delayed to the next 1,666 µs timer tick.
+        let mut thirty_four = vec![0i16; 2 * 34];
+        unit.render(&memory, &mut thirty_four);
+        assert_eq!(unit.channels[0].volume, [3_276, 3_276]);
+        unit.render(&memory, &mut one);
+        assert_eq!(unit.channels[0].volume, [4_095, 4_095]);
+        assert_eq!(unit.fade_steps_in_tick, 1);
     }
 
     #[test]
