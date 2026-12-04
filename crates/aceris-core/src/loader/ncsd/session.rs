@@ -4151,21 +4151,35 @@ impl Arm11ProcessSession {
 
     /// Handles GetThreadInfo using r1 = thread handle and r2 = information type.
     ///
-    /// Current 3DS kernels always reject this SVC after checking the handle type:
-    /// thread handles return InvalidEnum, while non-thread/invalid handles return
-    /// InvalidHandle. The information type and output registers are not consumed.
+    /// The supported 3DS kernel query (type 0x10000) returns the target thread's
+    /// TLS base as a 64-bit value in r1-r2. Other information types are rejected
+    /// with InvalidEnum, while non-thread handles return InvalidHandle.
     fn svc_get_thread_info(&mut self, caller: ThreadId) -> SvcRunDisposition {
-        let handle = self
+        let registers = self
             .scheduler
             .core(caller)
             .expect("current thread context exists")
-            .regs[1];
-        let result = if self.kernel_objects.thread_id(handle, caller).is_some() {
-            RESULT_INVALID_ENUM
-        } else {
-            RESULT_INVALID_HANDLE
+            .regs;
+        let handle = registers[1];
+        let Some(thread) = self.kernel_objects.thread_id(handle, caller) else {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
         };
-        self.write_svc_result(caller, result)
+        if registers[2] != 0x1_0000 {
+            return self.write_svc_result(caller, RESULT_INVALID_ENUM);
+        }
+        let Some(tls_address) = self
+            .scheduler
+            .core(thread)
+            .map(|core| core.cp15().tpidruro())
+        else {
+            return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
+        };
+
+        if let Some(core) = self.scheduler.core_mut(caller) {
+            core.regs[1] = tls_address;
+            core.regs[2] = 0;
+        }
+        self.write_svc_result(caller, 0)
     }
 
     /// Handles GetProcessInfo using r1 = process handle and r2 = information type.
@@ -8087,39 +8101,64 @@ mod tests {
     }
 
     #[test]
-    fn get_thread_info_svc_matches_kernel_handle_type_checks() {
+    fn get_thread_info_svc_returns_tls_base_and_validates_handles_and_types() {
         let mut session = test_session();
         let target = session
             .scheduler
             .create_thread(0x0010_0020, 0, 0x0020_2000, 0x30, 0)
             .unwrap();
         let thread_handle = session.kernel_objects.insert_thread(target).unwrap();
+        let target_tls = 0x1234_5000;
+        session
+            .scheduler
+            .core_mut(target)
+            .unwrap()
+            .cp15_mut()
+            .set_tpidruro(target_tls);
         let event = session
             .kernel_objects
             .insert_event(EventResetType::Sticky)
             .unwrap();
 
-        // A real thread handle always yields InvalidEnum, regardless of type.
+        // Information type 0x10000 returns the target thread's TLS base in r1:r2.
         {
             let main = session.scheduler.core_mut(MAIN_THREAD_ID).unwrap();
             main.regs[0] = 0xDEAD_BEEF;
             main.regs[1] = thread_handle;
-            main.regs[2] = 0xFFFF;
+            main.regs[2] = 0x1_0000;
         }
         assert!(matches!(
             session.dispatch_svc(SVC_GET_THREAD_INFO),
             SvcRunDisposition::Resume
         ));
-        assert_eq!(
-            session.scheduler.core(MAIN_THREAD_ID).unwrap().regs[0],
-            RESULT_INVALID_ENUM
-        );
+        let registers = session.scheduler.core(MAIN_THREAD_ID).unwrap().regs;
+        assert_eq!(registers[0], 0);
+        assert_eq!(registers[1], target_tls);
+        assert_eq!(registers[2], 0);
 
-        // The current-thread pseudo-handle is also a thread handle.
+        // The current-thread pseudo-handle returns the selected thread's own TLS.
+        let current_tls = session
+            .scheduler
+            .core(MAIN_THREAD_ID)
+            .unwrap()
+            .cp15()
+            .tpidruro();
         {
             let main = session.scheduler.core_mut(MAIN_THREAD_ID).unwrap();
             main.regs[1] = CURRENT_THREAD_HANDLE;
-            main.regs[2] = 0;
+            main.regs[2] = 0x1_0000;
+        }
+        session.dispatch_svc(SVC_GET_THREAD_INFO);
+        let registers = session.scheduler.core(MAIN_THREAD_ID).unwrap().regs;
+        assert_eq!(registers[0], 0);
+        assert_eq!(registers[1], current_tls);
+        assert_eq!(registers[2], 0);
+
+        // A valid thread handle with an unsupported information type is InvalidEnum.
+        {
+            let main = session.scheduler.core_mut(MAIN_THREAD_ID).unwrap();
+            main.regs[1] = thread_handle;
+            main.regs[2] = 0xFFFF;
         }
         session.dispatch_svc(SVC_GET_THREAD_INFO);
         assert_eq!(
@@ -8127,10 +8166,11 @@ mod tests {
             RESULT_INVALID_ENUM
         );
 
-        // Non-thread objects, the process pseudo-handle and invalid handles
-        // all take the kernel's InvalidHandle path.
+        // Non-thread objects, the process pseudo-handle and invalid handles are InvalidHandle.
         for handle in [event, CURRENT_PROCESS_HANDLE, 0xDEAD_BEEF] {
-            session.scheduler.core_mut(MAIN_THREAD_ID).unwrap().regs[1] = handle;
+            let main = session.scheduler.core_mut(MAIN_THREAD_ID).unwrap();
+            main.regs[1] = handle;
+            main.regs[2] = 0x1_0000;
             session.dispatch_svc(SVC_GET_THREAD_INFO);
             assert_eq!(
                 session.scheduler.core(MAIN_THREAD_ID).unwrap().regs[0],
