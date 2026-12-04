@@ -134,8 +134,7 @@ fn inspect_ncsd_game_identity<R: Read + Seek>(reader: &mut R) -> Result<Option<G
 }
 
 /// DSP:LoadComponent invalid component (NotAuthorized, DSP module, InvalidArgument, Permanent).
-const RESULT_DSP_INVALID_COMPONENT: u32 =
-    (27 << 27) | (7 << 21) | (41 << 10) | 1002;
+const RESULT_DSP_INVALID_COMPONENT: u32 = (27 << 27) | (7 << 21) | (41 << 10) | 1002;
 
 const GSP_BUSY_MEMORY_FILL: u8 = 1 << 0;
 const GSP_BUSY_DISPLAY_TRANSFER: u8 = 1 << 1;
@@ -15698,7 +15697,7 @@ mod tests {
         );
         assert_eq!(
             system.unhandled_requests(),
-            vec!["am:u command 0x00010000".to_string()]
+            vec!["am:u command 0x00010040".to_string()]
         );
     }
 
