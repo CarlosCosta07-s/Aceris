@@ -680,6 +680,35 @@ impl PicaFragmentRasterizer {
                         .map_err(PicaFragmentRasterError::Fragment)
                 };
 
+                // Match Azahar's current GAS fallback: evaluate TEV and alpha test,
+                // then emit a transparent pixel and return before shadow/depth/
+                // blending operations. This keeps the draw alive without claiming
+                // that the actual volumetric gas effect is emulated.
+                if pipeline.gas_mode() {
+                    let source = shade_fragment()?;
+                    if pipeline.alpha_test_enabled()
+                        && !pipeline
+                            .alpha_test_passes(source)
+                            .map_err(PicaFragmentRasterError::FragmentOutput)?
+                    {
+                        report.alpha_rejected_pixels =
+                            report.alpha_rejected_pixels.saturating_add(1);
+                        continue;
+                    }
+
+                    let color_offset = pixel_index * 4;
+                    let mut transparent = [0u8; 4];
+                    for (channel, enabled) in state.color_write_mask.iter().copied().enumerate() {
+                        if !enabled {
+                            transparent[channel] = self.color[color_offset + channel];
+                        }
+                    }
+                    self.color[color_offset..color_offset + 4]
+                        .copy_from_slice(&self.format.quantize(transparent));
+                    report.shaded_pixels = report.shaded_pixels.saturating_add(1);
+                    continue;
+                }
+
                 // Shadow fragment operation: TEV green is the shadow intensity
                 // and the pixel is written in the shadow-map layout instead of
                 // going through alpha/stencil/depth tests and blending.
@@ -1340,6 +1369,37 @@ mod tests {
         ]);
         rasterizer.draw(&nearer, &pipeline, &memory, state).unwrap();
         assert_eq!(rasterizer.color_at(1, 6).unwrap()[0], 128);
+    }
+
+    #[test]
+    fn gas_mode_uses_transparent_fragment_fallback_without_depth_or_blend_writes() {
+        let mut pica = super::super::Pica200::new();
+        configure_tev(&mut pica);
+        pica.write_register(REG_TEXENV_UPDATE_BUFFER, 7).unwrap();
+        let pipeline = pica.fragment_pipeline().unwrap();
+
+        let target =
+            PicaRenderTargetConfig::from_registers(VRAM_BASE >> 3, 2, 0, 8 | (7 << 12) | (1 << 24))
+                .unwrap();
+        let memory = GpuPhysicalMemory::new();
+        let mut rasterizer =
+            PicaFragmentRasterizer::from_render_target(target, &memory, 1.0).unwrap();
+        rasterizer.clear([255, 80, 40, 255], 1.0).unwrap();
+
+        let shaded = draw([
+            fragment_vertex([-1.0, -1.0, -0.5, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            fragment_vertex([1.0, -1.0, -0.5, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            fragment_vertex([-1.0, 1.0, -0.5, 1.0], [1.0, 0.0, 0.0, 1.0]),
+        ]);
+        let state = PicaFragmentRasterState::new(
+            Matrix4::identity(),
+            Viewport::new(0.0, 0.0, 8.0, 8.0).unwrap(),
+        );
+
+        let report = rasterizer.draw(&shaded, &pipeline, &memory, state).unwrap();
+        assert!(report.shaded_pixels > 0);
+        assert_eq!(rasterizer.color_at(1, 6), Some([0, 0, 0, 0]));
+        assert_eq!(rasterizer.depth_buffer()[6 * 8 + 1], 1.0);
     }
 
     #[test]
