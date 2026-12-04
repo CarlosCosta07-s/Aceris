@@ -84,6 +84,18 @@ cargo run --release -p aceris-core --example benchmark -- "D:\Jogos\Super Mario 
 Remove-Item Env:ACERIS_TRACE_SVC
 ```
 
+O benchmark agora imprime ao final a lista ordenada de solicitações HLE/serviço
+não tratadas; se a execução falhar, a mesma lista é anexada ao contexto do erro.
+Isso inclui causas já registradas por `srv:GetServiceHandle`, como ausência de
+`RegisterClient`, ACL do NCCH negada, nome inválido ou falha ao criar o handle.
+O trace `ACERIS_TRACE_SVC=1` continua necessário para inspecionar a sequência
+bruta de mensagens IPC e identificar a primeira chamada do serviço DSP.
+
+A lista vazia significa apenas que nenhuma solicitação entrou nos coletores de
+diagnóstico existentes; não comprova que `Sound.init`, o DSP ou o áudio estejam
+funcionando. Preserve o relatório completo junto com o PC/CPSR e os primeiros
+eventos do trace ao comparar uma execução antes/depois de uma alteração.
+
 A falha observada foi `invalid memory access at 0x08007FF8`, no PC `0x001D8C1C`, com SP `0x08008000`. A instrução nesse PC é `push {r4, lr}`, que tenta gravar em SP−8. O relatório registrou 0 KiB de heap de aplicação mapeado. Antes disso, o guest chama SVCs `0x38`–`0x3A` (consultas ResourceLimit sem handler no despacho atual), tenta `ControlMemory` em `0x08000000` com tamanho zero e recebe `0xD8E007F1`. A tabela pública documenta os SVCs ResourceLimit e Break; o mapa público descreve `0x08000000` como heap mapeado por ControlMemory: [SVC](https://www.3dbrew.org/wiki/SVC), [Memory layout](https://www.3dbrew.org/wiki/Memory_layout), [Memory Management](https://www.3dbrew.org/wiki/Memory_Management).
 A leitura estática do bootstrap em `0x001D7608` fechou a ligação: os dois buffers de saída de 64 bits são inicializados com zero; o guest chama `0x39` e `0x3A` para o mesmo tipo de recurso, mas como não há handlers os buffers não são escritos. O código então subtrai uso atual de limite e obtém zero. O `0x38` também deixa `r1=0xFFFF8001` inalterado, de modo que as consultas e o `CloseHandle` seguintes recebem o pseudo-handle do processo, não um ResourceLimit handle válido. Isso explica por que o `ControlMemory` observado recebe tamanho zero; os valores corretos de ResourceLimit ainda precisam ser implementados conforme o contrato guest/kernel, não substituídos por constantes arbitrárias.
 
