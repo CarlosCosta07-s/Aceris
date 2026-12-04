@@ -734,3 +734,40 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 **Regressão adicionada:** `decodes_guest_depth_transform_enable_and_z_w_modes` cobre a transformação desabilitada, habilitada e novamente desabilitada, além da seleção independente entre W-buffer e Z-buffer.
 
 **Limites:** a regressão é sintética. Ainda é necessário comparar cenas com transformação ativa/inativa em hardware 3DS e validar o comportamento em títulos reais; isso não conclui o rasterizador PICA nem o backend GPU host.
+
+
+## 8. Auditoria de referência do Azahar — 04/12/2026
+
+**Referência:** [Project Azahar](https://github.com/azahar-emu/azahar), branch `master`, revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`.
+
+**Licenças identificadas nos arquivos consultados:** o arquivo `LICENSE.txt` na raiz declara GNU GPL versão 3. Os cabeçalhos de `src/audio_core/csnd.cpp`, `src/core/hle/service/csnd/csnd_snd.cpp` e `src/audio_core/dsp_interface.cpp` indicam GPLv3. Os cabeçalhos de `src/video_core/pica/regs_lighting.h` e `src/video_core/pica/regs_pipeline.h` indicam GPLv2. As conclusões abaixo são registros técnicos; nenhum código-fonte foi copiado para o Aceris.
+
+### 8.1 CSND
+
+A inspeção de `src/audio_core/csnd.cpp` e `src/core/hle/service/csnd/csnd_snd.cpp` confirma os seguintes alvos de comportamento para o modelo CSND:
+
+- 32 canais de áudio e dois canais de captura.
+- Reprodução PCM8, PCM16 e IMA-ADPCM; o caminho PSG square/noise permanece sem síntese no Azahar consultado.
+- O período mínimo modelado para o timer é `0x42`; cada amostra de saída corresponde a 2.048 ticks do timer de canal.
+- O volume máximo é `0x8000` em ponto fixo 1.15.
+- A rampa usa 40 incrementos. O serviço agenda quatro atualizações separadas por 200 µs e fecha o ciclo em 1.666 µs; o intervalo após a quarta atualização é, portanto, 1.066 µs.
+- O estado IMA-ADPCM, o endereço/limite do bloco, o loop, a interpolação e o estado de hold precisam permanecer consistentes ao iniciar, pausar, finalizar ou reiniciar um canal.
+- A captura continua sem implementação funcional nessa referência e não deve ser considerada concluída no Aceris apenas porque a estrutura de controle está modelada.
+
+O Aceris implementa esses comportamentos em Rust. O agendamento de fade foi ajustado para preservar intervalos fracionários de amostra entre chamadas de renderização e recebeu um teste próprio para os três intervalos curtos e a espera até o tick de 1.666 µs. Ainda requer validação comparativa em hardware 3DS.
+
+### 8.2 Mistura DSP e CSND
+
+`src/audio_core/dsp_interface.cpp` documenta o modelo de duas linhas de áudio do console: DSP e CSND são produzidos separadamente e combinados na saída. A referência também evidencia a importância de sincronizar as duas cadências, limitar o backlog e evitar que áudio antigo permaneça atrasado durante pausas ou stalls.
+
+No Aceris, `System::take_audio_samples` já combina os buffers DSP/CSND, e o ciclo de frame avança o CSND pelo tempo virtual. Permanecem necessários ensaios com áudio contínuo, divergência de relógios, pause/resume, fila cheia e simultaneidade entre os dois produtores. O mecanismo do Azahar orienta os casos a verificar, não determina por si só a solução interna do Aceris.
+
+### 8.3 PICA200: registradores de iluminação e pipeline
+
+A revisão dos arquivos `regs_lighting.h` e `regs_pipeline.h` fornece uma lista de referência para validar os campos de registradores de iluminação, configuração de LUT, seleção de fontes de luz, atributos de vértice, formatos, índices, topologia e gatilhos de desenho. Esses campos devem ser conferidos contra a descrição pública do hardware e contra os snapshots de registradores que o Aceris já implementa.
+
+A estrutura de um registrador ou a presença de um campo no Azahar não prova que todos os valores e efeitos estejam corretamente compreendidos. Cada grupo deve ganhar testes de codificação/decodificação, casos reservados, efeitos sobre o pipeline e cenas determinísticas próprias.
+
+### 8.4 Limite da referência
+
+A implementação do Azahar também contém simplificações e recursos não emulados. A ausência de síntese PSG e de captura no CSND é explicitamente indicada nos arquivos consultados. Portanto, paridade com o Azahar deve ser distinguida de precisão integral do hardware; itens que não existam ou estejam incompletos nessa referência precisam de documentação do 3DS, investigação adicional e testes próprios.
