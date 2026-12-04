@@ -18060,6 +18060,60 @@ mod tests {
     }
 
     #[test]
+    fn csnd_waits_for_two_idle_audio_callbacks_before_standalone_output() {
+        let mut system = System::new();
+        system.queue_csnd_samples(vec![100; 320], 160);
+
+        let mut output = Vec::new();
+        system.take_audio_samples(&mut output);
+        assert!(output.is_empty(), "one idle callback remains buffered");
+        assert_eq!(system.csnd_audio.output.len(), 320);
+        assert_eq!(system.csnd_audio.csnd_frames_without_dsp, 1);
+
+        system.queue_csnd_samples(vec![200; 320], 160);
+        system.take_audio_samples(&mut output);
+        assert_eq!(output.len(), 640);
+        assert!(output[..320].iter().all(|sample| *sample == 100));
+        assert!(output[320..].iter().all(|sample| *sample == 200));
+        assert!(system.csnd_audio.output.is_empty());
+        assert_eq!(system.csnd_audio.csnd_frames_without_dsp, 2);
+    }
+
+    #[test]
+    fn dsp_output_mixes_pending_csnd_even_after_dsp_shutdown() {
+        let mut system = System::new();
+        let mut dsp = crate::dsp::Dsp::new().unwrap();
+        assert!(dsp.write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0]));
+        dsp.mix_frame(&system.physical_memory);
+        assert!(!dsp.write_pipe(crate::dsp::AUDIO_PIPE, &[1, 0, 0, 0]));
+        assert!(!dsp.is_running());
+        system.dsp.engine = Some(dsp);
+
+        system.queue_csnd_samples(vec![300; 320], 160);
+        system.flush_dsp_audio_samples();
+
+        let mut output = Vec::new();
+        system.take_audio_samples(&mut output);
+        assert_eq!(output.len(), 320);
+        assert!(output.iter().all(|sample| *sample == 300));
+        assert!(system.csnd_audio.output.is_empty());
+        assert_eq!(system.csnd_audio.dsp_samples_since_csnd_frame, 160);
+    }
+
+    #[test]
+    fn csnd_callback_waits_for_complete_160_sample_frames() {
+        let mut system = System::new();
+        system.queue_csnd_samples(vec![50; 158 * 2], 158);
+        assert_eq!(system.csnd_audio.csnd_frames_without_dsp, 0);
+        assert_eq!(system.csnd_audio.csnd_callback_pending_frames, 158);
+
+        system.queue_csnd_samples(vec![50; 2 * 2], 2);
+        assert_eq!(system.csnd_audio.csnd_frames_without_dsp, 1);
+        assert_eq!(system.csnd_audio.csnd_callback_pending_frames, 0);
+        assert_eq!(system.csnd_audio.output.len(), 320);
+    }
+
+    #[test]
     fn hid_user_rejects_unknown_commands() {
         let mut system = System::new();
         system
