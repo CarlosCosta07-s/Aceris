@@ -320,6 +320,18 @@ impl Pica200 {
         program: &PicaVertexShaderProgram,
         shader_entry: usize,
     ) -> Result<PicaShadedDraw, PicaDrawExecError> {
+        if request.primitive_mode == super::draw::PicaPrimitiveMode::GeometryPrimitive {
+            let geometry_program = self.geometry_shader_program();
+            return self.shade_geometry_draw(
+                request,
+                memory,
+                resolved_physical_byte_base,
+                program,
+                &geometry_program,
+                shader_entry,
+            );
+        }
+
         let triangles = request.assemble_triangles()?;
         let vertex_count = request.vertex_count as usize;
         let offset = request.raw_vertex_offset as i32;
@@ -1377,18 +1389,74 @@ mod tests {
     }
 
     #[test]
-    fn geometry_primitives_are_rejected_before_any_fetch() {
+    fn registered_draw_entrypoint_routes_geometry_primitives_through_the_gsh() {
         let mut gpu = gpu_with_byte_vertices();
+        gpu.write_register(crate::gpu::REG_USE_GEOMETRY_SHADER, 2)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_GS_UNIT_EXCLUSIVE_CONFIGURATION, 1)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_GS_CONFIG, 0).unwrap();
+        gpu.write_register(crate::gpu::REG_VSH_OUTMAP_TOTAL1, 0)
+            .unwrap();
+        gpu.write_register(REG_VSH_OUTMAP_MASK, 1).unwrap();
+
+        // The point-mode GSH receives three attributes and routes them to v0-v2.
+        gpu.write_register(
+            crate::gpu::REG_GSH_INPUTBUFFER_CONFIG,
+            2 | (0x08 << 24),
+        )
+        .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_ENTRYPOINT, 0)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_ATTRIBUTES_PERMUTATION_LOW, 0x210)
+            .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_OUTMAP_MASK, 1)
+            .unwrap();
+
+        let set_emit = |vertex_id: u32, primitive_emit: bool| {
+            (0x2B << 26) | (u32::from(primitive_emit) << 23) | (vertex_id << 24)
+        };
+        let geometry_code = [
+            0x13 << 26,
+            set_emit(0, false),
+            0x2A << 26,
+            (0x13 << 26) | (1 << 12),
+            set_emit(1, false),
+            0x2A << 26,
+            (0x13 << 26) | (2 << 12),
+            set_emit(2, true),
+            0x2A << 26,
+            END,
+        ];
+        gpu.write_register(crate::gpu::REG_GSH_CODETRANSFER_INDEX, 0)
+            .unwrap();
+        for word in geometry_code {
+            gpu.write_register(crate::gpu::REG_GSH_CODETRANSFER_DATA0, word)
+                .unwrap();
+        }
+        gpu.write_register(crate::gpu::REG_GSH_OPDESCS_INDEX, 0)
+            .unwrap();
+        gpu.write_register(
+            crate::gpu::REG_GSH_OPDESCS_DATA0,
+            FULL_IDENTITY_DESCRIPTOR,
+        )
+        .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_CODETRANSFER_END, 1)
+            .unwrap();
+
         gpu.write_register(REG_PRIMITIVE_CONFIG, 0x300).unwrap();
         let request = draw_arrays(&mut gpu, 3);
-        let program = gpu.vertex_shader_program();
+        let memory = memory_with(&[10, 20, 30], None);
+        let vertex_program = gpu.vertex_shader_program();
 
-        assert_eq!(
-            gpu.shade_draw(&request, &GpuPhysicalMemory::new(), BASE, &program, 0),
-            Err(PicaDrawExecError::Draw(
-                PicaDrawError::GeometryPrimitiveUnsupported
-            ))
-        );
+        // This is the same public entrypoint used by PicaFragmentRenderSession.
+        let draw = gpu
+            .shade_draw_at_registered_entrypoint(&request, &memory, BASE, &vertex_program)
+            .unwrap();
+
+        assert_eq!(draw.triangles, vec![[0, 1, 2]]);
+        assert_eq!(o0_x(&draw), vec![10.0, 20.0, 30.0]);
+        assert!(draw.executed_instructions > 6);
     }
 
     fn geometry_program_for_three_points() -> PicaGeometryShaderProgram {
