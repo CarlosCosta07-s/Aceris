@@ -631,8 +631,7 @@ impl DelayEffect {
             return;
         }
 
-        let requested = usize::from(read_u16(bank, offset + 12))
-            .saturating_mul(SAMPLES_PER_FRAME);
+        let requested = usize::from(read_u16(bank, offset + 12)).saturating_mul(SAMPLES_PER_FRAME);
         if requested == 0 {
             self.reset();
             return;
@@ -670,8 +669,7 @@ impl DelayEffect {
                 let output = self.b * self.last_output[channel] + self.a * delayed;
                 self.delay_output[position][channel] = input - self.g * output;
                 self.last_output[channel] = output;
-                channels[channel] =
-                    output.clamp(i32::MIN as f32, i32::MAX as f32) as i32 as f32;
+                channels[channel] = output.clamp(i32::MIN as f32, i32::MAX as f32) as i32 as f32;
             }
         }
         self.delay_position = (self.delay_position + SAMPLES_PER_FRAME) % samples;
@@ -1126,7 +1124,8 @@ impl Dsp {
                 for channel in 0..4 {
                     for sample in 0..SAMPLES_PER_FRAME {
                         let offset = OFF_INTERMEDIATE_MIX_SAMPLES
-                            + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample) * 4;
+                            + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample)
+                                * 4;
                         buses[mix + 1][sample][channel] =
                             read_u32(&read_bank, offset) as i32 as f32;
                     }
@@ -1167,9 +1166,9 @@ impl Dsp {
                 for sample in 0..SAMPLES_PER_FRAME {
                     let offset = OFF_INTERMEDIATE_MIX_SAMPLES
                         + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample) * 4;
-                    let value =
-                        source_buses[mix + 1][sample][channel].clamp(i32::MIN as f32, i32::MAX as f32)
-                            as i32;
+                    let value = source_buses[mix + 1][sample][channel]
+                        .clamp(i32::MIN as f32, i32::MAX as f32)
+                        as i32;
                     write_u32(&mut write_bank, offset, value as u32);
                 }
             }
@@ -1191,8 +1190,7 @@ impl Dsp {
                 .copy_from_slice(&source.last_buffer_id.to_le_bytes());
             source.buffer_finished = false;
         }
-        write_bank[OFF_DSP_STATUS + 2..OFF_DSP_STATUS + 4]
-            .copy_from_slice(&0u16.to_le_bytes());
+        write_bank[OFF_DSP_STATUS + 2..OFF_DSP_STATUS + 4].copy_from_slice(&0u16.to_le_bytes());
 
         let _ = self.ram.write_bytes(read_base, &read_bank);
         let _ = self.ram.write_bytes(write_base, &write_bank);
@@ -1699,12 +1697,20 @@ mod tests {
         put_f32(&dsp, 0, voice + 0x08, 0.0);
         put_f32(&dsp, 0, voice + 0x14, 1.0);
         put_f32(&dsp, 0, voice + 0x18, 1.0);
-        put_u32(&dsp, 0, voice, (1 << 0) | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 26) | (1 << 30));
+        put_u32(
+            &dsp,
+            0,
+            voice,
+            (1 << 0) | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 26) | (1 << 30),
+        );
 
         assert_eq!(dsp.mix_frame(&physical), 1);
         assert_eq!(final_samples(&dsp, 1)[0], 0, "AUX return starts empty");
         let first_aux_sample = get(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 4);
-        assert_eq!(i32::from_le_bytes(first_aux_sample.try_into().unwrap()), 1000);
+        assert_eq!(
+            i32::from_le_bytes(first_aux_sample.try_into().unwrap()),
+            1000
+        );
 
         // The application post-processes the returned AUX samples and
         // publishes the output bank as the next input bank.
