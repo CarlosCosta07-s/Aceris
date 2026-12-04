@@ -72,25 +72,25 @@ impl std::fmt::Display for DspFirmwareError {
         match self {
             Self::Truncated => {
                 formatter.write_str("DSP1 component is shorter than its fixed header")
-            },
+            }
             Self::InvalidMagic => formatter.write_str("DSP1 component has an invalid magic"),
             Self::InvalidDeclaredSize => formatter.write_str("DSP1 component size is invalid"),
             Self::InvalidSegmentCount => {
                 formatter.write_str("DSP1 segment count is outside 1..=10")
-            },
+            }
             Self::InvalidSegmentSourceRange { index } => {
                 write!(formatter, "DSP1 segment {index} exceeds the component")
-            },
+            }
             Self::InvalidSegmentDestination { index } => write!(
                 formatter,
                 "DSP1 segment {index} has an invalid DSP word address"
             ),
             Self::InvalidSegmentType(kind) => {
                 write!(formatter, "DSP1 segment has unsupported memory type {kind}")
-            },
+            }
             Self::SegmentHashMismatch { index } => {
                 write!(formatter, "DSP1 segment {index} SHA-256 mismatch")
-            },
+            }
         }
     }
 }
@@ -153,7 +153,7 @@ fn validate_dsp_firmware_component(bytes: &[u8]) -> Result<(), DspFirmwareError>
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
         let actual_hash =
             crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&bytes[start..end])
-            .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
+                .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
         if &bytes[record + 16..record + 48] != actual_hash.as_slice() {
             return Err(DspFirmwareError::SegmentHashMismatch { index: index as u8 });
         }
@@ -1976,7 +1976,10 @@ mod tests {
         let mut firmware = dsp_firmware_fixture();
         firmware.resize(DSP_FIRMWARE_MAX_SIZE, 0);
         firmware[0x104..0x108].copy_from_slice(&(DSP_FIRMWARE_MAX_SIZE as u32).to_le_bytes());
-        assert_eq!(dsp.load_component(&firmware, 1, 1), Err(DspFirmwareError::InvalidDeclaredSize));
+        assert_eq!(
+            dsp.load_component(&firmware, 1, 1),
+            Err(DspFirmwareError::InvalidDeclaredSize)
+        );
     }
 
     #[test]
