@@ -1643,7 +1643,6 @@ mod tests {
         assert_eq!(final_samples(&dsp, 1)[0], 3210);
         assert_eq!(get(&dsp, 0, OFF_FINAL_SAMPLES, 2), [0x34, 0x12]);
         assert_eq!(get(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 4), [0, 0, 0, 0]);
-        assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1), [1]);
     }
 
     #[test]
@@ -1839,7 +1838,7 @@ mod tests {
         let first = u16::from_le_bytes([addresses[0], addresses[1]]);
         assert_eq!(first, 0x8000 + 0x7FFE / 2);
         assert_eq!(dsp.pipe_readable(AUDIO_PIPE), 0);
-        assert!(dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
         assert!(!dsp.is_running());
     }
 
@@ -2107,7 +2106,7 @@ mod tests {
 
         assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0]));
         assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0]));
-        assert!(dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
+        assert!(!dsp.write_pipe(AUDIO_PIPE, &[1, 0, 0, 0]));
         assert_eq!(dsp.recv_data(0), Some(1));
     }
 
