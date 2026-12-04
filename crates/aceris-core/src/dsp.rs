@@ -70,14 +70,27 @@ pub enum DspFirmwareError {
 impl std::fmt::Display for DspFirmwareError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Truncated => formatter.write_str("DSP1 component is shorter than its fixed header"),
+            Self::Truncated => {
+                formatter.write_str("DSP1 component is shorter than its fixed header")
+            },
             Self::InvalidMagic => formatter.write_str("DSP1 component has an invalid magic"),
             Self::InvalidDeclaredSize => formatter.write_str("DSP1 component size is invalid"),
-            Self::InvalidSegmentCount => formatter.write_str("DSP1 segment count is outside 1..=10"),
-            Self::InvalidSegmentSourceRange { index } => write!(formatter, "DSP1 segment {index} exceeds the component"),
-            Self::InvalidSegmentDestination { index } => write!(formatter, "DSP1 segment {index} has an invalid DSP word address"),
-            Self::InvalidSegmentType(kind) => write!(formatter, "DSP1 segment has unsupported memory type {kind}"),
-            Self::SegmentHashMismatch { index } => write!(formatter, "DSP1 segment {index} SHA-256 mismatch"),
+            Self::InvalidSegmentCount => {
+                formatter.write_str("DSP1 segment count is outside 1..=10")
+            },
+            Self::InvalidSegmentSourceRange { index } => {
+                write!(formatter, "DSP1 segment {index} exceeds the component")
+            },
+            Self::InvalidSegmentDestination { index } => write!(
+                formatter,
+                "DSP1 segment {index} has an invalid DSP word address"
+            ),
+            Self::InvalidSegmentType(kind) => {
+                write!(formatter, "DSP1 segment has unsupported memory type {kind}")
+            },
+            Self::SegmentHashMismatch { index } => {
+                write!(formatter, "DSP1 segment {index} SHA-256 mismatch")
+            },
         }
     }
 }
@@ -85,7 +98,12 @@ impl std::fmt::Display for DspFirmwareError {
 impl std::error::Error for DspFirmwareError {}
 
 fn dsp_firmware_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }
 
 /// Applies the DSP service's DSP1 structural and segment-digest checks.
@@ -120,7 +138,11 @@ fn validate_dsp_firmware_component(bytes: &[u8]) -> Result<(), DspFirmwareError>
         if memory_type > 3 {
             return Err(DspFirmwareError::InvalidSegmentType(memory_type));
         }
-        let address_limit = if memory_type == 0 { 0x20_000u64 } else { 0x10_000u64 };
+        let address_limit = if memory_type == 0 {
+            0x20_000u64
+        } else {
+            0x10_000u64
+        };
         let end_words = u64::from(address_words).saturating_add(size_bytes / 2);
         if u64::from(address_words) >= address_limit || end_words > address_limit {
             return Err(DspFirmwareError::InvalidSegmentDestination { index: index as u8 });
@@ -129,7 +151,8 @@ fn validate_dsp_firmware_component(bytes: &[u8]) -> Result<(), DspFirmwareError>
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
         let end = usize::try_from(file_offset + size_bytes)
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
-        let actual_hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&bytes[start..end])
+        let actual_hash =
+            crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&bytes[start..end])
             .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
         if &bytes[record + 16..record + 48] != actual_hash.as_slice() {
             return Err(DspFirmwareError::SegmentHashMismatch { index: index as u8 });
@@ -1946,7 +1969,10 @@ mod tests {
         let mut firmware = dsp_firmware_fixture();
         let declared = (firmware.len() as u32) - 1;
         firmware[0x104..0x108].copy_from_slice(&declared.to_le_bytes());
-        assert_eq!(dsp.load_component(&firmware, 1, 1), Err(DspFirmwareError::InvalidDeclaredSize));
+        assert_eq!(
+            dsp.load_component(&firmware, 1, 1),
+            Err(DspFirmwareError::InvalidDeclaredSize)
+        );
         let mut firmware = dsp_firmware_fixture();
         firmware.resize(DSP_FIRMWARE_MAX_SIZE, 0);
         firmware[0x104..0x108].copy_from_slice(&(DSP_FIRMWARE_MAX_SIZE as u32).to_le_bytes());
