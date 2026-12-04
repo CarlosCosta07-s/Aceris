@@ -202,6 +202,8 @@ pub struct PicaFragmentVaryings {
     /// Screen-derivative LOD per texture unit; `Some` takes precedence over
     /// `minifying` and selects mip levels through `PicaTextureUnit::sample_lod`.
     pub texture_lod: [Option<f32>; 3],
+    /// Screen-derivative LOD for procedural texture unit 3.
+    pub procedural_texture_lod: Option<f32>,
 }
 
 impl Default for PicaFragmentVaryings {
@@ -216,6 +218,7 @@ impl Default for PicaFragmentVaryings {
             view: [0.0, 0.0, 1.0],
             minifying: [false; 3],
             texture_lod: [None; 3],
+            procedural_texture_lod: None,
         }
     }
 }
@@ -460,8 +463,7 @@ impl PicaFragmentPipeline {
 
     /// Evaluates one fragment after texture fetch, using the captured draw state.
     ///
-    /// Texture unit 3 uses the captured procedural generator when enabled.
-    /// Unsupported mipmap filters, non-zero bias and reserved modes fail explicitly.
+    /// Texture unit 3 uses the captured procedural generator and its interpolated LOD.
     pub fn shade_fragment(
         &self,
         memory: &GpuPhysicalMemory,
@@ -532,7 +534,10 @@ impl PicaFragmentPipeline {
 
         if let Some(procedural_texture) = &self.procedural_texture {
             inputs.textures[3] = procedural_texture
-                .sample(&varyings.texture_coordinates)
+                .sample_with_lod(
+                    &varyings.texture_coordinates,
+                    varyings.procedural_texture_lod,
+                )
                 .map_err(PicaFragmentPipelineError::ProceduralTexture)?;
         }
 
@@ -630,6 +635,13 @@ impl PicaFragmentPipeline {
                             Some(if lod < LOD_EPSILON { 0.0 } else { lod });
                     }
                 }
+            }
+            if let Some(procedural_texture) = &self.procedural_texture {
+                varyings.procedural_texture_lod = procedural_texture.lod_from_derivatives(
+                    &varyings.texture_coordinates,
+                    &dx.texture_coordinates,
+                    &dy.texture_coordinates,
+                );
             }
         }
         self.shade_fragment(memory, &varyings)
@@ -918,6 +930,7 @@ fn interpolate_triangle_varyings(
         ],
         minifying,
         texture_lod: [None; 3],
+        procedural_texture_lod: None,
     };
     Ok(varyings)
 }
