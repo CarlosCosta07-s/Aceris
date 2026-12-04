@@ -1103,9 +1103,9 @@ mod tests {
         // ShadowCube, nearest sampling; each face stores a distinct density.
         pica.write_register(0x083, 4 << 28).unwrap();
         pica.write_register(0x08B, 0).unwrap();
-        for face in 0..6u32 {
-            let address = VRAM_BASE + face * 8 * 8 * 4;
-            pica.write_register(0x085 + face as u16, address >> 3).unwrap();
+        for face in 1..6u32 {
+            let face_address = ((VRAM_BASE >> 3) + face * 32) & 0x003F_FFFF;
+            pica.write_register(0x085 + face as u16, face_address).unwrap();
         }
         configure_tev(&mut pica, PicaTevSource::Texture0);
 
