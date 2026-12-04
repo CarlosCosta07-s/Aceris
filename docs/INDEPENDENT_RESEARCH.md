@@ -809,3 +809,16 @@ O Aceris passou a capturar a unidade de textura selecionada, encaminhar seu RGBA
 **Testes próprios adicionados:** seleção de nível por offset, interpolação entre níveis, faixa min/max do LOD, estimativa de LOD a partir de derivatives e integração do resultado pelo pipeline TEV. Esses testes são evidência sintética E3; ainda falta comparação de imagens com hardware 3DS e confirmação visual em jogos que usem a textura procedural com mipmapping.
 
 **Limite importante:** o Azahar não é uma referência de confirmação física para esse comportamento. O software renderer consultado não implementa mipmapping; a implementação do Aceris segue o comportamento observável do shader OpenGL de referência e precisa de validação independente em hardware.
+
+
+### 8.7 GAS volumétrico PICA200 — limite de evidência
+
+**Referências consultadas em 04/12/2026:**
+
+- [3dbrew — GPU/Internal Registers](https://3dbrew.org/wiki/GPU/Internal_Registers), documentação independente E2: descreve os campos de `GAS_ATTENUATION`, `GAS_ACCMAX`, `GAS_ACCMAX_FEEDBACK`, `GAS_DELTAZ_DEPTH`, os parâmetros de iluminação planar/view e a LUT GAS de 16 entradas (metade RGB signed e metade RGB unsigned).
+- [Zitrus — PICA200](https://zitrus.gasinfinity.dev/docs/3ds/pica200/), documentação técnica independente E2: registra que ainda não há demonstração conhecida de renderização de objetos gasosos com as primitivas fornecidas pelo PICA200.
+- Azahar `src/video_core/shader/generator/glsl_fs_shader_gen.cpp`, revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998`, GPLv3 no cabeçalho: o modo Gas chama `WriteGas`, mas o próprio gerador declara a funcionalidade não implementada e encerra a geração do shader para esse caminho.
+
+**Conclusão:** os campos e registradores conhecidos são suficientes para testar o parser, FIFO, valores float/fixed e o estado de feedback — trabalho que o Aceris já possui parcialmente. Eles não definem, por si só, a função de densidade, a acumulação por pixel, a atenuação e a mistura final na ordem exata do hardware. Nem a referência Azahar nem a fonte técnica Zitrus fornecem atualmente uma implementação validada de ponta a ponta para completar essa etapa.
+
+**Diretriz:** manter GAS explicitamente incompleto; não simular um efeito visual arbitrário como se fosse compatível com o 3DS. O avanço deve vir de evidência adicional (descrição independente mais completa, experimento de hardware ou amostra guest reproduzível) e de testes próprios que distingam plain/depth density, comparação depth, feedback e LUT.
