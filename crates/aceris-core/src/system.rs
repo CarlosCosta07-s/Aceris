@@ -4938,9 +4938,8 @@ impl System {
     ///
     /// Command IDs and request/response words follow public DSP service
     /// documentation. LoadComponent validates the caller-supplied DSP1 image
-    /// and maps selected segments into the HLE DSP RAM; DSP instructions and
-    /// the RSA signature are not executed or authenticated. Unverified on
-    /// hardware and against retail games.
+    /// but the HLE neither executes its firmware nor maps its segments into
+    /// DSP RAM. The RSA signature is not authenticated.
     fn dispatch_dsp_request(&mut self, message: IpcMessage<'_>) -> Result<Vec<u32>> {
         let raw_header = message.header().raw();
         let command = raw_header & 0xFFFF_0000;
@@ -5169,18 +5168,6 @@ impl System {
                     return Ok(response);
                 }
 
-                let backing = self
-                    .dsp
-                    .engine
-                    .as_ref()
-                    .ok_or(Error::Unimplemented("DSP engine is unavailable"))?
-                    .ram()
-                    .clone();
-                let session = self
-                    .ncsd_session
-                    .as_mut()
-                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
-                session.invalidate_shared_backing_cache(&backing)?;
                 self.dsp.component_loaded = true;
                 let mut response = vec![0x0011_0082, 0, 1];
                 // Echo the component buffer's translation words.
@@ -17481,7 +17468,7 @@ mod tests {
     }
 
     #[test]
-    fn dsp_handshake_loads_component_signals_semaphore_and_tracks_events() {
+    fn dsp_handshake_validates_component_without_mapping_firmware_or_signaling_semaphore() {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
@@ -17541,19 +17528,17 @@ mod tests {
         );
         assert!(system.dsp.component_loaded);
 
-        // The loaded segment must be visible through the guest's mapped DSP RAM,
-        // not only through the host-side audio engine backing.
-        let mut guest_program = [0u8; 8];
+        // DSP HLE accepts the component but does not load firmware code into
+        // DSP RAM. The backing remains untouched until guest audio structures
+        // are written through the documented shared-memory protocol.
+        let mut guest_program = [0xFFu8; 8];
         system
             .ncsd_session
             .as_mut()
             .unwrap()
             .read_memory_bytes(crate::dsp::DSP_RAM_GUEST_BASE + 0x40, &mut guest_program)
             .unwrap();
-        assert_eq!(
-            guest_program,
-            [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]
-        );
+        assert_eq!(guest_program, [0; 8]);
 
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
         run_one_ipc_svc(&mut system);
