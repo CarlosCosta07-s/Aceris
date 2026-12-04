@@ -866,8 +866,9 @@ impl Dsp {
             sources: self.sources.clone(),
             master_volume: self.master_volume,
             aux_return_volume: self.aux_return_volume,
-            output_format: self.output_format,
             aux_bus_enable: self.aux_bus_enable,
+            delay_effects: self.delay_effects.clone(),
+            output_format: self.output_format,
         });
     }
 
