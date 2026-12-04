@@ -804,7 +804,7 @@ O Aceris passou a capturar a unidade de textura selecionada, encaminhar seu RGBA
 - Os modos mip-nearest selecionam o nível inteiro mais próximo. Os modos mip-linear fazem a amostragem nos dois níveis adjacentes e interpolam os resultados. O seletor nearest/linear continua governando a amostragem dentro de cada nível.
 - A unidade de alpha separado continua usando sua própria curva de mapeamento, sem passar pela LUT de cor RGB.
 
-**Implementação Aceris:** `PicaProceduralTextureSampler` agora captura o bias, estima LOD, seleciona níveis e respeita offsets e larguras por nível. `PicaFragmentVaryings` carrega o LOD procedural calculado pelo caminho de derivatives, e `PicaFragmentPipeline` o entrega ao sampler quando o rasterizador cobre pixels reais. Chamadas sem derivatives continuam selecionando o nível zero.
+**Implementação Aceris:** `PicaProceduralTextureSampler` agora captura o bias, estima LOD, seleciona níveis e respeita offsets e larguras por nível. `PicaFragmentVaryings` carrega o LOD procedural calculado pelo caminho de derivatives, e `PicaFragmentPipeline` o entrega ao sampler quando o rasterizador cobre pixels reais. Chamadas sem derivatives usam LOD bruto zero, ainda sujeito aos limites min/max programados.
 
 **Testes próprios adicionados:** seleção de nível por offset, interpolação entre níveis, faixa min/max do LOD, estimativa de LOD a partir de derivatives e integração do resultado pelo pipeline TEV. Esses testes são evidência sintética E3; ainda falta comparação de imagens com hardware 3DS e confirmação visual em jogos que usem a textura procedural com mipmapping.
 
