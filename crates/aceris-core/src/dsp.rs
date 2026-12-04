@@ -590,7 +590,10 @@ struct DspSleepSnapshot {
     sources: Vec<Source>,
     master_volume: f32,
     aux_return_volume: [f32; 2],
+    /// Whether AUX mixer returns are provided by the application shared buffers.
+    aux_bus_enable: [bool; 2],
     output_format: u16,
+    aux_bus_enable: [bool; 2],
 }
 
 /// Events produced by one virtual DSP audio-frame tick.
@@ -653,6 +656,7 @@ impl Dsp {
             sources: vec![Source::default(); SOURCE_COUNT],
             master_volume: 1.0,
             aux_return_volume: [0.0; 2],
+            aux_bus_enable: [false; 2],
             output_format: 1,
             output: VecDeque::new(),
             frame_accumulator_ns: 0,
@@ -756,6 +760,7 @@ impl Dsp {
         }
         self.master_volume = 1.0;
         self.aux_return_volume = [0.0; 2];
+        self.aux_bus_enable = [false; 2];
         self.output_format = 1;
         self.output.clear();
         self.frame_accumulator_ns = 0;
@@ -776,6 +781,7 @@ impl Dsp {
             master_volume: self.master_volume,
             aux_return_volume: self.aux_return_volume,
             output_format: self.output_format,
+            aux_bus_enable: self.aux_bus_enable,
         });
     }
 
@@ -797,6 +803,7 @@ impl Dsp {
             self.master_volume = snapshot.master_volume;
             self.aux_return_volume = snapshot.aux_return_volume;
             self.output_format = snapshot.output_format;
+            self.aux_bus_enable = snapshot.aux_bus_enable;
         }
         self.reset_pipes();
         self.aac = super::dsp_aac::SymphoniaBackend::default();
@@ -995,6 +1002,12 @@ impl Dsp {
         if dirty & (1 << 26) != 0 {
             self.output_format = read_u16(&read_bank, config + 0x16);
         }
+        if dirty & (1 << 8) != 0 {
+            self.aux_bus_enable[0] = read_u16(&read_bank, config + 0x28) != 0;
+        }
+        if dirty & (1 << 9) != 0 {
+            self.aux_bus_enable[1] = read_u16(&read_bank, config + 0x2A) != 0;
+        }
         write_u32(&mut read_bank, config, 0);
 
         // Source::Tick consumes dirty flags in the application input bank.
@@ -1003,12 +1016,50 @@ impl Dsp {
             self.apply_source_config(index, &mut read_bank, offset);
         }
 
-        // Generate the three DSP source buses.
-        let mut buses = [[[0f32; 4]; SAMPLES_PER_FRAME]; 3];
+        // Keep the generated source buses separate from the AUX return data.
+        let mut source_buses = [[[0f32; 4]; SAMPLES_PER_FRAME]; 3];
         for source in &mut self.sources {
-            mix_source(source, physical, &mut buses);
+            mix_source(source, physical, &mut source_buses);
+        }
+        let mut buses = source_buses;
+        // When an AUX bus is enabled, return the application's possibly
+        // modified PCM32 buffer from the input bank instead of mixing the
+        // newly generated source bus directly. The source bus is sent to the
+        // output bank for the application's next processing pass.
+        for mix in 0..2 {
+            if self.aux_bus_enable[mix] {
+                for channel in 0..4 {
+                    for sample in 0..SAMPLES_PER_FRAME {
+                        let offset = OFF_INTERMEDIATE_MIX_SAMPLES
+                            + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample) * 4;
+                        buses[mix + 1][sample][channel] =
+                            read_u32(&read_bank, offset) as i32 as f32;
+                    }
+                }
+            }
         }
         let volumes = [
+            self.master_volume,
+            self.aux_return_volume[0],
+            self.aux_return_volume[1],
+        ];
+        let mut samples = [0i16; SAMPLES_PER_FRAME * 2];
+        for sample in 0..SAMPLES_PER_FRAME {
+            let (mut left, mut right) = (0f32, 0f32);
+            for (bus, frame) in buses.iter().enumerate() {
+                let quad = frame[sample];
+                if self.output_format == 0 {
+                    let mono = (quad[0] + quad[1] + quad[2] + quad[3]) * volumes[bus] / 2.0;
+                    left += mono;
+                    right += mono;
+                } else {
+                    left += (quad[0] + quad[2]) * volumes[bus];
+                    right += (quad[1] + quad[3]) * volumes[bus];
+                }
+            }
+            samples[sample * 2] = left.clamp(-32768.0, 32767.0) as i16;
+            samples[sample * 2 + 1] = right.clamp(-32768.0, 32767.0) as i16;
+        }
             self.master_volume,
             self.aux_return_volume[0],
             self.aux_return_volume[1],
@@ -1034,12 +1085,16 @@ impl Dsp {
         // Publish DSP-owned data to the output bank. Intermediate mix buses
         // use PCM32 (four channels x 160 samples for each auxiliary mixer).
         for mix in 0..2 {
+            if !self.aux_bus_enable[mix] {
+                continue;
+            }
             for channel in 0..4 {
                 for sample in 0..SAMPLES_PER_FRAME {
                     let offset = OFF_INTERMEDIATE_MIX_SAMPLES
                         + (mix * 4 * SAMPLES_PER_FRAME + channel * SAMPLES_PER_FRAME + sample) * 4;
-                    let value = buses[mix + 1][sample][channel]
-                        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+                    let value =
+                        source_buses[mix + 1][sample][channel].clamp(i32::MIN as f32, i32::MAX as f32)
+                            as i32;
                     write_u32(&mut write_bank, offset, value as u32);
                 }
             }
@@ -1529,6 +1584,36 @@ mod tests {
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
         assert_eq!((out[0], out[1]), (1500, 1000));
+    }
+
+    #[test]
+    fn enabled_aux_bus_is_written_then_returned_from_the_other_shared_bank() {
+        let mut dsp = Dsp::new().unwrap();
+        let (physical, address) = physical_with(&constant_samples(1000));
+        let voice = OFF_SOURCE_CONFIGURATIONS;
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, (1 << 8) | (1 << 24));
+        put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
+        put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x28, 1);
+        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
+        // Keep the main bus silent and route the voice to AUX 0.
+        put_f32(&dsp, 0, voice + 0x04, 0.0);
+        put_f32(&dsp, 0, voice + 0x08, 0.0);
+        put_f32(&dsp, 0, voice + 0x14, 1.0);
+        put_f32(&dsp, 0, voice + 0x18, 1.0);
+        put_u32(&dsp, 0, voice, (1 << 0) | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 26) | (1 << 30));
+
+        assert_eq!(dsp.mix_frame(&physical), 1);
+        assert_eq!(final_samples(&dsp, 1)[0], 0, "AUX return starts empty");
+        let first_aux_sample = get(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 4);
+        assert_eq!(i32::from_le_bytes(first_aux_sample.try_into().unwrap()), 1000);
+
+        // The application post-processes the returned AUX samples and
+        // publishes the output bank as the next input bank.
+        put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
+        put_u32(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 2000);
+        assert_eq!(dsp.mix_frame(&physical), 0);
+        assert_eq!(final_samples(&dsp, 0)[0], 1000, "2000 * AUX return 0.5");
     }
 
     #[test]
