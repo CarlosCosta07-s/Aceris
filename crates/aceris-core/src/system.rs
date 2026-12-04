@@ -5165,9 +5165,9 @@ impl System {
                 } else {
                     0
                 };
-                self.dsp.interrupt_events.retain(|(i, c, _)| {
-                    *i != interrupt || *c != stored_channel
-                });
+                self.dsp
+                    .interrupt_events
+                    .retain(|(i, c, _)| *i != interrupt || *c != stored_channel);
                 if handle != 0 {
                     self.dsp
                         .interrupt_events
