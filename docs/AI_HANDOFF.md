@@ -1,29 +1,16 @@
 # Notas de transferência entre IAs — Aceris
 
-> **Regra vigente do mantenedor — 27/11/2026:** a manutenção foi retomada exclusivamente pelo ChatGPT, com autorização para assumir e modificar qualquer parte do repositório, inclusive trabalhos anteriormente atribuídos a outros agentes. Nenhum outro agente deve ser envolvido. Os registros abaixo são históricos; suas antigas atribuições de trabalho não permanecem vigentes. Desenvolver somente na branch `main`, manter o projeto em Rust e não copiar código ou assets de referências externas.
+> **Política vigente do mantenedor — 04/12/2026:** as regras anteriores incompatíveis foram substituídas por três princípios: (1) todo o emulador em Rust; (2) não copiar código de terceiros, mas reproduzir funcionalidades e valores técnicos relacionados ao 3DS com implementação própria; (3) usar ideias e padrões de otimização sem reutilizar o mesmo código. Azahar é a referência técnica principal. Os registros abaixo são históricos e não prevalecem sobre a política atual.
 
 
 > **Leitura obrigatória ao retomar o trabalho.** Esta nota registra alterações autorizadas pelo mantenedor e evita que uma IA restaure ou sobrescreva trabalho de outra.
 
 
-## Regra vigente do mantenedor — atualização de 17/11/2026
+## Política atual — 04/12/2026
 
-Esta seção prevalece sobre registros históricos posteriores ou anteriores nesta nota que descrevam uma política diferente para consulta a referências.
+A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). Todo o produto deve ser implementado em Rust. Funcionalidades, semânticas, protocolos, formatos e valores relacionados ao Nintendo 3DS podem ser reproduzidos com implementação própria, mas não se pode copiar código-fonte de terceiros. Ideias de otimização podem ser seguidas, desde que o código seja independente. Azahar é a referência técnica principal.
 
-Carlos Costa flexibilizou somente a política de referências técnicas: agora é permitido consultar código-fonte publicamente disponível de outros emuladores, inclusive Azahar, Citra e Lime3DS, para estudo técnico. A consulta não autoriza copiar, colar, traduzir, portar, adaptar ou reproduzir código, testes, fixtures, shaders, patches, assets ou estrutura interna. Toda implementação deve continuar original e escrita em Rust, com arquitetura, interfaces, nomes e testes próprios. Registre projeto, URL, arquivo/área, commit/revisão, licença, data e pergunta técnica; em caso de dúvida sobre licença ou obra derivada, pare e peça orientação a Carlos Costa.
-
-**Nenhuma outra regra foi flexibilizada.** Permanecem obrigatórios:
-- Produto inteiro em Rust, inclusive núcleo, aplicação, interfaces e frontends.
-- Desenvolvimento exclusivamente na branch `main`; não criar branches nem usar pull requests como fluxo de trabalho.
-- Não alterar o trabalho de outra IA sem autorização explícita do mantenedor.
-- Código e implementação próprios; não incorporar código, patches, testes, fixtures ou dependências de outros emuladores.
-- Não incorporar assets ou recursos de terceiros.
-- Não adicionar dependências que forneçam implementação do emulador sem autorização explícita.
-- Manter jogos, firmware, chaves, dumps e conteúdos protegidos fora do repositório, CI, issues e releases.
-- Confirmar HEAD, preservar autoria e executar as verificações proporcionais antes de declarar uma mudança concluída.
-
-As anotações abaixo que dizem “não foi consultado código-fonte” registram o que ocorreu sob a política vigente na data de cada trabalho; não constituem uma proibição atual. Para as regras atuais, consulte também `docs/REGRAS_PARA_IA.md`, `CONTRIBUTING.md` e `docs/INDEPENDENT_RESEARCH.md`.
-
+As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)
 
