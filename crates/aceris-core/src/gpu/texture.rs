@@ -694,8 +694,8 @@ impl PicaTextureUnit {
             let bits = texels
                 .checked_mul(self.format.bits_per_texel())
                 .ok_or(PicaTextureError::AddressOverflow)?;
-            let bytes = u64::try_from(bits.div_ceil(8))
-                .map_err(|_| PicaTextureError::AddressOverflow)?;
+            let bytes =
+                u64::try_from(bits.div_ceil(8)).map_err(|_| PicaTextureError::AddressOverflow)?;
             address = address
                 .checked_add(bytes)
                 .ok_or(PicaTextureError::AddressOverflow)?;
@@ -1334,11 +1334,8 @@ mod tests {
         let mut pica = Pica200::new();
         pica.write_register(0x085, base_units).unwrap();
         for (index, address) in face_units.into_iter().enumerate() {
-            pica.write_register(
-                REG_TEXUNIT0_CUBE_FACE_BASE + index as u16,
-                address,
-            )
-            .unwrap();
+            pica.write_register(REG_TEXUNIT0_CUBE_FACE_BASE + index as u16, address)
+                .unwrap();
         }
 
         let decoded = cube_face_addresses(&pica);
