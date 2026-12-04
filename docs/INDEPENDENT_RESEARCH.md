@@ -429,7 +429,7 @@ A última CI verificada é o workflow 2244 (run 44968347424): jobs Linux, Window
 
 ### Limites e validação multiplataforma
 
-- Mipmap e bias não nulo continuam explicitamente não suportados; seletores reservados e parâmetros não finitos retornam erro. F(g) triangular não está conectado ao sampler. A unidade 3 está integrada à entrada Texture3 do TEV, mas isso não equivale a suporte completo a PROCTEX.
+- **Estado histórico registrado em 24/11/2026, parcialmente superado em 04/12/2026 (ver seção 8.6):** mipmap e bias não nulo ainda não eram suportados naquele snapshot. Seletores reservados e parâmetros não finitos retornavam erro. F(g) triangular continua sem conexão ao sampler; a unidade 3 estar integrada à entrada Texture3 do TEV, por si só, não equivale a suporte completo a PROCTEX.
 - Os workflows `45530579072` e `45531640771` passaram em Linux, Windows, macOS e Android ARM64, incluindo formatação, build, Clippy, testes e benchmarks. Esses resultados validam a compilação/testes sintéticos, não a equivalência com console real nem a compatibilidade de um jogo específico.
 - Próxima validação necessária: coletar uma captura de um jogo/homebrew que use PROCTEX, comparar o comportamento do sampler no contexto do draw real e medir o impacto com benchmark de rasterização representativo.
 
@@ -514,7 +514,7 @@ O banco contém 24 LUTs: D0 (0), D1 (1), FR (3), RB (4), RG (5), RR (6), oito ta
 
 - Azahar `src/video_core/pica/regs_texturing.h` define seis seletores PROCTEX4 (nearest, linear e quatro combinações com mipmap). O arquivo de implementação `src/video_core/renderer_software/sw_proctex.cpp` (GPLv2-or-later) contém comentário TODO para mipmapping e agrupa esses modos pelas variantes nearest/linear na LUT de cor do nível base.
 - Aceris agora expõe `PicaProceduralTextureFilter::from_register`, com cobertura dos seis valores válidos e dos seletores reservados 6–7. A amostragem aplica nearest/linear intranível para todos os filtros reconhecidos, compatível com o fallback observado no renderer software.
-- Limite explícito: a seleção de mip level, o cálculo de LOD, `min_lod/max_lod`, offsets 1–3 e bias superior continuam pendentes. Não anunciar suporte de mipmapping procedural completo. Essa etapa não implementa um comportamento que a referência consultada também marca como TODO.
+- **Limite observado em 26/11/2026, superado no Aceris em 04/12/2026 (ver seção 8.6):** naquele snapshot ainda faltavam seleção de mip level, cálculo de LOD, `min_lod/max_lod`, offsets programáveis e bias. A observação de que o renderer de software do Azahar deixa mipmapping como TODO continua válida; o backend OpenGL da mesma revisão oferece o comportamento de referência que foi implementado separadamente no Aceris.
 - Nenhum código-fonte, tabela de implementação ou teste foi copiado; os seletores foram modelados em Rust e cobertos com fixtures próprios.
 
 
