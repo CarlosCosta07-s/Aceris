@@ -212,6 +212,11 @@ impl PicaProceduralTextureSampler {
         }
         let mipmapped = is_mipmapped(config.minification_filter);
         let max_lod = config.max_lod.min(7);
+        let first_level = if mipmapped {
+            usize::from(config.min_lod)
+        } else {
+            0
+        };
         let last_level = if mipmapped { usize::from(max_lod) } else { 0 };
         if mipmapped && config.min_lod > max_lod {
             return Err(PicaProceduralTextureError::InvalidLodRange {
@@ -219,7 +224,7 @@ impl PicaProceduralTextureSampler {
                 max: max_lod,
             });
         }
-        for level in 0..=last_level {
+        for level in first_level..=last_level {
             let level_width = width >> level;
             let offset = mip_offset(&config, level);
             if level_width == 0 || offset + level_width > COLOR_LUT_SIZE {
@@ -282,9 +287,9 @@ impl PicaProceduralTextureSampler {
         coordinates_dx: &[[f32; 2]; 3],
         coordinates_dy: &[[f32; 2]; 3],
     ) -> Option<f32> {
-        let current = self.config.select_coordinates(texture_coordinates)?;
-        let dx = self.config.select_coordinates(coordinates_dx)?;
-        let dy = self.config.select_coordinates(coordinates_dy)?;
+        let current = self.config.select_coordinates(texture_coordinates)?.map(f32::abs);
+        let dx = self.config.select_coordinates(coordinates_dx)?.map(f32::abs);
+        let dy = self.config.select_coordinates(coordinates_dy)?.map(f32::abs);
         if current
             .iter()
             .chain(dx.iter())
@@ -296,6 +301,9 @@ impl PicaProceduralTextureSampler {
 
         let du = (dx[0] - current[0]).abs().max((dy[0] - current[0]).abs());
         let dv = (dx[1] - current[1]).abs().max((dy[1] - current[1]).abs());
+        if !du.is_finite() || !dv.is_finite() {
+            return None;
+        }
         let rho = f32::from(self.config.texture_width) * self.texture_bias.abs() * (du + dv);
         let raw_lod = if self.texture_bias == 0.0 {
             0.0
