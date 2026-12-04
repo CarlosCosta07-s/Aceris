@@ -368,6 +368,8 @@ pub struct System {
     y2r: crate::services::y2r::Y2r,
     /// `ldr:ro` loaded-module state.
     ldr: crate::services::ldr::LdrState,
+    /// `nfc:u` (communication mode, device state); no tag is ever present.
+    nfc: (u32, u32),
     /// Events handed out by offline stub services, keyed by service/purpose.
     stub_events: std::collections::BTreeMap<&'static str, u32>,
     /// State of the deterministic `ps:ps` random generator.
@@ -518,7 +520,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("nim:aoc", StubKind::Unsupported),
     ("nim:u", StubKind::Unsupported),
     ("cam:u", StubKind::Unsupported),
-    ("nfc:u", StubKind::Unsupported),
+    ("nfc:u", StubKind::Nfc),
     ("soc:U", StubKind::Unsupported),
     ("ssl:C", StubKind::Unsupported),
     ("http:C", StubKind::Unsupported),
@@ -552,6 +554,8 @@ enum StubKind {
     Y2r,
     /// `ldr:ro`: CRO module loader.
     Ldr,
+    /// `nfc:u`: an NFC reader that never sees a tag.
+    Nfc,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -876,6 +880,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -919,6 +924,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1058,6 +1064,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1167,6 +1174,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1283,6 +1291,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1567,6 +1576,7 @@ impl System {
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
         self.ldr = Default::default();
+        self.nfc = (0, 0);
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -3648,6 +3658,82 @@ impl System {
         Some(vec![raw_header | 0x80, 0, value])
     }
 
+    /// `nfc:u` without a tag: the lifecycle works, tag operations report an invalid state.
+    fn dispatch_nfc_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        const INVALID_OPERATION: u32 = 0xC8A1_7600;
+        const INVALID_ARGUMENT_VALUE: u32 = 0xC8E1_7450;
+        let command = message.header().raw() >> 16;
+        let mode = message.normal_parameters().first().copied().unwrap_or(0);
+        let ok = vec![(command << 16) | 0x40, 0];
+        let error = |code| vec![(command << 16) | 0x40, code];
+        Some(match command {
+            0x01 => {
+                if self.nfc.0 != 0 {
+                    error(INVALID_OPERATION)
+                } else if !(1..=3).contains(&mode) {
+                    error(INVALID_ARGUMENT_VALUE)
+                } else {
+                    self.nfc = (mode, 1);
+                    ok
+                }
+            }
+            0x02 => {
+                if self.nfc.0 != mode {
+                    error(INVALID_OPERATION)
+                } else {
+                    self.nfc = (0, 0);
+                    ok
+                }
+            }
+            0x03 | 0x04 => {
+                if self.nfc.1 == 0 {
+                    error(INVALID_OPERATION)
+                } else {
+                    ok
+                }
+            }
+            0x05 => {
+                if self.nfc.0 == 0 {
+                    error(INVALID_ARGUMENT_VALUE)
+                } else {
+                    self.nfc.1 = 2;
+                    ok
+                }
+            }
+            0x06 => {
+                if self.nfc.0 == 0 {
+                    error(INVALID_OPERATION)
+                } else {
+                    self.nfc.1 = 1;
+                    ok
+                }
+            }
+            0x0B | 0x0C => {
+                let key = if command == 0x0B {
+                    "nfc:activate"
+                } else {
+                    "nfc:deactivate"
+                };
+                self.stub_event(key)
+                    .map(|event| vec![(command << 16) | 0x42, 0, 0, event])
+                    .unwrap_or_else(|| error(INVALID_OPERATION))
+            }
+            0x0D => vec![0x000D_0080, 0, self.nfc.1],
+            0x0F => vec![0x000F_0080, 0, 0],
+            0x12 => vec![0x0012_0080, 0, 0],
+            // GetTagInfo2 / GetTagInfo: 12 result words; no tag is present.
+            0x10 | 0x11 => {
+                let mut reply = vec![(command << 16) | 0x300, INVALID_OPERATION];
+                reply.resize(12, 0);
+                reply
+            }
+            // Mount, Unmount, Flush and the application-area / register-info
+            // commands all require a mounted tag.
+            0x07..=0x09 | 0x13..=0x1B => error(INVALID_OPERATION),
+            _ => return None,
+        })
+    }
+
     /// Answers a stub service from [`STUB_SERVICES`]; unknown commands are recorded.
     fn dispatch_stub_request(&mut self, index: u8, message: IpcMessage<'_>) -> Vec<u32> {
         let (name, kind) = STUB_SERVICES[usize::from(index)];
@@ -3708,6 +3794,7 @@ impl System {
                 Some(ok)
             }
             StubKind::Y2r => self.dispatch_y2r_request(&message),
+            StubKind::Nfc => self.dispatch_nfc_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8436,6 +8523,7 @@ mod tests {
             b"ps:ps",
             b"err:f",
             b"mic:u",
+            b"nfc:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -15810,6 +15898,37 @@ mod tests {
             ERROR_NOT_LOADED
         );
         assert_eq!(ldr.handle(session, 8, &[0x0800_0000]).unwrap()[1], 0);
+    }
+
+    #[test]
+    fn nfc_u_runs_its_lifecycle_and_never_reports_a_tag() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let nfc = open_hle_service(&mut system, b"nfc:u");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, nfc, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(call(&mut system, &[0x000D_0000], 3), [0x000D_0080, 0, 0]);
+        assert_eq!(call(&mut system, &[0x0001_0040, 1], 2), [0x0001_0040, 0]);
+        assert_eq!(
+            call(&mut system, &[0x0001_0040, 1], 2),
+            [0x0001_0040, 0xC8A1_7600]
+        );
+        assert_eq!(call(&mut system, &[0x0005_0040, 0], 2), [0x0005_0040, 0]);
+        assert_eq!(call(&mut system, &[0x000D_0000], 3), [0x000D_0080, 0, 2]);
+        assert_eq!(
+            call(&mut system, &[0x0011_0000], 2),
+            [0x0011_0300, 0xC8A1_7600]
+        );
+        assert_eq!(call(&mut system, &[0x0002_0040, 1], 2), [0x0002_0040, 0]);
     }
 
     #[test]
