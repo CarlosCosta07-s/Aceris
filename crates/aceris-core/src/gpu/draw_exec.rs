@@ -1,9 +1,9 @@
-//! Runs the vertex stage of a captured PICA200 draw request.
+//! Runs the vertex and geometry shader stages of a captured PICA200 draw request.
 //!
-//! `Pica200::shade_draw` turns a `PicaDrawRequest` into shaded vertices and
-//! triangles: it resolves vertex indices, fetches and converts attributes,
-//! binds them to shader registers v0-v15, and runs the reference vertex shader
-//! once per distinct vertex.
+//! `Pica200::shade_draw` resolves vertex indices, fetches and converts
+//! attributes, binds them to shader registers v0-v15, and executes the vertex
+//! shader. GeometryPrimitive requests are then routed through the configured
+//! point, fixed-primitive or variable-primitive geometry-shader input path.
 //!
 //! What this stage does not do: it applies no output map (o0-o15 are returned
 //! raw, so the caller still decides which register is the position), no
@@ -424,7 +424,10 @@ impl Pica200 {
             executed_instructions,
         })
     }
-    /// Executes a point-mode geometry-shader draw using the current GSH upload state.
+    /// Executes a geometry-shader draw using the current GSH upload state.
+    ///
+    /// Point, fixed-primitive and variable-primitive input modes are selected
+    /// from the current PICA register snapshot.
     pub fn shade_geometry_draw_at_registered_entrypoint(
         &self,
         request: &PicaDrawRequest,
