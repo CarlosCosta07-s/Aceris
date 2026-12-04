@@ -316,13 +316,13 @@ pub fn cube_face_addresses(pica: &Pica200) -> [u32; 6] {
 pub fn unit0_cube_faces(pica: &Pica200) -> Option<[u32; 6]> {
     let enabled = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0) & 1 != 0;
     let parameters = pica.register(UNIT_REGISTERS[0][2]).unwrap_or(0);
-    matches!(
-        PicaTextureType::from_register(parameters >> 28),
-        PicaTextureType::TextureCube | PicaTextureType::ShadowCube
-    )
-    .then_some(enabled)
-    .filter(|enabled| *enabled)
-    .map(|_| cube_face_addresses(pica))
+    let texture_type = PicaTextureType::from_register(parameters >> 28);
+    (enabled
+        && matches!(
+            texture_type,
+            PicaTextureType::TextureCube | PicaTextureType::ShadowCube
+        ))
+    .then(|| cube_face_addresses(pica))
 }
 
 /// Shadow-map sampling parameters for texture unit 0 (GPUREG_TEXUNIT0_SHADOW).
@@ -1196,12 +1196,19 @@ mod tests {
         // A plain 2D configuration is not a cube map.
         pica.write_register(0x083, 0).unwrap();
         assert!(unit0_cube_faces(&pica).is_none());
-        // Shadow cube stays explicitly unsupported.
+        // ShadowCube shares the six-face addressing layout and is decoded
+        // for the fragment pipeline's depth-comparison path.
         pica.write_register(0x083, 4 << 28).unwrap();
-        assert!(matches!(
-            PicaTextureUnit::from_pica(&pica, 0),
-            Err(PicaTextureError::UnsupportedType { .. })
-        ));
+        assert!(PicaTextureUnit::from_pica(&pica, 0).is_ok());
+        assert_eq!(unit0_cube_faces(&pica), Some(faces));
+        assert_eq!(
+            unit0_shadow_texture(&pica),
+            Some(PicaShadowTexture {
+                orthographic: false,
+                cube: true,
+                bias: 0,
+            })
+        );
     }
 
     #[test]
