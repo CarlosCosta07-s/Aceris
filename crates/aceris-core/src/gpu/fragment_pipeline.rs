@@ -410,12 +410,12 @@ pub struct PicaFragmentPipeline {
     texture2_coordinate_index: usize,
     /// Unit 0 interprets its coordinates as projected 2D when type 3 is selected.
     texture0_projection: bool,
-    /// Face addresses when unit 0 is a cube map; its coordinates are then
-    /// the direction (s, t, texcoord0 w).
+    /// Face addresses when unit 0 is a cube map or ShadowCube; its coordinates
+    /// are then the direction (s, t, texcoord0 w).
     cube_faces: Option<[u32; 6]>,
     /// Fragment lighting captured from the light environment, when enabled.
     lighting: Option<PicaLightingState>,
-    /// Unit 0 shadow-map comparison, when it is a Shadow2D texture.
+    /// Unit 0 shadow-map comparison, for both Shadow2D and ShadowCube.
     shadow_texture: Option<super::texture::PicaShadowTexture>,
     /// Shadow-map write parameters (GPUREG_FRAGOP_SHADOW) when the fragment
     /// operation is Shadow: raw float1.5.10 constant and linear terms.
@@ -508,20 +508,42 @@ impl PicaFragmentPipeline {
                     .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
             }
             if let (0, Some(shadow)) = (index, self.shadow_texture) {
-                if !shadow.orthographic {
-                    [s, t] = project_texture0_coordinate([s, t], varyings.texcoord0_w)
-                        .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
-                }
-                // Depth is stored in the texel, so it is never filtered.
+                // Depth is stored in the texel, so shadow samples are always nearest.
                 let mut nearest = *unit;
                 nearest.magnification_filter = super::texture::PicaTextureFilter::Nearest;
                 nearest.minification_filter = super::texture::PicaTextureFilter::Nearest;
-                let texel = nearest
-                    .sample_lod(memory, s, t, 0.0)
-                    .map_err(PicaFragmentPipelineError::Texture)?;
+
+                let (texel, depth) = if shadow.cube {
+                    // ShadowCube selects a face from the full (s, t, texcoord0 W)
+                    // direction. Its comparison depth is the major-axis magnitude,
+                    // matching PICA's cube-coordinate conversion.
+                    let faces = self
+                        .cube_faces
+                        .as_ref()
+                        .ok_or(PicaFragmentPipelineError::MissingCubeFaceAddresses)?;
+                    let direction = [s, t, varyings.texcoord0_w];
+                    let texel = nearest
+                        .sample_cube(memory, faces, direction, 0.0)
+                        .map_err(PicaFragmentPipelineError::Texture)?;
+                    let depth = direction[0]
+                        .abs()
+                        .max(direction[1].abs())
+                        .max(direction[2].abs())
+                        .min(1.0);
+                    (texel, depth)
+                } else {
+                    if !shadow.orthographic {
+                        [s, t] = project_texture0_coordinate([s, t], varyings.texcoord0_w)
+                            .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
+                    }
+                    let texel = nearest
+                        .sample_lod(memory, s, t, 0.0)
+                        .map_err(PicaFragmentPipelineError::Texture)?;
+                    (texel, varyings.texcoord0_w.abs().min(1.0))
+                };
+
                 let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as i32;
-                let z = (varyings.texcoord0_w.abs().min(1.0) * 0xFF_FFFF as f32) as i32
-                    - ((shadow.bias as i32) << 1);
+                let z = (depth * 0xFF_FFFF as f32) as i32 - ((shadow.bias as i32) << 1);
                 let reference = (byte(texel[3]) << 16) | (byte(texel[2]) << 8) | byte(texel[1]);
                 let density = if reference >= z { texel[0] } else { 0.0 };
                 inputs.textures[0] = [density; 4];
@@ -812,6 +834,7 @@ pub enum PicaFragmentPipelineError {
         mode: u8,
     },
     InvalidTexture0W,
+    MissingCubeFaceAddresses,
     NonFiniteColor {
         attribute: &'static str,
         channel: usize,
@@ -838,6 +861,9 @@ impl std::fmt::Display for PicaFragmentPipelineError {
             ),
             Self::InvalidTexture0W => {
                 formatter.write_str("PICA projected texture unit 0 has an invalid TexCoord0 W")
+            }
+            Self::MissingCubeFaceAddresses => {
+                formatter.write_str("PICA cube texture unit 0 has no face addresses")
             }
             Self::NonFiniteColor { attribute, channel } => write!(
                 formatter,
@@ -1067,6 +1093,81 @@ mod tests {
         // A bias moves the comparison depth toward the light.
         pica.write_register(0x08B, 0x7F_FFFF << 1).unwrap();
         assert_eq!(shade(&pica, 0.75), [lit; 4]);
+    }
+
+    #[test]
+    fn shadow_cube_uses_selected_face_and_major_axis_depth_with_bias() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+        configure_texture(&mut pica, 0, VRAM_BASE, 8, 8);
+        // ShadowCube, nearest sampling; each face stores a distinct density.
+        pica.write_register(0x083, 4 << 28).unwrap();
+        pica.write_register(0x08B, 0).unwrap();
+        for face in 0..6u32 {
+            let address = VRAM_BASE + face * 8 * 8 * 4;
+            pica.write_register(0x085 + face as u16, address >> 3).unwrap();
+        }
+        configure_tev(&mut pica, PicaTevSource::Texture0);
+
+        let mut memory = GpuPhysicalMemory::new();
+        for face in 0..6u32 {
+            let address = VRAM_BASE + face * 8 * 8 * 4;
+            // Stored depth is 0x800000; R/density differs by face.
+            let density = 200 + face as u8;
+            let mut texture = Vec::with_capacity(8 * 8 * 4);
+            for _ in 0..64 {
+                texture.extend_from_slice(&[0x80, 0x00, 0x00, density]);
+            }
+            memory.write(address, &texture).unwrap();
+        }
+
+        let pipeline = pica.fragment_pipeline().unwrap();
+        assert!(pipeline.shadow_texture.unwrap().cube);
+        let shade = |coordinates: [[f32; 2]; 3], w: f32| {
+            pipeline
+                .shade_fragment(
+                    &memory,
+                    &PicaFragmentVaryings {
+                        texture_coordinates: coordinates,
+                        texcoord0_w: w,
+                        ..PicaFragmentVaryings::default()
+                    },
+                )
+                .unwrap()
+        };
+
+        // +X is selected from the 3D direction. Its major-axis depth is 1.0,
+        // not W=0.5, so the un-biased comparison rejects the stored 0x800000.
+        assert_eq!(shade([[1.0, 0.0]; 3], 0.5), [0.0; 4]);
+
+        // A full legal bias moves the comparison depth below the stored value.
+        pica.write_register(0x08B, 0x7F_FFFF << 1).unwrap();
+        let biased = pica.fragment_pipeline().unwrap();
+        assert!(biased.shadow_texture.unwrap().cube);
+        let x_face = biased
+            .shade_fragment(
+                &memory,
+                &PicaFragmentVaryings {
+                    texture_coordinates: [[1.0, 0.0]; 3],
+                    texcoord0_w: 0.5,
+                    ..PicaFragmentVaryings::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(x_face, [200.0 / 255.0; 4]);
+
+        // +Y must address face 2, rather than reusing the +X base image.
+        let y_face = biased
+            .shade_fragment(
+                &memory,
+                &PicaFragmentVaryings {
+                    texture_coordinates: [[0.0, 1.0]; 3],
+                    texcoord0_w: 0.5,
+                    ..PicaFragmentVaryings::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(y_face, [202.0 / 255.0; 4]);
     }
 
     #[test]
