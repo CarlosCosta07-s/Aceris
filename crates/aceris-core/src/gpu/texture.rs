@@ -546,7 +546,13 @@ impl PicaTextureUnit {
         // Face edges must not wrap into the opposite side of the same image.
         face_unit.wrap_s = PicaTextureWrap::ClampToEdge;
         face_unit.wrap_t = PicaTextureWrap::ClampToEdge;
-        face_unit.sample_lod(memory, s.clamp(0.0, 1.0), t.clamp(0.0, 1.0), lod)
+        face_unit.sample_lod_with_limit(
+            memory,
+            s.clamp(0.0, 1.0),
+            t.clamp(0.0, 1.0),
+            lod,
+            face_unit.highest_cube_level(),
+        )
     }
 
     /// Samples normalized texture coordinates using the selected min/mag filter.
@@ -584,6 +590,17 @@ impl PicaTextureUnit {
         t: f32,
         lod: f32,
     ) -> Result<[f32; 4], PicaTextureError> {
+        self.sample_lod_with_limit(memory, s, t, lod, self.highest_level())
+    }
+
+    fn sample_lod_with_limit(
+        &self,
+        memory: &GpuPhysicalMemory,
+        s: f32,
+        t: f32,
+        lod: f32,
+        highest_valid_level: u8,
+    ) -> Result<[f32; 4], PicaTextureError> {
         self.check_sample_input(s, t)?;
         if !lod.is_finite() {
             return Err(PicaTextureError::InvalidCoordinates { s, t });
@@ -592,7 +609,7 @@ impl PicaTextureUnit {
         if lod <= 0.0 {
             return self.sample_level(memory, 0, self.magnification_filter, s, t);
         }
-        let top = f32::from(self.highest_level().min(self.max_level));
+        let top = f32::from(highest_valid_level.min(self.max_level));
         let bottom = f32::from(self.min_level).min(top);
         let lod = lod.clamp(bottom, top);
         let filter = self.minification_filter;
@@ -613,16 +630,27 @@ impl PicaTextureUnit {
         }
     }
 
-    /// Largest valid PICA mip level; both dimensions must remain at least 8.
+    /// Largest valid PICA level for ordinary 2D textures.
     ///
-    /// PICA textures are stored as 8x8 tiles. The mip chain ends once either
-    /// dimension reaches one tile, matching the level limit used by Azahar.
+    /// Azahar's 2D texture cache caps its mip chain when either dimension
+    /// reaches one 8x8 tile; cubemaps use their configured full face chain.
     fn highest_level(&self) -> u8 {
         let (mut width, mut height, mut level) = (self.width, self.height, 0u8);
         while width > TILE_EDGE as u16 && height > TILE_EDGE as u16 {
             level += 1;
             width >>= 1;
             height >>= 1;
+        }
+        level
+    }
+
+    /// Cubemap faces retain the full square mip chain down to 1x1.
+    fn highest_cube_level(&self) -> u8 {
+        let mut dimension = self.width.min(self.height);
+        let mut level = 0u8;
+        while dimension > 1 {
+            level += 1;
+            dimension >>= 1;
         }
         level
     }
@@ -653,15 +681,24 @@ impl PicaTextureUnit {
         Ok(rgba.map(|channel| f32::from(channel) / 255.0))
     }
 
-    /// Address and size of a mip level. Levels follow each other in memory,
-    /// each rounded up to whole 8x8 tiles.
+    /// Address and dimensions of a mip level. Levels are tightly packed after
+    /// the preceding level using the actual halved dimensions.
     fn level_geometry(&self, level: usize) -> Result<LevelGeometry, PicaTextureError> {
         let mut address = u64::from(self.address);
         let mut width = usize::from(self.width);
         let mut height = usize::from(self.height);
         for _ in 0..level {
-            let tiles = width.div_ceil(TILE_EDGE) * height.div_ceil(TILE_EDGE);
-            address += (tiles * TILE_PIXELS * self.format.bits_per_texel() / 8) as u64;
+            let texels = width
+                .checked_mul(height)
+                .ok_or(PicaTextureError::AddressOverflow)?;
+            let bits = texels
+                .checked_mul(self.format.bits_per_texel())
+                .ok_or(PicaTextureError::AddressOverflow)?;
+            let bytes = u64::try_from(bits.div_ceil(8))
+                .map_err(|_| PicaTextureError::AddressOverflow)?;
+            address = address
+                .checked_add(bytes)
+                .ok_or(PicaTextureError::AddressOverflow)?;
             width = (width / 2).max(1);
             height = (height / 2).max(1);
         }
@@ -1196,35 +1233,33 @@ mod tests {
 
     #[test]
     fn cube_sampling_uses_independent_mip_chains_for_all_six_faces() {
-        const LEVEL0_BYTES: u32 = 32 * 32;
-        const LEVEL1_BYTES: u32 = 16 * 16;
-        const LEVEL2_BYTES: u32 = 8 * 8;
-        const FACE_BYTES: u32 = LEVEL0_BYTES + LEVEL1_BYTES + LEVEL2_BYTES;
+        const LEVEL_BYTES: [u32; 6] = [1024, 256, 64, 16, 4, 1];
+        const CHAIN_BYTES: u32 = 1365;
+        const FACE_STRIDE: u32 = 1368;
 
         let mut memory = GpuPhysicalMemory::new();
         let mut faces = [0u32; 6];
         for (index, address) in faces.iter_mut().enumerate() {
             let face = index as u8;
-            *address = VRAM_BASE + index as u32 * FACE_BYTES;
-            memory.write(*address, &vec![10 + face; LEVEL0_BYTES as usize]).unwrap();
-            memory
-                .write(
-                    *address + LEVEL0_BYTES,
-                    &vec![60 + face; LEVEL1_BYTES as usize],
-                )
-                .unwrap();
-            memory
-                .write(
-                    *address + LEVEL0_BYTES + LEVEL1_BYTES,
-                    &vec![110 + face; LEVEL2_BYTES as usize],
-                )
-                .unwrap();
+            *address = VRAM_BASE + index as u32 * FACE_STRIDE;
+            let values = [10, 20, 30, 40, 50, 60];
+            let mut level_address = *address;
+            for (level_index, byte_count) in LEVEL_BYTES.into_iter().enumerate() {
+                memory
+                    .write(
+                        level_address,
+                        &vec![values[level_index] + face; byte_count as usize],
+                    )
+                    .unwrap();
+                level_address += byte_count;
+            }
+            assert_eq!(level_address, *address + CHAIN_BYTES);
         }
 
         let mut unit = sample_unit(PicaTextureFormat::Intensity8);
         unit.width = 32;
         unit.height = 32;
-        unit.max_level = 2;
+        unit.max_level = 5;
         unit.mipmap_filter_linear = true;
 
         let directions = [
@@ -1236,8 +1271,9 @@ mod tests {
             [0.0, 0.0, -1.0],
         ];
         for (index, direction) in directions.into_iter().enumerate() {
-            let sampled = unit.sample_cube(&memory, &faces, direction, 1.5).unwrap();
-            let expected = level(85 + index as u8);
+            // 4.5 blends the 2x2 and 1x1 levels, below the 8x8 2D-texture floor.
+            let sampled = unit.sample_cube(&memory, &faces, direction, 4.5).unwrap();
+            let expected = level(55 + index as u8);
             assert!(
                 sampled
                     .iter()
