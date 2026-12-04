@@ -90,3 +90,36 @@ A tabela de interrupções ARM11 do 3DS lista PSC0/PSC1/PDC0/PDC1/PPF/P3D em 0x2
 - Commit `bc0bd02`: regressão guest-visible lê GICD_ISPENDR durante Active + Pending e confirma a limpeza após desassertion.
 
 A implementação está em Rust original no arquivo `crates/aceris-core/src/cpu/mpcore_gic.rs`; não foi incorporado código do Azahar.
+
+
+## Complemento — DSP, áudio e contrato de inicialização RecvData (04/12/2026)
+
+**Referência Azahar:** revisão `e1dc327f9cac186b2cf37d6fc9ef59db98613998` da branch `master`.
+
+**Proveniência e licença dos arquivos consultados:**
+- `src/audio_core/hle/hle.cpp` — cabeçalho GPLv3. Consulta do comportamento HLE de `RecvData`, `RecvDataIsReady`, `PipeWrite`, inicialização e estado de energia do DSP.
+- `src/core/hle/service/dsp/dsp_dsp.cpp` — cabeçalho GPLv3. Consulta dos descritores IPC e do despacho de `dsp::DSP`.
+- A interface declarada em `src/audio_core/dsp_interface.h` também foi consultada para confirmar o contrato de leitura de registradores, readiness e pipes; cabeçalho GPLv3.
+
+**Referências independentes:**
+- 3dbrew — [DSP Services](https://www.3dbrew.org/wiki/DSP_Services): comandos e cabeçalhos IPC.
+- 3dbrew — [DSP Binary](https://www.3dbrew.org/wiki/DSP_Binary): layout DSP1 e flags no byte `0x10F).
+- libctru — [ndsp.c](https://github.com/devkitPro/libctru/blob/master/libctru/source/ndsp/ndsp.c): sequência pública de inicialização, consulta de estado, inicialização do pipe de áudio e espera por eventos.
+
+### Fatos observados e regra aplicada
+
+1. No HLE do Azahar, `RecvData(0)` retorna **0 quando o DSP está ligado** e **1 quando está desligado ou dormindo**. `RecvDataIsReady(0)` informa se a leitura pode ser concluída sem aguardar uma transição de sono.
+2. O formato DSP1 documenta `flags.bit0` no byte `0x10F): quando ativo, o módulo DSP consulta os três registradores de dados e espera receber o valor 1.
+3. A rotina pública de inicialização NDSP escreve o comando de inicialização no pipe 2, consulta o evento de interrupção e lê a lista de endereços das estruturas compartilhadas. O sinal de estado do DSP é separado do simples fato de o componente ter sido carregado.
+4. A implementação HLE observada no Azahar não executa instruções DSP e contém simplificações próprias; portanto, seu comportamento serve de referência de compatibilidade, não de prova integral do hardware.
+
+### Implementação Aceris independente
+
+Commits:
+- `bb6b4a5` — preserva o sinalizador DSP1 `0x10F.bit0` após a validação e o carregamento atômico da imagem.
+- `1642210` — conecta `RecvData` e `RecvDataIsReady` ao estado do motor DSP; `RecvData(0)` distingue DSP desligado/ligado, o sinalizador DSP1 habilita a resposta esperada nos registradores 0–2, e registradores fora do escopo retornam erro de enumeração. O unload limpa o override específico do componente.
+- Foram adicionados testes unitários para a transição desligado → ligado → desligado, para o comportamento dos três registradores com a flag DSP1 e um teste IPC de inicialização.
+
+**Limites mantidos:** a temporização de suspensão/transição ainda não é modelada; o interpretador de instruções DSP não existe; a assinatura RSA do DSP1 não é verificada; captura, efeitos e outros caminhos de áudio continuam parciais. Os testes automatizados e a CI não substituem validação com hardware 3DS ou com um homebrew/jogo real.
+
+Nenhum código-fonte, teste, fixture, shader ou asset do Azahar foi copiado, traduzido ou adaptado. A implementação Aceris permanece original e escrita em Rust.
