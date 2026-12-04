@@ -877,9 +877,7 @@ impl SoundUnit {
         if !self.fade_scheduled {
             return;
         }
-        self.fade_clock = self
-            .fade_clock
-            .saturating_add(FADE_CLOCK_UNITS_PER_SAMPLE);
+        self.fade_clock += FADE_CLOCK_UNITS_PER_SAMPLE;
         loop {
             let interval_us = if self.fade_steps_in_tick >= FADE_STEPS_PER_TICK {
                 FADE_TICK_INTERVAL_US
