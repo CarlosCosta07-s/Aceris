@@ -711,6 +711,7 @@ impl PicaFragmentPipeline {
     }
 
     /// Applies the draw's captured fog state after TEV and before fragment output.
+    pub(super) fn apply_fog(&self, color: [f32; 4], depth: f32) -> [f32; 4] {
         if let Some(fog) = self.linear_fog {
             fog.apply(color, depth)
         } else if let Some(fog) = self.fog_lut {
