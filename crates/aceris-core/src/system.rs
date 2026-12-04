@@ -372,6 +372,8 @@ pub struct System {
     nfc: (u32, u32),
     /// `soc:U` initialized flag (no network is ever reachable).
     soc_initialized: bool,
+    /// `boss:U` opt-out flag.
+    boss_optout: u8,
     /// `cam:u` camera-less capture state.
     cam: crate::services::cam::Cam,
     /// Events handed out by offline stub services, keyed by service/purpose.
@@ -516,8 +518,8 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("y2r:u", StubKind::Y2r),
     ("ldr:ro", StubKind::Ldr),
     ("cecd:u", StubKind::Cecd),
-    ("boss:U", StubKind::Unsupported),
-    ("boss:P", StubKind::Unsupported),
+    ("boss:U", StubKind::Boss),
+    ("boss:P", StubKind::Boss),
     ("act:u", StubKind::Unsupported),
     ("mic:u", StubKind::Mic),
     ("news:u", StubKind::Unsupported),
@@ -564,6 +566,8 @@ enum StubKind {
     Cam,
     /// `soc:U`: BSD sockets with no reachable network.
     Soc,
+    /// `boss:U` / `boss:P`: SpotPass with no tasks and no content.
+    Boss,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -890,6 +894,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -936,6 +941,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1078,6 +1084,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1190,6 +1197,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1309,6 +1317,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -1596,6 +1605,7 @@ impl System {
         self.ldr = Default::default();
         self.nfc = (0, 0);
         self.soc_initialized = false;
+        self.boss_optout = 0;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -3733,6 +3743,7 @@ impl System {
             }
             0x19 => {
                 self.soc_initialized = false;
+                self.boss_optout = 0;
                 vec![0x0019_0040, 0]
             }
             // Socket: the network is down.
@@ -3741,6 +3752,56 @@ impl System {
             0x03..=0x06 | 0x0B | 0x0C | 0x13 => with_value(0, EBADF),
             // GetHostId: no address.
             0x16 => with_value(0, 0),
+            _ => return None,
+        })
+    }
+
+    /// `boss`: SpotPass without any registered task or downloaded content.
+    ///
+    /// Reply shapes follow the public service descriptions; commands that take
+    /// a mapped buffer echo its translation descriptor back like the real service.
+    fn dispatch_boss_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        let first = message.normal_parameters().first().copied().unwrap_or(0);
+        // Only mapped buffers are handed back; handle and PID descriptors are not.
+        let mapped = message.translation_parameters().is_ok_and(|items| {
+            items.iter().any(|item| {
+                matches!(
+                    item,
+                    crate::loader::ncsd::session::ipc::IpcTranslationParameter::MappedBuffer { .. }
+                )
+            })
+        });
+        let echo = |normal: u32, values: &[u32]| {
+            let translation: &[u32] = if mapped {
+                message.translation_words()
+            } else {
+                &[]
+            };
+            let mut reply = vec![(command << 16) | (normal << 6) | translation.len() as u32];
+            reply.push(0);
+            reply.extend_from_slice(values);
+            reply.extend_from_slice(translation);
+            reply
+        };
+        Some(match command {
+            // InitializeSession, SetStorageInfo, UnregisterStorage, private
+            // certificates, RegisterNewArrivalEvent, GetTaskIdList: accepted.
+            0x01..=0x03 | 0x05 | 0x06 | 0x08 | 0x0E => echo(1, &[]),
+            0x04 | 0x2E => echo(2, &[0]),
+            // GetNewArrivalFlag: nothing new.
+            0x07 => echo(2, &[0]),
+            0x09 => {
+                self.boss_optout = first as u8;
+                echo(1, &[])
+            }
+            0x0A => echo(2, &[u32::from(self.boss_optout)]),
+            // RegisterTask, UnregisterTask, StartTask: accepted, buffer echoed.
+            0x0B | 0x0C | 0x1C => echo(1, &[]),
+            // GetTaskServiceStatus.
+            0x1B => echo(2, &[1]),
+            // GetTaskState / GetTaskResult: idle task, zero values.
+            0x20 | 0x21 => echo(4, &[0, 0, 0]),
             _ => return None,
         })
     }
@@ -3770,6 +3831,7 @@ impl System {
                 } else {
                     self.nfc = (0, 0);
                     self.soc_initialized = false;
+                    self.boss_optout = 0;
                     self.cam = Default::default();
                     ok
                 }
@@ -3886,6 +3948,7 @@ impl System {
             StubKind::Nfc => self.dispatch_nfc_request(&message),
             StubKind::Cam => self.dispatch_cam_request(&message),
             StubKind::Soc => self.dispatch_soc_request(&message),
+            StubKind::Boss => self.dispatch_boss_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8617,6 +8680,7 @@ mod tests {
             b"nfc:u",
             b"cam:u",
             b"soc:U",
+            b"boss:U",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -16103,6 +16167,27 @@ mod tests {
             [0x0002_0080, 0, (-38i32) as u32]
         );
         assert_eq!(call(&mut system, &[0x0019_0000], 2), [0x0019_0040, 0]);
+    }
+
+    #[test]
+    fn boss_u_reports_no_new_content_and_keeps_the_optout_flag() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let boss = open_hle_service(&mut system, b"boss:U");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, boss, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(call(&mut system, &[0x0007_0000], 3), [0x0007_0080, 0, 0]);
+        assert_eq!(call(&mut system, &[0x0009_0040, 1], 2), [0x0009_0040, 0]);
+        assert_eq!(call(&mut system, &[0x000A_0000], 3), [0x000A_0080, 0, 1]);
     }
 
     #[test]
