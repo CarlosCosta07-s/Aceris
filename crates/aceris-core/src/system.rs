@@ -4892,10 +4892,7 @@ impl System {
     fn queue_csnd_samples(&mut self, samples: Vec<i16>, sample_frames: u64) {
         let audio = &mut self.csnd_audio;
         audio.output.extend(samples);
-        let excess = audio
-            .output
-            .len()
-            .saturating_sub(CSND_MAX_PENDING_SAMPLES);
+        let excess = audio.output.len().saturating_sub(CSND_MAX_PENDING_SAMPLES);
         audio.output.drain(..excess & !1);
 
         audio.csnd_callback_pending_frames = audio
@@ -5953,13 +5950,11 @@ impl System {
                 return;
             }
             audio.pending_ns = audio.pending_ns.saturating_add(elapsed_ns);
-            let frames =
-                (audio.pending_ns as f64 * crate::dsp::SAMPLE_RATE_HZ / 1e9) as u64;
+            let frames = (audio.pending_ns as f64 * crate::dsp::SAMPLE_RATE_HZ / 1e9) as u64;
             if frames == 0 {
                 return;
             }
-            audio.pending_ns -=
-                (frames as f64 * 1e9 / crate::dsp::SAMPLE_RATE_HZ) as u64;
+            audio.pending_ns -= (frames as f64 * 1e9 / crate::dsp::SAMPLE_RATE_HZ) as u64;
             let mut samples = vec![0i16; frames as usize * 2];
             audio.unit.render(&self.physical_memory, &mut samples);
             (samples, frames)
