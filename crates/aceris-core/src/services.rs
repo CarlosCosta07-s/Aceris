@@ -6,6 +6,7 @@
 //! console's configuration savegame.
 
 pub mod cfg;
+pub mod cro;
 pub mod shared_font;
 pub mod y2r;
 
