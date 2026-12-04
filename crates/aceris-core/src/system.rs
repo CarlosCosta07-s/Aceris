@@ -3907,6 +3907,27 @@ impl System {
         })
     }
 
+    /// Implements AM:U queries whose result follows from the emulator's current
+    /// state. Aceris has no installed-title, ticket, or import-context database,
+    /// so these queries report empty/idle state instead of fabricating entries.
+    fn dispatch_am_request(name: &str, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        if name != "am:u" || !message.translation_words().is_empty() {
+            return None;
+        }
+
+        let command = message.header().raw() & 0xFFFF_0000;
+        let parameters = message.normal_parameters();
+        match (command, parameters.len()) {
+            // GetNumTickets: no ticket database is modelled yet.
+            (0x0008_0000, 0) => Some(vec![command | 0x80, 0, 0]),
+            // NeedsCleanup(media_type): there are no pending AM import contexts.
+            (0x0013_0000, 1) => Some(vec![command | 0x80, 0, 0]),
+            // QueryAvailableTitleDatabase(media_type): Azahar reports the database available.
+            (0x0019_0000, 1) => Some(vec![command | 0x80, 0, 1]),
+            _ => None,
+        }
+    }
+
     /// Answers a stub service from [`STUB_SERVICES`]; unknown commands are recorded.
     fn dispatch_stub_request(&mut self, index: u8, message: IpcMessage<'_>) -> Vec<u32> {
         let (name, kind) = STUB_SERVICES[usize::from(index)];
@@ -3918,7 +3939,7 @@ impl System {
             StubKind::Ndm => self.dispatch_ndm_request(message),
             StubKind::PtmSysm => Self::dispatch_ptm_sysm_request(message),
             StubKind::Ac => self.dispatch_ac_request(&message),
-            StubKind::Am => None,
+            StubKind::Am => Self::dispatch_am_request(name, &message),
             StubKind::Cecd => match command >> 16 {
                 // GetCecStateAbbreviated: idle.
                 0x0E => Some(vec![command | 0x80, 0, 1]),
@@ -15625,7 +15646,7 @@ mod tests {
     }
 
     #[test]
-    fn cfg_variants_and_am_open_and_unmodelled_am_commands_are_recorded() {
+    fn cfg_variants_and_am_u_state_queries_are_handled_without_fabricated_titles() {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
@@ -15643,7 +15664,33 @@ mod tests {
             assert_eq!(response[1], 0, "{name:?} reports success");
         }
         let am = open_hle_service(&mut system, b"am:u");
-        let reply = write_tls_ipc_request(&mut system, am, &[0x0001_0000]);
+
+        // GetNumTickets returns zero while the ticket database is not modelled.
+        let reply = write_tls_ipc_request(&mut system, am, &[0x0008_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0008_0080, 0, 0]
+        );
+
+        // NeedsCleanup is false because Aceris has no pending AM import contexts.
+        let reply = write_tls_ipc_request(&mut system, am, &[0x0013_0040, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0013_0080, 0, 0]
+        );
+
+        // Azahar's QueryAvailableTitleDatabase implementation reports available.
+        let reply = write_tls_ipc_request(&mut system, am, &[0x0019_0040, 1]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0019_0080, 0, 1]
+        );
+
+        // Commands requiring the unimplemented installed-title catalogue remain explicit.
+        let reply = write_tls_ipc_request(&mut system, am, &[0x0001_0040, 0]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
