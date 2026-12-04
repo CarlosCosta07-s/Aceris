@@ -5256,7 +5256,6 @@ impl System {
         }
     }
 
-
     /// Handles `ptm:u` status queries with fixed defaults (adapter plugged in,
     /// shell open, full battery). Command IDs are from 3dbrew; the response
     /// shape (result + one byte) and value meanings are not hardware-verified.
