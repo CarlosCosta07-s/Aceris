@@ -757,6 +757,8 @@ struct CsndAudio {
     dsp_samples_since_csnd_frame: usize,
     /// Number of CSND callback frames seen without an intervening DSP frame.
     csnd_frames_without_dsp: u32,
+    /// Partial CSND audio callback accumulated toward one 160-sample frame.
+    csnd_callback_pending_frames: usize,
 }
 
 /// Longest mixed host-output backlog kept when the frontend stops draining.
@@ -4851,7 +4853,76 @@ impl System {
         if events.zero {
             self.signal_dsp_zero_event()?;
         }
+        self.flush_dsp_audio_samples();
         Ok(())
+    }
+
+    /// Sends one completed DSP frame to the host queue, mixing CSND samples
+    /// that were produced before this DSP output frame.
+    fn flush_dsp_audio_samples(&mut self) {
+        let mut samples = Vec::new();
+        if let Some(engine) = self.dsp.engine.as_mut() {
+            engine.take_samples(&mut samples);
+        }
+        if samples.is_empty() {
+            return;
+        }
+
+        let audio = &mut self.csnd_audio;
+        audio.dsp_samples_since_csnd_frame = audio
+            .dsp_samples_since_csnd_frame
+            .saturating_add(samples.len() / 2);
+        for frame in samples.chunks_exact_mut(2) {
+            if audio.output.len() < 2 {
+                break;
+            }
+            frame[0] = frame[0].saturating_add(audio.output.pop_front().unwrap_or(0));
+            frame[1] = frame[1].saturating_add(audio.output.pop_front().unwrap_or(0));
+        }
+        audio.mixed_output.extend(samples);
+        let excess = audio
+            .mixed_output
+            .len()
+            .saturating_sub(AUDIO_MAX_QUEUED_SAMPLES);
+        audio.mixed_output.drain(..excess & !1);
+    }
+
+    /// Queues samples from one CSND rendering slice and advances the CSND
+    /// callback counter at each complete 160-sample audio frame.
+    fn queue_csnd_samples(&mut self, samples: Vec<i16>, sample_frames: u64) {
+        let audio = &mut self.csnd_audio;
+        audio.output.extend(samples);
+        let excess = audio
+            .output
+            .len()
+            .saturating_sub(CSND_MAX_PENDING_SAMPLES);
+        audio.output.drain(..excess & !1);
+
+        audio.csnd_callback_pending_frames = audio
+            .csnd_callback_pending_frames
+            .saturating_add(usize::try_from(sample_frames).unwrap_or(usize::MAX));
+        let callbacks = audio.csnd_callback_pending_frames / crate::dsp::SAMPLES_PER_FRAME;
+        audio.csnd_callback_pending_frames %= crate::dsp::SAMPLES_PER_FRAME;
+
+        for _ in 0..callbacks {
+            if audio.dsp_samples_since_csnd_frame == 0 {
+                audio.csnd_frames_without_dsp = audio.csnd_frames_without_dsp.saturating_add(1);
+            } else {
+                audio.csnd_frames_without_dsp = 0;
+            }
+            audio.dsp_samples_since_csnd_frame = 0;
+
+            // Match Azahar's two-CSND-frame grace period before CSND becomes
+            // the only output line while DSP is idle.
+            if audio.csnd_frames_without_dsp >= 2 {
+                audio.mixed_output.extend(audio.output.drain(..));
+                let excess = audio
+                    .mixed_output
+                    .len()
+                    .saturating_sub(AUDIO_MAX_QUEUED_SAMPLES);
+                audio.mixed_output.drain(..excess & !1);
+            }
+        }
     }
 
     /// Moves queued interleaved stereo `i16` samples (about 32728 Hz) into `out`.
@@ -5875,22 +5946,25 @@ impl System {
 
     /// Renders CSND output for `elapsed_ns` of virtual time.
     fn run_csnd(&mut self, elapsed_ns: u64) {
-        let audio = &mut self.csnd_audio;
-        if !audio.unit.is_active() {
-            audio.pending_ns = 0;
-            return;
-        }
-        audio.pending_ns = audio.pending_ns.saturating_add(elapsed_ns);
-        let frames = (audio.pending_ns as f64 * crate::dsp::SAMPLE_RATE_HZ / 1e9) as u64;
-        if frames == 0 {
-            return;
-        }
-        audio.pending_ns -= (frames as f64 * 1e9 / crate::dsp::SAMPLE_RATE_HZ) as u64;
-        let mut samples = vec![0i16; frames as usize * 2];
-        audio.unit.render(&self.physical_memory, &mut samples);
-        audio.output.extend(samples);
-        let excess = audio.output.len().saturating_sub(CSND_MAX_QUEUED_SAMPLES);
-        audio.output.drain(..excess & !1);
+        let rendered = {
+            let audio = &mut self.csnd_audio;
+            if !audio.unit.is_active() {
+                audio.pending_ns = 0;
+                return;
+            }
+            audio.pending_ns = audio.pending_ns.saturating_add(elapsed_ns);
+            let frames =
+                (audio.pending_ns as f64 * crate::dsp::SAMPLE_RATE_HZ / 1e9) as u64;
+            if frames == 0 {
+                return;
+            }
+            audio.pending_ns -=
+                (frames as f64 * 1e9 / crate::dsp::SAMPLE_RATE_HZ) as u64;
+            let mut samples = vec![0i16; frames as usize * 2];
+            audio.unit.render(&self.physical_memory, &mut samples);
+            (samples, frames)
+        };
+        self.queue_csnd_samples(rendered.0, rendered.1);
     }
 
     /// Handles `hid:USER` requests (public 3dbrew command IDs; not hardware-verified).
