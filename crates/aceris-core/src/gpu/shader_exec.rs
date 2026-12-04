@@ -1,8 +1,9 @@
-//! Reference execution of the implemented PICA200 vertex shader ISA subset.
+//! Reference execution of the implemented PICA200 vertex and geometry shader ISA subset.
 //!
-//! The executor covers documented arithmetic and vector operations, MOVA/CMP,
-//! relative constant addressing and the PICA200's independent CALL/IF/LOOP
-//! stacks. Geometry-shader emits remain outside this vertex-only execution stage.
+//! The shared executor covers documented arithmetic and vector operations,
+//! MOVA/CMP, relative constant addressing and the PICA200's independent
+//! CALL/IF/LOOP stacks. Geometry-shader runs additionally process EMIT/SETEMIT
+//! through the geometry primitive emitter.
 //!
 //! Arithmetic uses f32 intermediates. Observed PICA zero, infinity, NaN and
 //! float24-subnormal rules are modeled; 16-bit mantissa rounding and the
