@@ -92,7 +92,7 @@ struct PicaFogLut {
 
 fn decode_fog_state(
     pica: &Pica200,
-) -> Result<(Option<PicaLinearFog>, Option<PicaFogLut>), PicaFragmentPipelineError> {
+) -> Result<(Option<PicaLinearFog>, Option<PicaFogLut>, bool), PicaFragmentPipelineError> {
     let update = pica.register(REG_TEXENV_UPDATE_BUFFER).unwrap_or(0);
     let packed_color = pica.register(REG_FOG_COLOR).unwrap_or(0);
     let color = [
@@ -103,7 +103,7 @@ fn decode_fog_state(
     let z_flip = update & FOG_Z_FLIP != 0;
 
     match PicaFogMode::from_register(update) {
-        PicaFogMode::Disabled => Ok((None, None)),
+        PicaFogMode::Disabled => Ok((None, None, false)),
         PicaFogMode::Linear => {
             let decode_fixed = |value: u32| (value as u16 as i16) as f32 / 2048.0;
             Ok((
@@ -114,6 +114,7 @@ fn decode_fog_state(
                     z_flip,
                 }),
                 None,
+                false,
             ))
         }
         PicaFogMode::FogLut => Ok((
@@ -123,7 +124,13 @@ fn decode_fog_state(
                 color,
                 z_flip,
             }),
+            false,
         )),
+        // Azahar does not implement the PICA GAS algorithm either. Its GLSL/SPIR-V
+        // generators emit a transparent fragment and return, rather than failing
+        // shader creation and dropping the whole draw. The rasterizer applies the
+        // same explicit fallback; this is compatibility behavior, not GAS emulation.
+        PicaFogMode::Gas => Ok((None, None, true)),
         mode => Err(PicaFragmentPipelineError::UnsupportedFogMode {
             mode: mode.raw_value(),
         }),
@@ -397,6 +404,8 @@ pub struct PicaFragmentPipeline {
     output_state: PicaFragmentOutputState,
     linear_fog: Option<PicaLinearFog>,
     fog_lut: Option<PicaFogLut>,
+    /// PICA GAS mode currently uses Azahar's transparent-fragment fallback.
+    gas_mode: bool,
     /// Unit 2 can read either oTexCoord2 or oTexCoord1.
     texture2_coordinate_index: usize,
     /// Unit 0 interprets its coordinates as projected 2D when type 3 is selected.
@@ -426,7 +435,7 @@ impl PicaFragmentPipeline {
             None
         };
 
-        let (linear_fog, fog_lut) = decode_fog_state(pica)?;
+        let (linear_fog, fog_lut, gas_mode) = decode_fog_state(pica)?;
         let texture0_projection = ((pica.register(TEXTURE0_PARAM_REGISTER).unwrap_or(0) >> 28)
             & 0x7)
             == TEXTURE0_PROJECTION_TYPE;
@@ -446,6 +455,7 @@ impl PicaFragmentPipeline {
                 .map_err(PicaFragmentPipelineError::Output)?,
             linear_fog,
             fog_lut,
+            gas_mode,
             texture2_coordinate_index: if config & (1 << 13) != 0 { 1 } else { 2 },
             texture0_projection,
             cube_faces: super::texture::unit0_cube_faces(pica),
@@ -695,8 +705,12 @@ impl PicaFragmentPipeline {
         self.shade_triangle_sample(memory, vertices, barycentric, minifying)
     }
 
+    /// Returns whether this draw uses the explicit, non-emulated GAS fallback.
+    pub(super) const fn gas_mode(&self) -> bool {
+        self.gas_mode
+    }
+
     /// Applies the draw's captured fog state after TEV and before fragment output.
-    pub(super) fn apply_fog(&self, color: [f32; 4], depth: f32) -> [f32; 4] {
         if let Some(fog) = self.linear_fog {
             fog.apply(color, depth)
         } else if let Some(fog) = self.fog_lut {
@@ -819,7 +833,7 @@ impl std::fmt::Display for PicaFragmentPipelineError {
             }
             Self::UnsupportedFogMode { mode } => write!(
                 formatter,
-                "PICA fog mode {mode} is not implemented (gas and reserved modes are unsupported)"
+                "PICA fog mode {mode} is reserved and not implemented"
             ),
             Self::InvalidTexture0W => {
                 formatter.write_str("PICA projected texture unit 0 has an invalid TexCoord0 W")
@@ -1258,8 +1272,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unimplemented_gas_and_reserved_fog_modes_explicitly() {
-        for mode in [2, 3, 4, 6, 7] {
+    fn gas_fog_mode_builds_pipeline_with_explicit_transparent_fallback() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXENV_UPDATE_BUFFER, 7).unwrap();
+        let pipeline = pica.fragment_pipeline().unwrap();
+        assert!(pipeline.gas_mode());
+    }
+
+    #[test]
+    fn reserved_fog_modes_are_rejected_explicitly() {
+        for mode in [2, 3, 4, 6] {
             let mut pica = Pica200::new();
             pica.write_register(REG_TEXENV_UPDATE_BUFFER, mode).unwrap();
             assert_eq!(
