@@ -88,8 +88,10 @@ O benchmark agora imprime ao final a lista ordenada de solicitações HLE/servi�
 não tratadas; se a execução falhar, a mesma lista é anexada ao contexto do erro.
 Isso inclui causas já registradas por `srv:GetServiceHandle`, como ausência de
 `RegisterClient`, ACL do NCCH negada, nome inválido ou falha ao criar o handle.
-O trace `ACERIS_TRACE_SVC=1` continua necessário para inspecionar a sequência
-bruta de mensagens IPC e identificar a primeira chamada do serviço DSP.
+Com `ACERIS_TRACE_SVC=1`, cada IPC síncrono agora registra tipo de serviço,
+handle, palavras da requisição e palavras da resposta. Isso permite conferir
+diretamente o retorno de `dsp::DSP` (`RecvData`, `RecvDataIsReady` etc.) sem
+confundir o cabeçalho/resultado IPC com os parâmetros devolvidos ao guest.
 
 A lista vazia significa apenas que nenhuma solicitação entrou nos coletores de
 diagnóstico existentes; não comprova que `Sound.init`, o DSP ou o áudio estejam
