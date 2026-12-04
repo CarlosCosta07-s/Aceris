@@ -794,6 +794,19 @@ mod tests {
         write(pica, REG_PROCTEX_LUT_DATA0, packed);
     }
 
+    fn write_color_difference_entry(pica: &mut Pica200, index: u8, delta: [u8; 4]) {
+        write(
+            pica,
+            REG_PROCTEX_LUT,
+            ((PicaProceduralTextureLut::ColorDifference as u32) << 8) | u32::from(index),
+        );
+        let packed = u32::from(delta[0])
+            | (u32::from(delta[1]) << 8)
+            | (u32::from(delta[2]) << 16)
+            | (u32::from(delta[3]) << 24);
+        write(pica, REG_PROCTEX_LUT_DATA0, packed);
+    }
+
     #[test]
     fn samples_rgb_mapping_and_color_luts_when_noise_is_disabled() {
         let pica = fixture(false, PicaProceduralTextureFilter::Nearest);
@@ -1067,6 +1080,27 @@ mod tests {
         assert_color(
             sampler.sample_color_table(1.0, Some(1.5)).unwrap(),
             [60, 80, 100, 120],
+        );
+    }
+
+    #[test]
+    fn linear_mipmap_filter_combines_color_deltas_and_adjacent_levels() {
+        let mut pica = fixture(false, PicaProceduralTextureFilter::LinearMipmapLinear);
+        write(
+            &mut pica,
+            REG_TEXUNIT3_PROCTEX4,
+            (16 << 11) | (2 << 7) | 5 | (0x3C << 19),
+        );
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write_color_entry(&mut pica, 23, [20, 40, 60, 80]);
+        write_color_entry(&mut pica, 41, [100, 120, 140, 160]);
+        write_color_difference_entry(&mut pica, 23, [25, 25, 25, 0]);
+        write_color_difference_entry(&mut pica, 41, [25, 25, 25, 0]);
+
+        let sampler = PicaProceduralTextureSampler::from_pica(&pica).unwrap();
+        assert_color(
+            sampler.sample_color_table(0.5, Some(1.5)).unwrap(),
+            [85, 105, 125, 120],
         );
     }
 
