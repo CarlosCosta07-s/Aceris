@@ -17538,7 +17538,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .event_handle_is_signaled(event),
-            Some(true)
+            Some(false), // HLE LoadComponent does not execute DSP firmware or signal its semaphore.
         );
         assert!(system.dsp.component_loaded);
 
@@ -17579,7 +17579,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .event_handle_is_signaled(transferred_event),
-            Some(true)
+            Some(false)
         );
 
         // Nothing was written to pipe 2 yet, so it is empty.
@@ -17890,12 +17890,12 @@ mod tests {
         let session = system.ncsd_session.as_mut().unwrap();
         let mut final_mix = [0u8; 4];
         session
-            .read_memory_bytes(0x1FF5_0000 + 0xA80, &mut final_mix)
+            .read_memory_bytes(0x1FF7_0000 + 0xA80, &mut final_mix)
             .unwrap();
         assert_eq!(i16::from_le_bytes([final_mix[0], final_mix[1]]), 1000);
         let mut status = [0u8; 1];
         session
-            .read_memory_bytes(0x1FF5_0000 + 0xD00, &mut status)
+            .read_memory_bytes(0x1FF7_0000 + 0xD00, &mut status)
             .unwrap();
         assert_eq!(status[0], 0, "voice finished after its 480 samples");
     }
