@@ -1404,11 +1404,8 @@ mod tests {
         gpu.write_register(REG_VSH_OUTMAP_MASK, 1).unwrap();
 
         // The point-mode GSH receives three attributes and routes them to v0-v2.
-        gpu.write_register(
-            crate::gpu::REG_GSH_INPUTBUFFER_CONFIG,
-            2 | (0x08 << 24),
-        )
-        .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_INPUTBUFFER_CONFIG, 2 | (0x08 << 24))
+            .unwrap();
         gpu.write_register(crate::gpu::REG_GSH_ENTRYPOINT, 0)
             .unwrap();
         gpu.write_register(crate::gpu::REG_GSH_ATTRIBUTES_PERMUTATION_LOW, 0x210)
@@ -1439,11 +1436,8 @@ mod tests {
         }
         gpu.write_register(crate::gpu::REG_GSH_OPDESCS_INDEX, 0)
             .unwrap();
-        gpu.write_register(
-            crate::gpu::REG_GSH_OPDESCS_DATA0,
-            FULL_IDENTITY_DESCRIPTOR,
-        )
-        .unwrap();
+        gpu.write_register(crate::gpu::REG_GSH_OPDESCS_DATA0, FULL_IDENTITY_DESCRIPTOR)
+            .unwrap();
         gpu.write_register(crate::gpu::REG_GSH_CODETRANSFER_END, 1)
             .unwrap();
 
