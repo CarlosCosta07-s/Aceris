@@ -937,8 +937,22 @@ fn write_frame_trace(path: &std::path::Path, samples: &[FrameTraceSample]) -> Re
     })
 }
 
+fn format_hle_diagnostics(system: &System) -> String {
+    let requests = system.unhandled_requests();
+    if requests.is_empty() {
+        return "HLE/service diagnostics: no unhandled requests were recorded".to_string();
+    }
+
+    format!(
+        "HLE/service diagnostics ({} recorded):\n  - {}",
+        requests.len(),
+        requests.join("\n  - ")
+    )
+}
+
 fn report_guest_failure(system: &System, phase: &str, frame: usize, error: &str) {
     eprintln!("Guest execution failed during {phase} frame {frame}: {error}");
+    eprintln!("{}", format_hle_diagnostics(system));
     if let Some(session) = system.ncsd_session() {
         let core = session.core();
         eprintln!(
@@ -1105,6 +1119,7 @@ fn run(options: Options) -> Result<(), String> {
         "MMU-enabled measured frame boundaries: {mmu_enabled_frames}/{}",
         options.frames
     );
+    println!("{}", format_hle_diagnostics(&system));
 
     print_summary(
         &options,
