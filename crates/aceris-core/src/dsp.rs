@@ -591,7 +591,91 @@ struct DspSleepSnapshot {
     master_volume: f32,
     aux_return_volume: [f32; 2],
     aux_bus_enable: [bool; 2],
+    delay_effects: [DelayEffect; 2],
     output_format: u16,
+}
+
+/// One DSP HLE delay line. The application-provided work-buffer address is
+/// not needed by HLE; state is maintained in this bounded host-side buffer.
+#[derive(Clone, Debug, Default)]
+struct DelayEffect {
+    enabled: bool,
+    delay_output: Vec<[f32; 4]>,
+    delay_position: usize,
+    last_output: [f32; 4],
+    g: f32,
+    a: f32,
+    b: f32,
+}
+
+impl DelayEffect {
+    const MAX_DELAY_SAMPLES: usize = 4 * SAMPLE_RATE_HZ as usize;
+
+    fn reset(&mut self) {
+        self.enabled = false;
+        self.delay_output.clear();
+        self.delay_position = 0;
+        self.last_output = [0.0; 4];
+        self.g = 0.0;
+        self.a = 0.0;
+        self.b = 0.0;
+    }
+
+    /// Parses one 20-byte DSP delay-effect record when its dirty word is set.
+    fn parse_config(&mut self, bank: &[u8], offset: usize) {
+        if read_u16(bank, offset) == 0 {
+            return;
+        }
+        if read_u16(bank, offset + 2) == 0 {
+            self.reset();
+            return;
+        }
+
+        let requested = usize::from(read_u16(bank, offset + 12))
+            .saturating_mul(SAMPLES_PER_FRAME);
+        if requested == 0 {
+            self.reset();
+            return;
+        }
+        let samples = requested.min(Self::MAX_DELAY_SAMPLES);
+        if samples != self.delay_output.len() {
+            let mut buffer = Vec::new();
+            if buffer.try_reserve_exact(samples).is_err() {
+                self.reset();
+                return;
+            }
+            buffer.resize(samples, [0.0; 4]);
+            self.delay_output = buffer;
+            self.delay_position = 0;
+            self.last_output = [0.0; 4];
+        }
+
+        const Q7_SCALE: f32 = 1.0 / 128.0;
+        self.g = (read_u16(bank, offset + 14) as i16) as f32 * Q7_SCALE;
+        self.a = (read_u16(bank, offset + 16) as i16) as f32 * Q7_SCALE;
+        self.b = (read_u16(bank, offset + 18) as i16) as f32 * Q7_SCALE;
+        self.enabled = true;
+    }
+
+    fn process_frame(&mut self, frame: &mut [[f32; 4]; SAMPLES_PER_FRAME]) {
+        if !self.enabled || self.delay_output.is_empty() {
+            return;
+        }
+        let samples = self.delay_output.len();
+        for (sample_index, channels) in frame.iter_mut().enumerate() {
+            let position = (self.delay_position + sample_index) % samples;
+            for channel in 0..4 {
+                let input = channels[channel];
+                let delayed = self.delay_output[position][channel];
+                let output = self.b * self.last_output[channel] + self.a * delayed;
+                self.delay_output[position][channel] = input - self.g * output;
+                self.last_output[channel] = output;
+                channels[channel] =
+                    output.clamp(i32::MIN as f32, i32::MAX as f32) as i32 as f32;
+            }
+        }
+        self.delay_position = (self.delay_position + SAMPLES_PER_FRAME) % samples;
+    }
 }
 
 /// Events produced by one virtual DSP audio-frame tick.
@@ -623,6 +707,7 @@ pub struct Dsp {
     aux_return_volume: [f32; 2],
     /// Whether AUX return samples are read from the shared intermediate buffers.
     aux_bus_enable: [bool; 2],
+    delay_effects: [DelayEffect; 2],
     /// 0 mono, 1 stereo, 2 surround (downmixed like stereo).
     output_format: u16,
     output: VecDeque<i16>,
@@ -656,6 +741,7 @@ impl Dsp {
             master_volume: 1.0,
             aux_return_volume: [0.0; 2],
             aux_bus_enable: [false; 2],
+            delay_effects: [DelayEffect::default(), DelayEffect::default()],
             output_format: 1,
             output: VecDeque::new(),
             frame_accumulator_ns: 0,
@@ -760,6 +846,7 @@ impl Dsp {
         self.master_volume = 1.0;
         self.aux_return_volume = [0.0; 2];
         self.aux_bus_enable = [false; 2];
+        self.delay_effects = [DelayEffect::default(), DelayEffect::default()];
         self.output_format = 1;
         self.output.clear();
         self.frame_accumulator_ns = 0;
@@ -803,6 +890,7 @@ impl Dsp {
             self.aux_return_volume = snapshot.aux_return_volume;
             self.output_format = snapshot.output_format;
             self.aux_bus_enable = snapshot.aux_bus_enable;
+            self.delay_effects = snapshot.delay_effects;
         }
         self.reset_pipes();
         self.aac = super::dsp_aac::SymphoniaBackend::default();
@@ -1007,6 +1095,13 @@ impl Dsp {
         if dirty & (1 << 9) != 0 {
             self.aux_bus_enable[1] = read_u16(&read_bank, config + 0x2A) != 0;
         }
+        for effect in 0..2 {
+            if dirty & (1 << (10 + effect)) != 0 {
+                let offset = config + 0x2C + effect * 20;
+                self.delay_effects[effect].parse_config(&read_bank, offset);
+                write_u16(&mut read_bank, offset, 0);
+            }
+        }
         write_u32(&mut read_bank, config, 0);
 
         // Source::Tick consumes dirty flags in the application input bank.
@@ -1036,6 +1131,7 @@ impl Dsp {
                     }
                 }
             }
+            self.delay_effects[mix].process_frame(&mut buses[mix + 1]);
         }
         let volumes = [
             self.master_volume,
@@ -1562,6 +1658,29 @@ mod tests {
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
         assert_eq!((out[0], out[1]), (1500, 1000));
+    }
+
+    #[test]
+    fn delay_effect_returns_the_sample_after_its_configured_frame_count() {
+        let mut effect = DelayEffect::default();
+        let mut config = [0u8; 20];
+        write_u16(&mut config, 0, 1);
+        write_u16(&mut config, 2, 1);
+        write_u16(&mut config, 12, 1);
+        write_u16(&mut config, 14, 0);
+        write_u16(&mut config, 16, 128);
+        write_u16(&mut config, 18, 0);
+        effect.parse_config(&config, 0);
+        assert!(effect.enabled);
+
+        let mut first = [[0.0; 4]; SAMPLES_PER_FRAME];
+        first[0][0] = 2400.0;
+        effect.process_frame(&mut first);
+        assert_eq!(first[0][0], 0.0, "one-frame delay has no immediate output");
+
+        let mut second = [[0.0; 4]; SAMPLES_PER_FRAME];
+        effect.process_frame(&mut second);
+        assert_eq!(second[0][0], 2400.0);
     }
 
     #[test]
