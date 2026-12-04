@@ -602,3 +602,15 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [x] Preservar o nome legado `REG_DEPTHMAP_ENABLE` como alias de compatibilidade; exportar os nomes explícitos dos dois registradores.
 - [x] Adicionar regressão sintética para enable/disable e alternância W-buffer/Z-buffer.
 - [ ] Validar cenas equivalentes em hardware e jogos reais. Esta correção não significa que GAS, Shadow, todos os tipos de textura, geometria avançada ou renderização PICA acelerada por GPU host estejam concluídos.
+
+
+## DSP — RecvData, estado de energia e flag de inicialização DSP1 (04/12/2026)
+
+- [x] Preservar `DSP1.flags.bit0` do byte `0x10F` após validação do componente; quando ativo, `RecvData` responde 1 nos registradores 0, 1 e 2, conforme o contrato público do formato.
+- [x] Substituir a resposta antiga de `RecvData` baseada em `component_loaded` pelo estado guest-visible: registrador 0 retorna 1 quando o DSP está desligado e 0 quando está ligado. `RecvDataIsReady` valida o registrador e retorna readiness para as consultas modeladas.
+- [x] Limpar o override específico do DSP1 em `UnloadComponent`. O estado de energia continua separado do estado de firmware carregado.
+- [x] Adicionar testes do motor para DSP desligado → ligado → desligado, três registradores com a flag DSP1 e rejeição de índices fora do intervalo; adicionar verificação IPC no fluxo de inicialização do pipe de áudio.
+- [~] Commits `bb6b4a5` e `1642210`. No CI do commit de código `1642210`, Rustfmt passou em Ubuntu, Windows e macOS; builds do workspace, testes completos e Android ARM64 estavam em execução na última consulta. A atualização de documentação posterior não muda os arquivos Rust.
+- [ ] Reexecutar o homebrew que apresenta a falha `Sound.init` com tracing SVC/DSP. A mudança corrige o contrato conhecido de `RecvData`, mas **ainda não prova** que a falha do homebrew foi resolvida.
+- [ ] Modelar transição de suspensão/sono com a temporização correta; confirmar em hardware o comportamento de registradores e interrupções. O DSP HLE ainda não interpreta o código DSP e não verifica RSA do DSP1.
+- [ ] Depois de um trace novo, priorizar os comandos DSP ausentes que o título efetivamente pedir (`SendFifoEx`, `RecvFifoEx`, semáforos adicionais e conversões físicas/virtuais); não substituir lacunas com sucesso neutro sem contrato.
