@@ -7,6 +7,7 @@
 
 pub mod cfg;
 pub mod cro;
+pub mod ldr;
 pub mod shared_font;
 pub mod y2r;
 

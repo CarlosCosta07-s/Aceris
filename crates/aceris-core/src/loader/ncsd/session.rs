@@ -817,6 +817,30 @@ impl Arm11ProcessSession {
             .map_err(|_| KernelHandleError::InvalidMemoryBlockMapping)
     }
 
+    /// Changes the permissions of a whole HLE-mapped shared region.
+    pub fn protect_hle_region(
+        &mut self,
+        address: u32,
+        size: u32,
+        permissions: u32,
+    ) -> std::result::Result<(), KernelHandleError> {
+        self.address_space
+            .protect_memory_region(address, size, permissions)
+            .map_err(|_| KernelHandleError::InvalidMemoryBlockMapping)
+    }
+
+    /// Unmaps an HLE-mapped shared region.
+    pub fn unmap_hle_region(
+        &mut self,
+        address: u32,
+        size: u32,
+    ) -> std::result::Result<(), KernelHandleError> {
+        self.address_space
+            .unmap_shared_memory_region(address, size)
+            .map(|_| ())
+            .map_err(|_| KernelHandleError::InvalidMemoryBlockMapping)
+    }
+
     /// Returns the shared backing of a memory-block handle for HLE services.
     pub fn memory_block_backing(
         &self,

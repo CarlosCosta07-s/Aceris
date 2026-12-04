@@ -459,7 +459,7 @@ impl Cro {
         Ok(())
     }
 
-    fn apply_internal_relocations<M: CroMemory>(self, m: &mut M, old_data: u32) -> CroResult<()> {
+    fn apply_internal_relocations<M: CroMemory>(self, m: &mut M) -> CroResult<()> {
         let segments = self.get(m, field::SEGMENT_NUM)?;
         let table = self.get(m, field::INTERNAL_RELOC_OFFSET)?;
         for i in 0..self.get(m, field::INTERNAL_RELOC_NUM)? {
@@ -472,14 +472,9 @@ impl Cro {
             if future == 0 {
                 return Err(format_error(0x15));
             }
-            let segment_kind = self.entry(m, field::SEGMENT_TABLE_OFFSET, tag & 0xF, 12, 2)?;
-            // Relocations into `.data` are written into the file image's old copy,
-            // which is what gets copied into the user buffer afterwards.
-            let target = if segment_kind == SEGMENT_DATA {
-                old_data.wrapping_add(tag >> 4)
-            } else {
-                future
-            };
+            // The loader copies the file's `.data` into the user buffer before
+            // rebasing, so relocations land directly in the final location.
+            let target = future;
             if symbol_segment >= segments {
                 return Err(format_error(0x15));
             }
@@ -502,11 +497,9 @@ impl Cro {
     ) -> CroResult<()> {
         self.rebase_header(m, cro_size)?;
         self.verify_string_table(m, field::MODULE_NAME_OFFSET, field::MODULE_NAME_SIZE)?;
-        let previous_data = if is_crs {
-            0
-        } else {
-            self.rebase_segments(m, cro_size, data, bss)?
-        };
+        if !is_crs {
+            self.rebase_segments(m, cro_size, data, bss)?;
+        }
 
         let strings_lo = self.get(m, field::EXPORT_STRINGS_OFFSET)?;
         let strings_hi = strings_lo.wrapping_add(self.get(m, field::EXPORT_STRINGS_SIZE)?);
@@ -606,7 +599,7 @@ impl Cro {
         )?;
         self.verify_string_table(m, field::IMPORT_STRINGS_OFFSET, field::IMPORT_STRINGS_SIZE)?;
 
-        self.apply_internal_relocations(m, previous_data)
+        self.apply_internal_relocations(m)
     }
 
     // ---- symbols -------------------------------------------------------------------
@@ -884,7 +877,7 @@ impl CroMemory for SparseMemory {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Builds a minimal synthetic CRO image with file-relative offsets.
@@ -945,7 +938,7 @@ mod tests {
     }
 
     /// Module "lib" exporting `Func` (code offset 4) with one internal absolute reloc.
-    fn build_lib() -> Vec<u8> {
+    pub(crate) fn build_lib() -> Vec<u8> {
         let mut b = Builder::new();
         let code = b.append(&[0u8; 16]);
         let name = b.append(b"lib\0");
@@ -973,6 +966,15 @@ mod tests {
         b.w(field::INTERNAL_RELOC_OFFSET, internal);
         b.w(field::INTERNAL_RELOC_NUM, 1);
         b.finish()
+    }
+
+    /// A minimal static module image (no tables), one page long.
+    pub(crate) fn build_crs() -> Vec<u8> {
+        let mut b = Builder::new();
+        b.w(field::CODE_OFFSET, 0x138);
+        let mut image = b.finish();
+        image.resize(0x1000, 0);
+        image
     }
 
     #[test]

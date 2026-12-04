@@ -366,6 +366,8 @@ pub struct System {
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
     /// `y2r:u` YUV->RGB converter state.
     y2r: crate::services::y2r::Y2r,
+    /// `ldr:ro` loaded-module state.
+    ldr: crate::services::ldr::LdrState,
     /// Events handed out by offline stub services, keyed by service/purpose.
     stub_events: std::collections::BTreeMap<&'static str, u32>,
     /// State of the deterministic `ps:ps` random generator.
@@ -506,7 +508,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("ir:u", StubKind::Unsupported),
     ("ir:USER", StubKind::Unsupported),
     ("y2r:u", StubKind::Y2r),
-    ("ldr:ro", StubKind::Unsupported),
+    ("ldr:ro", StubKind::Ldr),
     ("cecd:u", StubKind::Cecd),
     ("boss:U", StubKind::Unsupported),
     ("boss:P", StubKind::Unsupported),
@@ -548,6 +550,8 @@ enum StubKind {
     Frd,
     /// `y2r:u`: YUV->RGB conversion for video playback.
     Y2r,
+    /// `ldr:ro`: CRO module loader.
+    Ldr,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -871,6 +875,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -913,6 +918,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1051,6 +1057,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1159,6 +1166,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1274,6 +1282,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -1557,6 +1566,7 @@ impl System {
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
         self.y2r = Default::default();
+        self.ldr = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
@@ -3698,6 +3708,13 @@ impl System {
                 Some(ok)
             }
             StubKind::Y2r => self.dispatch_y2r_request(&message),
+            StubKind::Ldr => {
+                let parameters = message.normal_parameters().to_vec();
+                match self.ncsd_session.as_mut() {
+                    Some(session) => self.ldr.handle(session, command >> 16, &parameters),
+                    None => None,
+                }
+            }
             StubKind::Frd => self.dispatch_frd_request(&message),
         };
         reply
@@ -15695,6 +15712,91 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0803_0040, 0xC880_4478]
         );
+    }
+
+    #[test]
+    fn ldr_ro_initializes_loads_and_unloads_a_cro() {
+        use crate::loader::ncsd::process::SharedMemoryBacking;
+        use crate::services::cro::tests::{build_crs, build_lib};
+        use crate::services::ldr::*;
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let System {
+            ncsd_session, ldr, ..
+        } = &mut system;
+        let session = ncsd_session.as_mut().unwrap();
+        let mut put = |address: u32, bytes: &[u8]| {
+            let mut padded = bytes.to_vec();
+            padded.resize(0x1000, 0);
+            let backing = SharedMemoryBacking::zeroed(0x1000).unwrap();
+            backing.write_bytes(0, &padded);
+            session.map_hle_shared_backing(address, backing, 3).unwrap();
+        };
+        put(0x0800_0000, &build_crs());
+        put(0x0800_1000, &build_lib());
+        put(0x0800_2000, &[]);
+
+        assert_eq!(
+            ldr.handle(session, 4, &[0; 12]).unwrap()[1],
+            ERROR_NOT_INITIALIZED
+        );
+        let init = [0x0800_0000, 0x1000, 0x0200_0000, 0x20, 0xFFFF_8001];
+        assert_eq!(ldr.handle(session, 1, &init).unwrap(), [0x0001_0040, 0]);
+        assert_eq!(
+            ldr.handle(session, 1, &init).unwrap()[1],
+            ERROR_ALREADY_INITIALIZED
+        );
+
+        let load = [
+            0x0800_1000,
+            0x0201_0000,
+            0x1000,
+            0x0800_2000,
+            0,
+            0x1000,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0xFFFF_8001,
+        ];
+        assert_eq!(
+            ldr.handle(session, 4, &load).unwrap(),
+            [0x0004_0080, 0, 0x1000]
+        );
+        let code = 0x0201_0000 + 0x138;
+        assert_eq!(session.read_memory_u32(code).unwrap(), code + 0x10);
+        assert!(session.address_space().is_executable_address(code));
+        // The caller's original buffer is not modified by the rebase.
+        assert_eq!(session.read_memory_u32(0x0800_1000 + 0x138).unwrap(), 0);
+
+        let mut bad = load;
+        bad[1] = 0x0201_0010;
+        assert_eq!(
+            ldr.handle(session, 4, &bad).unwrap()[1],
+            ERROR_MISALIGNED_ADDRESS
+        );
+        bad[1] = 0;
+        assert_eq!(
+            ldr.handle(session, 4, &bad).unwrap()[1],
+            crate::services::cro::ERROR_ILLEGAL_ADDRESS
+        );
+
+        let unload = [0x0201_0000, 0, 0x0800_1000, 0x20, 0xFFFF_8001];
+        assert_eq!(ldr.handle(session, 5, &unload).unwrap()[1], 0);
+        assert!(!session.address_space().is_readable_range(0x0201_0000, 4));
+        assert_eq!(
+            ldr.handle(session, 5, &unload).unwrap()[1],
+            ERROR_NOT_LOADED
+        );
+        assert_eq!(ldr.handle(session, 8, &[0x0800_0000]).unwrap()[1], 0);
     }
 
     #[test]
