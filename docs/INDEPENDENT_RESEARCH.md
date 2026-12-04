@@ -1,6 +1,6 @@
 # Pesquisa técnica independente
 
-> **Regra vigente do mantenedor, atualizada em 24/11/2026:** é permitido consultar código-fonte de emuladores efetivamente open source, inclusive para investigar algoritmos, estados, protocolos e casos-limite, desde que a licença do repositório e do arquivo seja verificada antes da consulta. A implementação do Aceris continua independente: não copiar, traduzir, portar ou reproduzir estruturalmente código, testes ou assets. Aplicam-se integralmente as [regras obrigatórias para IAs](REGRAS_PARA_IA.md), especialmente a seção 5.
+> **Política vigente do mantenedor — 04/12/2026:** todo o Aceris deve ser implementado em Rust. Não se pode copiar código-fonte de terceiros; é permitido reproduzir funcionalidades, semânticas, valores e comportamentos do Nintendo 3DS mediante implementação própria. Estratégias de otimização podem ser seguidas como ideias, mas não com o mesmo código. O Azahar é a referência técnica principal. Consulte [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md).
 
 ## 1. Objetivo
 
@@ -26,15 +26,15 @@ Cada tarefa técnica deve seguir esta sequência:
 1. **Definir a pergunta:** formular um comportamento observável e delimitado, evitando objetivos vagos como “melhorar a GPU”.
 2. **Localizar fontes:** priorizar manuais oficiais e documentação independente. Quando o código de um emulador open source for útil, verificar primeiro a licença do repositório, o cabeçalho/licença do arquivo e a revisão exata; registrar a consulta e não copiar sua implementação. Wikis de engenharia reversa devem ser identificadas como fontes não oficiais.
 3. **Registrar evidências:** anotar a afirmação, a URL, o tipo de fonte, a data de consulta, o nível de confiança e eventuais divergências.
-4. **Escrever o contrato:** descrever entradas, saídas, estados, erros, efeitos colaterais, ordenação e limites de memória em termos independentes, sem reproduzir trechos nem a estrutura expressiva da implementação consultada.
+4. **Escrever o contrato:** descrever entradas, saídas, estados, erros, efeitos colaterais, ordenação e limites de memória a partir do comportamento observado, sem copiar código-fonte.
 5. **Derivar testes próprios:** construir casos pequenos e determinísticos diretamente do contrato. Para cada caso, registrar os bytes/valores de entrada e o resultado esperado.
-6. **Implementar separadamente:** escrever o código Aceris em Rust de forma independente. A consulta técnica não autoriza copiar, traduzir, portar, adaptar ou reproduzir a organização interna do código estudado.
+6. **Implementar separadamente:** escrever a implementação Aceris em Rust, reproduzindo a funcionalidade do 3DS sem copiar o código-fonte consultado.
 7. **Validar em camadas:** testes unitários, integração no caminho real do guest, CI multiplataforma e, quando possível, comparação com comportamento em hardware legítimo.
 8. **Atualizar o estado:** marcar cada afirmação como documentada, inferida, testada sinteticamente ou confirmada externamente. Uma etapa não se torna compatível apenas por compilar.
 
 ## 3.1 Registro de fontes independentes
 
-Registre título, autoria, URL, data, tipo de fonte, pergunta técnica, conclusão, nível de confiança e testes Aceris que confirmam ou contestam a interpretação. Para código consultado, registre também repositório, commit, caminho, licença do projeto e do arquivo, e a conclusão técnica parafraseada. Não copie trechos nem reproduza a estrutura expressiva da fonte.
+Registre título, autoria, URL, data, tipo de fonte, pergunta técnica, conclusão, nível de confiança e testes Aceris que confirmam ou contestam a interpretação. Para código consultado, registre também repositório, commit, caminho, licença do projeto e do arquivo, e a conclusão técnica obtida. Não copie trechos de código.
 
 ## 4. Níveis de evidência
 
