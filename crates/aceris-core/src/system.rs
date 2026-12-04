@@ -5133,7 +5133,6 @@ impl System {
                     .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
                 session.invalidate_shared_backing_cache(&backing)?;
                 self.dsp.component_loaded = true;
-                self.signal_dsp_semaphore()?;
                 let mut response = vec![0x0011_0082, 0, 1];
                 // Echo the component buffer's translation words.
                 response.extend_from_slice(message.translation_words());
@@ -5159,11 +5158,20 @@ impl System {
             0x15 => {
                 let handle = message.translation_words().get(1).copied().unwrap_or(0);
                 let (interrupt, channel) = (param(0), param(1));
-                self.dsp
-                    .interrupt_events
-                    .retain(|(i, c, _)| (*i, *c) != (interrupt, channel));
+                // Interrupt Zero/One each have one shared event handle in
+                // Azahar; only Pipe has one independent handle per channel.
+                let stored_channel = if interrupt == crate::dsp::INTERRUPT_PIPE {
+                    channel
+                } else {
+                    0
+                };
+                self.dsp.interrupt_events.retain(|(i, c, _)| {
+                    *i != interrupt || *c != stored_channel
+                });
                 if handle != 0 {
-                    self.dsp.interrupt_events.push((interrupt, channel, handle));
+                    self.dsp
+                        .interrupt_events
+                        .push((interrupt, stored_channel, handle));
                 }
                 Ok(ok)
             }
@@ -5199,17 +5207,6 @@ impl System {
         }
     }
 
-    fn signal_dsp_semaphore(&mut self) -> Result<()> {
-        if let (Some(event), Some(session)) = (self.dsp.semaphore_event, self.ncsd_session.as_mut())
-        {
-            session.signal_event_handle(event).map_err(|error| {
-                Error::Io(io::Error::other(format!(
-                    "DSP semaphore signal failed: {error:?}"
-                )))
-            })?;
-        }
-        Ok(())
-    }
 
     /// Handles `ptm:u` status queries with fixed defaults (adapter plugged in,
     /// shell open, full battery). Command IDs are from 3dbrew; the response
