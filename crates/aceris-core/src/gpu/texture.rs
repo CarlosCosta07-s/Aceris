@@ -1140,10 +1140,7 @@ mod tests {
         let (_, s, t) = cube_face_coordinates(0.0, 0.0, 1.0).unwrap();
         assert_eq!((s, t), (0.5, 0.5));
         // PICA resolves equal major-axis magnitudes to the Z face.
-        assert_eq!(
-            cube_face_coordinates(1.0, 1.0, 1.0).unwrap().0,
-            PositiveZ
-        );
+        assert_eq!(cube_face_coordinates(1.0, 1.0, 1.0).unwrap().0, PositiveZ);
         assert!(cube_face_coordinates(0.0, 0.0, 0.0).is_none());
         assert!(cube_face_coordinates(f32::NAN, 0.0, 1.0).is_none());
     }
