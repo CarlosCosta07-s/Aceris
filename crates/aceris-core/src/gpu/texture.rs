@@ -613,9 +613,15 @@ impl PicaTextureUnit {
         }
     }
 
-    /// Largest level whose dimensions are still at least one texel.
+    /// Largest valid PICA mip level; both dimensions must remain at least 8.
+    ///
+    /// PICA textures are stored as 8x8 tiles. The mip chain ends once either
+    /// dimension reaches one tile, matching the level limit used by Azahar.
     fn highest_level(&self) -> u8 {
-        self.width.max(self.height).ilog2() as u8
+        self.width
+            .min(self.height)
+            .ilog2()
+            .saturating_sub(TILE_EDGE.ilog2() as u32) as u8
     }
 
     fn check_sample_input(&self, s: f32, t: f32) -> Result<(), PicaTextureError> {
@@ -1186,6 +1192,57 @@ mod tests {
     }
 
     #[test]
+    fn cube_sampling_uses_independent_mip_chains_for_all_six_faces() {
+        const LEVEL0_BYTES: u32 = 32 * 32;
+        const LEVEL1_BYTES: u32 = 16 * 16;
+        const LEVEL2_BYTES: u32 = 8 * 8;
+        const FACE_BYTES: u32 = LEVEL0_BYTES + LEVEL1_BYTES + LEVEL2_BYTES;
+
+        let mut memory = GpuPhysicalMemory::new();
+        let mut faces = [0u32; 6];
+        for (index, address) in faces.iter_mut().enumerate() {
+            let face = index as u8;
+            *address = VRAM_BASE + index as u32 * FACE_BYTES;
+            memory.write(*address, &vec![10 + face; LEVEL0_BYTES as usize]).unwrap();
+            memory
+                .write(
+                    *address + LEVEL0_BYTES,
+                    &vec![60 + face; LEVEL1_BYTES as usize],
+                )
+                .unwrap();
+            memory
+                .write(
+                    *address + LEVEL0_BYTES + LEVEL1_BYTES,
+                    &vec![110 + face; LEVEL2_BYTES as usize],
+                )
+                .unwrap();
+        }
+
+        let mut unit = sample_unit(PicaTextureFormat::Intensity8);
+        unit.width = 32;
+        unit.height = 32;
+        unit.max_level = 2;
+        unit.mipmap_filter_linear = true;
+
+        let directions = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ];
+        for (index, direction) in directions.into_iter().enumerate() {
+            let sampled = unit.sample_cube(&memory, &faces, direction, 1.5).unwrap();
+            assert_eq!(
+                sampled,
+                level(85 + index as u8),
+                "cube face {index} sampled another face's mip chain"
+            );
+        }
+    }
+
+    #[test]
     fn unit0_cube_configuration_exposes_six_face_addresses() {
         let mut pica = Pica200::new();
         pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
@@ -1571,19 +1628,18 @@ mod tests {
 
     fn mip_unit(max_level: u8) -> PicaTextureUnit {
         let mut unit = sample_unit(PicaTextureFormat::Intensity8);
-        unit.width = 16;
-        unit.height = 16;
+        unit.width = 32;
+        unit.height = 32;
         unit.max_level = max_level;
         unit
     }
 
-    /// Level 0 (16x16) = 10, level 1 (8x8) = 100, level 2 (4x4, one padded
-    /// tile) = 200, each rounded up to whole 8x8 tiles.
+    /// Valid PICA levels: 32x32 = 10, 16x16 = 100 and 8x8 = 200.
     fn mip_memory() -> GpuPhysicalMemory {
         let mut memory = GpuPhysicalMemory::new();
-        memory.write(VRAM_BASE, &[10; 256]).unwrap();
-        memory.write(VRAM_BASE + 256, &[100; 64]).unwrap();
-        memory.write(VRAM_BASE + 320, &[200; 64]).unwrap();
+        memory.write(VRAM_BASE, &[10; 1024]).unwrap();
+        memory.write(VRAM_BASE + 1024, &[100; 256]).unwrap();
+        memory.write(VRAM_BASE + 1280, &[200; 64]).unwrap();
         memory
     }
 
@@ -1607,6 +1663,35 @@ mod tests {
         // Without stored mip levels every LOD reads level 0.
         assert_eq!(
             mip_unit(0).sample_lod(&memory, 0.5, 0.5, 3.0).unwrap(),
+            level(10)
+        );
+    }
+
+    #[test]
+    fn sample_lod_stops_when_either_dimension_reaches_an_8x8_tile() {
+        let mut memory = GpuPhysicalMemory::new();
+        // 16x16 level zero and its only valid 8x8 mip level.
+        memory.write(VRAM_BASE, &[10; 256]).unwrap();
+        memory.write(VRAM_BASE + 256, &[100; 64]).unwrap();
+        // This sentinel occupies the address where an invalid 4x4 level
+        // would have been read by the old dimension-limit calculation.
+        memory.write(VRAM_BASE + 320, &[200; 64]).unwrap();
+
+        let mut square = sample_unit(PicaTextureFormat::Intensity8);
+        square.width = 16;
+        square.height = 16;
+        square.max_level = 7;
+        assert_eq!(
+            square.sample_lod(&memory, 0.5, 0.5, 7.0).unwrap(),
+            level(100)
+        );
+
+        // A 32x8 texture has no mip chain: its smaller dimension is already
+        // one complete PICA tile even though its larger dimension is 32.
+        square.width = 32;
+        square.height = 8;
+        assert_eq!(
+            square.sample_lod(&memory, 0.5, 0.5, 7.0).unwrap(),
             level(10)
         );
     }
