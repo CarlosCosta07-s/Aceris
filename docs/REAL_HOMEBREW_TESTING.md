@@ -141,3 +141,37 @@ O arquivo anexado nesta sessão foi mantido fora do repositório. Seu SHA-256 lo
 
 
 - O frontend Android agora preserva o primeiro diagnóstico `srv:GetServiceHandle` (ou a primeira solicitação HLE não atendida) no status da biblioteca quando o usuário sai do jogo. Se o guest parar por erro, a mensagem de interrupção também inclui esse diagnóstico. Assim o ensaio do Cookie Clicker pode ser inspecionado no próprio aparelho após voltar à biblioteca.
+
+## Capturar o diagnóstico de `Sound.init` e DSP
+
+O trace IPC agora mostra o tipo do serviço, o handle, a requisição e a resposta.
+Use o arquivo Cookie Clicker fornecido localmente pelo mantenedor; não copie o
+CIA para o repositório nem para CI. A execução abaixo preserva o início da
+execução, onde o jogo solicita os serviços. O limite de 450 quadros corresponde
+à janela usada na validação visual anterior, não é uma afirmação de que o áudio
+vá inicializar até esse quadro.
+
+PowerShell:
+
+```powershell
+$env:ACERIS_TRACE_SVC = "1"
+cargo run --release -p aceris-core --example benchmark -- "C:\CAMINHO\Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> .\aceris-cookie-clicker-ipc.txt
+Remove-Item Env:ACERIS_TRACE_SVC
+```
+
+Linux/macOS:
+
+```sh
+ACERIS_TRACE_SVC=1 cargo run --release -p aceris-core --example benchmark -- "/caminho/Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> ./aceris-cookie-clicker-ipc.txt
+```
+
+Procure primeiro por `srv:GetServiceHandle` e `service=Dsp` no trace. Para cada
+IPC DSP, compare o cabeçalho/argumentos da requisição com as palavras da resposta;
+em especial, verifique se `RecvData` retorna o valor esperado para o registrador
+consultado e se `RecvDataIsReady` é chamado. A lista HLE impressa no resumo ajuda
+a identificar comandos desconhecidos, mas não substitui a sequência IPC.
+
+O trace pode ser grande. Mantenha o CIA e o arquivo completo localmente; para
+revisão, compartilhe somente as linhas relevantes de `srv:` e `service=Dsp`,
+incluindo as respostas imediatamente anteriores ao erro `Sound.init`.
+
