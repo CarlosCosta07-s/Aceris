@@ -5,20 +5,14 @@
 //! registers into the *fragment primary* and *fragment secondary* colors that
 //! the texture environment (TEV) can use as sources.
 //!
-//! Register layout (word offsets from public hardware documentation and the
-//! register description recorded in `docs/AI_HANDOFF.md`):
-//! - lights 0..7 at `0x140 + 0x10 * n`: specular0, specular1, diffuse, ambient
-//!   (10-bit channels, 255 == 1.0), position (float16 x/y/z), spot direction
-//!   (fixed 1.1.11), config, distance attenuation bias/scale (float20);
-//! - `0x1C0` scene ambient, `0x1C2` enabled-light count - 1, `0x1C3` config0,
-//!   `0x1C4` config1 (per-sampler disables), `0x1C5` LUT index/selector,
-//!   `0x1C6` disable, `0x1C8..=0x1CF` LUT data ports, `0x1D0..=0x1D2` LUT input
-//!   absolute / selector / scale, `0x1D9` light permutation.
+//! Register layout follows the documented PICA200 light registers and the
+//! corresponding public register definitions used by Azahar. The Aceris
+//! implementation is independent. It evaluates the lighting LUTs, bump inputs
+//! and per-light shadow masks before handing primary/secondary colors to TEV.
 //!
-//! The evaluation below is an independent implementation. Items whose exact
-//! hardware behavior is not verified are listed in `docs/AI_HANDOFF.md`
-//! (spotlight sign convention, tangent/CP input, geometric-factor input,
-//! shadow attenuation which is intentionally not applied).
+//! Exact hardware rounding and some vector conventions still require physical
+//! 3DS comparison; the shadow masks follow the observed software-renderer
+//! semantics and are covered by deterministic Aceris tests.
 
 use super::pica200::Pica200;
 
@@ -248,6 +242,8 @@ pub struct PicaLightingInput {
     pub view: [f32; 3],
     /// Texel of the bump-map unit, when bump mapping is on.
     pub bump_texel: Option<[f32; 4]>,
+    /// RGBA value of the PICA texture selected as the lighting shadow mask.
+    pub shadow_texel: Option<[f32; 4]>,
 }
 
 impl Default for PicaLightingInput {
@@ -256,6 +252,7 @@ impl Default for PicaLightingInput {
             quaternion: [0.0, 0.0, 0.0, 1.0],
             view: [0.0, 0.0, 1.0],
             bump_texel: None,
+            shadow_texel: None,
         }
     }
 }
@@ -277,6 +274,13 @@ pub struct PicaLightingState {
     enable_primary_alpha: bool,
     enable_secondary_alpha: bool,
     clamp_highlights: bool,
+    shadow_enabled: bool,
+    shadow_primary: bool,
+    shadow_secondary: bool,
+    shadow_invert: bool,
+    shadow_alpha: bool,
+    shadow_selector: usize,
+    disable_shadow: u8,
     bump_mode: PicaLightingBumpMode,
     bump_selector: usize,
     renormalize_bump: bool,
@@ -364,6 +368,13 @@ impl PicaLightingState {
             enable_primary_alpha: config0 & (1 << 2) != 0,
             enable_secondary_alpha: config0 & (1 << 3) != 0,
             clamp_highlights: config0 & (1 << 27) != 0,
+            shadow_enabled: config0 & 1 != 0,
+            shadow_primary: config0 & (1 << 16) != 0,
+            shadow_secondary: config0 & (1 << 17) != 0,
+            shadow_invert: config0 & (1 << 18) != 0,
+            shadow_alpha: config0 & (1 << 19) != 0,
+            shadow_selector: ((config0 >> 24) & 3) as usize,
+            disable_shadow: (config1 & 0xFF) as u8,
             bump_mode,
             bump_selector,
             renormalize_bump: config0 & (1 << 30) == 0,
@@ -380,6 +391,11 @@ impl PicaLightingState {
     /// Texture unit sampled for bump mapping, when a bump mode is active.
     pub fn bump_texture_unit(&self) -> Option<usize> {
         (self.bump_mode != PicaLightingBumpMode::None).then_some(self.bump_selector)
+    }
+
+    /// Texture unit whose color is used as the PICA lighting shadow mask.
+    pub fn shadow_texture_unit(&self) -> Option<usize> {
+        self.shadow_enabled.then_some(self.shadow_selector)
     }
 
     /// Enabled lights in evaluation order.
@@ -436,6 +452,14 @@ impl PicaLightingState {
     pub fn evaluate(&self, input: &PicaLightingInput) -> PicaLightingOutput {
         let (normal, tangent) = self.surface_basis(input);
         let view = normalize(input.view);
+        let mut shadow = if self.shadow_enabled {
+            input.shadow_texel.unwrap_or([0.0; 4])
+        } else {
+            [1.0; 4]
+        };
+        if self.shadow_enabled && self.shadow_invert {
+            shadow = shadow.map(|component| 1.0 - component);
+        }
 
         let mut diffuse_sum = [0.0f32; 3];
         let mut specular_sum = [0.0f32; 3];
@@ -533,15 +557,28 @@ impl PicaLightingState {
                 1.0
             };
 
+            let shadow_primary = self.shadow_enabled
+                && self.shadow_primary
+                && self.disable_shadow & (1 << light_index) == 0;
+            let shadow_secondary = self.shadow_enabled
+                && self.shadow_secondary
+                && self.disable_shadow & (1 << light_index) == 0;
             for channel in 0..3 {
-                diffuse_sum[channel] += attenuation
-                    * (light.ambient[channel] + light.diffuse[channel] * diffuse_factor);
+                let diffuse_light = light.diffuse[channel]
+                    * diffuse_factor
+                    * if shadow_primary { shadow[channel] } else { 1.0 };
+                diffuse_sum[channel] +=
+                    attenuation * (light.ambient[channel] + diffuse_light);
+                let specular_light = d0
+                    * geometric(light.geometric_factor[0])
+                    * light.specular0[channel]
+                    + d1 * geometric(light.geometric_factor[1])
+                        * reflect[channel]
+                        * light.specular1[channel];
                 specular_sum[channel] += attenuation
                     * highlight
-                    * (d0 * geometric(light.geometric_factor[0]) * light.specular0[channel]
-                        + d1 * geometric(light.geometric_factor[1])
-                            * reflect[channel]
-                            * light.specular1[channel]);
+                    * specular_light
+                    * if shadow_secondary { shadow[channel] } else { 1.0 };
             }
         }
 
@@ -552,13 +589,18 @@ impl PicaLightingState {
                 value.clamp(0.0, 1.0)
             }
         };
+        let shadow_alpha = if self.shadow_enabled && self.shadow_alpha {
+            shadow[3]
+        } else {
+            1.0
+        };
         PicaLightingOutput {
             primary: [
                 clamp(self.global_ambient[0] + diffuse_sum[0]),
                 clamp(self.global_ambient[1] + diffuse_sum[1]),
                 clamp(self.global_ambient[2] + diffuse_sum[2]),
                 if self.enable_primary_alpha {
-                    clamp(fresnel)
+                    clamp(fresnel * shadow_alpha)
                 } else {
                     1.0
                 },
@@ -568,7 +610,7 @@ impl PicaLightingState {
                 clamp(specular_sum[1]),
                 clamp(specular_sum[2]),
                 if self.enable_secondary_alpha {
-                    clamp(fresnel)
+                    clamp(fresnel * shadow_alpha)
                 } else {
                     1.0
                 },
@@ -911,6 +953,78 @@ mod tests {
         // Negative inputs wrap to the upper half when abs is not applied.
         state.set_lut_entry(LUT_D0, 255, 0x800);
         assert!((state.lookup(LUT_D0, -1.0 / 128.0, false) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shadow_primary_masks_direct_diffuse_but_preserves_ambient() {
+        let mut pica = single_light_gpu();
+        write(&mut pica, REG_LIGHTING_CONFIG0, 1 | (1 << 16));
+        let mut state = PicaLightingState::from_pica(&pica).unwrap().unwrap();
+        for index in 0..256 {
+            state.set_lut_entry(LUT_SP_BASE, index, 0xFFF);
+        }
+
+        assert_eq!(state.shadow_texture_unit(), Some(0));
+        let output = state.evaluate(&PicaLightingInput {
+            shadow_texel: Some([0.0; 4]),
+            ..PicaLightingInput::default()
+        });
+        assert!((output.primary[0] - 51.0 / 255.0).abs() < 1e-6);
+        assert_eq!(output.primary[1], 0.0);
+    }
+
+    #[test]
+    fn shadow_secondary_masks_specular_without_masking_diffuse() {
+        let mut pica = single_light_gpu();
+        write(&mut pica, REG_LIGHTING_CONFIG0, 1 | (1 << 17));
+        let mut state = PicaLightingState::from_pica(&pica).unwrap().unwrap();
+        for index in 0..256 {
+            state.set_lut_entry(LUT_SP_BASE, index, 0xFFF);
+            state.set_lut_entry(LUT_D0, index, 0xFFF);
+        }
+
+        let output = state.evaluate(&PicaLightingInput {
+            shadow_texel: Some([0.0; 4]),
+            ..PicaLightingInput::default()
+        });
+        assert!(output.primary[0] > 0.99);
+        assert_eq!(output.secondary[0], 0.0);
+    }
+
+    #[test]
+    fn shadow_alpha_and_inversion_apply_to_both_lighting_alpha_outputs() {
+        let mut pica = single_light_gpu();
+        write(
+            &mut pica,
+            REG_LIGHTING_CONFIG0,
+            1 | (1 << 2) | (1 << 3) | (1 << 18) | (1 << 19) | (3 << 24),
+        );
+        let state = PicaLightingState::from_pica(&pica).unwrap().unwrap();
+        assert_eq!(state.shadow_texture_unit(), Some(3));
+
+        let output = state.evaluate(&PicaLightingInput {
+            shadow_texel: Some([0.2, 0.3, 0.4, 0.25]),
+            ..PicaLightingInput::default()
+        });
+        assert!((output.primary[3] - 0.75).abs() < 1e-6);
+        assert!((output.secondary[3] - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn disabled_shadow_bit_for_light_keeps_that_light_unshadowed() {
+        let mut pica = single_light_gpu();
+        write(&mut pica, REG_LIGHTING_CONFIG0, 1 | (1 << 16));
+        write(&mut pica, REG_LIGHTING_CONFIG1, 1 | 0xFF00_FF00 | (1 << 19));
+        let mut state = PicaLightingState::from_pica(&pica).unwrap().unwrap();
+        for index in 0..256 {
+            state.set_lut_entry(LUT_SP_BASE, index, 0xFFF);
+        }
+
+        let output = state.evaluate(&PicaLightingInput {
+            shadow_texel: Some([0.0; 4]),
+            ..PicaLightingInput::default()
+        });
+        assert!(output.primary[0] > 0.99);
     }
 
     #[test]
