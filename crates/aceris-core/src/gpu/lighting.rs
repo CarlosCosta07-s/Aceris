@@ -5,14 +5,16 @@
 //! registers into the *fragment primary* and *fragment secondary* colors that
 //! the texture environment (TEV) can use as sources.
 //!
-//! Register layout follows the documented PICA200 light registers and the
-//! corresponding public register definitions used by Azahar. The Aceris
-//! implementation is independent. It evaluates the lighting LUTs, bump inputs
-//! and per-light shadow masks before handing primary/secondary colors to TEV.
+//! Register layout follows public PICA200 documentation and Azahar's
+//! register descriptions. The independent Aceris implementation evaluates
+//! lighting LUTs, bump inputs and per-light shadow masks before TEV.
 //!
-//! Exact hardware rounding and some vector conventions still require physical
-//! 3DS comparison; the shadow masks follow the observed software-renderer
-//! semantics and are covered by deterministic Aceris tests.
+//! Shadow-mask behavior was cross-checked against Azahar revision
+//! `e1dc327f9cac186b2cf37d6fc9ef59db98613998`, especially
+//! `src/video_core/renderer_software/sw_lighting.cpp` (GPLv2) and
+//! `src/video_core/pica/regs_lighting.h` (GPLv2). No source code was copied.
+//! Exact hardware rounding and vector conventions still require physical
+//! 3DS comparison; current shadow cases are covered by Aceris regression tests.
 
 use super::pica200::Pica200;
 
