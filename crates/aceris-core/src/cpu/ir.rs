@@ -267,6 +267,7 @@ impl IrInstruction {
                 }
             }
             FastOp::BranchExchange { rm } => IrOperation::BranchExchange { rm },
+            FastOp::Vfp => IrOperation::Vfp { word: entry.word },
             FastOp::Generic => IrOperation::A32Fallback(entry),
         };
         Self {
@@ -411,6 +412,8 @@ pub(super) enum IrOperation {
     Branch { displacement: i32, link: bool },
     /// BX Rm with a non-pc source register.
     BranchExchange { rm: u8 },
+    /// VFP instruction handed to the shared VFP unit.
+    Vfp { word: u32 },
     /// Compatibility node used only for encodings not recognized by the decoder.
     A32Fallback(Entry),
 }
@@ -744,6 +747,7 @@ impl Arm11Core {
                 self.branch_exchange(target);
                 Ok(StepEvent::Executed)
             }
+            IrOperation::Vfp { word } => self.execute_vfp(bus, word),
             IrOperation::A32Fallback(entry) => self.execute_arm_decoded(bus, entry.word, entry),
         }
     }

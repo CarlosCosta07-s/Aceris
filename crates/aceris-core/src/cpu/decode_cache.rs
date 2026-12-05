@@ -158,6 +158,8 @@ pub(super) enum FastOp {
     Branch,
     /// BX Rm (Rm is never pc).
     BranchExchange { rm: u8 },
+    /// VFP (cp10/cp11) instruction executed by the shared VFP unit.
+    Vfp,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -249,6 +251,11 @@ fn decode(word: u32) -> FastOp {
             x: bit(word, 5),
             y: bit(word, 6),
         };
+    }
+    if matches!((word >> 8) & 0xF, 10 | 11)
+        && ((word >> 25) & 7 == 0b110 || (word >> 24) & 0xF == 0xE)
+    {
+        return FastOp::Vfp;
     }
     if word & 0x0FFF_FFF0 == 0x012F_FF10 && word & 0xF != PC as u32 {
         return FastOp::BranchExchange {
@@ -782,6 +789,7 @@ impl Arm11Core {
                 );
             }
             FastOp::Branch => self.branch_with_link(word),
+            FastOp::Vfp => return self.execute_vfp(bus, word),
             FastOp::BranchExchange { rm } => {
                 let target = self.regs[rm as usize];
                 self.branch_exchange(target);

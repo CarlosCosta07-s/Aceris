@@ -609,6 +609,49 @@ mod tests {
     }
 
     #[test]
+    fn vfp_instructions_match_precise_interpreter_and_stay_native() {
+        let program = [
+            0xEE32_1A03u32, // VADD.F32 s2, s4, s6
+            0xEE22_1A03,    // VMUL.F32 s2, s4, s6
+            0xED80_1A00,    // VSTR s2, [r0]
+            0xEA00_0000,    // B +0
+        ];
+        let mut fast_bus = bus();
+        let mut precise_bus = bus();
+        for (index, word) in program.into_iter().enumerate() {
+            let address = 0x100 + index as u32 * 4;
+            fast_bus.memory.write32(address, word).unwrap();
+            precise_bus.memory.write32(address, word).unwrap();
+        }
+        let mut fast_cpu = Arm11Core::new();
+        fast_cpu.enable_vfp();
+        fast_cpu.vfp_mut().set_s(4, 1.5f32.to_bits());
+        fast_cpu.vfp_mut().set_s(6, 2.25f32.to_bits());
+        fast_cpu.regs[super::super::PC] = 0x100;
+        fast_cpu.regs[0] = 0x200;
+        let mut precise_cpu = fast_cpu.clone();
+        for _ in 0..program.len() {
+            precise_cpu.step(&mut precise_bus).unwrap();
+        }
+        fast_cpu
+            .run_fast(&mut fast_bus, program.len() as u64)
+            .unwrap();
+        assert_eq!(fast_cpu.regs, precise_cpu.regs);
+        assert_eq!(fast_cpu.vfp().s(2), precise_cpu.vfp().s(2));
+        assert_eq!(f32::from_bits(fast_cpu.vfp().s(2)), 3.375);
+        assert_eq!(
+            fast_bus.memory.read32(0x200).unwrap(),
+            precise_bus.memory.read32(0x200).unwrap()
+        );
+        let block = fast_cpu.block_cache.entries[BlockCache::slot(0x100, fast_cpu.cpsr.mode())]
+            .expect("block retained");
+        assert!(matches!(
+            block.instruction(2).unwrap().ir.operation,
+            IrOperation::Vfp { .. }
+        ));
+    }
+
+    #[test]
     fn refuses_writable_or_unidentified_instruction_memory() {
         let mut bus = bus();
         let mut cache = BlockCache::default();
