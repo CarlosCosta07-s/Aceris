@@ -41,3 +41,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## act:u (2026-12-05)
 
 - Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/act/act.cpp`, `act_u.cpp`): Initialize (0x01) e GetAccountInfo (0x06) respondem sucesso sem escrever no buffer de saída; os demais comandos são nulos. Aceris faz o mesmo; sem conta modelada, o buffer de GetAccountInfo permanece intocado. GetErrorCode (0x02) fica pendente (mapeamento de resultado para código de erro não registrado). Validação apenas sintética.
+
+## nim:u (2026-12-05)
+
+- Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/nim/nim_u.cpp`): Cancel/CommitSystemTitles/FormatSaveData respondem sucesso; GetCustomerSupportCode, IsCommittableAllSystemTitles, IsPendingAutoTitleDownloadTasks e GetNumAutoTitleDownloadTasks devolvem zero/falso; GetProgress devolve registro zerado (13 palavras de resposta); os eventos de fundo para menu e news são entregues como handles. Aceris replica isso; os demais comandos (tarefas, hashes, downloads) seguem não implementados. Os eventos nunca são sinalizados. Validação apenas sintética.

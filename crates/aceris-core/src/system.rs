@@ -529,7 +529,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("mic:u", StubKind::Mic),
     ("news:u", StubKind::Unsupported),
     ("nim:aoc", StubKind::Unsupported),
-    ("nim:u", StubKind::Unsupported),
+    ("nim:u", StubKind::Nim),
     ("cam:u", StubKind::Cam),
     ("nfc:u", StubKind::Nfc),
     ("soc:U", StubKind::Soc),
@@ -577,6 +577,8 @@ enum StubKind {
     IrRst,
     /// `act:u`: account service without a signed-in Nintendo Network ID.
     Act,
+    /// `nim:u`: network installation manager with nothing to update or download.
+    Nim,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -3846,6 +3848,32 @@ impl System {
         }
     }
 
+    /// `nim:u`: no system update, no tasks and no automatic downloads. The two
+    /// background events are created on demand and never signalled.
+    fn dispatch_nim_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        Some(match command {
+            // Cancel, CommitSystemTitles, FormatSaveData: accepted.
+            0x03 | 0x04 | 0x07 => vec![(command << 16) | 0x40, 0],
+            // GetBackgroundEventForMenu / ForNews.
+            0x05 | 0x06 => {
+                let key = if command == 0x05 { "nim:menu" } else { "nim:news" };
+                let event = self.stub_event(key)?;
+                vec![(command << 16) | 0x42, 0, 0, event]
+            }
+            // GetCustomerSupportCode, IsCommittableAllSystemTitles,
+            // IsPendingAutoTitleDownloadTasks, GetNumAutoTitleDownloadTasks: zero.
+            0x08 | 0x09 | 0x15 | 0x16 => vec![(command << 16) | 0x80, 0, 0],
+            // GetProgress: an all-zero progress record.
+            0x02 => {
+                let mut reply = vec![0x0002_0340, 0];
+                reply.extend([0; 12]);
+                reply
+            }
+            _ => return None,
+        })
+    }
+
     fn dispatch_ir_rst_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         let command = message.header().raw() >> 16;
         match command {
@@ -4038,6 +4066,7 @@ impl System {
             StubKind::Boss => self.dispatch_boss_request(&message),
             StubKind::IrRst => self.dispatch_ir_rst_request(&message),
             StubKind::Act => Self::dispatch_act_request(&message),
+            StubKind::Nim => self.dispatch_nim_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8871,6 +8900,7 @@ mod tests {
             b"soc:U",
             b"boss:U",
             b"act:u",
+            b"nim:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -16424,6 +16454,32 @@ mod tests {
         };
         assert_eq!(call(&mut system, &[0x0001_0040, 0], 2), [0x0001_0040, 0]);
         assert_eq!(call(&mut system, &[0x0006_0040, 0], 2), [0x0006_0040, 0]);
+    }
+
+    #[test]
+    fn nim_u_reports_nothing_to_update_or_download() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let nim = open_hle_service(&mut system, b"nim:u");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, nim, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(call(&mut system, &[0x0004_0000], 2), [0x0004_0040, 0]);
+        assert_eq!(call(&mut system, &[0x0009_0000], 3), [0x0009_0080, 0, 0]);
+        assert_eq!(call(&mut system, &[0x0016_0000], 3), [0x0016_0080, 0, 0]);
+        let progress = call(&mut system, &[0x0002_0000], 14);
+        assert_eq!(progress[..2], [0x0002_0340, 0]);
+        let menu = call(&mut system, &[0x0005_0000], 4);
+        assert_eq!(menu[..3], [0x0005_0042, 0, 0]);
+        assert_ne!(menu[3], 0);
     }
 
     #[test]
