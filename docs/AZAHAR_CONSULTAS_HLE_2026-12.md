@@ -37,3 +37,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## ptm:gets / ptm:play (2026-12-05)
 
 - Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/ptm/ptm_gets.cpp`, `ptm_play.cpp`): ambos expõem a mesma tabela de comandos de leitura do `ptm:u` (adaptador, concha, bateria, passos). Aceris os atende com o mesmo despachante do `ptm:u`; GetSystemTime (0x0401) e comandos de moedas ainda não implementados. Validação apenas sintética.
+
+## act:u (2026-12-05)
+
+- Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/act/act.cpp`, `act_u.cpp`): Initialize (0x01) e GetAccountInfo (0x06) respondem sucesso sem escrever no buffer de saída; os demais comandos são nulos. Aceris faz o mesmo; sem conta modelada, o buffer de GetAccountInfo permanece intocado. GetErrorCode (0x02) fica pendente (mapeamento de resultado para código de erro não registrado). Validação apenas sintética.

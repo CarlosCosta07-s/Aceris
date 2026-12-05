@@ -525,7 +525,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("cecd:u", StubKind::Cecd),
     ("boss:U", StubKind::Boss),
     ("boss:P", StubKind::Boss),
-    ("act:u", StubKind::Unsupported),
+    ("act:u", StubKind::Act),
     ("mic:u", StubKind::Mic),
     ("news:u", StubKind::Unsupported),
     ("nim:aoc", StubKind::Unsupported),
@@ -575,6 +575,8 @@ enum StubKind {
     Boss,
     /// `ir:rst`: ZL/ZR/C-stick input of the New 3DS, always at rest.
     IrRst,
+    /// `act:u`: account service without a signed-in Nintendo Network ID.
+    Act,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -3833,6 +3835,17 @@ impl System {
     }
 
     /// `ir:rst`: the pad ring stays zeroed (no ZL/ZR/C-stick input is attached).
+    /// `act:u`: Initialize and GetAccountInfo are accepted without touching the
+    /// output buffer (no account is modelled); every other command is reported
+    /// as unimplemented.
+    fn dispatch_act_request(message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        match command {
+            0x01 | 0x06 => Some(vec![(command << 16) | 0x40, 0]),
+            _ => None,
+        }
+    }
+
     fn dispatch_ir_rst_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         let command = message.header().raw() >> 16;
         match command {
@@ -4024,6 +4037,7 @@ impl System {
             StubKind::Soc => self.dispatch_soc_request(&message),
             StubKind::Boss => self.dispatch_boss_request(&message),
             StubKind::IrRst => self.dispatch_ir_rst_request(&message),
+            StubKind::Act => Self::dispatch_act_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -8856,6 +8870,7 @@ mod tests {
             b"cam:u",
             b"soc:U",
             b"boss:U",
+            b"act:u",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -16389,6 +16404,26 @@ mod tests {
         assert_eq!(call(&mut system, &[0x0007_0000], 3), [0x0007_0080, 0, 0]);
         assert_eq!(call(&mut system, &[0x0009_0040, 1], 2), [0x0009_0040, 0]);
         assert_eq!(call(&mut system, &[0x000A_0000], 3), [0x000A_0080, 0, 1]);
+    }
+
+    #[test]
+    fn act_u_accepts_initialize_and_account_info_queries() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let act = open_hle_service(&mut system, b"act:u");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, act, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(call(&mut system, &[0x0001_0040, 0], 2), [0x0001_0040, 0]);
+        assert_eq!(call(&mut system, &[0x0006_0040, 0], 2), [0x0006_0040, 0]);
     }
 
     #[test]
