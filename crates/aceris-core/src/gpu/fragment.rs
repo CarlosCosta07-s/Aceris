@@ -529,8 +529,7 @@ impl PicaTextureEnvironment {
         let mut combiner_buffer = [0.0; 4];
         let mut next_combiner_buffer = self.combiner_buffer_color;
         for (index, stage) in self.stages.iter().copied().enumerate() {
-            previous =
-                stage.evaluate_with_buffer(index, previous, combiner_buffer, inputs)?;
+            previous = stage.evaluate_with_buffer(index, previous, combiner_buffer, inputs)?;
             combiner_buffer = next_combiner_buffer;
             if self.update_mask_rgb & (1 << index) != 0 {
                 next_combiner_buffer[..3].copy_from_slice(&previous[..3]);
@@ -848,17 +847,11 @@ mod tests {
             .unwrap();
 
         // Stage 1 reads the buffer; later stages forward the previous result.
-        pica.write_register(
-            TEXENV_STAGE_SOURCE_REGISTERS[1],
-            13 | (13 << 16),
-        )
-        .unwrap();
-        for stage in 2..PICA_TEV_STAGE_COUNT {
-            pica.write_register(
-                TEXENV_STAGE_SOURCE_REGISTERS[stage],
-                15 | (15 << 16),
-            )
+        pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[1], 13 | (13 << 16))
             .unwrap();
+        for stage in 2..PICA_TEV_STAGE_COUNT {
+            pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[stage], 15 | (15 << 16))
+                .unwrap();
         }
 
         for base in TEXENV_STAGE_SOURCE_REGISTERS {
@@ -881,12 +874,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             output,
-            [
-                16.0 / 255.0,
-                32.0 / 255.0,
-                64.0 / 255.0,
-                128.0 / 255.0
-            ]
+            [16.0 / 255.0, 32.0 / 255.0, 64.0 / 255.0, 128.0 / 255.0]
         );
     }
 
@@ -906,12 +894,7 @@ mod tests {
 
             let environment = PicaTextureEnvironment::from_pica(&pica).unwrap();
             let inputs = PicaFragmentInputs {
-                primary_color: [
-                    32.0 / 255.0,
-                    64.0 / 255.0,
-                    96.0 / 255.0,
-                    160.0 / 255.0,
-                ],
+                primary_color: [32.0 / 255.0, 64.0 / 255.0, 96.0 / 255.0, 160.0 / 255.0],
                 ..PicaFragmentInputs::default()
             };
             let output = environment.evaluate(&inputs).unwrap();
