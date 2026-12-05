@@ -1,0 +1,29 @@
+# Consultas ao Azahar — serviços HLE e kernel (dezembro/2026)
+
+Registro de rastreabilidade conforme `docs/REGRAS_PARA_IA.md`. Nenhum código foi
+copiado: as consultas serviram para confirmar fatos (IDs de comando, layouts de
+estruturas, fórmulas, códigos de resultado). As implementações são próprias, em Rust.
+
+- Repositório: https://github.com/azahar-emu/azahar
+- Revisão consultada: `3625aa0046807c877a232e9d61a62941009f1a63` (29/11/2026)
+- Licença do repositório: GPL-3.0 (raiz). Os arquivos listados abaixo indicam
+  GPLv2-ou-posterior, exceto `soc_u.cpp` (GPLv3-ou-posterior).
+
+| Área no Aceris | Arquivos do Azahar consultados | Fatos extraídos | Estado |
+|---|---|---|---|
+| `services/cro.rs`, `services/ldr.rs` (ldr:ro) | `src/core/hle/service/ldr_ro/ldr_ro.cpp`, `cro_helper.h`, `cro_helper.cpp` | ordem dos campos do header CRO0, tamanhos de entrada das tabelas, ordem do rebase, fórmulas de relocação (absoluta, relativa), layout dos parâmetros dos comandos 0x01–0x09, códigos de erro | Testes sintéticos. Sem CRO real, sem verificação de CRR, relocações de branch ausentes |
+| `nfc:u` (`dispatch_nfc_request`) | `src/core/hle/service/nfc/nfc.cpp`, `nfc_results.h` | IDs dos comandos, formas das respostas, códigos de erro | Teste sintético; faixa de modos 1–3 é suposição |
+| `cam:u` (`services/cam.rs`) | `src/core/hle/service/cam/cam.cpp`, `cam_params.h` | IDs de comando, validação de portas, fórmulas de GetMaxBytes/GetMaxLines, códigos de erro | Teste sintético; quadro preto, sem sensor |
+| `soc:U` (`dispatch_soc_request`) | `src/core/hle/service/soc/soc_u.cpp` | IDs dos comandos, códigos de resultado de inicialização | Teste sintético; ENETDOWN/EBADF para o modo offline são escolha do Aceris |
+| `boss:U`/`boss:P` (`dispatch_boss_request`) | `src/core/hle/service/boss/boss.cpp` | IDs e formas das respostas dos comandos consultados | Teste sintético apenas para comandos sem buffer |
+| `ir:rst` (`dispatch_ir_rst_request`) | `src/core/hle/service/ir/ir_rst.cpp` | IDs, GetHandles com memória compartilhada de 0x1000 bytes e evento, Initialize/Shutdown | Teste sintético; sem atualização periódica |
+| SVCs restantes, ReplyAndReceive, sombras PICA, APT | arquivos de `kernel/svc.cpp`, `video_core/` e `service/apt/` (consultas anteriores desta sessão) | números de SVC, layouts de registradores de sombra, IDs de comandos APT | Ver commits correspondentes; nenhuma validação em hardware |
+
+## Limites conhecidos desta rodada
+
+- Nenhum jogo comercial foi executado; a validação foi feita com testes
+  sintéticos e com o homebrew Cookie Clicker (CIA).
+- `ldr:ro` nunca carregou um CRO real; a lógica foi testada só com imagens
+  geradas pelos próprios testes.
+- Desempenho: o Cookie Clicker roda a ~34 ms por frame de 1M instruções em
+  release, ainda fora do tempo real.
