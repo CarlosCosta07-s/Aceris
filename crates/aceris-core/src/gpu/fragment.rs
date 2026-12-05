@@ -31,6 +31,10 @@ pub const TEXENV_STAGE_SOURCE_REGISTERS: [u16; PICA_TEV_STAGE_COUNT] =
     [0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8];
 /// Register spacing between the first four texture-environment stages.
 pub const TEXENV_STAGE_REGISTER_STRIDE: u16 = 8;
+/// GPUREG_TEXENV_UPDATE_BUFFER: stage-by-stage RGB/alpha combiner-buffer masks.
+const REG_TEXENV_UPDATE_BUFFER: u16 = 0x0E0;
+/// Initial RGBA value for the TEV combiner buffer.
+const REG_TEXENV_BUFFER_COLOR: u16 = 0x0FD;
 
 /// Sources accepted by the texture-environment combiner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,12 +351,23 @@ impl PicaTevStage {
         previous: [f32; 4],
         inputs: &PicaFragmentInputs,
     ) -> Result<[f32; 4], PicaTevError> {
+        self.evaluate_with_buffer(stage_index, previous, [0.0; 4], inputs)
+    }
+
+    fn evaluate_with_buffer(
+        self,
+        stage_index: usize,
+        previous: [f32; 4],
+        combiner_buffer: [f32; 4],
+        inputs: &PicaFragmentInputs,
+    ) -> Result<[f32; 4], PicaTevError> {
         let rgb_sources = self.rgb_sources.map(|source| {
             resolve_source(
                 source,
                 self.rgb_sources,
                 stage_index,
                 previous,
+                combiner_buffer,
                 inputs,
                 self.constant_color,
             )
@@ -363,6 +378,7 @@ impl PicaTevStage {
                 self.alpha_sources,
                 stage_index,
                 previous,
+                combiner_buffer,
                 inputs,
                 self.constant_color,
             )
@@ -421,6 +437,7 @@ fn resolve_source(
     stage_sources: [PicaTevSource; 3],
     stage_index: usize,
     previous: [f32; 4],
+    combiner_buffer: [f32; 4],
     inputs: &PicaFragmentInputs,
     constant: [f32; 4],
 ) -> [f32; 4] {
@@ -432,7 +449,7 @@ fn resolve_source(
         PicaTevSource::Texture1 => inputs.textures[1],
         PicaTevSource::Texture2 => inputs.textures[2],
         PicaTevSource::Texture3 => inputs.textures[3],
-        PicaTevSource::PreviousBuffer => [0.0; 4],
+        PicaTevSource::PreviousBuffer => combiner_buffer,
         PicaTevSource::Constant => constant,
         PicaTevSource::Previous if stage_index != 0 => previous,
         PicaTevSource::Previous if stage_sources[2] == PicaTevSource::Previous => [0.0; 4],
@@ -441,6 +458,7 @@ fn resolve_source(
             [PicaTevSource::PrimaryColor; 3],
             stage_index,
             previous,
+            combiner_buffer,
             inputs,
             constant,
         ),
@@ -471,6 +489,9 @@ impl Default for PicaFragmentInputs {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PicaTextureEnvironment {
     pub stages: [PicaTevStage; PICA_TEV_STAGE_COUNT],
+    combiner_buffer_color: [f32; 4],
+    update_mask_rgb: u8,
+    update_mask_alpha: u8,
 }
 
 impl PicaTextureEnvironment {
@@ -483,14 +504,40 @@ impl PicaTextureEnvironment {
         for (index, stage) in stages.iter_mut().enumerate().skip(1) {
             *stage = PicaTevStage::from_registers(pica, index)?;
         }
-        Ok(Self { stages })
+        let update = pica.register(REG_TEXENV_UPDATE_BUFFER).unwrap_or(0);
+        let buffer = pica.register(REG_TEXENV_BUFFER_COLOR).unwrap_or(0);
+        Ok(Self {
+            stages,
+            combiner_buffer_color: [
+                (buffer & 0xFF) as f32 / 255.0,
+                ((buffer >> 8) & 0xFF) as f32 / 255.0,
+                ((buffer >> 16) & 0xFF) as f32 / 255.0,
+                ((buffer >> 24) & 0xFF) as f32 / 255.0,
+            ],
+            update_mask_rgb: ((update >> 8) & 0xF) as u8,
+            update_mask_alpha: ((update >> 12) & 0xF) as u8,
+        })
     }
 
     /// Evaluates all six stages in order, returning normalized RGBA.
+    ///
+    /// The combiner buffer starts at zero while its next value starts from the
+    /// guest color register. Per-stage masks schedule RGB/alpha writes for the
+    /// following stage, independently.
     pub fn evaluate(&self, inputs: &PicaFragmentInputs) -> Result<[f32; 4], PicaTevError> {
         let mut previous = [0.0; 4];
+        let mut combiner_buffer = [0.0; 4];
+        let mut next_combiner_buffer = self.combiner_buffer_color;
         for (index, stage) in self.stages.iter().copied().enumerate() {
-            previous = stage.evaluate(index, previous, inputs)?;
+            previous =
+                stage.evaluate_with_buffer(index, previous, combiner_buffer, inputs)?;
+            combiner_buffer = next_combiner_buffer;
+            if self.update_mask_rgb & (1 << index) != 0 {
+                next_combiner_buffer[..3].copy_from_slice(&previous[..3]);
+            }
+            if self.update_mask_alpha & (1 << index) != 0 {
+                next_combiner_buffer[3] = previous[3];
+            }
         }
         Ok(previous)
     }
@@ -776,7 +823,12 @@ mod tests {
 
         let mut stages = [first; PICA_TEV_STAGE_COUNT];
         stages[1] = second;
-        let env = PicaTextureEnvironment { stages };
+        let env = PicaTextureEnvironment {
+            stages,
+            combiner_buffer_color: [0.0; 4],
+            update_mask_rgb: 0,
+            update_mask_alpha: 0,
+        };
         let mut inputs = PicaFragmentInputs::default();
         inputs.textures[0] = [0.1, 0.2, 0.3, 0.4];
         assert_eq!(env.evaluate(&inputs).unwrap(), [0.1, 0.2, 0.3, 0.4]);
@@ -788,6 +840,84 @@ mod tests {
             first_only_previous.evaluate(0, [0.0; 4], &inputs).unwrap(),
             [0.0; 4]
         );
+    }
+
+    fn configure_combiner_buffer_pipeline(pica: &mut Pica200) {
+        // Stage 0 writes the guest primary color.
+        pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[0], 0)
+            .unwrap();
+
+        // Stage 1 reads the buffer; later stages forward the previous result.
+        pica.write_register(
+            TEXENV_STAGE_SOURCE_REGISTERS[1],
+            13 | (13 << 16),
+        )
+        .unwrap();
+        for stage in 2..PICA_TEV_STAGE_COUNT {
+            pica.write_register(
+                TEXENV_STAGE_SOURCE_REGISTERS[stage],
+                15 | (15 << 16),
+            )
+            .unwrap();
+        }
+
+        for base in TEXENV_STAGE_SOURCE_REGISTERS {
+            pica.write_register(base + 1, 0).unwrap();
+            pica.write_register(base + 2, 0).unwrap();
+            pica.write_register(base + 4, 0).unwrap();
+        }
+    }
+
+    #[test]
+    fn previous_buffer_reads_the_guest_initial_combiner_color() {
+        let mut pica = Pica200::new();
+        configure_combiner_buffer_pipeline(&mut pica);
+        pica.write_register(REG_TEXENV_BUFFER_COLOR, 0x8040_2010)
+            .unwrap();
+
+        let environment = PicaTextureEnvironment::from_pica(&pica).unwrap();
+        let output = environment
+            .evaluate(&PicaFragmentInputs::default())
+            .unwrap();
+        assert_eq!(
+            output,
+            [
+                16.0 / 255.0,
+                32.0 / 255.0,
+                64.0 / 255.0,
+                128.0 / 255.0
+            ]
+        );
+    }
+
+    #[test]
+    fn previous_buffer_rgb_and_alpha_updates_follow_independent_stage_masks() {
+        let cases = [
+            (1 << 8, [32.0, 64.0, 96.0, 128.0]),
+            (1 << 12, [16.0, 32.0, 48.0, 160.0]),
+        ];
+
+        for (mask, expected) in cases {
+            let mut pica = Pica200::new();
+            configure_combiner_buffer_pipeline(&mut pica);
+            pica.write_register(REG_TEXENV_BUFFER_COLOR, 0x8030_2010)
+                .unwrap();
+            pica.write_register(REG_TEXENV_UPDATE_BUFFER, mask).unwrap();
+
+            let environment = PicaTextureEnvironment::from_pica(&pica).unwrap();
+            let inputs = PicaFragmentInputs {
+                primary_color: [
+                    32.0 / 255.0,
+                    64.0 / 255.0,
+                    96.0 / 255.0,
+                    160.0 / 255.0,
+                ],
+                ..PicaFragmentInputs::default()
+            };
+            let output = environment.evaluate(&inputs).unwrap();
+            let expected = expected.map(|channel| channel / 255.0);
+            assert_eq!(output, expected, "update mask {mask:#06x}");
+        }
     }
 
     #[test]
