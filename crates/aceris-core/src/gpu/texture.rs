@@ -644,11 +644,13 @@ impl PicaTextureUnit {
         level
     }
 
-    /// Cubemap faces retain the full square mip chain down to 1x1.
+    /// Cubemap faces retain mip levels down to 4x4. The reference surface
+    /// resolver rejects smaller source levels for cube faces.
     fn highest_cube_level(&self) -> u8 {
+        const MIN_CUBE_MIP_EDGE: u16 = 4;
         let mut dimension = self.width.min(self.height);
         let mut level = 0u8;
-        while dimension > 1 {
+        while dimension > MIN_CUBE_MIP_EDGE {
             level += 1;
             dimension >>= 1;
         }
@@ -1233,16 +1235,16 @@ mod tests {
 
     #[test]
     fn cube_sampling_uses_independent_mip_chains_for_all_six_faces() {
-        const LEVEL_BYTES: [u32; 6] = [1024, 256, 64, 16, 4, 1];
-        const CHAIN_BYTES: u32 = 1365;
-        const FACE_STRIDE: u32 = 1368;
+        const LEVEL_BYTES: [u32; 4] = [1024, 256, 64, 16];
+        const CHAIN_BYTES: u32 = 1360;
+        const FACE_STRIDE: u32 = 1360;
 
         let mut memory = GpuPhysicalMemory::new();
         let mut faces = [0u32; 6];
         for (index, address) in faces.iter_mut().enumerate() {
             let face = index as u8;
             *address = VRAM_BASE + index as u32 * FACE_STRIDE;
-            let values = [10, 20, 30, 40, 50, 60];
+            let values = [10, 20, 30, 40];
             let mut level_address = *address;
             for (level_index, byte_count) in LEVEL_BYTES.into_iter().enumerate() {
                 memory
@@ -1271,9 +1273,9 @@ mod tests {
             [0.0, 0.0, -1.0],
         ];
         for (index, direction) in directions.into_iter().enumerate() {
-            // 4.5 blends the 2x2 and 1x1 levels, below the 8x8 2D-texture floor.
-            let sampled = unit.sample_cube(&memory, &faces, direction, 4.5).unwrap();
-            let expected = level(55 + index as u8);
+            // 2.5 blends 8x8 and 4x4. LOD values beyond that clamp to 4x4.
+            let sampled = unit.sample_cube(&memory, &faces, direction, 2.5).unwrap();
+            let expected = level(35 + index as u8);
             assert!(
                 sampled
                     .iter()
@@ -1281,6 +1283,44 @@ mod tests {
                     .all(|(actual, expected)| (actual - expected).abs() < 1.0e-6),
                 "cube face {index} sampled {sampled:?}, expected {expected:?}"
             );
+            assert_eq!(
+                unit.sample_cube(&memory, &faces, direction, 7.0).unwrap(),
+                level(40 + index as u8)
+            );
+        }
+    }
+
+    #[test]
+    fn compressed_cube_sampling_clamps_to_the_smallest_complete_etc_block() {
+        let color = etc1_block([0x88, 0x88, 0x88, 0, 0, 0, 0, 0]);
+        let cases = [
+            (PicaTextureFormat::Etc1, 32u32, 8usize),
+            (PicaTextureFormat::Etc1A4, 64u32, 16usize),
+        ];
+
+        for (format, base_level_bytes, block_bytes) in cases {
+            let mut memory = GpuPhysicalMemory::new();
+            memory
+                .write(VRAM_BASE, &vec![0; base_level_bytes as usize])
+                .unwrap();
+            let mut block = vec![0; block_bytes];
+            if format == PicaTextureFormat::Etc1A4 {
+                block[..8].fill(0xFF);
+                block[8..].copy_from_slice(&color);
+            } else {
+                block.copy_from_slice(&color);
+            }
+            memory.write(VRAM_BASE + base_level_bytes, &block).unwrap();
+
+            let mut unit = sample_unit(format);
+            unit.width = 8;
+            unit.height = 8;
+            unit.max_level = 15;
+            let sampled = unit
+                .sample_cube(&memory, &[VRAM_BASE; 6], [1.0, 0.0, 0.0], 7.0)
+                .unwrap();
+            let rgba = sampled.map(|channel| (channel * 255.0).round() as u8);
+            assert_eq!(rgba, [0x8A, 0x8A, 0x8A, 255], "{format:?}");
         }
     }
 
