@@ -7,7 +7,7 @@
 use super::thumb::{ThumbDecodeCache, ThumbFastOp};
 use crate::memory::{Bus, ImmutableCodeLocation};
 
-const CACHE_ENTRIES: usize = 256;
+const CACHE_ENTRIES: usize = 4096;
 const BLOCK_MAX_INSTRUCTIONS: usize = 32;
 
 #[derive(Clone, Copy, Debug)]

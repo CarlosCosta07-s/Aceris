@@ -13,7 +13,7 @@ use crate::memory::{Bus, ImmutableCodeLocation};
 #[cfg(test)]
 use aceris_common::Result;
 
-const CACHE_ENTRIES: usize = 256;
+const CACHE_ENTRIES: usize = 4096;
 const BLOCK_MAX_INSTRUCTIONS: usize = 16;
 
 #[derive(Clone, Copy, Debug)]
