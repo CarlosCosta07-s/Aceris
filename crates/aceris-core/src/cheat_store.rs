@@ -221,13 +221,27 @@ impl CheatStore {
 mod tests {
     use super::*;
     use crate::cheats;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
     fn temporary_directory() -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        std::env::temp_dir().join(format!("aceris-cheat-store-{}-{nonce}", std::process::id()))
+        loop {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let sequence = TEMP_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let directory = std::env::temp_dir().join(format!(
+                "aceris-cheat-store-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
+            match fs::create_dir(&directory) {
+                Ok(()) => return directory,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("failed to create cheat-store test directory: {error}"),
+            }
+        }
     }
 
     fn identity(title_id: u64) -> GameIdentity {
