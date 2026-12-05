@@ -377,6 +377,8 @@ pub struct System {
     soc_initialized: bool,
     /// `boss:U` opt-out flag.
     boss_optout: u8,
+    /// `ir:rst` shared-memory block (C-stick/ZL/ZR pad ring, always idle).
+    ir_rst_memory: Option<u32>,
     /// `cam:u` camera-less capture state.
     cam: crate::services::cam::Cam,
     /// Events handed out by offline stub services, keyed by service/purpose.
@@ -515,7 +517,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("frd:a", StubKind::Frd),
     ("am:net", StubKind::Am),
     ("am:app", StubKind::Am),
-    ("ir:rst", StubKind::Unsupported),
+    ("ir:rst", StubKind::IrRst),
     ("ir:u", StubKind::Unsupported),
     ("ir:USER", StubKind::Unsupported),
     ("y2r:u", StubKind::Y2r),
@@ -571,6 +573,8 @@ enum StubKind {
     Soc,
     /// `boss:U` / `boss:P`: SpotPass with no tasks and no content.
     Boss,
+    /// `ir:rst`: ZL/ZR/C-stick input of the New 3DS, always at rest.
+    IrRst,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
     Cecd,
     /// `mic:u`: sampling accepted; the shared buffer stays silent.
@@ -908,6 +912,7 @@ impl System {
         self.nfc = (0, 0);
         self.soc_initialized = false;
         self.boss_optout = 0;
+        self.ir_rst_memory = None;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -3827,6 +3832,33 @@ impl System {
         })
     }
 
+    /// `ir:rst`: the pad ring stays zeroed (no ZL/ZR/C-stick input is attached).
+    fn dispatch_ir_rst_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        match command {
+            // GetHandles: shared memory and update event, available before Initialize.
+            0x01 => {
+                let event = self.stub_event("ir:rst:update")?;
+                let memory = match self.ir_rst_memory {
+                    Some(handle) => handle,
+                    None => {
+                        let handle = self
+                            .ncsd_session
+                            .as_mut()?
+                            .create_memory_block(0x1000, 3, 1)
+                            .ok()?;
+                        self.ir_rst_memory = Some(handle);
+                        handle
+                    }
+                };
+                Some(vec![0x0001_0043, 0, 0x0400_0000, memory, event])
+            }
+            // Initialize(update period, raw C-stick), Shutdown.
+            0x02 | 0x03 => Some(vec![(command << 16) | 0x40, 0]),
+            _ => None,
+        }
+    }
+
     /// `nfc:u` without a tag: the lifecycle works, tag operations report an invalid state.
     fn dispatch_nfc_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         const INVALID_OPERATION: u32 = 0xC8A1_7600;
@@ -3991,6 +4023,7 @@ impl System {
             StubKind::Cam => self.dispatch_cam_request(&message),
             StubKind::Soc => self.dispatch_soc_request(&message),
             StubKind::Boss => self.dispatch_boss_request(&message),
+            StubKind::IrRst => self.dispatch_ir_rst_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
                 match self.ncsd_session.as_mut() {
@@ -16354,6 +16387,35 @@ mod tests {
         assert_eq!(call(&mut system, &[0x0007_0000], 3), [0x0007_0080, 0, 0]);
         assert_eq!(call(&mut system, &[0x0009_0040, 1], 2), [0x0009_0040, 0]);
         assert_eq!(call(&mut system, &[0x000A_0000], 3), [0x000A_0080, 0, 1]);
+    }
+
+    #[test]
+    fn ir_rst_hands_out_an_idle_shared_memory_block() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let ir = open_hle_service(&mut system, b"ir:rst");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, ir, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        let first = call(&mut system, &[0x0001_0000], 5);
+        assert_eq!(first[..3], [0x0001_0043, 0, 0x0400_0000]);
+        assert_ne!(first[3], 0);
+        assert_ne!(first[4], 0);
+        let second = call(&mut system, &[0x0001_0000], 5);
+        assert_eq!(first, second, "handles are stable across calls");
+        assert_eq!(
+            call(&mut system, &[0x0002_0080, 10, 0], 2),
+            [0x0002_0040, 0]
+        );
+        assert_eq!(call(&mut system, &[0x0003_0000], 2), [0x0003_0040, 0]);
     }
 
     #[test]
