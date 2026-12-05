@@ -156,6 +156,8 @@ pub(super) enum FastOp {
     },
     /// B / BL.
     Branch,
+    /// BX Rm (Rm is never pc).
+    BranchExchange { rm: u8 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +248,11 @@ fn decode(word: u32) -> FastOp {
             rm: field(word, 3, 0) as u8,
             x: bit(word, 5),
             y: bit(word, 6),
+        };
+    }
+    if word & 0x0FFF_FFF0 == 0x012F_FF10 && word & 0xF != PC as u32 {
+        return FastOp::BranchExchange {
+            rm: (word & 0xF) as u8,
         };
     }
     match field(word, 27, 25) {
@@ -492,7 +499,10 @@ impl Entry {
     pub(super) const fn ends_block(self) -> bool {
         matches!(
             self.op,
-            FastOp::Branch | FastOp::BlockTransfer { .. } | FastOp::Generic
+            FastOp::Branch
+                | FastOp::BranchExchange { .. }
+                | FastOp::BlockTransfer { .. }
+                | FastOp::Generic
         )
     }
 }
@@ -772,6 +782,10 @@ impl Arm11Core {
                 );
             }
             FastOp::Branch => self.branch_with_link(word),
+            FastOp::BranchExchange { rm } => {
+                let target = self.regs[rm as usize];
+                self.branch_exchange(target);
+            }
             FastOp::Generic => unreachable!("handled above"),
         }
         Ok(StepEvent::Executed)

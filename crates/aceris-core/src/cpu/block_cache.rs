@@ -577,6 +577,38 @@ mod tests {
     }
 
     #[test]
+    fn bx_register_matches_precise_interpreter_and_stays_native() {
+        let program = [0xE3A0_0001u32, 0xE12F_FF1E]; // MOV r0, #1; BX lr
+        for lr in [0x200u32, 0x201, 0x2000_0003] {
+            let mut fast_bus = bus();
+            let mut precise_bus = bus();
+            for (index, word) in program.into_iter().enumerate() {
+                let address = 0x100 + index as u32 * 4;
+                fast_bus.memory.write32(address, word).unwrap();
+                precise_bus.memory.write32(address, word).unwrap();
+            }
+            let mut fast_cpu = Arm11Core::new();
+            fast_cpu.regs[super::super::PC] = 0x100;
+            fast_cpu.regs[super::super::LR] = lr;
+            let mut precise_cpu = fast_cpu.clone();
+            for _ in 0..program.len() {
+                precise_cpu.step(&mut precise_bus).unwrap();
+            }
+            fast_cpu
+                .run_fast(&mut fast_bus, program.len() as u64)
+                .unwrap();
+            assert_eq!(fast_cpu.regs, precise_cpu.regs, "lr={lr:#X}");
+            assert_eq!(fast_cpu.cpsr, precise_cpu.cpsr, "lr={lr:#X}");
+            let block = fast_cpu.block_cache.entries[BlockCache::slot(0x100, fast_cpu.cpsr.mode())]
+                .expect("block retained");
+            assert!(matches!(
+                block.instruction(1).unwrap().ir.operation,
+                IrOperation::BranchExchange { rm: 14 }
+            ));
+        }
+    }
+
+    #[test]
     fn refuses_writable_or_unidentified_instruction_memory() {
         let mut bus = bus();
         let mut cache = BlockCache::default();

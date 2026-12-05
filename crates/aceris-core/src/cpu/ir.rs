@@ -266,6 +266,7 @@ impl IrInstruction {
                     link: entry.word & (1 << 24) != 0,
                 }
             }
+            FastOp::BranchExchange { rm } => IrOperation::BranchExchange { rm },
             FastOp::Generic => IrOperation::A32Fallback(entry),
         };
         Self {
@@ -408,6 +409,8 @@ pub(super) enum IrOperation {
     },
     /// Branch displacement and link behavior decoded ahead of execution.
     Branch { displacement: i32, link: bool },
+    /// BX Rm with a non-pc source register.
+    BranchExchange { rm: u8 },
     /// Compatibility node used only for encodings not recognized by the decoder.
     A32Fallback(Entry),
 }
@@ -734,6 +737,11 @@ impl Arm11Core {
                     self.regs[LR] = pc.wrapping_add(4);
                 }
                 self.branch(pc.wrapping_add(8).wrapping_add(displacement as u32));
+                Ok(StepEvent::Executed)
+            }
+            IrOperation::BranchExchange { rm } => {
+                let target = self.regs[rm as usize];
+                self.branch_exchange(target);
                 Ok(StepEvent::Executed)
             }
             IrOperation::A32Fallback(entry) => self.execute_arm_decoded(bus, entry.word, entry),
