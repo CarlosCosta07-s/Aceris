@@ -77,6 +77,8 @@ fn main() {
         system.cpu().pc(),
         system.display().frame_number()
     );
+    println!("a32 blocks: {:?}", system.cpu().block_cache_stats());
+    println!("thumb blocks: {:?}", system.cpu().thumb_block_cache_stats());
     for entry in system.unhandled_requests() {
         println!("unhandled: {entry}");
     }

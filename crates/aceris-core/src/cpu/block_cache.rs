@@ -478,6 +478,105 @@ mod tests {
     }
 
     #[test]
+    fn register_offset_transfers_match_precise_interpreter_and_stay_native() {
+        let program = [
+            0xE780_1002, // STR r1, [r0, r2]
+            0xE790_4002, // LDR r4, [r0, r2]
+            0xE7C0_1082, // STRB r1, [r0, r2, LSL #1]
+            0xE7D0_50A2, // LDRB r5, [r0, r2, LSR #1]
+            0xE730_6002, // LDR r6, [r0, -r2]!
+            0xE680_1002, // STR r1, [r0], r2
+            0xE690_4002, // LDR r4, [r0], r2
+            0xE8A0_000E, // STMIA r0!, {r1-r3}; ends the block
+        ];
+        let mut fast_bus = bus();
+        let mut precise_bus = bus();
+        for (index, word) in program.into_iter().enumerate() {
+            let address = 0x100 + index as u32 * 4;
+            fast_bus.memory.write32(address, word).unwrap();
+            precise_bus.memory.write32(address, word).unwrap();
+        }
+        let mut fast_cpu = Arm11Core::new();
+        fast_cpu.regs[super::super::PC] = 0x100;
+        fast_cpu.regs[0] = 0x300;
+        fast_cpu.regs[1] = 0x1234_5678;
+        fast_cpu.regs[2] = 4;
+        fast_cpu.regs[3] = 0x0102_0304;
+        let mut precise_cpu = fast_cpu.clone();
+        for _ in 0..program.len() {
+            precise_cpu.step(&mut precise_bus).unwrap();
+        }
+        let (executed, _) = fast_cpu
+            .run_fast(&mut fast_bus, program.len() as u64)
+            .unwrap();
+        assert_eq!(executed, program.len() as u64);
+        assert_eq!(fast_cpu.regs, precise_cpu.regs);
+        assert_eq!(fast_cpu.cpsr, precise_cpu.cpsr);
+        for address in (0x2F0..0x320).step_by(4) {
+            assert_eq!(
+                fast_bus.memory.read32(address).unwrap(),
+                precise_bus.memory.read32(address).unwrap(),
+                "memory at {address:#X}"
+            );
+        }
+        let block = fast_cpu.block_cache.entries[BlockCache::slot(0x100, fast_cpu.cpsr.mode())]
+            .expect("block retained");
+        assert_eq!(block.len(), program.len());
+        for index in 0..block.len() {
+            assert!(!matches!(
+                block.instruction(index).unwrap().ir.operation,
+                IrOperation::A32Fallback(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn register_shifted_data_processing_matches_precise_interpreter() {
+        let program = [
+            0xE1A0_3E53, // MOV r3, r3, ASR lr
+            0xE080_0E13, // ADD r0, r0, r3, LSL lr
+            0xE1B0_4211, // MOVS r4, r1, LSL r2
+            0xE1B0_5231, // MOVS r5, r1, LSR r2
+            0xE1B0_6271, // MOVS r6, r1, ROR r2
+            0xE150_0312, // CMP r0, r2, LSL r3
+            0xE0C7_8312, // SBC r8, r7, r2, LSL r3
+            0xEA00_0000, // B +0; ends the block
+        ];
+        for (r2, lr) in [(0u32, 0u32), (4, 28), (31, 32), (33, 255), (0x1_0004, 1)] {
+            let mut fast_bus = bus();
+            let mut precise_bus = bus();
+            for (index, word) in program.into_iter().enumerate() {
+                let address = 0x100 + index as u32 * 4;
+                fast_bus.memory.write32(address, word).unwrap();
+                precise_bus.memory.write32(address, word).unwrap();
+            }
+            let mut fast_cpu = Arm11Core::new();
+            fast_cpu.regs[super::super::PC] = 0x100;
+            fast_cpu.regs[0] = 0x300;
+            fast_cpu.regs[1] = 0x8000_0001;
+            fast_cpu.regs[2] = r2;
+            fast_cpu.regs[3] = 0xF0F0_0003;
+            fast_cpu.regs[7] = 9;
+            fast_cpu.regs[super::super::LR] = lr;
+            let mut precise_cpu = fast_cpu.clone();
+            for _ in 0..program.len() {
+                precise_cpu.step(&mut precise_bus).unwrap();
+            }
+            fast_cpu
+                .run_fast(&mut fast_bus, program.len() as u64)
+                .unwrap();
+            assert_eq!(fast_cpu.regs, precise_cpu.regs, "r2={r2:#X} lr={lr}");
+            assert_eq!(fast_cpu.cpsr, precise_cpu.cpsr, "r2={r2:#X} lr={lr}");
+            let block = fast_cpu.block_cache.entries[BlockCache::slot(0x100, fast_cpu.cpsr.mode())]
+                .expect("block retained");
+            assert!((0..block.len()).all(|index| !matches!(
+                block.instruction(index).unwrap().ir.operation,
+                IrOperation::A32Fallback(_)
+            )));
+        }
+    }
+
+    #[test]
     fn refuses_writable_or_unidentified_instruction_memory() {
         let mut bus = bus();
         let mut cache = BlockCache::default();

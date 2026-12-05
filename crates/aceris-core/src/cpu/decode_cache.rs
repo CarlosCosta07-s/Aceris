@@ -15,7 +15,7 @@
 //! share their architectural helper with the generic path; the cache removes
 //! repeated opcode/operand extraction without changing memory semantics.
 
-use super::shifter::{ShiftKind, add_with_carry, shift_imm};
+use super::shifter::{ShiftKind, add_with_carry, shift_imm, shift_reg};
 use super::{Arm11Core, Condition, PC, StepEvent};
 use crate::memory::Bus;
 use aceris_common::Result;
@@ -48,6 +48,16 @@ pub(super) enum FastOp {
         kind: ShiftKind,
         amount: u8,
     },
+    /// Data processing with a register-shifted register operand (shift by Rs).
+    DpRegShiftReg {
+        opcode: u8,
+        set_flags: bool,
+        rn: u8,
+        rd: u8,
+        rm: u8,
+        rs: u8,
+        kind: ShiftKind,
+    },
     /// LDR/STR/LDRB/STRB with a 12-bit immediate offset.
     TransferImm {
         load: bool,
@@ -58,6 +68,19 @@ pub(super) enum FastOp {
         rd: u8,
         /// Signed byte offset (already negated for U=0).
         offset: i32,
+    },
+    /// LDR/STR/LDRB/STRB with an immediate-shifted register offset.
+    TransferReg {
+        load: bool,
+        byte: bool,
+        pre_index: bool,
+        up: bool,
+        writeback: bool,
+        rn: u8,
+        rd: u8,
+        rm: u8,
+        kind: ShiftKind,
+        amount: u8,
     },
     /// LDRH/STRH/LDRSB/LDRSH with an immediate offset.
     HalfwordTransfer {
@@ -256,6 +279,36 @@ fn decode(word: u32) -> FastOp {
                     return FastOp::Generic;
                 }
 
+                if !bit(word, 7) {
+                    // Data processing with the shift amount taken from Rs.
+                    let opcode = field(word, 24, 21);
+                    let set_flags = bit(word, 20);
+                    let rn = field(word, 19, 16);
+                    let rd = field(word, 15, 12);
+                    let rm = field(word, 3, 0);
+                    let rs = field(word, 11, 8);
+                    let compare = (0x8..=0xB).contains(&opcode);
+                    if (compare && !set_flags)
+                        || (compare && rd != 0)
+                        || (matches!(opcode, 0xD | 0xF) && rn != 0)
+                        || rd == pc
+                        || rn == pc
+                        || rm == pc
+                        || rs == pc
+                    {
+                        return FastOp::Generic;
+                    }
+                    return FastOp::DpRegShiftReg {
+                        opcode: opcode as u8,
+                        set_flags,
+                        rn: rn as u8,
+                        rd: rd as u8,
+                        rm: rm as u8,
+                        rs: rs as u8,
+                        kind: ShiftKind::from_bits(field(word, 6, 5)),
+                    };
+                }
+
                 // Single-register halfword/signed-byte transfers. Immediate
                 // offsets are split across bits[11:8] and [3:0]; register
                 // offsets require bits[11:8] == 0 and use Rm.
@@ -358,6 +411,33 @@ fn decode(word: u32) -> FastOp {
                 }
             } else {
                 FastOp::Generic
+            }
+        }
+        0b011 => {
+            // Register-offset LDR/STR (bit 4 clear; bit 4 set is the media group above).
+            let pre_index = bit(word, 24);
+            let writeback_bit = bit(word, 21);
+            if !pre_index && writeback_bit {
+                return FastOp::Generic;
+            }
+            let writeback = !pre_index || writeback_bit;
+            let rn = field(word, 19, 16);
+            let rd = field(word, 15, 12);
+            let rm = field(word, 3, 0);
+            if rn == pc || rd == pc || rm == pc || (writeback && (rn == rd || rn == rm)) {
+                return FastOp::Generic;
+            }
+            FastOp::TransferReg {
+                load: bit(word, 20),
+                byte: bit(word, 22),
+                pre_index,
+                up: bit(word, 23),
+                writeback,
+                rn: rn as u8,
+                rd: rd as u8,
+                rm: rm as u8,
+                kind: ShiftKind::from_bits(field(word, 6, 5)),
+                amount: field(word, 11, 7) as u8,
             }
         }
         0b010 => {
@@ -474,6 +554,23 @@ impl Arm11Core {
                 );
                 self.execute_alu(opcode, set_flags, rn, rd, operand, carry);
             }
+            FastOp::DpRegShiftReg {
+                opcode,
+                set_flags,
+                rn,
+                rd,
+                rm,
+                rs,
+                kind,
+            } => {
+                let (operand, carry) = shift_reg(
+                    kind,
+                    self.regs[usize::from(rm)],
+                    self.regs[usize::from(rs)] & 0xFF,
+                    self.cpsr.c(),
+                );
+                self.execute_alu(opcode, set_flags, rn, rd, operand, carry);
+            }
             FastOp::TransferImm {
                 load,
                 byte,
@@ -485,6 +582,53 @@ impl Arm11Core {
             } => {
                 let base = self.regs[usize::from(rn)];
                 let offset_address = base.wrapping_add_signed(offset);
+                let address = if pre_index { offset_address } else { base };
+                if load {
+                    let value = if byte {
+                        u32::from(bus.read8(address)?)
+                    } else {
+                        self.read_armv6_single_word(bus, address, false, word)?
+                    };
+                    if writeback {
+                        self.regs[usize::from(rn)] = offset_address;
+                    }
+                    self.regs[usize::from(rd)] = value;
+                } else {
+                    let value = self.regs[usize::from(rd)];
+                    if byte {
+                        bus.write8(address, value as u8)?;
+                    } else {
+                        self.write_armv6_single_word(bus, address, value, false, word)?;
+                    }
+                    if writeback {
+                        self.regs[usize::from(rn)] = offset_address;
+                    }
+                }
+            }
+            FastOp::TransferReg {
+                load,
+                byte,
+                pre_index,
+                up,
+                writeback,
+                rn,
+                rd,
+                rm,
+                kind,
+                amount,
+            } => {
+                let (magnitude, _) = shift_imm(
+                    kind,
+                    self.regs[usize::from(rm)],
+                    u32::from(amount),
+                    self.cpsr.c(),
+                );
+                let base = self.regs[usize::from(rn)];
+                let offset_address = if up {
+                    base.wrapping_add(magnitude)
+                } else {
+                    base.wrapping_sub(magnitude)
+                };
                 let address = if pre_index { offset_address } else { base };
                 if load {
                     let value = if byte {

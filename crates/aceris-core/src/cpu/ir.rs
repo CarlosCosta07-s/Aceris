@@ -5,7 +5,7 @@
 //! node until their semantics are represented directly in this IR.
 
 use super::decode_cache::{Entry, FastOp};
-use super::shifter::shift_imm;
+use super::shifter::{shift_imm, shift_reg};
 use super::{Arm11Core, Condition, LR, StepEvent};
 use crate::memory::Bus;
 use aceris_common::Result;
@@ -79,6 +79,23 @@ impl IrInstruction {
                 shift_kind: kind,
                 shift_amount: amount,
             },
+            FastOp::DpRegShiftReg {
+                opcode,
+                set_flags,
+                rn,
+                rd,
+                rm,
+                rs,
+                kind,
+            } => IrOperation::AluRegisterShiftRegister {
+                opcode,
+                set_flags,
+                rn,
+                rd,
+                rm,
+                rs,
+                shift_kind: kind,
+            },
             FastOp::TransferImm {
                 load,
                 byte,
@@ -95,6 +112,29 @@ impl IrInstruction {
                 rn,
                 rd,
                 offset,
+            },
+            FastOp::TransferReg {
+                load,
+                byte,
+                pre_index,
+                up,
+                writeback,
+                rn,
+                rd,
+                rm,
+                kind,
+                amount,
+            } => IrOperation::TransferRegister {
+                load,
+                byte,
+                pre_index,
+                up,
+                writeback,
+                rn,
+                rd,
+                rm,
+                shift_kind: kind,
+                shift_amount: amount,
             },
             FastOp::HalfwordTransfer {
                 pre_index,
@@ -261,6 +301,16 @@ pub(super) enum IrOperation {
         shift_kind: super::shifter::ShiftKind,
         shift_amount: u8,
     },
+    /// Data processing whose shift amount comes from the bottom byte of Rs.
+    AluRegisterShiftRegister {
+        opcode: u8,
+        set_flags: bool,
+        rn: u8,
+        rd: u8,
+        rm: u8,
+        rs: u8,
+        shift_kind: super::shifter::ShiftKind,
+    },
     /// LDR/STR/LDRB/STRB with an already decoded immediate offset.
     TransferImmediate {
         load: bool,
@@ -270,6 +320,19 @@ pub(super) enum IrOperation {
         rn: u8,
         rd: u8,
         offset: i32,
+    },
+    /// LDR/STR/LDRB/STRB with an immediate-shifted register offset.
+    TransferRegister {
+        load: bool,
+        byte: bool,
+        pre_index: bool,
+        up: bool,
+        writeback: bool,
+        rn: u8,
+        rd: u8,
+        rm: u8,
+        shift_kind: super::shifter::ShiftKind,
+        shift_amount: u8,
     },
     /// LDRH/STRH/LDRSB/LDRSH with an immediate offset.
     HalfwordTransfer {
@@ -403,6 +466,24 @@ impl Arm11Core {
                 self.execute_alu(opcode, set_flags, rn, rd, operand, carry);
                 Ok(StepEvent::Executed)
             }
+            IrOperation::AluRegisterShiftRegister {
+                opcode,
+                set_flags,
+                rn,
+                rd,
+                rm,
+                rs,
+                shift_kind,
+            } => {
+                let (operand, carry) = shift_reg(
+                    shift_kind,
+                    self.regs[usize::from(rm)],
+                    self.regs[usize::from(rs)] & 0xFF,
+                    self.cpsr.c(),
+                );
+                self.execute_alu(opcode, set_flags, rn, rd, operand, carry);
+                Ok(StepEvent::Executed)
+            }
             IrOperation::TransferImmediate {
                 load,
                 byte,
@@ -414,6 +495,65 @@ impl Arm11Core {
             } => {
                 let base = self.regs[usize::from(rn)];
                 let offset_address = base.wrapping_add_signed(offset);
+                let address = if pre_index { offset_address } else { base };
+                if load {
+                    let value = if byte {
+                        u32::from(bus.read8(address)?)
+                    } else {
+                        self.read_armv6_single_word(
+                            bus,
+                            address,
+                            false,
+                            instruction.diagnostic_word,
+                        )?
+                    };
+                    if writeback {
+                        self.regs[usize::from(rn)] = offset_address;
+                    }
+                    self.regs[usize::from(rd)] = value;
+                } else {
+                    let value = self.regs[usize::from(rd)];
+                    if byte {
+                        bus.write8(address, value as u8)?;
+                    } else {
+                        self.write_armv6_single_word(
+                            bus,
+                            address,
+                            value,
+                            false,
+                            instruction.diagnostic_word,
+                        )?;
+                    }
+                    if writeback {
+                        self.regs[usize::from(rn)] = offset_address;
+                    }
+                }
+                Ok(StepEvent::Executed)
+            }
+            IrOperation::TransferRegister {
+                load,
+                byte,
+                pre_index,
+                up,
+                writeback,
+                rn,
+                rd,
+                rm,
+                shift_kind,
+                shift_amount,
+            } => {
+                let (magnitude, _) = shift_imm(
+                    shift_kind,
+                    self.regs[usize::from(rm)],
+                    u32::from(shift_amount),
+                    self.cpsr.c(),
+                );
+                let base = self.regs[usize::from(rn)];
+                let offset_address = if up {
+                    base.wrapping_add(magnitude)
+                } else {
+                    base.wrapping_sub(magnitude)
+                };
                 let address = if pre_index { offset_address } else { base };
                 if load {
                     let value = if byte {
