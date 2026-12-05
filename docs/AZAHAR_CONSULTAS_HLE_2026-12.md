@@ -33,3 +33,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 - Repositório: https://github.com/hrydgard/ppsspp, revisão 673d7fb772590b6cc1774823bf7cec3a2bf38544 (clone somente leitura; licença GPLv2+, a confirmar no arquivo LICENSE.TXT do clone).
 - Uso: apenas a estratégia geral (manter formas de instrução quentes no caminho em cache/IR; cache de blocos). Nenhum código copiado; implementação própria em Rust.
 - Resultado medido no Aceris (Cookie Clicker, 400 quadros, release): sem ganho mensurável — ruído de 11,7–16 s entre execuções iguais, tanto com quanto sem a mudança. Fallbacks do cache de blocos A32 seguem ~46% dos lookups; validação é apenas sintética (testes de equivalência contra o interpretador preciso).
+
+## ptm:gets / ptm:play (2026-12-05)
+
+- Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/ptm/ptm_gets.cpp`, `ptm_play.cpp`): ambos expõem a mesma tabela de comandos de leitura do `ptm:u` (adaptador, concha, bateria, passos). Aceris os atende com o mesmo despachante do `ptm:u`; GetSystemTime (0x0401) e comandos de moedas ainda não implementados. Validação apenas sintética.

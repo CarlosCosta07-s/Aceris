@@ -212,7 +212,7 @@ fn hle_service_kind(service_name: &[u8]) -> Option<ServiceSessionKind> {
         b"cfg:u" | b"cfg:i" | b"cfg:s" => Some(ServiceSessionKind::Cfg),
         b"APT:U" | b"APT:S" | b"APT:A" | b"apt:U" => Some(ServiceSessionKind::Apt),
         b"fs:USER" => Some(ServiceSessionKind::Fs),
-        b"ptm:u" => Some(ServiceSessionKind::Ptm),
+        b"ptm:u" | b"ptm:gets" | b"ptm:play" => Some(ServiceSessionKind::Ptm),
         b"dsp::DSP" => Some(ServiceSessionKind::Dsp),
         b"csnd:SND" => Some(ServiceSessionKind::Csnd),
         name => STUB_SERVICES
@@ -8836,6 +8836,8 @@ mod tests {
             b"apt:U",
             b"fs:USER",
             b"ptm:u",
+            b"ptm:gets",
+            b"ptm:play",
             b"dsp::DSP",
             b"csnd:SND",
             b"am:u",
@@ -16649,7 +16651,7 @@ mod tests {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
-                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(18)),
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(24)),
                 [0; AES_BLOCK_SIZE],
                 [0; AES_BLOCK_SIZE],
             )
@@ -16691,6 +16693,13 @@ mod tests {
             ask(&mut system, b"ptm:u", &[0x0003_0000], 4),
             [0x0003_00C0, 0, 0, 0]
         );
+        for name in [&b"ptm:gets"[..], &b"ptm:play"[..]] {
+            assert_eq!(
+                ask(&mut system, name, &[0x0007_0000], 3),
+                [0x0007_0080, 0, 5],
+                "{name:?} reports a full battery"
+            );
+        }
         assert_eq!(
             ask(&mut system, b"hid:USER", &[0x0017_0000], 3),
             [0x0017_0080, 0, 0x3F]
