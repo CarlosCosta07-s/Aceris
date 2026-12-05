@@ -846,10 +846,13 @@ mod tests {
         pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[0], 0)
             .unwrap();
 
-        // Stage 1 reads the buffer; later stages forward the previous result.
+        // Stages 1 and 2 sample the combiner buffer around the stage-0
+        // update; later stages forward the stage-2 result.
         pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[1], 13 | (13 << 16))
             .unwrap();
-        for stage in 2..PICA_TEV_STAGE_COUNT {
+        pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[2], 13 | (13 << 16))
+            .unwrap();
+        for stage in 3..PICA_TEV_STAGE_COUNT {
             pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[stage], 15 | (15 << 16))
                 .unwrap();
         }
