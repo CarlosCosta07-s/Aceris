@@ -14279,7 +14279,7 @@ mod tests {
         let mut portrait = reopened;
         portrait.select_page(LibraryPage::Settings);
         portrait.set_touch_keyboard_enabled(true);
-        portrait.click_responsive(320, 253, 400, 800);
+        portrait.click_responsive(245, 253, 400, 800);
         portrait.click_responsive(90, 440, 400, 800);
         assert_eq!(portrait.virtual_controls_opacity(), 153);
         portrait.click_responsive(200, 440, 400, 800);
