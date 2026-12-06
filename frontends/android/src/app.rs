@@ -4799,6 +4799,60 @@ mod tests {
     }
 
     #[test]
+    fn library_drag_returning_to_origin_does_not_launch_game() {
+        let (mut app, dir) = app_with_games(1);
+        finish_intro_now(&mut app);
+        app.resize(1000, 600);
+
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 150.0,
+            y: 350.0,
+        }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 220.0,
+            y: 350.0,
+        }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 150.0,
+            y: 350.0,
+        }]);
+        app.set_pointers(&[]);
+
+        assert_eq!(*app.screen(), Screen::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn folder_picker_drag_returning_to_origin_does_not_activate_directory() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::FolderPicker;
+        app.resize(400, 800);
+
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 160.0,
+            y: 180.0,
+        }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 160.0,
+            y: 240.0,
+        }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 160.0,
+            y: 180.0,
+        }]);
+        app.set_pointers(&[]);
+
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn horizontal_folder_picker_swipe_does_not_activate_a_row() {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::FolderPicker;
