@@ -18021,11 +18021,8 @@ mod tests {
                 .create_event_handle(EventResetType::OneShot)
                 .unwrap();
             handles.push(handle);
-            let reply = write_tls_ipc_request(
-                &mut system,
-                dsp,
-                &[0x0015_0082, 2, channel, 0, handle],
-            );
+            let reply =
+                write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, channel, 0, handle]);
             run_one_ipc_svc(&mut system);
             assert_eq!(
                 read_tls_ipc_response(&mut system, reply, 2),
@@ -18064,11 +18061,8 @@ mod tests {
         assert_eq!(system.dsp.interrupt_events.len(), 6);
 
         for (interrupt, channel) in [(3, 0), (2, 8)] {
-            let reply = write_tls_ipc_request(
-                &mut system,
-                dsp,
-                &[0x0015_0082, interrupt, channel, 0, 0],
-            );
+            let reply =
+                write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, interrupt, channel, 0, 0]);
             run_one_ipc_svc(&mut system);
             assert_eq!(
                 read_tls_ipc_response(&mut system, reply, 2),
