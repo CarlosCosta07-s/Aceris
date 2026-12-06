@@ -14756,6 +14756,18 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn portrait_touch_navigation_exposes_personalization_settings() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Settings);
+
+        assert_eq!(
+            library.click_responsive_touch(344, 225, 400, 800),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.settings_section, SettingsSection::Personalization);
+    }
+
+    #[test]
     fn touch_hit_slop_expands_landscape_collection_toolbar_vertically() {
         let mut library = library(2);
         library.select_page(LibraryPage::Games);
