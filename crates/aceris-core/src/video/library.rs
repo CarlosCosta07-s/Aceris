@@ -4538,10 +4538,16 @@ impl Library {
                 let visible = g::visible_rows(logical_height);
                 let first = g::first_visible(total, self.settings_control_selected, visible);
                 let shown = total.saturating_sub(first).min(visible);
+                // Settings rows keep their desktop-sized visuals, but Android
+                // touch hit areas must remain at least 48 surface pixels tall.
+                // Convert the minimum to logical units so the target scales with
+                // the actual Android viewport instead of depending on its density.
+                let row_touch_padding = (24.0 / scale).max(5.0);
                 for slot in 0..shown {
                     let (rx, ry, rw, rh) = g::row_rect(logical_height, slot);
                     if (rx - 8.0..rx + rw + 8.0).contains(&logical_x)
-                        && (ry - 5.0..ry + rh + 5.0).contains(&logical_y)
+                        && (ry - row_touch_padding..ry + rh + row_touch_padding)
+                            .contains(&logical_y)
                     {
                         target = Some((rx + rw * 0.5, ry + rh * 0.5));
                         break;
