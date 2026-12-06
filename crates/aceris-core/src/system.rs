@@ -5238,13 +5238,9 @@ impl System {
                     }
                     _ => {}
                 }
-                let session = self
-                    .ncsd_session
-                    .as_mut()
-                    .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
-                if session.write_memory_bytes(address, &data).is_err() {
-                    return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
-                }
+                // Azahar normalizes a local copy of the IPC static buffer before
+                // forwarding it to the DSP. Do not write those reserved-byte
+                // changes back into the guest process's original buffer.
                 let mut guest_memory = self.physical_memory.clone();
                 let signal = self.dsp.engine.as_mut().is_some_and(|engine| {
                     if pipe == crate::dsp::BINARY_PIPE {
@@ -18110,16 +18106,25 @@ mod tests {
         };
 
         let write_pipe = |system: &mut System, command: u8| {
+            let original = [command, 0xA5, 0x5A, 0xC3];
             system
                 .ncsd_session
                 .as_mut()
                 .unwrap()
-                .write_memory_bytes(scratch, &[command, 0, 0, 0])
+                .write_memory_bytes(scratch, &original)
                 .unwrap();
             let reply =
                 write_tls_ipc_request(system, dsp, &[0x000D_0082, 2, 4, descriptor, scratch]);
             run_one_ipc_svc(system);
             assert_eq!(read_tls_ipc_response(system, reply, 2), [0x000D_0040, 0]);
+            let mut after = [0; 4];
+            system
+                .ncsd_session
+                .as_mut()
+                .unwrap()
+                .read_memory_bytes(scratch, &mut after)
+                .unwrap();
+            assert_eq!(after, original, "DSP IPC normalization must not mutate guest memory");
         };
 
         // Audio-pipe command 0 initializes HLE DSP and signals PIPE interrupt 2.
