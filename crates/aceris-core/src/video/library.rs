@@ -4267,8 +4267,7 @@ impl Library {
                 }
             }
         } else if (96.0..646.0).contains(&x) && y >= ui::library::GRID_TOP && y < command_top {
-            let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0)
-                                        as usize;
+            let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0) as usize;
             let index = self.first_visible + row;
             if index < entries.len() {
                 self.home_focus = HomeFocus::Games;
@@ -5154,7 +5153,8 @@ impl Library {
                                         ));
                                     }
                                 } else if (96.0..646.0).contains(&x) {
-                                    let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0) as usize;
+                                    let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0)
+                                        as usize;
                                     let index = self.first_visible + row;
                                     if index < entries.len() {
                                         outline((
