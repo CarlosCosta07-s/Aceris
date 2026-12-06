@@ -14453,6 +14453,22 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn collection_card_hover_is_visual_only() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Games);
+        let before = library.render_responsive(1000, 562);
+        let selected_before = library.selected;
+        let x = (ui::library::GRID_ORIGIN_X + ui::library::GRID_CARD_WIDTH * 0.5) as i32;
+        let y = (ui::library::GRID_TOP + ui::library::GRID_CARD_HEIGHT * 0.5) as i32;
+
+        library.set_mouse_position(Some((x, y)));
+        let hovered = library.render_responsive(1000, 562);
+
+        assert_ne!(before, hovered);
+        assert_eq!(library.selected, selected_before);
+    }
+
+    #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
         library.select_page(LibraryPage::Home);
