@@ -212,15 +212,32 @@ fn menu_button_rect(width: u32, height: u32) -> Option<(Rect, usize)> {
     Some((button, scale))
 }
 
-/// Returns true when a point is inside the small Android in-game menu shortcut.
+/// Expands the shortcut's touch target without changing its rendered bounds.
+fn menu_button_hit_rect(width: u32, height: u32) -> Option<Rect> {
+    let (button, scale) = menu_button_rect(width, height)?;
+    let surface_height = height as usize;
+    let hit_height = (48 * scale).min(surface_height);
+    let center_y = button.y + button.height / 2;
+    let y = center_y
+        .saturating_sub(hit_height / 2)
+        .min(surface_height.saturating_sub(hit_height));
+    Some(Rect {
+        x: button.x,
+        y,
+        width: button.width,
+        height: hit_height,
+    })
+}
+
+/// Returns true when a point is inside the Android in-game menu touch target.
 pub fn hit_test_menu_button(width: u32, height: u32, x: i32, y: i32) -> bool {
-    let Some((button, _)) = menu_button_rect(width, height) else {
+    let Some(hit) = menu_button_hit_rect(width, height) else {
         return false;
     };
-    x >= button.x as i32
-        && x < (button.x + button.width) as i32
-        && y >= button.y as i32
-        && y < (button.y + button.height) as i32
+    x >= hit.x as i32
+        && x < (hit.x + hit.width) as i32
+        && y >= hit.y as i32
+        && y < (hit.y + hit.height) as i32
 }
 
 /// Draws the small in-game menu shortcut used by touch-first frontends.
@@ -2277,6 +2294,30 @@ mod tests {
         let (x, y) = target.expect("visible menu button has a hit target");
         assert!(hit_test_menu_button(width, height, x, y));
         assert!(!hit_test_menu_button(width, height, 0, 0));
+    }
+
+    #[test]
+    fn android_menu_shortcut_has_a_touch_target_at_least_48_scaled_pixels_tall() {
+        for (width, height) in [(320u32, 240u32), (736, 240), (2400, 1080)] {
+            let (visible, scale) = menu_button_rect(width, height).unwrap();
+            let hit = menu_button_hit_rect(width, height).unwrap();
+            let expected_height = (48 * scale).min(height as usize);
+            assert_eq!(hit.height, expected_height);
+            assert!(hit.height >= visible.height);
+            assert!(hit.x <= visible.x);
+            assert!(hit.x + hit.width >= visible.x + visible.width);
+            assert!(hit.y <= visible.y);
+            assert!(hit.y + hit.height >= visible.y + visible.height);
+
+            let outside_visible_but_inside_hit = (visible.x + visible.width / 2) as i32;
+            let y = hit.y as i32;
+            assert!(hit_test_menu_button(
+                width,
+                height,
+                outside_visible_but_inside_hit,
+                y,
+            ));
+        }
     }
 
     #[test]
