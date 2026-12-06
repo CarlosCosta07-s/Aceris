@@ -5220,8 +5220,8 @@ impl System {
                 if session.read_memory_bytes(address, &mut data).is_err() {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
                 }
-                // Azahar's public HLE contract normalizes reserved words in
-                // the guest buffer before forwarding it to the audio engine.
+                // Azahar's public HLE contract normalizes reserved words in the
+                // local IPC static-buffer copy before forwarding it to the audio engine.
                 match pipe {
                     crate::dsp::AUDIO_PIPE => {
                         if data.len() < 4 {
