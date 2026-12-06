@@ -407,7 +407,8 @@ impl AttachedMediaMonitor {
         };
         // SAFETY: InputDevice.getDeviceIds() returns a fresh int[] local ref.
         let array = unsafe { call_static(self.env, class, get_ids, ptr::null()) };
-        if array.is_null() || self.take_exception() {
+        let array_failed = self.take_exception();
+        if array.is_null() || array_failed {
             self.delete_local(class);
             return None;
         }
@@ -446,7 +447,8 @@ impl AttachedMediaMonitor {
             let args = [JniValue { int_value: id }];
             // SAFETY: InputDevice.getDevice(int) returns a local ref or null.
             let device = unsafe { call_static(self.env, class, get_device, args.as_ptr()) };
-            if device.is_null() || self.take_exception() {
+            let device_lookup_failed = self.take_exception();
+            if device.is_null() || device_lookup_failed {
                 continue;
             }
             let sources = self.class_of(device).and_then(|device_class| {
