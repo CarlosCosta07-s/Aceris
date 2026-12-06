@@ -180,6 +180,7 @@ enum SettingId {
     RemoveFolder(usize),
     PerformanceMode,
     Deadzone,
+    SimulateHeadphones,
     VirtualControls,
     VirtualOpacity,
     VirtualSize,
@@ -715,11 +716,14 @@ pub struct Library {
     external_media_playing: bool,
     external_media_detection_available: bool,
     performance_mode: bool,
+    simulate_headphones_plugged: bool,
     gamepad_deadzone_percent: u8,
 }
 
 /// File in the settings folder that persists the opt-in performance mode.
 const PERFORMANCE_MODE_FILE: &str = "performance_mode.txt";
+const SIMULATE_HEADPHONES_FILE: &str = "simulate_headphones_plugged_v1.txt";
+const SIMULATE_HEADPHONES_MAGIC: &str = "ACERIS_SIMULATE_HEADPHONES_V1";
 const GAMEPAD_SETTINGS_FILE: &str = "gamepad_settings_v1.txt";
 const GAMEPAD_SETTINGS_MAGIC: &str = "ACERIS_GAMEPAD_SETTINGS_V1";
 const GAMEPAD_DEADZONE_STEPS: [u8; 5] = [8, 12, 16, 20, 24];
@@ -851,6 +855,17 @@ fn load_game_virtual_control_positions(
 fn load_performance_mode(settings_directory: &Path) -> bool {
     fs::read_to_string(settings_directory.join(PERFORMANCE_MODE_FILE))
         .is_ok_and(|contents| contents.trim() == "1")
+}
+
+fn load_simulate_headphones_plugged(settings_directory: &Path) -> bool {
+    let Ok(contents) = fs::read_to_string(settings_directory.join(SIMULATE_HEADPHONES_FILE)) else {
+        return false;
+    };
+    let mut lines = contents.lines();
+    if lines.next() != Some(SIMULATE_HEADPHONES_MAGIC) {
+        return false;
+    }
+    matches!((lines.next(), lines.next()), (Some("enabled=1"), None))
 }
 
 fn load_gamepad_deadzone_percent(settings_directory: &Path) -> u8 {
@@ -1626,6 +1641,7 @@ impl Library {
         let (cover_images, smdh_titles) = load_game_art_cache(&entries);
         apply_smdh_titles(&mut entries, &smdh_titles);
         let performance_mode = load_performance_mode(&settings_directory);
+        let simulate_headphones_plugged = load_simulate_headphones_plugged(&settings_directory);
         let gamepad_deadzone_percent = load_gamepad_deadzone_percent(&settings_directory);
         let virtual_controls_visible = load_virtual_controls_visible(&settings_directory);
         let virtual_controls_opacity = load_virtual_controls_opacity(&settings_directory);
@@ -1688,6 +1704,7 @@ impl Library {
             external_media_playing: false,
             external_media_detection_available: false,
             performance_mode,
+            simulate_headphones_plugged,
             gamepad_deadzone_percent,
         }
     }
@@ -1704,6 +1721,7 @@ impl Library {
         library.scan_settings_directory = settings_directory.to_path_buf();
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
+        library.simulate_headphones_plugged = load_simulate_headphones_plugged(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
         library.virtual_controls_opacity = load_virtual_controls_opacity(settings_directory);
@@ -1802,6 +1820,42 @@ impl Library {
 
     fn toggle_performance_mode_from_settings(&mut self) {
         if let Err(error) = self.set_performance_mode(!self.performance_mode) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
+    /// Whether games should be told that headphones are connected to the console.
+    pub fn simulate_headphones_plugged(&self) -> bool {
+        self.simulate_headphones_plugged
+    }
+
+    /// Persists the emulated console's headphone insertion state.
+    pub fn set_simulate_headphones_plugged(
+        &mut self,
+        enabled: bool,
+    ) -> std::io::Result<()> {
+        fs::create_dir_all(&self.scan_settings_directory)?;
+        let contents = format!(
+            "{SIMULATE_HEADPHONES_MAGIC}\\nenabled={}\\n",
+            u8::from(enabled)
+        );
+        fs::write(
+            self.scan_settings_directory.join(SIMULATE_HEADPHONES_FILE),
+            contents,
+        )?;
+        self.simulate_headphones_plugged = enabled;
+        self.status = Some(if enabled {
+            "SIMULAÇÃO DE FONES CONECTADOS ATIVADA".to_string()
+        } else {
+            "SIMULAÇÃO DE FONES CONECTADOS DESATIVADA".to_string()
+        });
+        Ok(())
+    }
+
+    fn toggle_simulate_headphones_from_settings(&mut self) {
+        if let Err(error) =
+            self.set_simulate_headphones_plugged(!self.simulate_headphones_plugged)
+        {
             self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
         }
     }
@@ -3305,6 +3359,20 @@ impl Library {
                     ),
                     V::Choice(format!("{}%", self.gamepad_deadzone_percent())),
                 ));
+                rows.push(row(
+                    SettingId::SimulateHeadphones,
+                    text(
+                        "Simular fones conectados",
+                        "Simulate connected headphones",
+                        "Simular auriculares conectados",
+                    ),
+                    text(
+                        "Informa ao jogo que há fones conectados ao console",
+                        "Reports connected headphones to the emulated console",
+                        "Informa al juego que hay auriculares conectados a la consola",
+                    ),
+                    V::Toggle(self.simulate_headphones_plugged),
+                ));
             }
             SettingsSection::Controls => {
                 let available = self.touch_keyboard_enabled;
@@ -3548,6 +3616,7 @@ impl Library {
             }
             SettingId::PerformanceMode => self.toggle_performance_mode_from_settings(),
             SettingId::Deadzone => self.cycle_gamepad_deadzone_from_settings(),
+            SettingId::SimulateHeadphones => self.toggle_simulate_headphones_from_settings(),
             SettingId::VirtualControls => self.toggle_virtual_controls_from_settings(),
             SettingId::VirtualOpacity => self.cycle_virtual_controls_opacity_from_settings(),
             SettingId::VirtualSize => self.cycle_virtual_controls_size_from_settings(),
@@ -4661,12 +4730,12 @@ impl Library {
                         }
                     }
                     SettingsSection::Performance => {
-                        if (342.0..406.0).contains(&y) {
-                            if (38.0..198.0).contains(&x) {
-                                self.toggle_performance_mode_from_settings();
-                            } else if (202.0..362.0).contains(&x) {
-                                self.cycle_gamepad_deadzone_from_settings();
-                            }
+                        if (342.0..406.0).contains(&y) && (38.0..362.0).contains(&x) {
+                            self.toggle_performance_mode_from_settings();
+                        } else if (450.0..514.0).contains(&y) && (38.0..362.0).contains(&x) {
+                            self.cycle_gamepad_deadzone_from_settings();
+                        } else if (558.0..622.0).contains(&y) && (38.0..362.0).contains(&x) {
+                            self.toggle_simulate_headphones_from_settings();
                         }
                     }
                     SettingsSection::Controls => {
@@ -6139,6 +6208,55 @@ impl Library {
                         488.0,
                         small_scale,
                         &format!("{}%  ·  toque para alterar", self.gamepad_deadzone_percent),
+                        brand::TEXT_MUTED,
+                    );
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        38.0,
+                        534.0,
+                        small_scale,
+                        "ÁUDIO",
+                        brand::ACCENT_GREEN_LIGHT,
+                    );
+                    responsive_panel(
+                        frame,
+                        width,
+                        height,
+                        38.0,
+                        558.0,
+                        324.0,
+                        64.0,
+                        scale,
+                        if self.simulate_headphones_plugged {
+                            brand::SUCCESS_SURFACE
+                        } else {
+                            brand::SURFACE_CARD
+                        },
+                    );
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        52.0,
+                        570.0,
+                        small_scale,
+                        if self.simulate_headphones_plugged {
+                            "FONES SIMULADOS: CONECTADOS"
+                        } else {
+                            "FONES SIMULADOS: DESCONECTADOS"
+                        },
+                        brand::TEXT,
+                    );
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        52.0,
+                        596.0,
+                        small_scale,
+                        "Informa o estado ao jogo",
                         brand::TEXT_MUTED,
                     );
                 }
@@ -14214,6 +14332,28 @@ mod tests {
         assert_eq!(library.selected_entry().unwrap().title, "beta");
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn simulated_headphone_setting_persists_and_can_be_toggled_in_portrait_settings() {
+        let directory = test_settings_directory();
+        let mut library = Library::new(Vec::new(), directory.clone());
+        assert!(!library.simulate_headphones_plugged());
+
+        library.select_page(LibraryPage::Settings);
+        // Performance is the second settings tab in the compact portrait layout.
+        library.click_responsive(151, 253, 400, 800);
+        library.click_responsive(200, 590, 400, 800);
+        assert!(library.simulate_headphones_plugged());
+
+        let reopened = Library::new(Vec::new(), directory.clone());
+        assert!(reopened.simulate_headphones_plugged());
+
+        let mut reopened = reopened;
+        reopened.set_simulate_headphones_plugged(false).unwrap();
+        assert!(!Library::new(Vec::new(), directory.clone()).simulate_headphones_plugged());
+
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
