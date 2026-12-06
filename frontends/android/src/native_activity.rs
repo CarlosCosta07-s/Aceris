@@ -1734,7 +1734,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         } else {
             Duration::from_millis(250)
         };
-        poll_looper(wait, &mut app, attached_queue, &mut pointer_scratch);
+        poll_looper(wait, &mut app, attached_queue, &mut pointer_scratch, &mut gamepad_inputs);
 
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
@@ -2105,7 +2105,7 @@ mod lifecycle_tests {
     }
 }
 
-fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &mut Vec<Pointer>) {
+fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &mut Vec<Pointer>, gamepad_inputs: &mut AndroidGamepadInputs) {
     let mut first = true;
     loop {
         let millis = if first {
@@ -2124,7 +2124,7 @@ fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &m
             break;
         }
         if result == LOOPER_ID_INPUT && !queue.is_null() {
-            drain_input(queue, app, pointer_scratch, &mut gamepad_inputs);
+            drain_input(queue, app, pointer_scratch, gamepad_inputs);
         }
     }
 }
