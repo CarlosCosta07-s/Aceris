@@ -5873,11 +5873,27 @@ mod tests {
     }
 
     #[test]
-    fn touch_drag_slop_scales_with_surface_and_orientation() {
-        assert_eq!(touch_drag_slop(400, 800), 12);
-        assert_eq!(touch_drag_slop(1000, 562), 12);
-        assert_eq!(touch_drag_slop(2000, 1124), 16);
-        assert_eq!(touch_drag_slop(800, 400), 12);
+    fn landscape_drag_that_returns_to_start_does_not_become_a_tap() {
+        let (mut app, dir) = app_with_games(2);
+        app.resize(1000, 562);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+
+        let (x, y, width, height) = aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
+        let start = (x + width * 0.5, y + height * 0.5);
+        touch(&mut app, start.0, start.1);
+        touch(&mut app, start.0 + 16.0, start.1);
+        assert!(app.library_touch_moved);
+
+        // Returning to the original point must not turn a drag into a launch tap.
+        touch(&mut app, start.0, start.1);
+        release(&mut app);
+
+        assert!(matches!(app.screen(), Screen::Library));
+        assert_eq!(app.library.selected_index(), 0);
+        assert!(app.library.status_message().is_none());
+        assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
