@@ -59,6 +59,15 @@ struct PendingGspAcquire {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingDspPipeRead {
+    thread_id: ThreadId,
+    pipe: u32,
+    command: u32,
+    size: usize,
+    destination: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingServiceLookup {
     thread_id: ThreadId,
     service_manager_handle: u32,
@@ -420,6 +429,8 @@ pub struct System {
     /// Device-wide GX busy flags; completion interrupts release asynchronous kinds.
     gsp_busy_state: GspBusyState,
     pending_gsp_acquires: Vec<PendingGspAcquire>,
+    /// DSP ReadPipe calls waiting until the complete requested payload is available.
+    pending_dsp_pipe_reads: Vec<PendingDspPipeRead>,
     /// Guest GetServiceHandle calls suspended until their named service is registered
     /// or a previously-full service port releases a session slot.
     pending_service_lookups: Vec<PendingServiceLookup>,
@@ -915,6 +926,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -2276,6 +2288,7 @@ impl System {
             ))
         })?;
         let pending_before = self.pending_gsp_acquires.len();
+        let pending_dsp_before = self.pending_dsp_pipe_reads.len();
         let pending_service_before = self.pending_service_lookups.len();
         let response_words = match service_kind {
             ServiceSessionKind::ServiceManager { .. } => {
@@ -2286,7 +2299,7 @@ impl System {
             ServiceSessionKind::Apt => self.dispatch_apt_request(message)?,
             ServiceSessionKind::Fs => self.dispatch_fs_request(message)?,
             ServiceSessionKind::Ptm => self.dispatch_ptm_request(message),
-            ServiceSessionKind::Dsp => self.dispatch_dsp_request(message)?,
+            ServiceSessionKind::Dsp => self.dispatch_dsp_request(request_thread, message)?,
             ServiceSessionKind::Csnd => self.dispatch_csnd_request(message)?,
             ServiceSessionKind::FsRomFsFile => self.dispatch_fs_file_request(message)?,
             ServiceSessionKind::FsHostFile => {
@@ -2319,6 +2332,7 @@ impl System {
             ));
         }
         if self.pending_gsp_acquires.len() > pending_before
+            || self.pending_dsp_pipe_reads.len() > pending_dsp_before
             || self.pending_service_lookups.len() > pending_service_before
         {
             return Ok(true);
@@ -5011,6 +5025,65 @@ impl System {
         Ok(())
     }
 
+    /// Completes queued ReadPipe calls only after their full payload is readable.
+    /// The destination is written before the pipe is consumed or the thread awakened.
+    fn wake_pending_dsp_pipe_reads(&mut self, pipe: u32) -> Result<bool> {
+        let mut woke_any = false;
+        loop {
+            let Some(index) = self
+                .pending_dsp_pipe_reads
+                .iter()
+                .position(|pending| pending.pipe == pipe)
+            else {
+                break;
+            };
+            let pending = self.pending_dsp_pipe_reads[index];
+            let readable = self
+                .dsp
+                .engine
+                .as_ref()
+                .map_or(0, |engine| engine.pipe_readable(pipe));
+            if readable < pending.size {
+                break;
+            }
+            let data = self
+                .dsp
+                .engine
+                .as_ref()
+                .map(|engine| engine.peek_pipe(pipe, pending.size))
+                .unwrap_or_default();
+            if data.len() != pending.size {
+                break;
+            }
+
+            let write_result = self
+                .ncsd_session
+                .as_mut()
+                .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?
+                .write_memory_bytes(pending.destination, &data);
+            let response = if write_result.is_ok() {
+                self.dsp
+                    .engine
+                    .as_mut()
+                    .expect("DSP engine remains available while completing a pipe read")
+                    .consume_pipe(pipe, pending.size);
+                vec![pending.command | 0x80, 0, pending.size as u32]
+            } else {
+                vec![pending.command | 0x40, RESULT_INVALID_ADDRESS]
+            };
+            let session = self.ncsd_session.as_mut().ok_or(Error::Unimplemented(
+                "ARM11 process session unavailable while completing DSP ReadPipe",
+            ))?;
+            session.write_ipc_response_to_thread(pending.thread_id, &response)?;
+            session
+                .wake_thread_for_ipc(pending.thread_id)
+                .map_err(|error| Error::Io(io::Error::other(error.to_string())))?;
+            self.pending_dsp_pipe_reads.remove(index);
+            woke_any = true;
+        }
+        Ok(woke_any)
+    }
+
     /// Advances one HLE DSP tick, commits shared-memory writes, mixes if on,
     /// and emits the audio-pipe or delayed sleep-completion interrupt.
     fn run_dsp_frame(&mut self) -> Result<()> {
@@ -5037,6 +5110,7 @@ impl System {
                 session.invalidate_shared_backing_cache(engine.ram())?;
             }
             self.signal_dsp_pipe_event(crate::dsp::AUDIO_PIPE)?;
+            self.wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)?;
         }
         if events.zero {
             self.signal_dsp_zero_event()?;
@@ -5128,7 +5202,11 @@ impl System {
     /// documentation. LoadComponent validates the caller-supplied DSP1 image
     /// but the HLE neither executes its firmware nor maps its segments into
     /// DSP RAM. The RSA signature is not authenticated.
-    fn dispatch_dsp_request(&mut self, message: IpcMessage<'_>) -> Result<Vec<u32>> {
+    fn dispatch_dsp_request(
+        &mut self,
+        request_thread: ThreadId,
+        message: IpcMessage<'_>,
+    ) -> Result<Vec<u32>> {
         let raw_header = message.header().raw();
         let command = raw_header & 0xFFFF_0000;
         let ok = vec![command | 0x40, 0];
@@ -5249,6 +5327,7 @@ impl System {
                 });
                 if signal {
                     self.signal_dsp_pipe_event(pipe)?;
+                    self.wake_pending_dsp_pipe_reads(pipe)?;
                 }
                 Ok(ok)
             }
@@ -5280,6 +5359,25 @@ impl System {
                 // static buffer and leaves the pipe untouched.
                 if command >> 16 == 0x10 && readable < size {
                     return Ok(vec![command | 0x80, 0, 0]);
+                }
+                if command >> 16 == 0x0E && readable < size {
+                    let session = self.ncsd_session.as_mut().ok_or(
+                        Error::Unimplemented("ARM11 process session is unavailable"),
+                    )?;
+                    if session.current_thread_id() != Some(request_thread) {
+                        return Ok(vec![command | 0x40, RESULT_INVALID_HANDLE]);
+                    }
+                    if session.wait_current_thread_for_ipc().is_err() {
+                        return Ok(vec![command | 0x40, RESULT_INVALID_HANDLE]);
+                    }
+                    self.pending_dsp_pipe_reads.push(PendingDspPipeRead {
+                        thread_id: request_thread,
+                        pipe,
+                        command,
+                        size,
+                        destination: address,
+                    });
+                    return Ok(Vec::new());
                 }
                 let data = self
                     .dsp
