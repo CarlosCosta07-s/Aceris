@@ -2188,6 +2188,7 @@ impl System {
                     "an ARM11 process session has not been prepared",
                 ))?
                 .run_instructions(remaining)?;
+            self.prune_pending_dsp_pipe_reads();
             instructions_executed =
                 instructions_executed.saturating_add(report.instructions_executed);
             stop_reason = report.stop_reason;
@@ -5030,6 +5031,26 @@ impl System {
             })?;
         }
         Ok(())
+    }
+
+    /// Drops DSP pipe reads whose waiting ARM11 thread has already exited.
+    ///
+    /// A guest can terminate a thread while it is blocked in another kernel
+    /// wait. Keep this cleanup on the instruction path so stale reads do not
+    /// accumulate when the corresponding DSP pipe receives no further data.
+    fn prune_pending_dsp_pipe_reads(&mut self) {
+        if self.pending_dsp_pipe_reads.is_empty() {
+            return;
+        }
+        let Some(session) = self.ncsd_session.as_ref() else {
+            self.pending_dsp_pipe_reads.clear();
+            return;
+        };
+        self.pending_dsp_pipe_reads.retain(|pending| {
+            session.thread_info(pending.thread_id).is_some_and(|info| {
+                info.state != crate::loader::ncsd::session::ThreadState::Exited
+            })
+        });
     }
 
     /// Completes queued ReadPipe calls only after their full payload is readable.
@@ -18474,6 +18495,30 @@ mod tests {
                 .pipe_readable(crate::dsp::AUDIO_PIPE),
             32
         );
+    }
+
+    #[test]
+    fn dsp_read_pipe_prunes_requests_for_missing_threads() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(15)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        system.ensure_dsp_engine().unwrap();
+        system.pending_dsp_pipe_reads.push(PendingDspPipeRead {
+            thread_id: crate::loader::ncsd::session::ThreadId::from_raw(u32::MAX),
+            pipe: crate::dsp::AUDIO_PIPE,
+            command: 0x000E_0000,
+            size: 32,
+            destination: 0x1000,
+        });
+
+        system.prune_pending_dsp_pipe_reads();
+
+        assert!(system.pending_dsp_pipe_reads.is_empty());
     }
 
     #[test]
