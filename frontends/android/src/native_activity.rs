@@ -426,12 +426,18 @@ impl AttachedMediaMonitor {
             }
         }
         self.delete_local(array);
-        let get_device = self.static_method(
+        let Some(get_device) = self.static_method(
             class,
             b"getDevice\\0",
             b"(I)Landroid/view/InputDevice;\\0",
-        )?;
-        let call_int: CallIntMethodAFn = jni_function(self.env, 51)?;
+        ) else {
+            self.delete_local(class);
+            return None;
+        };
+        let Some(call_int): Option<CallIntMethodAFn> = jni_function(self.env, 51) else {
+            self.delete_local(class);
+            return None;
+        };
         let mut gamepads = Vec::new();
         for id in device_ids {
             let args = [JniValue { int_value: id }];
