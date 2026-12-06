@@ -4787,8 +4787,16 @@ mod tests {
         }]);
         assert!(app.folder_picker_tap.is_some());
         app.set_pointers(&[
-            Pointer { id: 0, x: 120.0, y: 180.0 },
-            Pointer { id: 1, x: 240.0, y: 180.0 },
+            Pointer {
+                id: 0,
+                x: 120.0,
+                y: 180.0,
+            },
+            Pointer {
+                id: 1,
+                x: 240.0,
+                y: 180.0,
+            },
         ]);
         assert!(app.folder_picker_tap.is_none());
 
