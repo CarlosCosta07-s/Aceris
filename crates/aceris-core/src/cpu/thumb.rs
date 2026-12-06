@@ -38,6 +38,12 @@ pub(super) enum ThumbFastOp {
         rd: u8,
         value: u8,
     },
+    /// Register-to-register ALU operations (AND through MVN).
+    AluRegister {
+        operation: u8,
+        rs: u8,
+        rd: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +119,11 @@ fn decode_thumb_fast(encoding: u16) -> ThumbFastOp {
             operation: bits(word, 12, 11) as u8,
             rd: bits(word, 10, 8) as u8,
             value: bits(word, 7, 0) as u8,
+        },
+        2 if bits(word, 12, 10) == 0 => ThumbFastOp::AluRegister {
+            operation: bits(word, 9, 6) as u8,
+            rs: bits(word, 5, 3) as u8,
+            rd: bits(word, 2, 0) as u8,
         },
         _ => ThumbFastOp::Generic,
     }
@@ -213,6 +224,14 @@ impl Arm11Core {
                     2 => self.thumb_arith(Some(rd), a, immediate, false),
                     _ => self.thumb_arith(Some(rd), a, !immediate, true),
                 }
+                Ok(StepEvent::Executed)
+            }
+            ThumbFastOp::AluRegister { operation, rs, rd } => {
+                self.thumb_alu_decoded(
+                    u32::from(operation),
+                    usize::from(rd),
+                    usize::from(rs),
+                );
                 Ok(StepEvent::Executed)
             }
         }
@@ -319,9 +338,15 @@ impl Arm11Core {
     }
 
     fn thumb_alu(&mut self, half: u32) {
-        let op = bits(half, 9, 6);
-        let rs = bits(half, 5, 3) as usize;
-        let rd = bits(half, 2, 0) as usize;
+        self.thumb_alu_decoded(
+            bits(half, 9, 6),
+            bits(half, 2, 0) as usize,
+            bits(half, 5, 3) as usize,
+        );
+    }
+
+    #[inline]
+    fn thumb_alu_decoded(&mut self, op: u32, rd: usize, rs: usize) {
         let (a, b) = (self.regs[rd], self.regs[rs]);
         let carry = self.cpsr.c();
 

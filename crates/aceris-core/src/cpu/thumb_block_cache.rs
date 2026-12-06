@@ -206,11 +206,14 @@ mod tests {
     use aceris_common::Result;
 
     const CODE_BASE: u32 = 0x2000;
-    const CODE: [u16; 4] = [
+    const CODE: [u16; 7] = [
         0x2001, // MOVS r0, #1
         0x3001, // ADDS r0, #1
         0x2880, // CMP r0, #0x80
-        0xE7FB, // B back to CODE_BASE
+        0x4008, // ANDS r0, r1
+        0x4048, // EORS r0, r1
+        0x4308, // ORRS r0, r1
+        0xE7F8, // B back to CODE_BASE
     ];
 
     struct ImmutableThumbTextBus {
@@ -267,6 +270,7 @@ mod tests {
     fn thumb_cpu() -> Arm11Core {
         let mut cpu = Arm11Core::new();
         cpu.regs[15] = CODE_BASE;
+        cpu.regs[1] = 0x0F;
         cpu.cpsr.set_thumb(true);
         cpu
     }
@@ -279,8 +283,8 @@ mod tests {
 
         let block = cache
             .block_for(CODE_BASE, Psr::SUPERVISOR_MODE, &mut bus, &mut decode)
-            .expect("the three arithmetic instructions should compile");
-        assert_eq!(block.len(), 3);
+            .expect("the common arithmetic and register-ALU instructions should compile");
+        assert_eq!(block.len(), 6);
         assert!(matches!(
             block.operation(0),
             Some(ThumbFastOp::Immediate { operation: 0, .. })
@@ -293,14 +297,26 @@ mod tests {
             block.operation(2),
             Some(ThumbFastOp::Immediate { operation: 1, .. })
         ));
+        assert!(matches!(
+            block.operation(3),
+            Some(ThumbFastOp::AluRegister { operation: 0, .. })
+        ));
+        assert!(matches!(
+            block.operation(4),
+            Some(ThumbFastOp::AluRegister { operation: 1, .. })
+        ));
+        assert!(matches!(
+            block.operation(5),
+            Some(ThumbFastOp::AluRegister { operation: 12, .. })
+        ));
 
         let reused = cache
             .block_for(CODE_BASE, Psr::SUPERVISOR_MODE, &mut bus, &mut decode)
             .expect("the second lookup should reuse the cached block");
-        assert_eq!(reused.len(), 3);
+        assert_eq!(reused.len(), 6);
         let stats = cache.stats();
         assert_eq!(stats.compiled_blocks, 1);
-        assert_eq!(stats.compiled_instructions, 3);
+        assert_eq!(stats.compiled_instructions, 6);
         assert_eq!(stats.hits, 1);
     }
 
@@ -324,7 +340,7 @@ mod tests {
 
         let stats = fast_cpu.thumb_block_cache_stats();
         assert_eq!(stats.compiled_blocks, 1);
-        assert_eq!(stats.compiled_instructions, 3);
+        assert_eq!(stats.compiled_instructions, 6);
         assert!(stats.hits >= 1);
     }
 
