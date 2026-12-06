@@ -5,6 +5,16 @@ Para consultar a distinção entre suporte do core, recursos parcialmente integr
 
 Este documento descreve o estado atual dos hosts do Aceris. O núcleo de emulação continua independente de plataforma e é compartilhado entre desktop e Android.
 
+## Contrato obrigatório de navegação por plataforma
+
+A identidade visual, as telas, os dados da biblioteca e as ações do produto são compartilhados; **o modelo de navegação não é compartilhado entre PC e Android**. Cada frontend traduz seus próprios eventos para as ações do Aceris. Não se deve fazer uma plataforma herdar atalhos, gestos, foco ou feedback de entrada exclusivos da outra.
+
+- **PC:** navegação própria de desktop por teclado, mouse e gamepad. Mantém hover do ponteiro, foco de teclado/controle independente, atalhos de teclado, clique de mouse, roda de rolagem e diálogos nativos do sistema para escolher pastas. Não deve depender de alvos de toque, gestos Android, botão Voltar do sistema ou teclado virtual de toque.
+- **Android:** navegação própria de toque, com alvos ampliados, toque único para selecionar/ativar, deslizes para percorrer conteúdo, multitouch quando a ferramenta exigir, teclado virtual integrado quando necessário e ação Voltar do Android para retornar entre camadas/telas. D-pad e gamepads conectados são entradas auxiliares adaptadas ao comportamento Android; não ativam atalhos de teclado do desktop. O botão Voltar do sistema não deve trocar os indicadores de navegação para o modo teclado.
+- **Compartilhamento permitido:** geometria visual, componentes desenhados, cores, tipografia, estado da biblioteca, persistência e operações de produto. **Compartilhamento que exige cuidado:** hit-testing e ações; use adaptadores específicos do host (`click_responsive` no desktop e `click_responsive_touch` no Android) quando a semântica for diferente.
+
+Uma mudança em navegação deve incluir testes para o frontend afetado e, quando tocar em código compartilhado, testes de não regressão para o outro host. A semelhança visual não é motivo para unificar comportamentos de entrada.
+
 ## Desktop
 
 - O frontend desktop possui backends de janela X11 (Linux), Win32 (Windows) e Cocoa (macOS), além de sinks de áudio ALSA, WinMM e AudioQueue/CoreAudio, respectivamente.
