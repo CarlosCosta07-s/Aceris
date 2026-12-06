@@ -5199,15 +5199,13 @@ impl System {
             }
             0x0D => {
                 self.ensure_dsp_engine()?;
-                let (pipe, size) = (param(0), param(1) as usize);
-                // libctru's WriteProcessPipe request carries a type-1 static
-                // buffer in translation slot 1, not a temporary mapping.
-                let Some((capacity, address)) = static_buffer(&message, 1) else {
+                let pipe = param(0);
+                // Azahar forwards the complete type-1 static buffer. The
+                // request's size word is diagnostic metadata and does not
+                // truncate the buffer passed to the DSP.
+                let Some((size, address)) = static_buffer(&message, 1) else {
                     return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
                 };
-                if size > capacity {
-                    return Ok(vec![command | 0x40, RESULT_INVALID_ADDRESS]);
-                }
                 let mut data = Vec::new();
                 if data.try_reserve_exact(size).is_err() {
                     return Ok(vec![command | 0x40, RESULT_OUT_OF_MEMORY]);
@@ -18124,8 +18122,10 @@ mod tests {
                 .unwrap()
                 .write_memory_bytes(scratch, &original)
                 .unwrap();
+            // Azahar forwards the full static buffer even when this
+            // diagnostic size parameter is smaller than its descriptor size.
             let reply =
-                write_tls_ipc_request(system, dsp, &[0x000D_0082, 2, 4, descriptor, scratch]);
+                write_tls_ipc_request(system, dsp, &[0x000D_0082, 2, 1, descriptor, scratch]);
             run_one_ipc_svc(system);
             assert_eq!(read_tls_ipc_response(system, reply, 2), [0x000D_0040, 0]);
             let mut after = [0; 4];
