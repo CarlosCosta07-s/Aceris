@@ -1596,12 +1596,6 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         ) {
             reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
         }
-        if take_focus_loss_generation_change(
-            &mut observed_focus_loss_generation,
-            focus_loss_generation,
-        ) {
-            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
-        }
         if take_window_generation_change(&mut observed_window_generation, window_generation) {
             reset_after_native_window_change(
                 &mut gpu_presenter,
@@ -1690,6 +1684,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 &mut cpu_geometry_size,
                 &mut next_frame,
             );
+        }
+        if take_focus_loss_generation_change(
+            &mut observed_focus_loss_generation,
+            focus_loss_generation,
+        ) {
+            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
         }
         if take_window_generation_change(&mut observed_window_generation, window_generation) {
             reset_after_native_window_change(
