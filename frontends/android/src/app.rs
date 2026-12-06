@@ -1989,6 +1989,17 @@ impl App {
 
     /// Replaces the set of touching pointers (multi-touch aware).
     pub fn set_pointers(&mut self, pointers: &[Pointer]) {
+        // Launcher taps are completed on release. If a second finger joins,
+        // cancel the pending tap so a pinch/multi-touch gesture cannot launch
+        // a game or activate a folder-picker row when the final finger lifts.
+        // Gameplay keeps its multi-touch pointers for the emulated touchscreen.
+        if pointers.len() > 1 {
+            match self.screen {
+                Screen::Library => self.library_tap = None,
+                Screen::FolderPicker => self.folder_picker_tap = None,
+                _ => {}
+            }
+        }
         let previous = std::mem::take(&mut self.pointers);
         self.pointers = pointers.iter().map(|p| (p.id, (p.x, p.y))).collect();
         match self.screen {
@@ -4667,6 +4678,42 @@ mod tests {
             "aceris-{prefix}-{}-{sequence}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn multi_touch_cancels_pending_library_tap() {
+        let (mut app, dir) = app_with_games(1);
+        finish_intro_now(&mut app);
+
+        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        assert!(app.library_tap.is_some());
+        app.set_pointers(&[
+            Pointer { id: 0, x: 120.0, y: 180.0 },
+            Pointer { id: 1, x: 240.0, y: 180.0 },
+        ]);
+        assert!(app.library_tap.is_none());
+
+        // Lifting the remaining finger must not turn the gesture into a tap.
+        app.set_pointers(&[]);
+        assert_eq!(*app.screen(), Screen::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn multi_touch_cancels_pending_folder_picker_tap() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::FolderPicker;
+
+        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        assert!(app.folder_picker_tap.is_some());
+        app.set_pointers(&[
+            Pointer { id: 0, x: 120.0, y: 180.0 },
+            Pointer { id: 1, x: 240.0, y: 180.0 },
+        ]);
+        assert!(app.folder_picker_tap.is_none());
+
+        app.set_pointers(&[]);
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
