@@ -62,3 +62,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## act:u GetErrorCode (2026-12-05)
 
 - Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/act/act_errors.h` e `act_errors.cpp`): 246 pares descrição de resultado (módulo 83) -> código exibido (ex.: 101 -> 022-0501); resultados de outros módulos ou descrições ausentes mapeiam para 022-9999. Os números foram transcritos para `services/act.rs` (tabela ordenada, busca binária própria). Validação apenas sintética.
+
+## ptm:gets GetSystemTime (2026-12-05)
+
+- Fato extraído de Azahar rev 3625aa0 (`service/ptm/ptm.cpp`, `kernel/shared_page.cpp`): GetSystemTime (0x0401 em `ptm:gets`) devolve um u64 de milissegundos desde 2000-01-01 (offset de 3 155 673 600 000 ms em relação a 1900). Aceris usa o mesmo relógio da página compartilhada (relógio do host na carga + tempo virtual). O despachante é compartilhado com `ptm:u`/`ptm:play`, então eles também respondem a esse comando. Validação sintética: só confere que o valor é posterior a 2020.

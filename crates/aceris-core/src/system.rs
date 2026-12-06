@@ -3853,7 +3853,11 @@ impl System {
             // GetErrorCode(result): the code the system displays for it.
             0x02 => {
                 let result = *message.normal_parameters().first()?;
-                Some(vec![0x0002_0080, 0, crate::services::act::error_code(result)])
+                Some(vec![
+                    0x0002_0080,
+                    0,
+                    crate::services::act::error_code(result),
+                ])
             }
             _ => None,
         }
@@ -5439,6 +5443,18 @@ impl System {
             // RegisterAlarmClient, SetRtcAlarm, CancelRtcAlarm: accepted.
             0x0001_0002 | 0x0002_0080 | 0x0004_0000 => {
                 return vec![raw_header & 0xFFFF_0000 | 0x40, 0];
+            }
+            // GetSystemTime (ptm:gets): milliseconds since 2000-01-01, from the
+            // same clock as the shared page.
+            0x0401_0000 => {
+                const MS_1900_TO_2000: u64 = 3_155_673_600_000;
+                let elapsed_ms = self
+                    .ncsd_session
+                    .as_ref()
+                    .map_or(0, |session| session.system_tick())
+                    / (ARM11_TICKS_PER_SECOND / 1000);
+                let now = (self.shared_page_base_ms + elapsed_ms).saturating_sub(MS_1900_TO_2000);
+                return vec![0x0401_00C0, 0, now as u32, (now >> 32) as u32];
             }
             // GetRtcAlarm: no alarm set (u64 zero).
             0x0003_0000 => return vec![0x0003_00C0, 0, 0, 0],
@@ -16940,6 +16956,11 @@ mod tests {
             ask(&mut system, b"ptm:u", &[0x0003_0000], 4),
             [0x0003_00C0, 0, 0, 0]
         );
+        let time = ask(&mut system, b"ptm:gets", &[0x0401_0000], 4);
+        assert_eq!(time[..2], [0x0401_00C0, 0]);
+        let milliseconds = u64::from(time[2]) | u64::from(time[3]) << 32;
+        // Any real clock is after 2020 (about 6.3e11 ms since 2000).
+        assert!(milliseconds > 630_000_000_000, "{milliseconds}");
         for name in [&b"ptm:gets"[..], &b"ptm:play"[..]] {
             assert_eq!(
                 ask(&mut system, name, &[0x0007_0000], 3),
