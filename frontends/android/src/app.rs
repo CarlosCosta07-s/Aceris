@@ -5897,6 +5897,30 @@ mod tests {
     }
 
     #[test]
+    fn landscape_vertical_swipe_on_home_navigates_without_launching() {
+        let (mut app, dir) = app_with_games(2);
+        app.resize(1000, 562);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+
+        let (x, y, width, height) = aceris_core::video::console_ui::geometry::card_rect(0, 562.0);
+        let start = (x + width * 0.5, y + height * 0.5);
+        touch(&mut app, start.0, start.1);
+        // A deliberate upward swipe crosses the drag threshold. On the
+        // landscape Home page this changes vertical focus, never activates
+        // the game card beneath the starting point.
+        touch(&mut app, start.0, start.1 - 120.0);
+        assert!(app.library_touch_moved);
+        release(&mut app);
+
+        assert!(matches!(app.screen(), Screen::Library));
+        assert_eq!(app.library.selected_index(), 0);
+        assert!(app.library.status_message().is_none());
+        assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn horizontal_swipe_scrolls_the_library_instead_of_launching() {
         let (mut app, dir) = app_with_games(3);
         app.screen = Screen::Library;
