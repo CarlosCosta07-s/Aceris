@@ -412,6 +412,8 @@ pub struct System {
     shared_page_updates: u64,
     /// 3D slider position reported on the shared page (0.0 - 1.0).
     slider_3d: f32,
+    /// Host-configured headphone insertion simulation exposed by `dsp::DSP`.
+    simulate_headphones_plugged: bool,
     dsp: DspService,
     csnd: CsndService,
     csnd_audio: CsndAudio,
@@ -5569,7 +5571,11 @@ impl System {
                 self.dsp.semaphore_mask = param(0);
                 Ok(ok)
             }
-            0x1F => Ok(vec![0x001F_0080, 0, 0]), // GetHeadphoneStatus: not inserted
+            0x1F => Ok(vec![
+                0x001F_0080,
+                0,
+                u32::from(self.simulate_headphones_plugged),
+            ]), // GetHeadphoneStatus
             0x20 => Ok(ok), // ForceHeadphoneOut is intentionally stubbed by Azahar's HLE.
             _ => Ok(self.unimplemented_command(
                 "dsp::DSP",
@@ -8689,6 +8695,14 @@ impl System {
 
         let deliveries = top.deliveries.len().saturating_add(bottom.deliveries.len());
         Ok(u8::try_from(deliveries).unwrap_or(u8::MAX))
+    }
+
+    /// Sets whether the emulated console reports headphones as connected.
+    ///
+    /// Mirrors Azahar's `simulate_headphones_plugged` audio setting. The
+    /// frontend owns persistence and should apply its configured value here.
+    pub fn set_simulate_headphones_plugged(&mut self, enabled: bool) {
+        self.simulate_headphones_plugged = enabled;
     }
 
     /// Sets the 3D slider position games read from the shared page.
@@ -18541,6 +18555,35 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0020_0040, 0]
+        );
+        assert!(system.unhandled_requests().is_empty());
+    }
+
+    #[test]
+    fn dsp_headphone_status_reports_configured_simulation() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(15)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
+
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x001F_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x001F_0080, 0, 0]
+        );
+
+        system.set_simulate_headphones_plugged(true);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x001F_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x001F_0080, 0, 1]
         );
         assert!(system.unhandled_requests().is_empty());
     }
