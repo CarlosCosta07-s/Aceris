@@ -1836,7 +1836,7 @@ impl Library {
     ) -> std::io::Result<()> {
         fs::create_dir_all(&self.scan_settings_directory)?;
         let contents = format!(
-            "{SIMULATE_HEADPHONES_MAGIC}\\nenabled={}\\n",
+            "{SIMULATE_HEADPHONES_MAGIC}\nenabled={}\n",
             u8::from(enabled)
         );
         fs::write(
