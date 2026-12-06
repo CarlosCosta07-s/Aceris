@@ -2019,6 +2019,8 @@ impl App {
     pub fn cancel_pointers(&mut self) {
         self.library_tap = None;
         self.folder_picker_tap = None;
+        self.menu_tap = None;
+        self.menu_button_pointer = None;
         self.library_touch_moved = false;
         self.folder_picker_touch_moved = false;
         self.set_pointers(&[]);
@@ -5322,6 +5324,36 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    fn touch_point_for_quick_menu_action(
+        width: u32,
+        height: u32,
+        expected: usize,
+    ) -> (i32, i32) {
+        for y in (0..height as i32).step_by(4) {
+            for x in (0..width as i32).step_by(4) {
+                if quick_menu::hit_test(width, height, x, y) == Some(expected) {
+                    return (x, y);
+                }
+            }
+        }
+        panic!("quick-menu action {expected} has no touch target");
+    }
+
+    fn touch_point_for_confirmation_action(
+        width: u32,
+        height: u32,
+        expected: usize,
+    ) -> (i32, i32) {
+        for y in (0..height as i32).step_by(4) {
+            for x in (0..width as i32).step_by(4) {
+                if quick_menu::hit_test_confirmation(width, height, x, y) == Some(expected) {
+                    return (x, y);
+                }
+            }
+        }
+        panic!("confirmation action {expected} has no touch target");
+    }
+
     fn touch(app: &mut App, x: f32, y: f32) {
         app.set_pointers(&[Pointer { id: 0, x, y }]);
     }
@@ -5872,6 +5904,66 @@ mod tests {
         );
         release(&mut app);
         assert!(matches!(app.screen(), Screen::GameMenu));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_quick_menu_touch_does_not_resume_game() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.screen = Screen::GameMenu;
+        app.system = Some(System::new());
+
+        let (x, y) = touch_point_for_quick_menu_action(app.width, app.height, 0);
+        touch(&mut app, x as f32, y as f32);
+        assert!(app.menu_tap.is_some());
+
+        app.cancel_pointers();
+
+        assert!(matches!(app.screen(), Screen::GameMenu));
+        assert!(app.system.is_some());
+        assert!(app.menu_tap.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_confirmation_touch_does_not_restart_game() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.screen = Screen::GameMenuConfirm {
+            action: quick_menu::ConfirmationAction::Restart,
+        };
+        app.system = Some(System::new());
+
+        let (x, y) = touch_point_for_confirmation_action(app.width, app.height, 1);
+        touch(&mut app, x as f32, y as f32);
+        assert!(app.menu_tap.is_some());
+
+        app.cancel_pointers();
+
+        assert!(matches!(app.screen(), Screen::GameMenuConfirm { .. }));
+        assert!(app.system.is_some());
+        assert!(app.menu_tap.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_menu_shortcut_touch_does_not_open_quick_menu() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.system = Some(System::new());
+        app.screen = Screen::Game;
+
+        let (x, y) = (app.width as i32 - 60, 40);
+        assert!(quick_menu::hit_test_menu_button(app.width, app.height, x, y));
+        touch(&mut app, x as f32, y as f32);
+        assert!(app.menu_button_pointer.is_some());
+
+        app.cancel_pointers();
+
+        assert!(matches!(app.screen(), Screen::Game));
+        assert!(app.menu_button_pointer.is_none());
+        assert!(app.system.is_some());
         fs::remove_dir_all(dir).ok();
     }
 
