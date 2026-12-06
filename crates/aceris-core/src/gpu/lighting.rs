@@ -569,18 +569,20 @@ impl PicaLightingState {
                 let diffuse_light = light.diffuse[channel]
                     * diffuse_factor
                     * if shadow_primary { shadow[channel] } else { 1.0 };
-                diffuse_sum[channel] +=
-                    attenuation * (light.ambient[channel] + diffuse_light);
-                let specular_light = d0
-                    * geometric(light.geometric_factor[0])
-                    * light.specular0[channel]
-                    + d1 * geometric(light.geometric_factor[1])
-                        * reflect[channel]
-                        * light.specular1[channel];
+                diffuse_sum[channel] += attenuation * (light.ambient[channel] + diffuse_light);
+                let specular_light =
+                    d0 * geometric(light.geometric_factor[0]) * light.specular0[channel]
+                        + d1 * geometric(light.geometric_factor[1])
+                            * reflect[channel]
+                            * light.specular1[channel];
                 specular_sum[channel] += attenuation
                     * highlight
                     * specular_light
-                    * if shadow_secondary { shadow[channel] } else { 1.0 };
+                    * if shadow_secondary {
+                        shadow[channel]
+                    } else {
+                        1.0
+                    };
             }
         }
 
