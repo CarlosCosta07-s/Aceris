@@ -4751,6 +4751,29 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_folder_picker_swipe_does_not_activate_a_row() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::FolderPicker;
+        app.resize(400, 800);
+
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 120.0,
+            y: 180.0,
+        }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 180.0,
+            y: 182.0,
+        }]);
+        app.set_pointers(&[]);
+
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+        assert!(app.folder_picker_tap.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn multi_touch_cancels_pending_library_tap() {
         let (mut app, dir) = app_with_games(1);
         finish_intro_now(&mut app);
