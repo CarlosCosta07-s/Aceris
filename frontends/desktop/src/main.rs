@@ -800,10 +800,17 @@ fn browse_library(
                         window::CANVAS_HEIGHT as u32,
                     ) == ClickResult::Activated;
                 }
-                window::WindowEvent::FocusLost => library.finish_search(),
-                window::WindowEvent::Game { .. }
-                | window::WindowEvent::Pointer { .. }
-                | window::WindowEvent::MouseMove { .. } => {}
+                window::WindowEvent::MouseMove { x, y } => {
+                    library.set_mouse_position(Some((
+                        x / scale as i32,
+                        y / scale as i32,
+                    )));
+                }
+                window::WindowEvent::FocusLost => {
+                    library.finish_search();
+                    library.set_mouse_position(None);
+                }
+                window::WindowEvent::Game { .. } | window::WindowEvent::Pointer { .. } => {}
             }
             service_folder_picker_request(library);
             service_custom_wallpaper_picker_request(library, background, background_fps);
