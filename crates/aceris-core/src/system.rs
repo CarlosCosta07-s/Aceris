@@ -3861,7 +3861,11 @@ impl System {
             0x03 | 0x04 | 0x07 => vec![(command << 16) | 0x40, 0],
             // GetBackgroundEventForMenu / ForNews.
             0x05 | 0x06 => {
-                let key = if command == 0x05 { "nim:menu" } else { "nim:news" };
+                let key = if command == 0x05 {
+                    "nim:menu"
+                } else {
+                    "nim:news"
+                };
                 let event = self.stub_event(key)?;
                 vec![(command << 16) | 0x42, 0, 0, event]
             }
@@ -3887,7 +3891,11 @@ impl System {
             // InitializeIrNopShared: keep the block and mark its header initialized.
             0x18 => {
                 let handle = *Self::request_handles(message).first()?;
-                let backing = self.ncsd_session.as_ref()?.memory_block_backing(handle).ok()?;
+                let backing = self
+                    .ncsd_session
+                    .as_ref()?
+                    .memory_block_backing(handle)
+                    .ok()?;
                 let mut header = [0u8; 16];
                 header[14] = 1;
                 if !backing.write_bytes(0, &header) {
