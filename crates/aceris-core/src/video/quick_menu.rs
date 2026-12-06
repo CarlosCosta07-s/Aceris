@@ -557,6 +557,38 @@ pub fn render_diagnostics_overlay(
     true
 }
 
+/// Portuguese names for physical controller inputs.
+fn gamepad_control_label_pt(control: GamepadControl) -> &'static str {
+    match control {
+        GamepadControl::South => "Botão sul",
+        GamepadControl::East => "Botão leste",
+        GamepadControl::North => "Botão norte",
+        GamepadControl::West => "Botão oeste",
+        GamepadControl::DPadUp => "Direcional cima",
+        GamepadControl::DPadDown => "Direcional baixo",
+        GamepadControl::DPadLeft => "Direcional esquerda",
+        GamepadControl::DPadRight => "Direcional direita",
+        GamepadControl::LeftShoulder => "Ombro esquerdo",
+        GamepadControl::RightShoulder => "Ombro direito",
+        GamepadControl::LeftTrigger => "Gatilho esquerdo",
+        GamepadControl::RightTrigger => "Gatilho direito",
+        GamepadControl::Start => "Start",
+        GamepadControl::Select => "Select",
+    }
+}
+
+fn pad_button_label_pt(button: PadButton) -> &'static str {
+    match button {
+        PadButton::Up => "Cima",
+        PadButton::Down => "Baixo",
+        PadButton::Left => "Esquerda",
+        PadButton::Right => "Direita",
+        PadButton::Start => "Start",
+        PadButton::Select => "Select",
+        other => other.label(),
+    }
+}
+
 fn truncate_text(text: &str, maximum_chars: usize) -> String {
     text.chars().take(maximum_chars).collect()
 }
@@ -763,8 +795,8 @@ fn gamepad_mapping_editor_geometry(
         height: height.saturating_sub(margin * 2),
     };
     let horizontal_padding = 10 * scale;
-    let row_top = panel.y + 38 * scale;
-    let footer_y = panel.y + panel.height.saturating_sub(24 * scale);
+    let row_top = panel.y + 48 * scale;
+    let footer_y = panel.y + panel.height.saturating_sub(40 * scale);
     let row_gap = scale;
     let available = footer_y.saturating_sub(row_top);
     let row_height = available
@@ -787,16 +819,16 @@ fn gamepad_mapping_editor_geometry(
             + panel
                 .width
                 .saturating_sub(header_button_width + horizontal_padding),
-        y: panel.y + 7 * scale,
+        y: panel.y + 6 * scale,
         width: header_button_width,
-        height: 20 * scale,
+        height: 30 * scale,
     };
     let footer_gap = 3 * scale;
     let footer_available = panel
         .width
         .saturating_sub(horizontal_padding * 2 + footer_gap * 3);
-    let footer_button_width = (66 * scale).min(footer_available / 4);
-    let footer_button_height = (18 * scale).min(panel.height.saturating_sub(2 * scale));
+    let footer_button_width = (92 * scale).min(footer_available / 4);
+    let footer_button_height = (32 * scale).min(panel.height.saturating_sub(2 * scale));
     let reset = Rect {
         x: panel.x + horizontal_padding,
         y: footer_y + 2 * scale,
@@ -902,7 +934,11 @@ pub fn render_gamepad_mapping_editor(
     }
 
     let scale = geometry.scale;
-    let text_scale = if height >= 520 { scale * 2 } else { scale };
+    let text_scale = if height >= 520 || geometry.rows[0].height >= 22 * scale {
+        scale * 2
+    } else {
+        scale
+    };
     let canvas = Rect {
         x: 0,
         y: 0,
@@ -923,16 +959,23 @@ pub fn render_gamepad_mapping_editor(
         width as usize,
         height as usize,
         geometry.panel.x + 12 * scale,
-        geometry.panel.y + 10 * scale,
+        font::centered_text_y(geometry.panel.y + 4 * scale, 36 * scale, text_scale),
         text_scale,
         if capturing {
-            "AGUARDANDO BOTAO"
+            "Aguardando botão"
         } else {
-            "MAPEAMENTO FISICO"
+            "Mapeamento físico"
         },
         brand::rgb(brand::TEXT),
         format,
     );
+    let scope_text = font::display_case(scope_label);
+    let scope_scale =
+        if font::measure_text(&scope_text, text_scale) + 16 * scale <= geometry.scope.width {
+            text_scale
+        } else {
+            scale
+        };
     blend_rounded_rect(
         frame,
         width as usize,
@@ -946,10 +989,10 @@ pub fn render_gamepad_mapping_editor(
         frame,
         width as usize,
         height as usize,
-        geometry.scope.x + 6 * scale,
-        geometry.scope.y + (geometry.scope.height.saturating_sub(7 * scale)) / 2,
-        scale,
-        scope_label,
+        geometry.scope.x + 8 * scale,
+        font::centered_text_y(geometry.scope.y, geometry.scope.height, scope_scale),
+        scope_scale,
+        &scope_text,
         brand::rgb(brand::ACCENT_GREEN_LIGHT),
         format,
     );
@@ -998,7 +1041,7 @@ pub fn render_gamepad_mapping_editor(
             180,
             format,
         );
-        let text_y = row.y + (row.height.saturating_sub(7 * text_scale)) / 2;
+        let text_y = font::centered_text_y(row.y, row.height, text_scale);
         draw_text_for_format(
             frame,
             width as usize,
@@ -1006,14 +1049,14 @@ pub fn render_gamepad_mapping_editor(
             row.x + 8 * scale,
             text_y,
             text_scale,
-            GamepadControl::ALL[index].label(),
+            gamepad_control_label_pt(GamepadControl::ALL[index]),
             brand::rgb(brand::TEXT),
             format,
         );
         let target_label = mapping
             .target(GamepadControl::ALL[index])
-            .map(PadButton::label)
-            .unwrap_or("DESLIGADO");
+            .map(pad_button_label_pt)
+            .unwrap_or("Desligado");
         draw_text_for_format(
             frame,
             width as usize,
@@ -1028,13 +1071,13 @@ pub fn render_gamepad_mapping_editor(
     }
 
     for (rect, label) in [
-        (geometry.reset, "PADRAO"),
+        (geometry.reset, "Padrão"),
         (
             geometry.capture,
-            if capturing { "CANCELAR" } else { "CAPTURAR" },
+            if capturing { "Cancelar" } else { "Capturar" },
         ),
-        (geometry.axes, "EIXOS"),
-        (geometry.close, "VOLTAR"),
+        (geometry.axes, "Eixos"),
+        (geometry.close, "Voltar"),
     ] {
         blend_rounded_rect(
             frame,
@@ -1045,14 +1088,19 @@ pub fn render_gamepad_mapping_editor(
             6 * scale,
             format,
         );
-        let label_width = font::measure_text(label, scale);
+        let button_scale = if font::measure_text(label, text_scale) + 8 * scale <= rect.width {
+            text_scale
+        } else {
+            scale
+        };
+        let label_width = font::measure_text(label, button_scale);
         draw_text_for_format(
             frame,
             width as usize,
             height as usize,
             rect.x + rect.width.saturating_sub(label_width) / 2,
-            rect.y + (rect.height.saturating_sub(7 * scale)) / 2,
-            scale,
+            font::centered_text_y(rect.y, rect.height, button_scale),
+            button_scale,
             label,
             brand::rgb(brand::TEXT),
             format,
@@ -1102,7 +1150,7 @@ fn gamepad_axis_editor_geometry(width: u32, height: u32) -> Option<GamepadAxisEd
     };
     let horizontal_padding = 12 * scale;
     let row_top = panel.y + 46 * scale;
-    let footer_y = panel.y + panel.height.saturating_sub(25 * scale);
+    let footer_y = panel.y + panel.height.saturating_sub(42 * scale);
     let row_gap = 4 * scale;
     let available = footer_y.saturating_sub(row_top);
     let row_height = available
@@ -1121,9 +1169,9 @@ fn gamepad_axis_editor_geometry(width: u32, height: u32) -> Option<GamepadAxisEd
     let scope_width = (156 * scale).min(panel.width / 2);
     let scope = Rect {
         x: panel.x + panel.width.saturating_sub(scope_width + horizontal_padding),
-        y: panel.y + 7 * scale,
+        y: panel.y + 6 * scale,
         width: scope_width,
-        height: 20 * scale,
+        height: 30 * scale,
     };
     let footer_gap = 8 * scale;
     let footer_button_width = (104 * scale).min(
@@ -1132,7 +1180,7 @@ fn gamepad_axis_editor_geometry(width: u32, height: u32) -> Option<GamepadAxisEd
             .saturating_sub(horizontal_padding * 2 + footer_gap)
             / 2,
     );
-    let footer_button_height = (18 * scale).min(panel.height.saturating_sub(2 * scale));
+    let footer_button_height = (34 * scale).min(panel.height.saturating_sub(2 * scale));
     let reset = Rect {
         x: panel.x + horizontal_padding,
         y: footer_y + 2 * scale,
@@ -1224,7 +1272,11 @@ pub fn render_gamepad_axis_editor(
     }
 
     let scale = geometry.scale;
-    let text_scale = if height >= 520 { scale * 2 } else { scale };
+    let text_scale = if height >= 520 || geometry.rows[0].height >= 22 * scale {
+        scale * 2
+    } else {
+        scale
+    };
     let canvas = Rect {
         x: 0,
         y: 0,
@@ -1245,12 +1297,19 @@ pub fn render_gamepad_axis_editor(
         width as usize,
         height as usize,
         geometry.panel.x + 12 * scale,
-        geometry.panel.y + 10 * scale,
+        font::centered_text_y(geometry.panel.y + 4 * scale, 36 * scale, text_scale),
         text_scale,
-        "ANALOGICO",
+        "Analógico",
         brand::rgb(brand::TEXT),
         format,
     );
+    let scope_text = font::display_case(scope_label);
+    let scope_scale =
+        if font::measure_text(&scope_text, text_scale) + 16 * scale <= geometry.scope.width {
+            text_scale
+        } else {
+            scale
+        };
     blend_rounded_rect(
         frame,
         width as usize,
@@ -1264,10 +1323,10 @@ pub fn render_gamepad_axis_editor(
         frame,
         width as usize,
         height as usize,
-        geometry.scope.x + 6 * scale,
-        geometry.scope.y + (geometry.scope.height.saturating_sub(7 * scale)) / 2,
-        scale,
-        scope_label,
+        geometry.scope.x + 8 * scale,
+        font::centered_text_y(geometry.scope.y, geometry.scope.height, scope_scale),
+        scope_scale,
+        &scope_text,
         brand::rgb(brand::ACCENT_GREEN_LIGHT),
         format,
     );
@@ -1283,17 +1342,17 @@ pub fn render_gamepad_axis_editor(
             format,
         );
         let label = match index {
-            0 => "INVERTER EIXO X",
-            1 => "INVERTER EIXO Y",
-            2 => "SENSIBILIDADE",
-            _ => "ZONA MORTA",
+            0 => "Inverter eixo X",
+            1 => "Inverter eixo Y",
+            2 => "Sensibilidade",
+            _ => "Zona morta",
         };
         draw_text_for_format(
             frame,
             width as usize,
             height as usize,
             row.x + 9 * scale,
-            row.y + (row.height.saturating_sub(7 * text_scale)) / 2,
+            font::centered_text_y(row.y, row.height, text_scale),
             text_scale,
             label,
             brand::rgb(brand::TEXT),
@@ -1302,16 +1361,16 @@ pub fn render_gamepad_axis_editor(
         let value = match index {
             0 => {
                 if settings.invert_x() {
-                    "SIM"
+                    "Sim"
                 } else {
-                    "NAO"
+                    "Não"
                 }
             }
             1 => {
                 if settings.invert_y() {
-                    "SIM"
+                    "Sim"
                 } else {
-                    "NAO"
+                    "Não"
                 }
             }
             _ => "",
@@ -1326,7 +1385,7 @@ pub fn render_gamepad_axis_editor(
                         .width
                         .saturating_sub(font::measure_text(value, text_scale))
                     - 9 * scale,
-                row.y + (row.height.saturating_sub(7 * text_scale)) / 2,
+                font::centered_text_y(row.y, row.height, text_scale),
                 text_scale,
                 value,
                 brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -1338,7 +1397,7 @@ pub fn render_gamepad_axis_editor(
                 width as usize,
                 height as usize,
                 row.x + row.width * 58 / 100 - font::measure_text("-", text_scale) / 2,
-                row.y + (row.height.saturating_sub(7 * text_scale)) / 2,
+                font::centered_text_y(row.y, row.height, text_scale),
                 text_scale,
                 "-",
                 brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -1350,7 +1409,7 @@ pub fn render_gamepad_axis_editor(
                 settings
                     .deadzone_override_percent()
                     .map(|value| format!("{value}%"))
-                    .unwrap_or_else(|| format!("AUTO {inherited_deadzone_percent}%"))
+                    .unwrap_or_else(|| format!("Auto {inherited_deadzone_percent}%"))
             };
             let center_x =
                 row.x + row.width * 77 / 100 - font::measure_text(&center_value, text_scale) / 2;
@@ -1359,7 +1418,7 @@ pub fn render_gamepad_axis_editor(
                 width as usize,
                 height as usize,
                 center_x,
-                row.y + (row.height.saturating_sub(7 * text_scale)) / 2,
+                font::centered_text_y(row.y, row.height, text_scale),
                 text_scale,
                 &center_value,
                 brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -1370,7 +1429,7 @@ pub fn render_gamepad_axis_editor(
                 width as usize,
                 height as usize,
                 row.x + row.width * 94 / 100 - font::measure_text("+", text_scale) / 2,
-                row.y + (row.height.saturating_sub(7 * text_scale)) / 2,
+                font::centered_text_y(row.y, row.height, text_scale),
                 text_scale,
                 "+",
                 brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -1379,7 +1438,7 @@ pub fn render_gamepad_axis_editor(
         }
     }
 
-    for (rect, label) in [(geometry.reset, "PADRAO"), (geometry.back, "VOLTAR")] {
+    for (rect, label) in [(geometry.reset, "Padrão"), (geometry.back, "Voltar")] {
         blend_rounded_rect(
             frame,
             width as usize,
@@ -1389,14 +1448,19 @@ pub fn render_gamepad_axis_editor(
             6 * scale,
             format,
         );
-        let label_width = font::measure_text(label, scale);
+        let button_scale = if font::measure_text(label, text_scale) + 8 * scale <= rect.width {
+            text_scale
+        } else {
+            scale
+        };
+        let label_width = font::measure_text(label, button_scale);
         draw_text_for_format(
             frame,
             width as usize,
             height as usize,
             rect.x + rect.width.saturating_sub(label_width) / 2,
-            rect.y + (rect.height.saturating_sub(7 * scale)) / 2,
-            scale,
+            font::centered_text_y(rect.y, rect.height, button_scale),
+            button_scale,
             label,
             brand::rgb(brand::TEXT),
             format,

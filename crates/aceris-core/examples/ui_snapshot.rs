@@ -104,4 +104,25 @@ fn main() {
             save(&dir, &format!("editor_hint_{w}x{h}.png"), w, h, &f);
         }
     }
+    // Gamepad editors.
+    {
+        use aceris_core::input_mapping::{GamepadAxisSettings, GamepadMapping};
+        use aceris_core::video::quick_menu as qm;
+        let fmt = qm::PixelFormat::Rgba8;
+        for (w, h) in [(800usize, 480usize), (400, 800)] {
+            let bg = |w: usize, h: usize| {
+                let mut f = vec![0u8; w * h * 4];
+                for px in f.chunks_exact_mut(4) {
+                    px.copy_from_slice(&[50, 80, 120, 255]);
+                }
+                f
+            };
+            let mut f = bg(w, h);
+            qm::render_gamepad_mapping_editor(&mut f, w as u32, h as u32, fmt, &GamepadMapping::default(), 2, "PADRÃO GLOBAL", false);
+            save(&dir, &format!("map_{w}x{h}.png"), w, h, &f);
+            let mut f = bg(w, h);
+            qm::render_gamepad_axis_editor(&mut f, w as u32, h as u32, fmt, &GamepadAxisSettings::default(), 15, "PADRÃO GLOBAL");
+            save(&dir, &format!("axis_{w}x{h}.png"), w, h, &f);
+        }
+    }
 }
