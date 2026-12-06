@@ -4427,7 +4427,7 @@ impl Library {
                     ));
                 }
             }
-            if target.is_none() && (70.0..124.0).contains(&logical_y) {
+            if target.is_none() && (66.0..128.0).contains(&logical_y) {
                 let toolbar_targets = [
                     (90.0, 188.0, 139.0),
                     (182.0, 294.0, 238.0),
