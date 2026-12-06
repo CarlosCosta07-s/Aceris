@@ -287,9 +287,18 @@ impl PicaProceduralTextureSampler {
         coordinates_dx: &[[f32; 2]; 3],
         coordinates_dy: &[[f32; 2]; 3],
     ) -> Option<f32> {
-        let current = self.config.select_coordinates(texture_coordinates)?.map(f32::abs);
-        let dx = self.config.select_coordinates(coordinates_dx)?.map(f32::abs);
-        let dy = self.config.select_coordinates(coordinates_dy)?.map(f32::abs);
+        let current = self
+            .config
+            .select_coordinates(texture_coordinates)?
+            .map(f32::abs);
+        let dx = self
+            .config
+            .select_coordinates(coordinates_dx)?
+            .map(f32::abs);
+        let dy = self
+            .config
+            .select_coordinates(coordinates_dy)?
+            .map(f32::abs);
         if current
             .iter()
             .chain(dx.iter())
@@ -406,8 +415,9 @@ impl PicaProceduralTextureSampler {
         let lod = requested_lod.clamp(min_lod, max_lod);
 
         match filter {
-            PicaProceduralTextureFilter::Nearest
-            | PicaProceduralTextureFilter::Linear => self.sample_color_level(coordinate, 0),
+            PicaProceduralTextureFilter::Nearest | PicaProceduralTextureFilter::Linear => {
+                self.sample_color_level(coordinate, 0)
+            }
             PicaProceduralTextureFilter::NearestMipmapNearest
             | PicaProceduralTextureFilter::LinearMipmapNearest => {
                 self.sample_color_level(coordinate, lod.round() as usize)
@@ -450,9 +460,7 @@ impl PicaProceduralTextureSampler {
         let (index, fraction) = match self.config.minification_filter {
             PicaProceduralTextureFilter::Nearest
             | PicaProceduralTextureFilter::NearestMipmapNearest
-            | PicaProceduralTextureFilter::NearestMipmapLinear => {
-                (position.round() as usize, 0.0)
-            }
+            | PicaProceduralTextureFilter::NearestMipmapLinear => (position.round() as usize, 0.0),
             PicaProceduralTextureFilter::Linear
             | PicaProceduralTextureFilter::LinearMipmapNearest
             | PicaProceduralTextureFilter::LinearMipmapLinear => {
@@ -711,9 +719,8 @@ mod tests {
     use crate::gpu::{
         GpuPhysicalMemory, PicaFragmentPipeline, PicaFragmentVaryings, PicaFragmentVertex,
         PicaProceduralTextureLut, REG_PROCTEX_LUT, REG_PROCTEX_LUT_DATA0, REG_TEXUNIT_CONFIG,
-        REG_TEXUNIT3_PROCTEX0,
-        REG_TEXUNIT3_PROCTEX1, REG_TEXUNIT3_PROCTEX2, REG_TEXUNIT3_PROCTEX3, REG_TEXUNIT3_PROCTEX4,
-        REG_TEXUNIT3_PROCTEX5, TEXENV_STAGE_SOURCE_REGISTERS,
+        REG_TEXUNIT3_PROCTEX0, REG_TEXUNIT3_PROCTEX1, REG_TEXUNIT3_PROCTEX2, REG_TEXUNIT3_PROCTEX3,
+        REG_TEXUNIT3_PROCTEX4, REG_TEXUNIT3_PROCTEX5, TEXENV_STAGE_SOURCE_REGISTERS,
     };
 
     fn write(pica: &mut Pica200, register: u16, value: u32) {
@@ -1116,10 +1123,7 @@ mod tests {
         let current = [[0.25, 0.25], [0.0; 2], [0.0; 2]];
         let dx = [[0.3125, 0.25], [0.0; 2], [0.0; 2]];
         let dy = [[0.25, 0.3125], [0.0; 2], [0.0; 2]];
-        assert_eq!(
-            sampler.lod_from_derivatives(&current, &dx, &dy),
-            Some(1.0)
-        );
+        assert_eq!(sampler.lod_from_derivatives(&current, &dx, &dy), Some(1.0));
 
         let large_dx = [[0.375, 0.25], [0.0; 2], [0.0; 2]];
         let large_dy = [[0.25, 0.375], [0.0; 2], [0.0; 2]];
@@ -1146,7 +1150,11 @@ mod tests {
         write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
         write_color_entry(&mut pica, 42, [130, 140, 150, 160]);
         for (stage, base) in TEXENV_STAGE_SOURCE_REGISTERS.iter().copied().enumerate() {
-            let source = if stage == 0 { 6 | (6 << 16) } else { 15 | (15 << 16) };
+            let source = if stage == 0 {
+                6 | (6 << 16)
+            } else {
+                15 | (15 << 16)
+            };
             write(&mut pica, base, source);
             write(&mut pica, base + 1, 0);
             write(&mut pica, base + 2, 0);
