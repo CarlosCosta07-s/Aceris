@@ -4352,6 +4352,103 @@ impl Library {
 
     /// Handles navigation, refresh and game selection in the responsive launcher.
     /// Coordinates are supplied in physical surface pixels.
+    /// Touch-specific hit testing with larger targets on compact surfaces.
+    ///
+    /// Mouse and stylus input keep the exact desktop hit boxes; Android touch
+    /// can use the padded regions without changing visual layout or focus.
+    pub fn click_responsive_touch(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    ) -> ClickResult {
+        let Some((portrait, scale, _, logical_height)) = responsive_metrics(width, height) else {
+            return ClickResult::Ignored;
+        };
+        let (logical_x, logical_y) = (x as f32 / scale, y as f32 / scale);
+        let mut target = None;
+
+        if portrait {
+            // Give the four portrait navigation tabs a minimum 60-unit
+            // vertical touch area while retaining their existing visual bounds.
+            if (90.0..160.0).contains(&logical_y) && (0.0..400.0).contains(&logical_x) {
+                let (center_x, page) = if logical_x < 99.0 {
+                    (54.0, LibraryPage::Home)
+                } else if logical_x < 193.0 {
+                    (147.0, LibraryPage::Games)
+                } else if logical_x < 300.0 {
+                    (245.0, LibraryPage::Homebrew)
+                } else {
+                    (346.0, LibraryPage::Settings)
+                };
+                let _ = page;
+                target = Some((center_x, 125.0));
+            } else if self.page == LibraryPage::Settings
+                && (222.0..286.0).contains(&logical_y)
+            {
+                let center_x = if logical_x < 146.0 {
+                    70.0
+                } else if logical_x < 266.0 {
+                    200.0
+                } else {
+                    330.0
+                };
+                target = Some((center_x, 254.0));
+            }
+        } else if self.page == LibraryPage::Settings {
+            use super::console_ui::{geometry, settings_geometry as g};
+            if logical_x < geometry::RAIL_WIDTH + 12.0 {
+                if let Some(slot) = (0..=geometry::RAIL_ITEMS).find(|slot| {
+                    let center = geometry::rail_item_center_y(*slot, logical_height);
+                    (center - 31.0..center + 31.0).contains(&logical_y)
+                }) {
+                    target = Some((
+                        geometry::RAIL_CENTER_X,
+                        geometry::rail_item_center_y(slot, logical_height),
+                    ));
+                }
+            }
+            if target.is_none() {
+                for index in 0..SettingsSection::ALL.len() {
+                    let (tx, ty, tw, th) = g::tab_rect(index);
+                    if (tx - 8.0..tx + tw + 8.0).contains(&logical_x)
+                        && (ty - 4.0..ty + th + 4.0).contains(&logical_y)
+                    {
+                        target = Some((tx + tw * 0.5, ty + th * 0.5));
+                        break;
+                    }
+                }
+            }
+            if target.is_none() {
+                let total = self.settings_rows().len();
+                let visible = g::visible_rows(logical_height);
+                let first = g::first_visible(total, self.settings_control_selected, visible);
+                let shown = total.saturating_sub(first).min(visible);
+                for slot in 0..shown {
+                    let (rx, ry, rw, rh) = g::row_rect(logical_height, slot);
+                    if (rx - 8.0..rx + rw + 8.0).contains(&logical_x)
+                        && (ry - 5.0..ry + rh + 5.0).contains(&logical_y)
+                    {
+                        target = Some((rx + rw * 0.5, ry + rh * 0.5));
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some((target_x, target_y)) = target {
+            self.click_responsive(
+                (target_x * scale).round() as i32,
+                (target_y * scale).round() as i32,
+                width,
+                height,
+            )
+        } else {
+            self.click_responsive(x, y, width, height)
+        }
+    }
+
     pub fn click_responsive(&mut self, x: i32, y: i32, width: u32, height: u32) -> ClickResult {
         let Some((portrait, scale, _, logical_height)) = responsive_metrics(width, height) else {
             return ClickResult::Ignored;
