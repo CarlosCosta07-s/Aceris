@@ -670,6 +670,10 @@ fn browse_library(
                         // Keep the library open and return focus to the category row.
                     } else if library.search_is_focused() {
                         library.cancel_text_entry();
+                    } else if library.page()
+                        != aceris_core::video::library::LibraryPage::Home
+                    {
+                        library.select_page(aceris_core::video::library::LibraryPage::Home);
                     } else {
                         return Ok(None);
                     }
