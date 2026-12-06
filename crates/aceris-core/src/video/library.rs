@@ -14674,6 +14674,37 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn touch_hit_slop_expands_landscape_settings_tabs_without_changing_mouse_hits() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Settings);
+
+        assert_eq!(
+            library.click_responsive_touch(90, 162, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.settings_section, SettingsSection::Performance);
+
+        library.select_settings_section(SettingsSection::Library);
+        assert_eq!(
+            library.click_responsive(90, 162, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.settings_section, SettingsSection::Library);
+    }
+
+    #[test]
+    fn touch_hit_slop_expands_portrait_navigation_tab_vertically() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Home);
+
+        assert_eq!(
+            library.click_responsive_touch(150, 95, 400, 800),
+            ClickResult::Ignored
+        );
+        assert_eq!(library.page(), LibraryPage::Games);
+    }
+
+    #[test]
     fn settings_keyboard_focus_remains_independent_from_mouse_hover() {
         let mut library = library(2);
         library.select_page(LibraryPage::Settings);
