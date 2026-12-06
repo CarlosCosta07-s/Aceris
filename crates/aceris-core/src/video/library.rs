@@ -4267,7 +4267,8 @@ impl Library {
                 }
             }
         } else if (96.0..646.0).contains(&x) && y >= ui::library::GRID_TOP && y < command_top {
-            let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0) as usize;
+            let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0)
+                                        as usize;
             let index = self.first_visible + row;
             if index < entries.len() {
                 self.home_focus = HomeFocus::Games;
@@ -5013,28 +5014,50 @@ impl Library {
                 let mut outline = |rect: (f32, f32, f32, f32)| {
                     let (rx, ry, rw, rh) = rect;
                     let t = 2.0;
-                    responsive_fill(frame, width as usize, height as usize, rx, ry, rw, t, scale, color);
-                    responsive_fill(frame, width as usize, height as usize, rx, ry + rh - t, rw, t, scale, color);
-                    responsive_fill(frame, width as usize, height as usize, rx, ry, t, rh, scale, color);
-                    responsive_fill(frame, width as usize, height as usize, rx + rw - t, ry, t, rh, scale, color);
+                    responsive_fill(
+                        frame, width as usize, height as usize, rx, ry, rw, t, scale, color,
+                    );
+                    responsive_fill(
+                        frame, width as usize, height as usize, rx, ry + rh - t, rw, t, scale, color,
+                    );
+                    responsive_fill(
+                        frame, width as usize, height as usize, rx, ry, t, rh, scale, color,
+                    );
+                    responsive_fill(
+                        frame, width as usize, height as usize, rx + rw - t, ry, t, rh, scale, color,
+                    );
                 };
 
                 match self.page {
                     LibraryPage::Home => {
                         let entries = self.home_entries();
-                        if let Some(slot) = super::console_ui::geometry::shelf_slot_at(x, y, logical_height) {
-                            let index = self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS) + slot;
+                        if let Some(slot) =
+                            super::console_ui::geometry::shelf_slot_at(x, y, logical_height)
+                        {
+                            let index = self
+                                .home_first_visible(super::console_ui::geometry::VISIBLE_CARDS)
+                                + slot;
                             if index < entries.len() {
-                                outline(super::console_ui::geometry::focused_card_rect(slot, logical_height));
+                                outline(super::console_ui::geometry::focused_card_rect(
+                                    slot,
+                                    logical_height,
+                                ));
                             }
                         }
                     }
-                    LibraryPage::Games | LibraryPage::Favorites | LibraryPage::Recent | LibraryPage::Homebrew => {
+                    LibraryPage::Games
+                    | LibraryPage::Favorites
+                    | LibraryPage::Recent
+                    | LibraryPage::Homebrew => {
                         if x < ui::home::SIDEBAR_WIDTH {
-                            if let Some(slot) = super::console_ui::geometry::rail_item_at(y, logical_height)
-                                .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
+                            if let Some(slot) =
+                                super::console_ui::geometry::rail_item_at(y, logical_height)
+                                    .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
                             {
-                                let cy = super::console_ui::geometry::rail_item_center_y(slot, logical_height);
+                                let cy = super::console_ui::geometry::rail_item_center_y(
+                                    slot,
+                                    logical_height,
+                                );
                                 outline((10.0, cy - 22.0, 56.0, 44.0));
                             }
                         } else if (78.0..116.0).contains(&y) {
@@ -5047,7 +5070,11 @@ impl Library {
                                 (654.0, 78.0, 112.0, 34.0),
                                 (768.0, 78.0, 96.0, 34.0),
                                 (870.0, 78.0, 110.0, 34.0),
-                            ].into_iter().find(|(rx, ry, rw, rh)| x >= *rx && x < *rx + *rw && y >= *ry && y < *ry + *rh);
+                            ]
+                            .into_iter()
+                            .find(|(rx, ry, rw, rh)| {
+                                x >= *rx && x < *rx + *rw && y >= *ry && y < *ry + *rh
+                            });
                             if let Some((rx, ry, rw, rh)) = target {
                                 outline((rx, ry, rw, rh));
                             }
@@ -5056,25 +5083,54 @@ impl Library {
                             if y >= ui::library::GRID_TOP && y < command_top {
                                 let entries = self.filtered_entries();
                                 if self.view_mode == LibraryViewMode::Grid {
-                                    let column = ((x - ui::library::GRID_ORIGIN_X) / ui::library::GRID_STEP_X).floor().max(0.0) as usize;
-                                    let row = ((y - ui::library::GRID_TOP) / ui::library::GRID_STEP_Y).floor().max(0.0) as usize;
-                                    let visible_rows = ((command_top - ui::library::GRID_TOP + ui::library::GRID_GAP_Y) / ui::library::GRID_STEP_Y).floor().max(1.0) as usize;
-                                    let first = self.console_collection_first_visible(visible_rows * ui::library::GRID_COLUMNS);
+                                    let column = ((x - ui::library::GRID_ORIGIN_X)
+                                        / ui::library::GRID_STEP_X)
+                                        .floor()
+                                        .max(0.0)
+                                        as usize;
+                                    let row = ((y - ui::library::GRID_TOP)
+                                        / ui::library::GRID_STEP_Y)
+                                        .floor()
+                                        .max(0.0)
+                                        as usize;
+                                    let visible_rows = ((command_top - ui::library::GRID_TOP
+                                        + ui::library::GRID_GAP_Y)
+                                        / ui::library::GRID_STEP_Y)
+                                        .floor()
+                                        .max(1.0)
+                                        as usize;
+                                    let first = self.console_collection_first_visible(
+                                        visible_rows * ui::library::GRID_COLUMNS,
+                                    );
                                     let index = first + row * ui::library::GRID_COLUMNS + column;
-                                    let rx = ui::library::GRID_ORIGIN_X + column as f32 * ui::library::GRID_STEP_X;
-                                    let ry = ui::library::GRID_TOP + row as f32 * ui::library::GRID_STEP_Y;
+                                    let rx = ui::library::GRID_ORIGIN_X
+                                        + column as f32 * ui::library::GRID_STEP_X;
+                                    let ry = ui::library::GRID_TOP
+                                        + row as f32 * ui::library::GRID_STEP_Y;
                                     if column < ui::library::GRID_COLUMNS
-                                        && x >= rx && x < rx + ui::library::GRID_CARD_WIDTH
-                                        && y >= ry && y < ry + ui::library::GRID_CARD_HEIGHT
+                                        && x >= rx
+                                        && x < rx + ui::library::GRID_CARD_WIDTH
+                                        && y >= ry
+                                        && y < ry + ui::library::GRID_CARD_HEIGHT
                                         && index < entries.len()
                                     {
-                                        outline((rx, ry, ui::library::GRID_CARD_WIDTH, ui::library::GRID_CARD_HEIGHT));
+                                        outline((
+                                            rx,
+                                            ry,
+                                            ui::library::GRID_CARD_WIDTH,
+                                            ui::library::GRID_CARD_HEIGHT,
+                                        ));
                                     }
                                 } else if (96.0..646.0).contains(&x) {
                                     let row = ((y - ui::library::GRID_TOP) / 54.0).floor().max(0.0) as usize;
                                     let index = self.first_visible + row;
                                     if index < entries.len() {
-                                        outline((96.0, ui::library::GRID_TOP + row as f32 * 54.0, 550.0, 48.0));
+                                        outline((
+                                            96.0,
+                                            ui::library::GRID_TOP + row as f32 * 54.0,
+                                            550.0,
+                                            48.0,
+                                        ));
                                     }
                                 }
                             }
@@ -5094,7 +5150,8 @@ impl Library {
                         } else {
                             let total = self.settings_rows().len();
                             let visible = g::visible_rows(logical_height);
-                            let first = g::first_visible(total, self.settings_control_selected, visible);
+                            let first =
+                                g::first_visible(total, self.settings_control_selected, visible);
                             let shown = total.saturating_sub(first).min(visible);
                             if let Some(slot) = g::row_slot_at(logical_height, x, y, shown) {
                                 outline(g::row_rect(logical_height, slot));
