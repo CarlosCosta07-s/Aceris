@@ -279,6 +279,8 @@ type SetObjectArrayElementFn = unsafe extern "system" fn(JniEnv, JniObject, i32,
 type GetStringUtfCharsFn = unsafe extern "system" fn(JniEnv, JniObject, *mut u8) -> *const c_char;
 type ReleaseStringUtfCharsFn = unsafe extern "system" fn(JniEnv, JniObject, *const c_char);
 type ExceptionClearFn = unsafe extern "system" fn(JniEnv);
+type GetArrayLengthFn = unsafe extern "system" fn(JniEnv, JniObject) -> i32;
+type GetIntArrayRegionFn = unsafe extern "system" fn(JniEnv, JniObject, i32, i32, *mut i32);
 
 /// Owns a JavaVM attachment on the app thread and polls anonymous playback
 /// attributes. No notification-listener permission or track metadata is read.
@@ -388,6 +390,75 @@ impl AttachedMediaMonitor {
         } else {
             Some(class)
         }
+    }
+
+    /// Returns the IDs of currently connected physical gamepads/joysticks.
+    ///
+    /// NativeActivity has no direct device hotplug callback, so query the
+    /// framework inventory at a low frequency. JNI failures are not removals.
+    fn connected_gamepad_ids(&self) -> Option<Vec<i32>> {
+        let call_static: CallStaticObjectMethodAFn = jni_function(self.env, 116)?;
+        let get_length: GetArrayLengthFn = jni_function(self.env, 171)?;
+        let get_region: GetIntArrayRegionFn = jni_function(self.env, 203)?;
+        let class = self.find_class(b"android/view/InputDevice\\0")?;
+        let get_ids = self.static_method(class, b"getDeviceIds\\0", b"()[I\\0")?;
+        // SAFETY: InputDevice.getDeviceIds() returns a fresh int[] local ref.
+        let array = unsafe { call_static(self.env, class, get_ids, ptr::null()) };
+        if array.is_null() || self.take_exception() {
+            self.delete_local(class);
+            return None;
+        }
+        // SAFETY: array is a live Java int[] local reference.
+        let length = unsafe { get_length(self.env, array) };
+        if length < 0 || self.take_exception() {
+            self.delete_local(array);
+            self.delete_local(class);
+            return None;
+        }
+        let mut device_ids = vec![0; length as usize];
+        if length > 0 {
+            // SAFETY: the vector has exactly length writable i32 elements.
+            unsafe { get_region(self.env, array, 0, length, device_ids.as_mut_ptr()) };
+            if self.take_exception() {
+                self.delete_local(array);
+                self.delete_local(class);
+                return None;
+            }
+        }
+        self.delete_local(array);
+        let get_device = self.static_method(
+            class,
+            b"getDevice\\0",
+            b"(I)Landroid/view/InputDevice;\\0",
+        )?;
+        let call_int: CallIntMethodAFn = jni_function(self.env, 51)?;
+        let mut gamepads = Vec::new();
+        for id in device_ids {
+            let args = [JniValue { int_value: id }];
+            // SAFETY: InputDevice.getDevice(int) returns a local ref or null.
+            let device = unsafe { call_static(self.env, class, get_device, args.as_ptr()) };
+            if device.is_null() || self.take_exception() {
+                continue;
+            }
+            let sources = self.class_of(device).and_then(|device_class| {
+                let method = self.method(device_class, b"getSources\\0", b"()I\\0");
+                self.delete_local(device_class);
+                method.map(|method| {
+                    // SAFETY: InputDevice.getSources() returns an int.
+                    unsafe { call_int(self.env, device, method, ptr::null()) }
+                })
+            });
+            self.delete_local(device);
+            if self.take_exception() {
+                continue;
+            }
+            if sources.is_some_and(is_gamepad_device_sources) {
+                gamepads.push(id);
+            }
+        }
+        self.delete_local(class);
+        gamepads.sort_unstable();
+        Some(gamepads)
     }
 
     /// Associates the physical volume rocker with game output after the first
@@ -1520,6 +1591,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut last_media_poll = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
+    let mut last_gamepad_poll = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    let mut connected_gamepads: Option<Vec<i32>> = None;
     let mut audio_pause_state = None;
     let mut last_audio_pause_error: Option<String> = None;
     let mut attached_queue = Raw::default();
@@ -1732,6 +1807,24 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
 
         if resumed && !window.is_null() && Instant::now() >= next_frame {
             let now = Instant::now();
+            if now.duration_since(last_gamepad_poll) >= Duration::from_millis(500) {
+                last_gamepad_poll = now;
+                if let Some(current) = media_monitor
+                    .as_ref()
+                    .and_then(AttachedMediaMonitor::connected_gamepad_ids)
+                {
+                    if let Some(previous) = connected_gamepads.as_ref() {
+                        if removed_gamepad_device(previous, &current) {
+                            android_log(
+                                ANDROID_LOG_INFO,
+                                "Android gamepad disconnected; releasing held controller input",
+                            );
+                            app.release_gamepad_inputs();
+                        }
+                    }
+                    connected_gamepads = Some(current);
+                }
+            }
             if now.duration_since(last_media_poll) >= Duration::from_millis(500) {
                 last_media_poll = now;
                 let output_is_classified_as_game =
@@ -2122,6 +2215,15 @@ fn is_gamepad_key_source(source: u32) -> bool {
 
 fn is_joystick_source(source: u32) -> bool {
     source & INPUT_SOURCE_CLASS_MASK == INPUT_SOURCE_CLASS_JOYSTICK
+}
+
+fn is_gamepad_device_sources(sources: i32) -> bool {
+    let sources = sources as u32;
+    is_gamepad_key_source(sources) || is_joystick_source(sources)
+}
+
+fn removed_gamepad_device(previous: &[i32], current: &[i32]) -> bool {
+    previous.iter().any(|id| !current.contains(id))
 }
 
 /// # Safety
@@ -2520,5 +2622,22 @@ mod gamepad_source_tests {
         assert!(is_gamepad_key_source(0x0200_0201));
         assert!(!is_gamepad_key_source(0x0000_0101));
         assert!(!is_gamepad_key_source(0x0000_1002));
+    }
+
+    #[test]
+    fn android_device_sources_classify_gamepads_and_joysticks() {
+        assert!(is_gamepad_device_sources(INPUT_SOURCE_GAMEPAD as i32));
+        assert!(is_gamepad_device_sources(INPUT_SOURCE_DPAD as i32));
+        assert!(is_gamepad_device_sources(0x0100_0010));
+        assert!(!is_gamepad_device_sources(0x0000_0101));
+        assert!(!is_gamepad_device_sources(0x0000_1002));
+    }
+
+    #[test]
+    fn disconnect_detection_only_triggers_when_a_previous_gamepad_disappears() {
+        assert!(!removed_gamepad_device(&[], &[]));
+        assert!(!removed_gamepad_device(&[4], &[4, 8]));
+        assert!(removed_gamepad_device(&[4], &[]));
+        assert!(removed_gamepad_device(&[4, 8], &[8]));
     }
 }
