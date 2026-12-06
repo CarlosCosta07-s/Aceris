@@ -5850,6 +5850,37 @@ mod tests {
     }
 
     #[test]
+    fn landscape_resize_cancels_a_pending_library_tap() {
+        let (mut app, dir) = app_with_games(2);
+        app.resize(1000, 562);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+
+        let (x, y, width, height) = aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
+        touch(&mut app, x + width * 0.5, y + height * 0.5);
+        assert!(app.library_tap.is_some());
+
+        // A surface resize invalidates the original finger coordinates.
+        app.resize(1001, 562);
+        assert!(app.library_tap.is_none());
+        release(&mut app);
+
+        assert!(matches!(app.screen(), Screen::Library));
+        assert_eq!(app.library.selected_index(), 0);
+        assert!(app.library.status_message().is_none());
+        assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn touch_drag_slop_scales_with_surface_and_orientation() {
+        assert_eq!(touch_drag_slop(400, 800), 12);
+        assert_eq!(touch_drag_slop(1000, 562), 12);
+        assert_eq!(touch_drag_slop(2000, 1124), 16);
+        assert_eq!(touch_drag_slop(800, 400), 12);
+    }
+
+    #[test]
     fn horizontal_swipe_scrolls_the_library_instead_of_launching() {
         let (mut app, dir) = app_with_games(3);
         app.screen = Screen::Library;
