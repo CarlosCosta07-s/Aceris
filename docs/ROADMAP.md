@@ -604,14 +604,15 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [ ] Validar cenas equivalentes em hardware e jogos reais. Esta correção não significa que GAS, Shadow, todos os tipos de textura, geometria avançada ou renderização PICA acelerada por GPU host estejam concluídos.
 
 
-## DSP — RecvData, estado de energia e flag de inicialização DSP1 (04/12/2026)
+## DSP — contrato HLE, ciclo de áudio e interrupções
 
-- [x] Preservar `DSP1.flags.bit0` do byte `0x10F` após validação do componente; quando ativo, `RecvData` responde 1 nos registradores 0, 1 e 2, conforme o contrato público do formato.
-- [x] Substituir a resposta antiga de `RecvData` baseada em `component_loaded` pelo estado guest-visible: registrador 0 retorna 1 quando o DSP está desligado e 0 quando está ligado. `RecvDataIsReady` valida o registrador e retorna readiness para as consultas modeladas.
-- [x] Limpar o override específico do DSP1 em `UnloadComponent`. O estado de energia continua separado do estado de firmware carregado.
-- [x] Adicionar testes do motor para DSP desligado → ligado → desligado, três registradores com a flag DSP1 e rejeição de índices fora do intervalo; adicionar verificação IPC no fluxo de inicialização do pipe de áudio.
-- [~] Commits `bb6b4a5` e `1642210`. No CI do commit de código `1642210`, Rustfmt passou em Ubuntu, Windows e macOS; builds do workspace, testes completos e Android ARM64 estavam em execução na última consulta. A atualização de documentação posterior não muda os arquivos Rust.
-- [ ] Reexecutar o homebrew que apresenta a falha `Sound.init` com tracing SVC/DSP. A mudança corrige o contrato conhecido de `RecvData`, mas **ainda não prova** que a falha do homebrew foi resolvida.
-- [ ] Modelar transição de suspensão/sono com a temporização correta; confirmar em hardware o comportamento de registradores e interrupções. O DSP HLE ainda não interpreta o código DSP e não verifica RSA do DSP1.
-- [ ] Depois de um trace novo, priorizar os comandos DSP ausentes que o título efetivamente pedir (`SendFifoEx`, `RecvFifoEx`, semáforos adicionais e conversões físicas/virtuais); não substituir lacunas com sucesso neutro sem contrato.
-- [x] Fazer `RegisterInterruptEvents` respeitar os seis slots globais do serviço DSP, validar tipos de interrupção `0..=2` e canais `0..=7`, permitir desregistro por handle nulo e retornar `DSP/OutOfResource` quando os seis slots estiverem ocupados; regressão IPC cobre limite, liberação e argumentos inválidos (commit `f6094ae`).
+- [x] Validar o componente DSP1 conforme o contrato de Azahar: cabeçalho, tamanho declarado, até dez segmentos, limites de memória por tipo e SHA-256 de cada segmento. A assinatura RSA não é autenticada; o HLE não executa o firmware nem copia o programa para DSP RAM.
+- [x] Modelar `RecvData(0)` como estado de energia/sono guest-visible: 1 quando o DSP está desligado ou em transição de sono, 0 quando está ligado. No HLE, os registradores 1 e 2 não são expostos; índices não suportados são rejeitados. `RecvDataIsReady(0)` reflete a conclusão da transição pendente.
+- [x] Manter `SendData`, `SendDataIsEmpty` e `SetSemaphore` no comportamento simplificado do HLE do Azahar: escrita sem efeito, FIFO reportada vazia e semáforo sem execução de firmware. Não simular handshake LLE inexistente.
+- [x] Manter `UnloadComponent` sem reset artificial do estado de energia; firmware carregado e estado de execução são conceitos separados no HLE.
+- [x] Implementar a transição de sono adiada ao próximo tick, preservar o snapshot do estado de áudio e emitir a interrupção Zero após dois ticks adicionais; a retomada restaura o estado e republica os endereços do pipe.
+- [x] Adicionar regressão IPC de ponta a ponta para inicialização, sono e retomada, verificando os eventos do pipe de áudio e de interrupção Zero (commit `406b392`; ajuste de formatação `2ab43fb`, CI em validação).
+- [x] Fazer `RegisterInterruptEvents` respeitar os seis slots globais, validar tipos de interrupção `0..=2` e canais `0..=7`, permitir desregistro por handle nulo e retornar `DSP/OutOfResource` quando os seis slots estiverem ocupados; regressão IPC cobre limite, liberação e argumentos inválidos (commit `f6094ae`).
+- [ ] Reexecutar o homebrew que apresenta a falha `Sound.init` com tracing SVC/DSP. Os testes sintéticos validam o contrato HLE, mas **não provam** que a falha desse título foi resolvida.
+- [ ] Confirmar em hardware os tempos e os estados de interrupção/sono; o DSP HLE continua sem executar o firmware DSP1.
+- [ ] Só implementar outros comandos/registradores quando um trace do guest ou documentação confiável demonstrar que são necessários. `SendFifoEx` e `RecvFifoEx` também não têm handlers no HLE do Azahar.
