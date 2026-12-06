@@ -135,6 +135,8 @@ fn inspect_ncsd_game_identity<R: Read + Seek>(reader: &mut R) -> Result<Option<G
 
 /// DSP:LoadComponent invalid component (NotAuthorized, DSP module, InvalidArgument, Permanent).
 const RESULT_DSP_INVALID_COMPONENT: u32 = (27 << 27) | (7 << 21) | (41 << 10) | 1002;
+/// DSP RegisterInterruptEvents: all six kernel event slots are occupied.
+const RESULT_DSP_TOO_MANY_EVENTS: u32 = (25 << 27) | (3 << 21) | (41 << 10) | 1023;
 
 const GSP_BUSY_MEMORY_FILL: u8 = 1 << 0;
 const GSP_BUSY_DISPLAY_TRANSFER: u8 = 1 << 1;
@@ -5376,6 +5378,14 @@ impl System {
             0x15 => {
                 let handle = message.translation_words().get(1).copied().unwrap_or(0);
                 let (interrupt, channel) = (param(0), param(1));
+                // Azahar's DSP service has three interrupt kinds, eight pipe
+                // indices, and six event slots shared by all registrations.
+                if interrupt >= 3 || channel >= 8 {
+                    return Ok(vec![command | 0x40, RESULT_INVALID_ENUM]);
+                }
+                if handle != 0 && self.dsp.interrupt_events.len() >= 6 {
+                    return Ok(vec![command | 0x40, RESULT_DSP_TOO_MANY_EVENTS]);
+                }
                 // Interrupt Zero/One each have one shared event handle in
                 // Azahar; only Pipe has one independent handle per channel.
                 let stored_channel = if interrupt == crate::dsp::INTERRUPT_PIPE {
@@ -17986,6 +17996,87 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 3),
             [0x000C_0080, 0, 0x1FF5_7FFE]
         );
+    }
+
+    #[test]
+    fn dsp_interrupt_registration_enforces_hardware_event_slots_and_ranges() {
+        use crate::loader::ncsd::session::kernel::EventResetType;
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(13)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
+
+        let mut handles = Vec::new();
+        for channel in 0..6 {
+            let handle = system
+                .ncsd_session
+                .as_mut()
+                .unwrap()
+                .create_event_handle(EventResetType::OneShot)
+                .unwrap();
+            handles.push(handle);
+            let reply = write_tls_ipc_request(
+                &mut system,
+                dsp,
+                &[0x0015_0082, 2, channel, 0, handle],
+            );
+            run_one_ipc_svc(&mut system);
+            assert_eq!(
+                read_tls_ipc_response(&mut system, reply, 2),
+                [0x0015_0040, 0]
+            );
+        }
+        assert_eq!(system.dsp.interrupt_events.len(), 6);
+
+        let seventh = system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .create_event_handle(EventResetType::OneShot)
+            .unwrap();
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 6, 0, seventh]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0015_0040, RESULT_DSP_TOO_MANY_EVENTS]
+        );
+        assert_eq!(system.dsp.interrupt_events.len(), 6);
+
+        // A null event unregisters a slot, after which another registration fits.
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 0, 0, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0015_0040, 0]
+        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 6, 0, seventh]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0015_0040, 0]
+        );
+        assert_eq!(system.dsp.interrupt_events.len(), 6);
+
+        for (interrupt, channel) in [(3, 0), (2, 8)] {
+            let reply = write_tls_ipc_request(
+                &mut system,
+                dsp,
+                &[0x0015_0082, interrupt, channel, 0, 0],
+            );
+            run_one_ipc_svc(&mut system);
+            assert_eq!(
+                read_tls_ipc_response(&mut system, reply, 2),
+                [0x0015_0040, RESULT_INVALID_ENUM]
+            );
+        }
+        assert_eq!(system.dsp.interrupt_events.len(), 6);
+        assert_eq!(handles.len(), 6);
     }
 
     #[test]
