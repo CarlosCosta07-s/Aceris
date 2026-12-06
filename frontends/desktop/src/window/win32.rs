@@ -457,9 +457,11 @@ unsafe extern "system" fn window_procedure(
             0
         }
         WM_MOUSEMOVE => {
+            let (x, y) = point_from_lparam(lparam);
             if wparam & MK_LBUTTON != 0 && LEFT_BUTTON_DOWN.with(Cell::get) {
-                let (x, y) = point_from_lparam(lparam);
                 push_event(WindowEvent::Pointer { x, y, down: true });
+            } else {
+                push_event(WindowEvent::MouseMove { x, y });
             }
             0
         }
