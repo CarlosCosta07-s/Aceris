@@ -91,13 +91,38 @@ fn main() {
         };
         for (w, h) in [(800usize, 480usize), (400, 800)] {
             let mut f = gradient(w, h);
-            qm::render_confirmation_overlay(&mut f, w as u32, h as u32, fmt, qm::ConfirmationAction::Restart, 1);
+            qm::render_confirmation_overlay(
+                &mut f,
+                w as u32,
+                h as u32,
+                fmt,
+                qm::ConfirmationAction::Restart,
+                1,
+            );
             save(&dir, &format!("confirm_{w}x{h}.png"), w, h, &f);
             let mut f = gradient(w, h);
-            qm::render_prompt_overlay(&mut f, w as u32, h as u32, fmt, "ACESSO AOS ARQUIVOS", ["Libere o acesso", "para achar jogos."], ["DEPOIS", "PERMITIR"], 1);
+            qm::render_prompt_overlay(
+                &mut f,
+                w as u32,
+                h as u32,
+                fmt,
+                "ACESSO AOS ARQUIVOS",
+                ["Libere o acesso", "para achar jogos."],
+                ["DEPOIS", "PERMITIR"],
+                1,
+            );
             save(&dir, &format!("prompt_{w}x{h}.png"), w, h, &f);
             let mut f = gradient(w, h);
-            qm::render_diagnostics_overlay(&mut f, w as u32, h as u32, fmt, 0x0010_2A40, 3, Some("srv:ac cmd 0x0005"), Some("60 FPS  12.1 ms"));
+            qm::render_diagnostics_overlay(
+                &mut f,
+                w as u32,
+                h as u32,
+                fmt,
+                0x0010_2A40,
+                3,
+                Some("srv:ac cmd 0x0005"),
+                Some("60 FPS  12.1 ms"),
+            );
             save(&dir, &format!("diag_{w}x{h}.png"), w, h, &f);
             let mut f = gradient(w, h);
             qm::render_control_editor_hint(&mut f, w as u32, h as u32, fmt);
@@ -118,10 +143,27 @@ fn main() {
                 f
             };
             let mut f = bg(w, h);
-            qm::render_gamepad_mapping_editor(&mut f, w as u32, h as u32, fmt, &GamepadMapping::default(), 2, "PADRÃO GLOBAL", false);
+            qm::render_gamepad_mapping_editor(
+                &mut f,
+                w as u32,
+                h as u32,
+                fmt,
+                &GamepadMapping::default(),
+                2,
+                "PADRÃO GLOBAL",
+                false,
+            );
             save(&dir, &format!("map_{w}x{h}.png"), w, h, &f);
             let mut f = bg(w, h);
-            qm::render_gamepad_axis_editor(&mut f, w as u32, h as u32, fmt, &GamepadAxisSettings::default(), 15, "PADRÃO GLOBAL");
+            qm::render_gamepad_axis_editor(
+                &mut f,
+                w as u32,
+                h as u32,
+                fmt,
+                &GamepadAxisSettings::default(),
+                15,
+                "PADRÃO GLOBAL",
+            );
             save(&dir, &format!("axis_{w}x{h}.png"), w, h, &f);
         }
     }
