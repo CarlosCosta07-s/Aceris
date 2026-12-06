@@ -5011,18 +5011,13 @@ impl Library {
                 let x = mouse_x as f32;
                 let y = mouse_y as f32;
                 let entries = self.home_entries();
-                if let Some(slot) =
-                    super::console_ui::geometry::shelf_slot_at(x, y, logical_height)
+                if let Some(slot) = super::console_ui::geometry::shelf_slot_at(x, y, logical_height)
                 {
-                    let index = self.home_first_visible(
-                        super::console_ui::geometry::VISIBLE_CARDS,
-                    ) + slot;
+                    let index =
+                        self.home_first_visible(super::console_ui::geometry::VISIBLE_CARDS) + slot;
                     if index < entries.len() {
                         let (card_x, card_y, card_width, card_height) =
-                            super::console_ui::geometry::focused_card_rect(
-                                slot,
-                                logical_height,
-                            );
+                            super::console_ui::geometry::focused_card_rect(slot, logical_height);
                         let color = brand::ACCENT_RED;
                         let thickness = 2.0;
                         responsive_fill(
