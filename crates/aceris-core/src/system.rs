@@ -5045,6 +5045,15 @@ impl System {
                 break;
             };
             let pending = self.pending_dsp_pipe_reads[index];
+            let thread_is_alive = self.ncsd_session.as_ref().is_some_and(|session| {
+                session.thread_info(pending.thread_id).is_some_and(|info| {
+                    info.state != crate::loader::ncsd::session::ThreadState::Exited
+                })
+            });
+            if !thread_is_alive {
+                self.pending_dsp_pipe_reads.remove(index);
+                continue;
+            }
             let readable = self
                 .dsp
                 .engine
@@ -5368,9 +5377,10 @@ impl System {
                     return Ok(vec![command | 0x80, 0, 0]);
                 }
                 if command >> 16 == 0x0E && readable < size {
-                    let session = self.ncsd_session.as_mut().ok_or(
-                        Error::Unimplemented("ARM11 process session is unavailable"),
-                    )?;
+                    let session = self
+                        .ncsd_session
+                        .as_mut()
+                        .ok_or(Error::Unimplemented("ARM11 process session is unavailable"))?;
                     if session.current_thread_id() != Some(request_thread) {
                         return Ok(vec![command | 0x40, RESULT_INVALID_HANDLE]);
                     }
@@ -18347,6 +18357,111 @@ mod tests {
         assert!(engine.ram().read_bytes(0x40, &mut preserved));
         assert_eq!(preserved, [0xA5; 8]);
         assert!(system.unhandled_requests().is_empty());
+    }
+
+    #[test]
+    fn dsp_read_pipe_waits_for_complete_payload_and_preserves_data_on_bad_destination() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(15)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        system.ensure_dsp_engine().unwrap();
+
+        let (thread_id, tls, destination) = {
+            let session = system.ncsd_session.as_mut().unwrap();
+            let thread_id = session.current_thread_id().unwrap();
+            let tls = session.current_tls_address().unwrap();
+            let destination = tls + 0x200;
+            session.wait_current_thread_for_ipc().unwrap();
+            (thread_id, tls, destination)
+        };
+
+        system.pending_dsp_pipe_reads.push(PendingDspPipeRead {
+            thread_id,
+            pipe: crate::dsp::AUDIO_PIPE,
+            command: 0x000E_0000,
+            size: 32,
+            destination,
+        });
+        assert_eq!(system.ncsd_session.as_ref().unwrap().current_thread_id(), None);
+        assert!(!system
+            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+            .unwrap());
+        assert_eq!(system.pending_dsp_pipe_reads.len(), 1);
+
+        // Starting the audio pipe publishes the 32-byte ndsp address table.
+        assert!(system
+            .dsp
+            .engine
+            .as_mut()
+            .unwrap()
+            .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert!(system
+            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+            .unwrap());
+        assert!(system.pending_dsp_pipe_reads.is_empty());
+        assert_eq!(
+            system.ncsd_session.as_ref().unwrap().current_thread_id(),
+            Some(thread_id)
+        );
+        assert_eq!(
+            read_tls_ipc_response(
+                &mut system,
+                tls + ARM11_TLS_IPC_BUFFER_OFFSET,
+                3,
+            ),
+            [0x000E_0080, 0, 32]
+        );
+        assert_eq!(
+            system.dsp.engine.as_ref().unwrap().pipe_readable(crate::dsp::AUDIO_PIPE),
+            0
+        );
+        let mut received = [0u8; 32];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(destination, &mut received)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes([received[0], received[1]]), 15);
+
+        // A failed destination write returns an IPC error but does not consume
+        // the complete payload from the DSP pipe.
+        let session = system.ncsd_session.as_mut().unwrap();
+        let tls = session.current_tls_address().unwrap();
+        session.wait_current_thread_for_ipc().unwrap();
+        system.pending_dsp_pipe_reads.push(PendingDspPipeRead {
+            thread_id,
+            pipe: crate::dsp::AUDIO_PIPE,
+            command: 0x000E_0000,
+            size: 32,
+            destination: 0xF000_0000,
+        });
+        assert!(system
+            .dsp
+            .engine
+            .as_mut()
+            .unwrap()
+            .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0]));
+        assert!(system
+            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+            .unwrap());
+        assert_eq!(
+            read_tls_ipc_response(
+                &mut system,
+                tls + ARM11_TLS_IPC_BUFFER_OFFSET,
+                2,
+            ),
+            [0x000E_0040, RESULT_INVALID_ADDRESS]
+        );
+        assert_eq!(
+            system.dsp.engine.as_ref().unwrap().pipe_readable(crate::dsp::AUDIO_PIPE),
+            32
+        );
     }
 
     #[test]
