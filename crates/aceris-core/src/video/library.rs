@@ -4386,12 +4386,14 @@ impl Library {
             } else if self.page == LibraryPage::Settings
                 && (222.0..286.0).contains(&logical_y)
             {
-                let center_x = if logical_x < 146.0 {
-                    70.0
-                } else if logical_x < 266.0 {
-                    200.0
+                let center_x = if logical_x < 104.0 {
+                    55.0
+                } else if logical_x < 200.0 {
+                    151.0
+                } else if logical_x < 296.0 {
+                    247.0
                 } else {
-                    330.0
+                    344.0
                 };
                 target = Some((center_x, 254.0));
             }
@@ -4618,12 +4620,14 @@ impl Library {
                 return ClickResult::Ignored;
             }
             if self.page == LibraryPage::Settings && (232.0..276.0).contains(&y) {
-                let section = if x < 140.0 {
+                let section = if x < 104.0 {
                     SettingsSection::Library
-                } else if x < 260.0 {
+                } else if x < 200.0 {
                     SettingsSection::Performance
-                } else {
+                } else if x < 296.0 {
                     SettingsSection::Controls
+                } else {
+                    SettingsSection::Personalization
                 };
                 self.select_settings_section(section);
                 return ClickResult::Ignored;
@@ -5768,12 +5772,19 @@ impl Library {
             );
 
             let settings_tabs = [
-                (20.0, 120.0, SettingsSection::Library),
-                (140.0, 120.0, SettingsSection::Performance),
-                (260.0, 120.0, SettingsSection::Controls),
+                (8.0, 94.0, SettingsSection::Library),
+                (104.0, 94.0, SettingsSection::Performance),
+                (200.0, 94.0, SettingsSection::Controls),
+                (296.0, 96.0, SettingsSection::Personalization),
             ];
             for (x, tab_width, section) in settings_tabs {
                 let selected = self.settings_section == section;
+                let label = match section {
+                    SettingsSection::Library => "BIBLIOTECA",
+                    SettingsSection::Performance => "DESEMP.",
+                    SettingsSection::Controls => "CONTROLES",
+                    SettingsSection::Personalization => "PESSOAL",
+                };
                 responsive_text_centered(
                     frame,
                     width,
@@ -5781,7 +5792,7 @@ impl Library {
                     x + tab_width * 0.5,
                     246.0,
                     small_scale,
-                    section.label(),
+                    label,
                     if selected {
                         brand::TEXT
                     } else {
