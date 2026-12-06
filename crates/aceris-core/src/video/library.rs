@@ -692,6 +692,8 @@ pub struct Library {
     search_query: String,
     search_focused: bool,
     input_method: super::console_ui::InputMethod,
+    /// Last desktop pointer location in logical launcher coordinates.
+    mouse_position: Option<(i32, i32)>,
     scan_path_input_focused: bool,
     folder_picker_requested: bool,
     custom_wallpaper_directory: Option<PathBuf>,
@@ -1666,6 +1668,7 @@ impl Library {
             input_method: super::console_ui::InputMethod::Touch,
             #[cfg(not(target_os = "android"))]
             input_method: super::console_ui::InputMethod::Keyboard,
+            mouse_position: None,
             scan_path_input_focused: false,
             folder_picker_requested: false,
             custom_wallpaper_directory,
@@ -2525,6 +2528,11 @@ impl Library {
 
     pub fn input_method(&self) -> super::console_ui::InputMethod {
         self.input_method
+    }
+
+    /// Tracks desktop pointer movement without changing keyboard/gamepad selection.
+    pub fn set_mouse_position(&mut self, position: Option<(i32, i32)>) {
+        self.mouse_position = position.filter(|(x, y)| *x >= 0 && *y >= 0);
     }
 
     /// Current extension filter applied to collection pages.
@@ -4995,6 +5003,14 @@ impl Library {
             self.render_portrait(frame, width, height, scale, logical_height);
         } else {
             self.render_landscape(frame, width, height, scale, logical_height, background);
+        }
+        // A restrained pointer reticle provides desktop hover feedback while
+        // keeping pointer movement independent from controller/keyboard focus.
+        if let Some((mouse_x, mouse_y)) = self.mouse_position {
+            let (x, y) = (mouse_x as f32, mouse_y as f32);
+            let color = brand::ACCENT_RED;
+            responsive_fill(frame, width as usize, height as usize, x - 7.0, y - 1.0, 14.0, 2.0, scale, color);
+            responsive_fill(frame, width as usize, height as usize, x - 1.0, y - 7.0, 2.0, 14.0, scale, color);
         }
         true
     }
