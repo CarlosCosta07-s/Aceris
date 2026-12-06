@@ -1089,10 +1089,7 @@ unsafe extern "C" fn on_pause(_activity: *mut NativeActivity) {
     });
 }
 
-unsafe extern "C" fn on_window_focus_changed(
-    _activity: *mut NativeActivity,
-    has_focus: c_int,
-) {
+unsafe extern "C" fn on_window_focus_changed(_activity: *mut NativeActivity, has_focus: c_int) {
     if has_focus == 0 {
         update_shared(|shared| {
             shared.focus_loss_generation = shared.focus_loss_generation.wrapping_add(1);
