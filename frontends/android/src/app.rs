@@ -2114,9 +2114,9 @@ impl App {
                     }
                     _ => self.launch_selected(),
                 },
-                pad::B if self.library.page() == library::LibraryPage::Settings => {
-                    self.library.return_settings_focus_to_tabs();
-                }
+                pad::B
+                    if self.library.page() == library::LibraryPage::Settings
+                        && self.library.return_settings_focus_to_tabs() => {}
                 pad::B if self.library.page() != library::LibraryPage::Home => {
                     self.library.select_page(library::LibraryPage::Home);
                 }
