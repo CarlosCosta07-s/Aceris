@@ -223,6 +223,14 @@ mod tests {
     }
 
     #[test]
+    fn user_mode_may_issue_the_three_cp15_barriers() {
+        let mut cpu = Arm11Core::new();
+        let mut bus = BarrierBus::new();
+        run_on_barrier_bus(&mut cpu, &mut bus, &[0xEE07_0F9A, 0xEE07_0FBA, 0xEE07_0F95]).unwrap();
+        assert_eq!(bus.operations, ["drain", "dmb", "isb"]);
+    }
+
+    #[test]
     fn va_to_pa_cp15_operations_write_and_read_par() {
         let mut cpu = Arm11Core::new();
         cpu.switch_mode(Psr::SUPERVISOR_MODE).unwrap();

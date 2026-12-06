@@ -482,7 +482,7 @@ impl Cp15 {
         if opc1 != 0 {
             return Err(Cp15Fault::Unsupported);
         }
-        let user_ok = matches!((crn, crm, opc2), (13, 0, 2) | (7, 10, 4 | 5));
+        let user_ok = matches!((crn, crm, opc2), (13, 0, 2) | (7, 5, 4) | (7, 10, 4 | 5));
         if !privileged && !user_ok {
             return Err(Cp15Fault::Undefined);
         }
