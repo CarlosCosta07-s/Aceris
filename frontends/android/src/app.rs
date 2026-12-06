@@ -353,6 +353,28 @@ enum FolderPickerPurpose {
     Wallpaper,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderPickerShortcut {
+    Root,
+    Downloads,
+    Primary,
+}
+
+fn folder_picker_shortcut_target(
+    root: &Path,
+    purpose: FolderPickerPurpose,
+    shortcut: FolderPickerShortcut,
+) -> PathBuf {
+    match shortcut {
+        FolderPickerShortcut::Root => root.to_path_buf(),
+        FolderPickerShortcut::Downloads => root.join("Download"),
+        FolderPickerShortcut::Primary => match purpose {
+            FolderPickerPurpose::Library => root.join("Aceris").join("games"),
+            FolderPickerPurpose::Wallpaper => root.join("Pictures"),
+        },
+    }
+}
+
 /// A user-selected static frame or looping RGBA wallpaper for the Android Home.
 struct AndroidWallpaper {
     frames: Vec<Vec<u8>>,
@@ -485,6 +507,7 @@ impl AndroidWallpaper {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FolderPickerHit {
     Parent,
+    Shortcut(FolderPickerShortcut),
     Directory(usize),
     UseCurrent,
     Cancel,
@@ -515,6 +538,9 @@ impl FolderPickerRect {
 struct FolderPickerLayout {
     panel: FolderPickerRect,
     parent: FolderPickerRect,
+    shortcut_root: FolderPickerRect,
+    shortcut_downloads: FolderPickerRect,
+    shortcut_primary: FolderPickerRect,
     use_current: FolderPickerRect,
     cancel: FolderPickerRect,
     list_top: usize,
@@ -550,7 +576,28 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         width: 84 * scale,
         height: 36 * scale,
     };
-    let list_top = panel.y + 82 * scale;
+    let shortcut_side = 16 * scale;
+    let shortcut_gap = 8 * scale;
+    let shortcut_width = panel
+        .width
+        .saturating_sub(shortcut_side * 2 + shortcut_gap * 2)
+        / 3;
+    let shortcut_y = panel.y + 78 * scale;
+    let shortcut_root = FolderPickerRect {
+        x: panel.x + shortcut_side,
+        y: shortcut_y,
+        width: shortcut_width,
+        height: 32 * scale,
+    };
+    let shortcut_downloads = FolderPickerRect {
+        x: shortcut_root.x + shortcut_width + shortcut_gap,
+        ..shortcut_root
+    };
+    let shortcut_primary = FolderPickerRect {
+        x: shortcut_downloads.x + shortcut_width + shortcut_gap,
+        ..shortcut_root
+    };
+    let list_top = panel.y + 118 * scale;
     let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
     // Generous row height makes directory selection reliable on touch screens.
     let row_height = 40 * scale;
@@ -574,6 +621,9 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     Some(FolderPickerLayout {
         panel,
         parent,
+        shortcut_root,
+        shortcut_downloads,
+        shortcut_primary,
         use_current,
         cancel,
         list_top,
@@ -598,6 +648,15 @@ fn folder_picker_hit_test(
     picker: &FolderPickerState,
 ) -> Option<FolderPickerHit> {
     let layout = folder_picker_layout(width, height)?;
+    for (rect, shortcut) in [
+        (layout.shortcut_root, FolderPickerShortcut::Root),
+        (layout.shortcut_downloads, FolderPickerShortcut::Downloads),
+        (layout.shortcut_primary, FolderPickerShortcut::Primary),
+    ] {
+        if rect.contains(x, y) {
+            return Some(FolderPickerHit::Shortcut(shortcut));
+        }
+    }
     if layout.parent.contains(x, y) && picker.can_go_parent() {
         return Some(FolderPickerHit::Parent);
     }
@@ -908,6 +967,37 @@ fn render_folder_picker_overlay(
     } else {
         "RAIZ"
     };
+    let (shortcut_root_label, shortcut_downloads_label, shortcut_primary_label) = if english {
+        (
+            "X ROOT",
+            "R DOWNLOADS",
+            if purpose == FolderPickerPurpose::Library {
+                "Y GAMES"
+            } else {
+                "Y PICTURES"
+            },
+        )
+    } else if spanish {
+        (
+            "X RAÍZ",
+            "R DESCARGAS",
+            if purpose == FolderPickerPurpose::Library {
+                "Y JUEGOS"
+            } else {
+                "Y IMÁGENES"
+            },
+        )
+    } else {
+        (
+            "X RAIZ",
+            "R BAIXADOS",
+            if purpose == FolderPickerPurpose::Library {
+                "Y JOGOS"
+            } else {
+                "Y IMAGENS"
+            },
+        )
+    };
     let empty_label = if english {
         "NO SUBFOLDERS IN THIS LOCATION"
     } else if spanish {
@@ -969,6 +1059,23 @@ fn render_folder_picker_overlay(
         layout.text_scale,
         false,
     );
+
+    for (rect, label) in [
+        (layout.shortcut_root, shortcut_root_label),
+        (layout.shortcut_downloads, shortcut_downloads_label),
+        (layout.shortcut_primary, shortcut_primary_label),
+    ] {
+        folder_picker_button(
+            frame,
+            w,
+            h,
+            rect,
+            label,
+            layout.scale,
+            layout.text_scale,
+            false,
+        );
+    }
 
     for visible in 0..layout.visible_rows {
         let index = picker.first_visible() + visible;
@@ -2128,6 +2235,9 @@ impl App {
                 pad::LEFT | pad::B => self.go_folder_picker_parent(),
                 pad::RIGHT | pad::A => self.enter_folder_picker_selection(),
                 pad::START => self.add_current_folder_to_library(),
+                pad::X => self.activate_folder_picker_shortcut(FolderPickerShortcut::Root),
+                pad::R => self.activate_folder_picker_shortcut(FolderPickerShortcut::Downloads),
+                pad::Y => self.activate_folder_picker_shortcut(FolderPickerShortcut::Primary),
                 _ => {}
             },
             Screen::FolderPicker => {}
@@ -3640,6 +3750,15 @@ impl App {
         }
     }
 
+    fn activate_folder_picker_shortcut(&mut self, shortcut: FolderPickerShortcut) {
+        let target = self.folder_picker.as_ref().map(|picker| {
+            folder_picker_shortcut_target(&picker.root, self.folder_picker_purpose, shortcut)
+        });
+        if let Some(target) = target {
+            self.request_folder_picker_scan(target);
+        }
+    }
+
     fn add_current_folder_to_library(&mut self) {
         let Some(path) = self
             .folder_picker
@@ -3712,6 +3831,9 @@ impl App {
             });
             match hit {
                 Some(FolderPickerHit::Parent) => self.go_folder_picker_parent(),
+                Some(FolderPickerHit::Shortcut(shortcut)) => {
+                    self.activate_folder_picker_shortcut(shortcut);
+                }
                 Some(FolderPickerHit::Directory(index)) => {
                     if let Some(picker) = self.folder_picker.as_mut() {
                         picker.select(index);
@@ -6199,6 +6321,74 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["Documents".to_string(), "Games".to_string()]);
         assert!(app.folder_picker_scan_receiver.is_none());
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn folder_picker_shortcuts_target_common_android_locations() {
+        let root = Path::new("/storage/emulated/0");
+        assert_eq!(
+            folder_picker_shortcut_target(
+                root,
+                FolderPickerPurpose::Library,
+                FolderPickerShortcut::Downloads,
+            ),
+            root.join("Download")
+        );
+        assert_eq!(
+            folder_picker_shortcut_target(
+                root,
+                FolderPickerPurpose::Library,
+                FolderPickerShortcut::Primary,
+            ),
+            root.join("Aceris").join("games")
+        );
+        assert_eq!(
+            folder_picker_shortcut_target(
+                root,
+                FolderPickerPurpose::Wallpaper,
+                FolderPickerShortcut::Primary,
+            ),
+            root.join("Pictures")
+        );
+    }
+
+    #[test]
+    fn folder_picker_shortcut_buttons_navigate_common_locations() {
+        let (mut app, directory) = app_with_games(0);
+        let root = directory.join("shared-storage");
+        let games = root.join("Aceris").join("games");
+        let downloads = root.join("Download");
+        fs::create_dir_all(&games).unwrap();
+        fs::create_dir_all(&downloads).unwrap();
+
+        app.storage_access = StorageAccess::Granted;
+        app.storage_root = Some(root.clone());
+        app.screen = Screen::Library;
+        app.open_folder_entry();
+        wait_for_folder_picker_scan(&mut app);
+
+        assert!(app.key(100, true), "Android Y opens the games shortcut");
+        wait_for_folder_picker_scan(&mut app);
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            fs::canonicalize(&games).unwrap()
+        );
+
+        assert!(app.key(103, true), "Android R opens Downloads");
+        wait_for_folder_picker_scan(&mut app);
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            fs::canonicalize(&downloads).unwrap()
+        );
+
+        assert!(app.key(99, true), "Android X returns to storage root");
+        wait_for_folder_picker_scan(&mut app);
+        assert_eq!(
+            app.folder_picker.as_ref().unwrap().current_path(),
+            fs::canonicalize(&root).unwrap()
+        );
 
         fs::remove_dir_all(directory).ok();
     }
