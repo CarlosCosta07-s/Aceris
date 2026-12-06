@@ -197,6 +197,8 @@ impl Window {
             }
             // Keep the window object alive after the user closes it.
             send!(Id; window, sel(c"setReleasedWhenClosed:"), flag: bool = false);
+            // AppKit only emits NSEventTypeMouseMoved when this is enabled.
+            send!(Id; window, sel(c"setAcceptsMouseMovedEvents:"), flag: bool = true);
 
             let mut utf8 = title.as_bytes().to_vec();
             utf8.push(0);
