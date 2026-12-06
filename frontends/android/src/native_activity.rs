@@ -2511,4 +2511,14 @@ mod gamepad_source_tests {
         assert!(!is_joystick_source(0x0000_0401));
         assert!(!is_joystick_source(0x0000_1002));
     }
+
+    #[test]
+    fn gamepad_keys_are_separated_from_keyboard_and_pointer_sources() {
+        assert!(is_gamepad_key_source(INPUT_SOURCE_GAMEPAD));
+        assert!(is_gamepad_key_source(INPUT_SOURCE_DPAD));
+        assert!(is_gamepad_key_source(0x0100_0401));
+        assert!(is_gamepad_key_source(0x0200_0201));
+        assert!(!is_gamepad_key_source(0x0000_0101));
+        assert!(!is_gamepad_key_source(0x0000_1002));
+    }
 }
