@@ -18370,8 +18370,7 @@ mod tests {
                 [0; AES_BLOCK_SIZE],
             )
             .unwrap();
-        system.ensure_dsp_engine().unwrap();
-
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
         let (thread_id, tls) = {
             let session = system.ncsd_session.as_ref().unwrap();
             (
@@ -18381,14 +18380,12 @@ mod tests {
         };
         let destination = tls + 0x200;
         write_tls_static_buffer(&mut system, 0, 32, destination);
-        let request = [0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32];
-        let message = IpcMessage::decode(&request).unwrap();
-        assert!(
-            system
-                .dispatch_dsp_request(thread_id, message)
-                .unwrap()
-                .is_empty()
+        let reply = write_tls_ipc_request(
+            &mut system,
+            dsp,
+            &[0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32],
         );
+        run_one_ipc_svc(&mut system);
 
         assert_eq!(
             system.ncsd_session.as_ref().unwrap().current_thread_id(),
@@ -18421,7 +18418,7 @@ mod tests {
             Some(thread_id)
         );
         assert_eq!(
-            read_tls_ipc_response(&mut system, tls + ARM11_TLS_IPC_BUFFER_OFFSET, 3),
+            read_tls_ipc_response(&mut system, reply, 3),
             [0x000E_0080, 0, 32]
         );
         assert_eq!(
@@ -18445,14 +18442,12 @@ mod tests {
         // A failed destination write returns an IPC error but does not consume
         // the complete payload from the DSP pipe.
         write_tls_static_buffer(&mut system, 0, 32, 0xF000_0000);
-        let request = [0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32];
-        let message = IpcMessage::decode(&request).unwrap();
-        assert!(
-            system
-                .dispatch_dsp_request(thread_id, message)
-                .unwrap()
-                .is_empty()
+        let reply = write_tls_ipc_request(
+            &mut system,
+            dsp,
+            &[0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32],
         );
+        run_one_ipc_svc(&mut system);
         let tls = system
             .ncsd_session
             .as_ref()
@@ -18473,7 +18468,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(
-            read_tls_ipc_response(&mut system, tls + ARM11_TLS_IPC_BUFFER_OFFSET, 2),
+            read_tls_ipc_response(&mut system, reply, 2),
             [0x000E_0040, RESULT_INVALID_ADDRESS]
         );
         assert_eq!(
