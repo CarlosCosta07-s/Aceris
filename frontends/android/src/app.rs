@@ -4644,6 +4644,16 @@ mod tests {
     use aceris_core::video::ScreenTarget;
     use std::fs;
 
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "aceris-{prefix}-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
     #[test]
     fn audio_buffer_starts_empty_and_is_drained_by_take_audio() {
         let (mut app, dir) = app_with_games(0);
