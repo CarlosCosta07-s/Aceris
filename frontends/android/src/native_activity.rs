@@ -1830,6 +1830,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                             );
                             app.release_gamepad_inputs();
                         }
+                        for id in added_gamepad_devices(previous, &current) {
+                            android_log(
+                                ANDROID_LOG_INFO,
+                                &format!("Android gamepad connected (device id {id})"),
+                            );
+                        }
                     }
                     connected_gamepads = Some(current);
                 }
@@ -2233,6 +2239,14 @@ fn is_gamepad_device_sources(sources: i32) -> bool {
 
 fn removed_gamepad_device(previous: &[i32], current: &[i32]) -> bool {
     previous.iter().any(|id| !current.contains(id))
+}
+
+fn added_gamepad_devices(previous: &[i32], current: &[i32]) -> Vec<i32> {
+    current
+        .iter()
+        .copied()
+        .filter(|id| !previous.contains(id))
+        .collect()
 }
 
 /// # Safety
@@ -2648,5 +2662,13 @@ mod gamepad_source_tests {
         assert!(!removed_gamepad_device(&[4], &[4, 8]));
         assert!(removed_gamepad_device(&[4], &[]));
         assert!(removed_gamepad_device(&[4, 8], &[8]));
+    }
+
+    #[test]
+    fn reconnect_detection_reports_only_new_gamepad_ids() {
+        assert!(added_gamepad_devices(&[], &[]).is_empty());
+        assert_eq!(added_gamepad_devices(&[4], &[4, 8]), vec![8]);
+        assert_eq!(added_gamepad_devices(&[4, 8], &[8, 12]), vec![12]);
+        assert!(added_gamepad_devices(&[4, 8], &[4, 8]).is_empty());
     }
 }
