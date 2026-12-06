@@ -62,6 +62,9 @@ fn main() {
             std::process::exit(1);
         }
     }
+    if std::env::var_os("ACERIS_FAST_MEMORY").is_some() {
+        system.set_fast_memory(true).expect("fast memory");
+    }
     let mut audio_scratch: Vec<i16> = Vec::new();
     let (mut audio_total, mut audio_peak) = (0u64, 0u16);
     for frame in 0..frames {

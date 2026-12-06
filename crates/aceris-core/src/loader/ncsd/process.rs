@@ -1927,6 +1927,9 @@ pub struct Arm11CodeAddressSpace {
     write_buffer: VecDeque<Arm11WriteBufferEntry>,
     /// Per-eight-byte exclusive monitor generations for mapped virtual memory.
     exclusive_versions: BTreeMap<u32, u64>,
+    /// 4096-bit Bloom-style filter over `exclusive_versions` keys, so ordinary
+    /// stores skip the tree search unless a monitor may exist in their granule.
+    exclusive_filter: [u64; 64],
     /// Index of the static segment that resolved the last address (`locate`
     /// tries it first; the layout never changes after construction).
     static_segment_hint: std::cell::Cell<u8>,
@@ -2828,6 +2831,10 @@ impl Arm11CodeAddressSpace {
         self.data_cache = data_cache;
         self.data_cache_lru = data_cache_lru;
         self.write_buffer = write_buffer;
+        self.exclusive_filter = [0; 64];
+        for &granule in exclusive_versions.keys() {
+            Self::exclusive_filter_set(&mut self.exclusive_filter, granule);
+        }
         self.exclusive_versions = exclusive_versions;
         self.tls_slots_in_use = tls_slots_in_use;
         self.ipc_temporary_regions = ipc_temporary_regions;
@@ -2975,6 +2982,7 @@ impl Arm11CodeAddressSpace {
                 .collect(),
             write_buffer: VecDeque::with_capacity(ARM11_WRITE_BUFFER_CAPACITY),
             exclusive_versions: BTreeMap::new(),
+            exclusive_filter: [0; 64],
             static_segment_hint: std::cell::Cell::new(4),
             locate_cache: std::cell::RefCell::new(LocateCache::new()),
             tls_slots_in_use: Vec::new(),
@@ -3079,6 +3087,7 @@ impl Arm11CodeAddressSpace {
                 .collect(),
             write_buffer: VecDeque::with_capacity(ARM11_WRITE_BUFFER_CAPACITY),
             exclusive_versions: BTreeMap::new(),
+            exclusive_filter: [0; 64],
             static_segment_hint: std::cell::Cell::new(4),
             locate_cache: std::cell::RefCell::new(LocateCache::new()),
             tls_slots_in_use: Vec::new(),
@@ -5949,6 +5958,17 @@ impl Arm11CodeAddressSpace {
         virtual_version.wrapping_add(backing_version)
     }
 
+    #[inline]
+    fn exclusive_filter_bit(granule: u32) -> (usize, u64) {
+        let bit = (granule >> 3) as usize & 4095;
+        (bit >> 6, 1u64 << (bit & 63))
+    }
+
+    fn exclusive_filter_set(filter: &mut [u64; 64], granule: u32) {
+        let (word, mask) = Self::exclusive_filter_bit(granule);
+        filter[word] |= mask;
+    }
+
     fn invalidate_exclusive_range(&mut self, address: u32, size: usize) {
         if size == 0 {
             return;
@@ -5957,7 +5977,10 @@ impl Arm11CodeAddressSpace {
         let mut granule = u64::from(address & !(crate::memory::EXCLUSIVE_RESERVATION_GRANULE - 1));
         while granule < end {
             let key = granule as u32;
-            if let Some(version) = self.exclusive_versions.get_mut(&key) {
+            let (word, mask) = Self::exclusive_filter_bit(key);
+            if self.exclusive_filter[word] & mask != 0
+                && let Some(version) = self.exclusive_versions.get_mut(&key)
+            {
                 *version = version.wrapping_add(1);
             }
             granule += u64::from(crate::memory::EXCLUSIVE_RESERVATION_GRANULE);
@@ -6330,9 +6353,9 @@ impl Bus for Arm11CodeAddressSpace {
             value |= u64::from(self.read8(current)?) << (offset * 8);
         }
         // Register the granule so later stores advance its generation.
-        self.exclusive_versions
-            .entry(address & !(crate::memory::EXCLUSIVE_RESERVATION_GRANULE - 1))
-            .or_insert(0);
+        let granule = address & !(crate::memory::EXCLUSIVE_RESERVATION_GRANULE - 1);
+        self.exclusive_versions.entry(granule).or_insert(0);
+        Self::exclusive_filter_set(&mut self.exclusive_filter, granule);
         Ok((value, self.exclusive_version(address)))
     }
 

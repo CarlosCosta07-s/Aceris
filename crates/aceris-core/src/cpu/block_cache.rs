@@ -228,7 +228,7 @@ impl BlockCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::FlatMemory;
+    use crate::memory::{FlatMemory, ImmutableCodeLocation};
 
     struct ImmutableTextBus {
         memory: FlatMemory,
