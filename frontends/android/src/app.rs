@@ -5831,6 +5831,26 @@ mod tests {
     }
 
     #[test]
+    fn android_text_input_does_not_trigger_desktop_home_shortcuts() {
+        let (mut app, dir) = app_with_games(1);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+        app.library.set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
+
+        assert!(
+            !app.text_input('f'),
+            "Android text events must not invoke the desktop Favorite shortcut"
+        );
+        assert!(!app.library.is_favorite(app.library.selected_entry().unwrap()));
+        assert_eq!(app.library.page(), library::LibraryPage::Home);
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Touch
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn home_dpad_navigates_rail_and_activates_favorite_and_import() {
         let (mut app, dir) = app_with_games(1);
         app.resize(1000, 600);
