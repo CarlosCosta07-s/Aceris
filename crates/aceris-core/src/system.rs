@@ -18305,7 +18305,8 @@ mod tests {
             .write_memory_bytes(scratch, &[0, 0, 0, 0])
             .unwrap();
         let write_pipe_descriptor = (4 << 14) | (1 << 10) | 2;
-        // An oversized request must be rejected before the pipe sees the data.
+        // Azahar forwards the complete type-1 static buffer; the size word is
+        // diagnostic metadata and does not limit or reject the four-byte buffer.
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
@@ -18314,7 +18315,7 @@ mod tests {
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
-            [0x000D_0040, RESULT_INVALID_ADDRESS]
+            [0x000D_0040, 0]
         );
         let reply = write_tls_ipc_request(
             &mut system,
