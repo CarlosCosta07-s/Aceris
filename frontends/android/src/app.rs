@@ -5966,7 +5966,9 @@ mod tests {
         let (mut horizontal_app, horizontal_dir) = app_with_games(6);
         horizontal_app.resize(1000, 562);
         horizontal_app.screen = Screen::Library;
-        horizontal_app.library.select_page(library::LibraryPage::Homebrew);
+        horizontal_app
+            .library
+            .select_page(library::LibraryPage::Homebrew);
         touch(&mut horizontal_app, 600.0, 400.0);
         touch(&mut horizontal_app, 380.0, 310.0);
         release(&mut horizontal_app);
@@ -5981,7 +5983,9 @@ mod tests {
         let (mut vertical_app, vertical_dir) = app_with_games(6);
         vertical_app.resize(1000, 562);
         vertical_app.screen = Screen::Library;
-        vertical_app.library.select_page(library::LibraryPage::Homebrew);
+        vertical_app
+            .library
+            .select_page(library::LibraryPage::Homebrew);
         touch(&mut vertical_app, 600.0, 400.0);
         touch(&mut vertical_app, 510.0, 180.0);
         release(&mut vertical_app);
