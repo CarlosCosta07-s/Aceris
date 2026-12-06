@@ -5549,6 +5549,7 @@ impl System {
                 Ok(ok)
             }
             0x1F => Ok(vec![0x001F_0080, 0, 0]), // GetHeadphoneStatus: not inserted
+            0x20 => Ok(ok), // ForceHeadphoneOut is intentionally stubbed by Azahar's HLE.
             _ => Ok(self.unimplemented_command(
                 "dsp::DSP",
                 message.header().raw(),
@@ -18371,22 +18372,24 @@ mod tests {
             .unwrap();
         system.ensure_dsp_engine().unwrap();
 
-        let (thread_id, tls, destination) = {
-            let session = system.ncsd_session.as_mut().unwrap();
-            let thread_id = session.current_thread_id().unwrap();
-            let tls = session.current_tls_address().unwrap();
-            let destination = tls + 0x200;
-            session.wait_current_thread_for_ipc().unwrap();
-            (thread_id, tls, destination)
+        let (thread_id, tls) = {
+            let session = system.ncsd_session.as_ref().unwrap();
+            (
+                session.current_thread_id().unwrap(),
+                session.current_tls_address().unwrap(),
+            )
         };
+        let destination = tls + 0x200;
+        write_tls_static_buffer(&mut system, 0, 32, destination);
+        let request = [0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32];
+        let message = IpcMessage::decode(&request).unwrap();
+        assert!(
+            system
+                .dispatch_dsp_request(thread_id, message)
+                .unwrap()
+                .is_empty()
+        );
 
-        system.pending_dsp_pipe_reads.push(PendingDspPipeRead {
-            thread_id,
-            pipe: crate::dsp::AUDIO_PIPE,
-            command: 0x000E_0000,
-            size: 32,
-            destination,
-        });
         assert_eq!(system.ncsd_session.as_ref().unwrap().current_thread_id(), None);
         assert!(!system
             .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
@@ -18409,15 +18412,16 @@ mod tests {
             Some(thread_id)
         );
         assert_eq!(
-            read_tls_ipc_response(
-                &mut system,
-                tls + ARM11_TLS_IPC_BUFFER_OFFSET,
-                3,
-            ),
+            read_tls_ipc_response(&mut system, tls + ARM11_TLS_IPC_BUFFER_OFFSET, 3),
             [0x000E_0080, 0, 32]
         );
         assert_eq!(
-            system.dsp.engine.as_ref().unwrap().pipe_readable(crate::dsp::AUDIO_PIPE),
+            system
+                .dsp
+                .engine
+                .as_ref()
+                .unwrap()
+                .pipe_readable(crate::dsp::AUDIO_PIPE),
             0
         );
         let mut received = [0u8; 32];
@@ -18431,16 +18435,16 @@ mod tests {
 
         // A failed destination write returns an IPC error but does not consume
         // the complete payload from the DSP pipe.
-        let session = system.ncsd_session.as_mut().unwrap();
-        let tls = session.current_tls_address().unwrap();
-        session.wait_current_thread_for_ipc().unwrap();
-        system.pending_dsp_pipe_reads.push(PendingDspPipeRead {
-            thread_id,
-            pipe: crate::dsp::AUDIO_PIPE,
-            command: 0x000E_0000,
-            size: 32,
-            destination: 0xF000_0000,
-        });
+        write_tls_static_buffer(&mut system, 0, 32, 0xF000_0000);
+        let request = [0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32];
+        let message = IpcMessage::decode(&request).unwrap();
+        assert!(
+            system
+                .dispatch_dsp_request(thread_id, message)
+                .unwrap()
+                .is_empty()
+        );
+        let tls = system.ncsd_session.as_ref().unwrap().current_tls_address().unwrap();
         assert!(system
             .dsp
             .engine
@@ -18451,17 +18455,38 @@ mod tests {
             .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
             .unwrap());
         assert_eq!(
-            read_tls_ipc_response(
-                &mut system,
-                tls + ARM11_TLS_IPC_BUFFER_OFFSET,
-                2,
-            ),
+            read_tls_ipc_response(&mut system, tls + ARM11_TLS_IPC_BUFFER_OFFSET, 2),
             [0x000E_0040, RESULT_INVALID_ADDRESS]
         );
         assert_eq!(
-            system.dsp.engine.as_ref().unwrap().pipe_readable(crate::dsp::AUDIO_PIPE),
+            system
+                .dsp
+                .engine
+                .as_ref()
+                .unwrap()
+                .pipe_readable(crate::dsp::AUDIO_PIPE),
             32
         );
+    }
+
+    #[test]
+    fn dsp_force_headphone_out_matches_azahar_stubbed_response() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(15)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0020_0040, 1]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0020_0040, 0]
+        );
+        assert!(system.unhandled_requests().is_empty());
     }
 
     #[test]
