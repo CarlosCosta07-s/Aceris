@@ -5254,7 +5254,9 @@ impl System {
             }
             0x0E | 0x10 => {
                 self.ensure_dsp_engine()?;
-                let (pipe, size) = (param(0), param(2) as usize);
+                // The service parser reads this field as u16 (Azahar's
+                // rp.Pop<u16>()), even though IPC words are 32 bits.
+                let (pipe, size) = (param(0), param(2) as u16 as usize);
                 // ReadPipe/ReadPipeIfPossible use caller TLS static-buffer slot 0.
                 let Some((capacity, address)) = self
                     .ncsd_session
@@ -18400,7 +18402,12 @@ mod tests {
         );
         assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 30);
         write_tls_static_buffer(&mut system, 0, 30, address_buffer);
-        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
+        // The service consumes the requested byte count as a u16, not u32.
+        let reply = write_tls_ipc_request(
+            &mut system,
+            dsp,
+            &[0x0010_00C0, 2, 0, 0x0001_001E],
+        );
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
