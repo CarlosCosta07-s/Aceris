@@ -1492,7 +1492,11 @@ fn take_queue_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
-fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
+fn reset_after_input_queue_change(
+    app: &mut App,
+    pointer_scratch: &mut Vec<Pointer>,
+    gamepads: &mut AndroidGamepadInputs,
+) {
     android_log(
         ANDROID_LOG_INFO,
         "Android input queue changed; releasing transient host input",
@@ -1737,7 +1741,13 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         } else {
             Duration::from_millis(250)
         };
-        poll_looper(wait, &mut app, attached_queue, &mut pointer_scratch, &mut gamepad_inputs);
+        poll_looper(
+            wait,
+            &mut app,
+            attached_queue,
+            &mut pointer_scratch,
+            &mut gamepad_inputs,
+        );
 
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
@@ -1770,6 +1780,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_activity_pause(
                 &mut app,
                 &mut pointer_scratch,
+                &mut gamepad_inputs,
                 &mut gpu_presenter,
                 &mut gpu_window,
                 &mut attempted_gpu_window,
@@ -1840,7 +1851,9 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 ANDROID_LOG_INFO,
                                 "Android gamepad disconnected; releasing held controller input",
                             );
-                            for (keycode, pressed) in gamepad_inputs.remove_devices_not_in(&current) {
+                            for (keycode, pressed) in
+                                gamepad_inputs.remove_devices_not_in(&current)
+                            {
                                 app.gamepad_key(keycode, pressed);
                             }
                             apply_gamepad_axes(&mut app, gamepad_inputs.current_axes());
@@ -2108,7 +2121,13 @@ mod lifecycle_tests {
     }
 }
 
-fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &mut Vec<Pointer>, gamepad_inputs: &mut AndroidGamepadInputs) {
+fn poll_looper(
+    timeout: Duration,
+    app: &mut App,
+    queue: Raw,
+    pointer_scratch: &mut Vec<Pointer>,
+    gamepad_inputs: &mut AndroidGamepadInputs,
+) {
     let mut first = true;
     loop {
         let millis = if first {
@@ -2132,7 +2151,12 @@ fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &m
     }
 }
 
-fn drain_input(queue: Raw, app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepad_inputs: &mut AndroidGamepadInputs) {
+fn drain_input(
+    queue: Raw,
+    app: &mut App,
+    pointer_scratch: &mut Vec<Pointer>,
+    gamepad_inputs: &mut AndroidGamepadInputs,
+) {
     loop {
         let mut event = ptr::null_mut();
         // SAFETY: the queue stays valid while attached on this thread.
@@ -2176,10 +2200,20 @@ struct AndroidGamepadInputs {
 
 impl AndroidGamepadInputs {
     fn key_event(&mut self, device_id: i32, keycode: i32, pressed: bool) -> Option<bool> {
-        let was_held = self.devices.values().any(|device| device.pressed_keys.contains(&keycode));
+        let was_held = self
+            .devices
+            .values()
+            .any(|device| device.pressed_keys.contains(&keycode));
         let device = self.devices.entry(device_id).or_default();
-        if pressed { device.pressed_keys.insert(keycode); } else { device.pressed_keys.remove(&keycode); }
-        let is_held = self.devices.values().any(|device| device.pressed_keys.contains(&keycode));
+        if pressed {
+            device.pressed_keys.insert(keycode);
+        } else {
+            device.pressed_keys.remove(&keycode);
+        }
+        let is_held = self
+            .devices
+            .values()
+            .any(|device| device.pressed_keys.contains(&keycode));
         (was_held != is_held).then_some(is_held)
     }
 
@@ -2192,30 +2226,56 @@ impl AndroidGamepadInputs {
     }
 
     fn current_axes(&self) -> [f32; 4] {
-        let stick = self.devices.iter()
+        let stick = self
+            .devices
+            .iter()
             .filter(|(_, device)| device.axes[0].abs() > 0.001 || device.axes[1].abs() > 0.001)
             .max_by_key(|(_, device)| device.last_activity)
             .map(|(_, device)| [device.axes[0], device.axes[1]])
             .unwrap_or([0.0; 2]);
         // Triggers are independent buttons: combine them across controllers
         // instead of allowing one controller's stick to suppress another's.
-        let left = self.devices.values().map(|device| device.axes[2]).fold(0.0_f32, f32::max);
-        let right = self.devices.values().map(|device| device.axes[3]).fold(0.0_f32, f32::max);
+        let left = self
+            .devices
+            .values()
+            .map(|device| device.axes[2])
+            .fold(0.0_f32, f32::max);
+        let right = self
+            .devices
+            .values()
+            .map(|device| device.axes[3])
+            .fold(0.0_f32, f32::max);
         [stick[0], stick[1], left, right]
     }
 
     fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
-        let Some(removed) = self.devices.remove(&device_id) else { return Vec::new() };
-        removed.pressed_keys.into_iter()
-            .filter(|keycode| !self.devices.values().any(|device| device.pressed_keys.contains(keycode)))
-            .map(|keycode| (keycode, false)).collect()
+        let Some(removed) = self.devices.remove(&device_id) else {
+            return Vec::new();
+        };
+        removed
+            .pressed_keys
+            .into_iter()
+            .filter(|keycode| {
+                !self
+                    .devices
+                    .values()
+                    .any(|device| device.pressed_keys.contains(keycode))
+            })
+            .map(|keycode| (keycode, false))
+            .collect()
     }
 
     fn remove_devices_not_in(&mut self, connected: &[i32]) -> Vec<(i32, bool)> {
-        let removed: Vec<i32> = self.devices.keys().copied()
-            .filter(|id| !connected.contains(id)).collect();
+        let removed: Vec<i32> = self
+            .devices
+            .keys()
+            .copied()
+            .filter(|id| !connected.contains(id))
+            .collect();
         let mut transitions = Vec::new();
-        for id in removed { transitions.extend(self.remove_device(id)); }
+        for id in removed {
+            transitions.extend(self.remove_device(id));
+        }
         transitions
     }
 
@@ -2232,7 +2292,11 @@ fn apply_gamepad_axes(app: &mut App, axes: [f32; 4]) {
 
 /// # Safety
 /// `event` must be a live key event.
-unsafe fn handle_key(event: *mut c_void, app: &mut App, gamepads: &mut AndroidGamepadInputs) -> bool {
+unsafe fn handle_key(
+    event: *mut c_void,
+    app: &mut App,
+    gamepads: &mut AndroidGamepadInputs,
+) -> bool {
     // SAFETY: caller guarantees a key event.
     // `AKeyEvent_getUnicodeChar` is not part of the NDK: referencing it made
     // `libaceris_android.so` fail to load (`dlopen failed: cannot locate symbol`)
@@ -2251,7 +2315,11 @@ unsafe fn handle_key(event: *mut c_void, app: &mut App, gamepads: &mut AndroidGa
     match action {
         KEY_ACTION_DOWN => {
             let mut handled = if gamepad_source {
-                if let Some(pressed) = gamepads.key_event(device_id, code, true) { app.gamepad_key(code, pressed) } else { true }
+                if let Some(pressed) = gamepads.key_event(device_id, code, true) {
+                    app.gamepad_key(code, pressed)
+                } else {
+                    true
+                }
             } else {
                 app.key(code, true)
             };
@@ -2262,7 +2330,11 @@ unsafe fn handle_key(event: *mut c_void, app: &mut App, gamepads: &mut AndroidGa
         }
         KEY_ACTION_UP => {
             if gamepad_source {
-                if let Some(pressed) = gamepads.key_event(device_id, code, false) { app.gamepad_key(code, pressed) } else { true }
+                if let Some(pressed) = gamepads.key_event(device_id, code, false) {
+                    app.gamepad_key(code, pressed)
+                } else {
+                    true
+                }
             } else {
                 app.key(code, false)
             }
@@ -2339,7 +2411,12 @@ fn added_gamepad_devices(previous: &[i32], current: &[i32]) -> Vec<i32> {
 
 /// # Safety
 /// `event` must be a live motion event.
-unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
+unsafe fn handle_motion(
+    event: *mut c_void,
+    app: &mut App,
+    pointers: &mut Vec<Pointer>,
+    gamepads: &mut AndroidGamepadInputs,
+) {
     // SAFETY: caller guarantees a motion event; indices stay below the pointer count.
     let (source, device_id, action, count) = unsafe {
         (
@@ -2370,7 +2447,9 @@ unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Po
                 apply_gamepad_axes(app, axes);
             }
             MOTION_ACTION_CANCEL => {
-                for (keycode, pressed) in gamepads.remove_device(device_id) { app.gamepad_key(keycode, pressed); }
+                for (keycode, pressed) in gamepads.remove_device(device_id) {
+                    app.gamepad_key(keycode, pressed);
+                }
                 apply_gamepad_axes(app, gamepads.current_axes());
             }
             _ => {}
@@ -2717,8 +2796,14 @@ mod gamepad_source_tests {
     #[test]
     fn analog_input_falls_back_when_active_gamepad_disconnects() {
         let mut inputs = AndroidGamepadInputs::default();
-        assert_eq!(inputs.motion_event(10, [0.7, 0.0, 0.0, 0.0]), [0.7, 0.0, 0.0, 0.0]);
-        assert_eq!(inputs.motion_event(11, [0.0, -0.8, 0.0, 0.0]), [0.0, -0.8, 0.0, 0.0]);
+        assert_eq!(
+            inputs.motion_event(10, [0.7, 0.0, 0.0, 0.0]),
+            [0.7, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            inputs.motion_event(11, [0.0, -0.8, 0.0, 0.0]),
+            [0.0, -0.8, 0.0, 0.0]
+        );
         inputs.remove_device(11);
         assert_eq!(inputs.current_axes(), [0.7, 0.0, 0.0, 0.0]);
     }
