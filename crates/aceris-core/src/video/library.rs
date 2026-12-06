@@ -14440,12 +14440,8 @@ mod virtual_control_profile_tests {
         let before = library.render_responsive(1000, 562);
         let selected_before = library.selected;
 
-        let (x, y, width, height) =
-            super::super::console_ui::geometry::focused_card_rect(1, 562.0);
-        library.set_mouse_position(Some((
-            (x + width * 0.5) as i32,
-            (y + height * 0.5) as i32,
-        )));
+        let (x, y, width, height) = super::super::console_ui::geometry::focused_card_rect(1, 562.0);
+        library.set_mouse_position(Some(((x + width * 0.5) as i32, (y + height * 0.5) as i32)));
         let hovered = library.render_responsive(1000, 562);
 
         assert_ne!(before, hovered);
@@ -14466,6 +14462,25 @@ mod virtual_control_profile_tests {
 
         assert_ne!(before, hovered);
         assert_eq!(library.selected, selected_before);
+    }
+
+    #[test]
+    fn collection_keyboard_focus_remains_independent_from_mouse_hover() {
+        let mut library = library(4);
+        library.select_page(LibraryPage::Games);
+        library.home_focus = HomeFocus::Games;
+        library.set_mouse_position(Some((240, 180)));
+
+        library.move_console_collection_horizontal(-1, 562.0);
+        assert_eq!(library.home_focus, HomeFocus::Navigation);
+        assert_eq!(library.home_navigation_selected, 1);
+        assert_eq!(library.selected, 0);
+        assert_eq!(library.mouse_position, Some((240, 180)));
+
+        library.move_console_collection_vertical(1, 562.0);
+        assert_eq!(library.home_navigation_selected, 2);
+        assert_eq!(library.selected, 0);
+        assert_eq!(library.mouse_position, Some((240, 180)));
     }
 
     #[test]
