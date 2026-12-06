@@ -18102,16 +18102,10 @@ mod tests {
                 .unwrap()
                 .create_event_handle(EventResetType::OneShot)
                 .unwrap();
-            let reply = write_tls_ipc_request(
-                system,
-                dsp,
-                &[0x0015_0082, interrupt, channel, 0, event],
-            );
+            let reply =
+                write_tls_ipc_request(system, dsp, &[0x0015_0082, interrupt, channel, 0, event]);
             run_one_ipc_svc(system);
-            assert_eq!(
-                read_tls_ipc_response(system, reply, 2),
-                [0x0015_0040, 0]
-            );
+            assert_eq!(read_tls_ipc_response(system, reply, 2), [0x0015_0040, 0]);
             event
         };
 
@@ -18122,16 +18116,10 @@ mod tests {
                 .unwrap()
                 .write_memory_bytes(scratch, &[command, 0, 0, 0])
                 .unwrap();
-            let reply = write_tls_ipc_request(
-                system,
-                dsp,
-                &[0x000D_0082, 2, 4, descriptor, scratch],
-            );
+            let reply =
+                write_tls_ipc_request(system, dsp, &[0x000D_0082, 2, 4, descriptor, scratch]);
             run_one_ipc_svc(system);
-            assert_eq!(
-                read_tls_ipc_response(system, reply, 2),
-                [0x000D_0040, 0]
-            );
+            assert_eq!(read_tls_ipc_response(system, reply, 2), [0x000D_0040, 0]);
         };
 
         // Audio-pipe command 0 initializes HLE DSP and signals PIPE interrupt 2.
