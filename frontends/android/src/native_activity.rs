@@ -1551,6 +1551,7 @@ fn reset_after_native_window_change(
 fn reset_after_activity_pause(
     app: &mut App,
     pointer_scratch: &mut Vec<Pointer>,
+    gamepads: &mut AndroidGamepadInputs,
     gpu_presenter: &mut Option<AndroidGpuPresenter>,
     gpu_window: &mut Raw,
     attempted_gpu_window: &mut Raw,
@@ -1568,6 +1569,7 @@ fn reset_after_activity_pause(
     *size = (0, 0);
     *cpu_geometry_size = (0, 0);
     pointer_scratch.clear();
+    gamepads.clear();
     app.on_pause();
     *next_frame = Instant::now() + FRAME_INTERVAL;
 }
@@ -1672,6 +1674,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             reset_after_activity_pause(
                 &mut app,
                 &mut pointer_scratch,
+                &mut gamepad_inputs,
                 &mut gpu_presenter,
                 &mut gpu_window,
                 &mut attempted_gpu_window,
@@ -2189,11 +2192,16 @@ impl AndroidGamepadInputs {
     }
 
     fn current_axes(&self) -> [f32; 4] {
-        self.devices.iter()
-            .filter(|(_, device)| device.axes.iter().any(|value| value.abs() > 0.001))
+        let stick = self.devices.iter()
+            .filter(|(_, device)| device.axes[0].abs() > 0.001 || device.axes[1].abs() > 0.001)
             .max_by_key(|(_, device)| device.last_activity)
-            .map(|(_, device)| device.axes)
-            .unwrap_or([0.0; 4])
+            .map(|(_, device)| [device.axes[0], device.axes[1]])
+            .unwrap_or([0.0; 2]);
+        // Triggers are independent buttons: combine them across controllers
+        // instead of allowing one controller's stick to suppress another's.
+        let left = self.devices.values().map(|device| device.axes[2]).fold(0.0_f32, f32::max);
+        let right = self.devices.values().map(|device| device.axes[3]).fold(0.0_f32, f32::max);
+        [stick[0], stick[1], left, right]
     }
 
     fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
