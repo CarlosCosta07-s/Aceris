@@ -14402,6 +14402,25 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn home_card_hover_changes_render_without_changing_game_selection() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Home);
+        let before = library.render_responsive(1000, 562);
+        let selected_before = library.selected;
+
+        let (x, y, width, height) =
+            super::super::console_ui::geometry::focused_card_rect(1, 562.0);
+        library.set_mouse_position(Some((
+            (x + width * 0.5) as i32,
+            (y + height * 0.5) as i32,
+        )));
+        let hovered = library.render_responsive(1000, 562);
+
+        assert_ne!(before, hovered);
+        assert_eq!(library.selected, selected_before);
+    }
+
+    #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
         library.select_page(LibraryPage::Home);
