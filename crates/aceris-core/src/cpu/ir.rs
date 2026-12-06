@@ -268,6 +268,7 @@ impl IrInstruction {
             }
             FastOp::BranchExchange { rm } => IrOperation::BranchExchange { rm },
             FastOp::Vfp => IrOperation::Vfp { word: entry.word },
+            FastOp::Media => IrOperation::Media { word: entry.word },
             FastOp::Generic => IrOperation::A32Fallback(entry),
         };
         Self {
@@ -414,6 +415,8 @@ pub(super) enum IrOperation {
     BranchExchange { rm: u8 },
     /// VFP instruction handed to the shared VFP unit.
     Vfp { word: u32 },
+    /// ARMv6 media instruction handed to the shared executor.
+    Media { word: u32 },
     /// Compatibility node used only for encodings not recognized by the decoder.
     A32Fallback(Entry),
 }
@@ -748,6 +751,7 @@ impl Arm11Core {
                 Ok(StepEvent::Executed)
             }
             IrOperation::Vfp { word } => self.execute_vfp(bus, word),
+            IrOperation::Media { word } => self.execute_media_instruction(word),
             IrOperation::A32Fallback(entry) => self.execute_arm_decoded(bus, entry.word, entry),
         }
     }

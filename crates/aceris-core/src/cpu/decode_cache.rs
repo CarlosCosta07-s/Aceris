@@ -160,6 +160,8 @@ pub(super) enum FastOp {
     BranchExchange { rm: u8 },
     /// VFP (cp10/cp11) instruction executed by the shared VFP unit.
     Vfp,
+    /// ARMv6 media instruction (REV, extend, pack, ...) with no pc operand.
+    Media,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -423,6 +425,11 @@ fn decode(word: u32) -> FastOp {
                     subtract: bit(word, 6),
                     exchange_or_round: bit(word, 5),
                 }
+            } else if (field(word, 27, 24) != 0x7 || field(word, 19, 16) != PC as u32)
+                && field(word, 15, 12) != PC as u32
+                && field(word, 3, 0) != PC as u32
+            {
+                FastOp::Media
             } else {
                 FastOp::Generic
             }
@@ -790,6 +797,7 @@ impl Arm11Core {
             }
             FastOp::Branch => self.branch_with_link(word),
             FastOp::Vfp => return self.execute_vfp(bus, word),
+            FastOp::Media => return self.execute_media_instruction(word),
             FastOp::BranchExchange { rm } => {
                 let target = self.regs[rm as usize];
                 self.branch_exchange(target);

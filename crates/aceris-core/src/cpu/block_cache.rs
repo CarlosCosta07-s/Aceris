@@ -652,6 +652,44 @@ mod tests {
     }
 
     #[test]
+    fn media_instructions_match_precise_interpreter_and_stay_native() {
+        let program = [
+            0xE6BF_1F30u32, // REV r1, r0
+            0xE6BF_2FB0,    // REV16 r2, r0
+            0xE6FF_3FB0,    // REVSH r3, r0
+            0xE6EF_4070,    // UXTB r4, r0
+            0xE6EF_5470,    // UXTB r5, r0, ROR #8
+            0xE6AF_6870,    // SXTB r6, r0, ROR #16
+            0xEA00_0000,    // B +0
+        ];
+        let mut fast_bus = bus();
+        let mut precise_bus = bus();
+        for (index, word) in program.into_iter().enumerate() {
+            let address = 0x100 + index as u32 * 4;
+            fast_bus.memory.write32(address, word).unwrap();
+            precise_bus.memory.write32(address, word).unwrap();
+        }
+        let mut fast_cpu = Arm11Core::new();
+        fast_cpu.regs[super::super::PC] = 0x100;
+        fast_cpu.regs[0] = 0x8123_80F6;
+        let mut precise_cpu = fast_cpu.clone();
+        for _ in 0..program.len() {
+            precise_cpu.step(&mut precise_bus).unwrap();
+        }
+        fast_cpu
+            .run_fast(&mut fast_bus, program.len() as u64)
+            .unwrap();
+        assert_eq!(fast_cpu.regs, precise_cpu.regs);
+        assert_eq!(fast_cpu.regs[1], 0xF680_2381);
+        let block = fast_cpu.block_cache.entries[BlockCache::slot(0x100, fast_cpu.cpsr.mode())]
+            .expect("block retained");
+        assert!((0..block.len()).all(|index| !matches!(
+            block.instruction(index).unwrap().ir.operation,
+            IrOperation::A32Fallback(_)
+        )));
+    }
+
+    #[test]
     fn refuses_writable_or_unidentified_instruction_memory() {
         let mut bus = bus();
         let mut cache = BlockCache::default();

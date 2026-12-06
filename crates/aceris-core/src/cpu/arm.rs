@@ -140,7 +140,7 @@ impl Arm11Core {
     }
 
     /// Executes the ARMv6 scalar media instructions implemented by this core.
-    fn execute_media_instruction(&mut self, word: u32) -> Result<StepEvent> {
+    pub(super) fn execute_media_instruction(&mut self, word: u32) -> Result<StepEvent> {
         if matches!(word & 0x0FF0_0010, 0x0700_0010 | 0x0740_0010 | 0x0750_0010) {
             return self.execute_signed_dsp_multiply_instruction(word);
         }
