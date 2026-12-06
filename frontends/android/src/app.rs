@@ -1914,7 +1914,7 @@ impl App {
             self.library
                 .set_input_method(aceris_core::video::console_ui::InputMethod::Keyboard);
         }
-        if android_keycode == AKEYCODE_BACK {
+        if matches!(android_keycode, AKEYCODE_BACK | AKEYCODE_ESCAPE) {
             if pressed {
                 match self.screen {
                     Screen::Library if self.library.search_is_focused() => {
@@ -2116,6 +2116,9 @@ impl App {
                 },
                 pad::B if self.library.page() == library::LibraryPage::Settings => {
                     self.library.return_settings_focus_to_tabs();
+                }
+                pad::B if self.library.page() != library::LibraryPage::Home => {
+                    self.library.select_page(library::LibraryPage::Home);
                 }
                 _ => {}
             },
@@ -4167,6 +4170,7 @@ mod screenshot_tests {
 }
 
 pub const AKEYCODE_BACK: i32 = 4;
+const AKEYCODE_ESCAPE: i32 = 111;
 const AKEYCODE_ENTER: i32 = 66;
 const AKEYCODE_DEL: i32 = 67;
 const AKEYCODE_BUTTON_L2: i32 = 104;
@@ -5261,6 +5265,14 @@ mod tests {
         assert!(app.key(AKEYCODE_BACK, true));
         assert_eq!(app.library.page(), library::LibraryPage::Home);
         assert!(!app.key(AKEYCODE_BACK, true));
+
+        app.library.select_page(library::LibraryPage::Games);
+        assert!(app.key(AKEYCODE_ESCAPE, true));
+        assert_eq!(app.library.page(), library::LibraryPage::Home);
+
+        app.library.select_page(library::LibraryPage::Games);
+        assert!(app.key(97, true), "gamepad B returns to the library home");
+        assert_eq!(app.library.page(), library::LibraryPage::Home);
 
         fs::remove_dir_all(dir).ok();
     }
