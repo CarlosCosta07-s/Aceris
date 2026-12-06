@@ -801,7 +801,9 @@ fn browse_library(
                     ) == ClickResult::Activated;
                 }
                 window::WindowEvent::FocusLost => library.finish_search(),
-                window::WindowEvent::Game { .. } | window::WindowEvent::Pointer { .. } => {}
+                window::WindowEvent::Game { .. }
+                | window::WindowEvent::Pointer { .. }
+                | window::WindowEvent::MouseMove { .. } => {}
             }
             service_folder_picker_request(library);
             service_custom_wallpaper_picker_request(library, background, background_fps);
