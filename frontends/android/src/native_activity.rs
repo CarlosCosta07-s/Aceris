@@ -2100,7 +2100,7 @@ unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Po
     pointers.clear();
     match action & MOTION_ACTION_MASK {
         MOTION_ACTION_CANCEL => {
-            app.set_pointers(&[]);
+            app.cancel_pointers();
             return;
         }
         // Mouse/stylus hover and wheel events are not touches: treating them
