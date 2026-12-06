@@ -30,9 +30,9 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 
 ## Consulta PPSSPP (otimização de CPU), 2026-12-05
 
-- Repositório: https://github.com/hrydgard/ppsspp, revisão 673d7fb772590b6cc1774823bf7cec3a2bf38544 (clone somente leitura; licença GPLv2+, a confirmar no arquivo LICENSE.TXT do clone).
-- Uso: apenas a estratégia geral (manter formas de instrução quentes no caminho em cache/IR; cache de blocos). Nenhum código copiado; implementação própria em Rust.
-- Resultado medido no Aceris (Cookie Clicker, 400 quadros, release): sem ganho mensurável — ruído de 11,7–16 s entre execuções iguais, tanto com quanto sem a mudança. Fallbacks do cache de blocos A32 seguem ~46% dos lookups; validação é apenas sintética (testes de equivalência contra o interpretador preciso).
+- Repositório: https://github.com/hrydgard/ppsspp, revisão 673d7fb772590b6cc1774823bf7cec3a2bf38544 (clone somente leitura). Licença confirmada em `LICENSE.TXT`: GPL versão 2 ou posterior (mais avisos BSD do PSPSDK).
+- Uso: apenas a estratégia geral (manter formas de instrução quentes no caminho em cache/IR; cache de blocos com bom aproveitamento). Nenhum código copiado; implementação própria em Rust.
+- Resultados medidos no Aceris (Cookie Clicker, 400 quadros, release, máquina com ruído de vários segundos entre execuções iguais): fallbacks do cache de blocos A32 de ~65,9M (cache de 256 entradas) para ~4,8M após cache de 4096 entradas, BX Rm, VFP e mídia ARMv6; tempo de ~13,5 s para ~9,0 s. Ainda não é tempo real. Validação apenas sintética (testes de equivalência contra o interpretador preciso); nenhum jogo comercial foi usado.
 
 ## ptm:gets / ptm:play (2026-12-05)
 
