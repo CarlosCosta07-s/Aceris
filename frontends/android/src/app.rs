@@ -3701,7 +3701,7 @@ impl App {
                 } else if !moved_during_gesture {
                     match self
                         .library
-                        .click_responsive(up_x, up_y, self.width, self.height)
+.click_responsive_touch(up_x, up_y, self.width, self.height)
                     {
                         // On touch devices, one deliberate tap should launch a game.
                         // Desktop keeps the familiar select-then-Enter/double-click flow.
