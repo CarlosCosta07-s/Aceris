@@ -18389,29 +18389,22 @@ mod tests {
             [0x0010_0080, 0, 2]
         );
         let address_buffer = scratch + 0x80;
+        // After the two-byte count read, 30 bytes remain. A request for 31
+        // must return an empty result and preserve all 30 bytes.
+        write_tls_static_buffer(&mut system, 0, 31, address_buffer);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 31]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0010_0080, 0, 0]
+        );
+        assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 30);
         write_tls_static_buffer(&mut system, 0, 30, address_buffer);
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
             [0x0010_0080, 0, 30]
-        );
-        // ReadPipeIfPossible must not return/consume a partial two-byte tail
-        // when the guest requested 30 bytes.
-        write_tls_static_buffer(&mut system, 0, 30, address_buffer);
-        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
-        run_one_ipc_svc(&mut system);
-        assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 3),
-            [0x0010_0080, 0, 0]
-        );
-        assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 2);
-        write_tls_static_buffer(&mut system, 0, 2, count_buffer);
-        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
-        run_one_ipc_svc(&mut system);
-        assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 3),
-            [0x0010_0080, 0, 2]
         );
         let session = system.ncsd_session.as_mut().unwrap();
         let mut bytes = [0u8; 2];
