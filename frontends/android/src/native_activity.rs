@@ -212,6 +212,7 @@ struct Shared {
     queue_generation: u64,
     resumed: bool,
     pause_generation: u64,
+    focus_loss_generation: u64,
     destroyed: bool,
     looper: Raw,
 }
@@ -950,6 +951,7 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(
         let callbacks = &mut *(*activity).callbacks;
         callbacks.on_resume = Some(on_resume);
         callbacks.on_pause = Some(on_pause);
+        callbacks.on_window_focus_changed = Some(on_window_focus_changed);
         callbacks.on_destroy = Some(on_destroy);
         callbacks.on_native_window_created = Some(on_window_created);
         callbacks.on_native_window_destroyed = Some(on_window_destroyed);
@@ -1085,6 +1087,17 @@ unsafe extern "C" fn on_pause(_activity: *mut NativeActivity) {
         shared.resumed = false;
         shared.pause_generation = shared.pause_generation.wrapping_add(1);
     });
+}
+
+unsafe extern "C" fn on_window_focus_changed(
+    _activity: *mut NativeActivity,
+    has_focus: c_int,
+) {
+    if has_focus == 0 {
+        update_shared(|shared| {
+            shared.focus_loss_generation = shared.focus_loss_generation.wrapping_add(1);
+        });
+    }
 }
 
 unsafe extern "C" fn on_destroy(activity: *mut NativeActivity) {
@@ -1376,6 +1389,14 @@ fn take_pause_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
+fn take_focus_loss_generation_change(observed: &mut u64, current: u64) -> bool {
+    if *observed == current {
+        return false;
+    }
+    *observed = current;
+    true
+}
+
 fn take_window_generation_change(observed: &mut u64, current: u64) -> bool {
     if *observed == current {
         return false;
@@ -1396,6 +1417,15 @@ fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Point
     android_log(
         ANDROID_LOG_INFO,
         "Android input queue changed; releasing transient host input",
+    );
+    pointer_scratch.clear();
+    app.on_pause();
+}
+
+fn reset_after_window_focus_loss(app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
+    android_log(
+        ANDROID_LOG_INFO,
+        "Android window lost focus; releasing transient host input",
     );
     pointer_scratch.clear();
     app.on_pause();
@@ -1514,6 +1544,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut storage_checked_resumed = false;
     let mut last_storage_check = Instant::now();
     let mut observed_pause_generation = 0u64;
+    let mut observed_focus_loss_generation = 0u64;
     let mut observed_window_generation = 0u64;
     let mut observed_queue_generation = 0u64;
 
@@ -1524,6 +1555,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             resumed,
             destroyed,
             pause_generation,
+            focus_loss_generation,
             window_generation,
             queue_generation,
         ) = {
@@ -1534,6 +1566,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
+                shared.focus_loss_generation,
                 shared.window_generation,
                 shared.queue_generation,
             )
@@ -1556,6 +1589,18 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 &mut cpu_geometry_size,
                 &mut next_frame,
             );
+        }
+        if take_focus_loss_generation_change(
+            &mut observed_focus_loss_generation,
+            focus_loss_generation,
+        ) {
+            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
+        }
+        if take_focus_loss_generation_change(
+            &mut observed_focus_loss_generation,
+            focus_loss_generation,
+        ) {
+            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
         }
         if take_window_generation_change(&mut observed_window_generation, window_generation) {
             reset_after_native_window_change(
@@ -1610,13 +1655,22 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         // Looper polling can process a pause callback. Refresh the shared
         // lifecycle state before audio or rendering so this iteration cannot
         // present another frame using the pre-poll Activity state.
-        let (window, resumed, destroyed, pause_generation, window_generation, queue_generation) = {
+        let (
+            window,
+            resumed,
+            destroyed,
+            pause_generation,
+            focus_loss_generation,
+            window_generation,
+            queue_generation,
+        ) = {
             let shared = lock(&host.shared);
             (
                 shared.window,
                 shared.resumed,
                 shared.destroyed,
                 shared.pause_generation,
+                shared.focus_loss_generation,
                 shared.window_generation,
                 shared.queue_generation,
             )
@@ -1893,6 +1947,19 @@ mod lifecycle_tests {
             &mut observed,
             shared.window_generation
         ));
+    }
+
+    #[test]
+    fn focus_loss_generation_detects_loss_even_when_focus_returns_before_poll_returns() {
+        let mut observed = 0;
+        let mut current = 0;
+
+        assert!(!take_focus_loss_generation_change(&mut observed, current));
+        current = current.wrapping_add(1);
+        // The window may regain focus before the app thread polls shared state;
+        // the generation still guarantees that held input is released.
+        assert!(take_focus_loss_generation_change(&mut observed, current));
+        assert!(!take_focus_loss_generation_change(&mut observed, current));
     }
 
     #[test]
