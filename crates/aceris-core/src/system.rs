@@ -18028,7 +18028,10 @@ mod tests {
         );
         run_one_ipc_svc(&mut system);
         let response = read_tls_ipc_response(&mut system, reply, 5);
-        assert_eq!(&response[..3], &[0x0011_0082, RESULT_DSP_INVALID_COMPONENT, 0]);
+        assert_eq!(
+            &response[..3],
+            &[0x0011_0082, RESULT_DSP_INVALID_COMPONENT, 0]
+        );
         assert!(!system.dsp.component_loaded);
 
         let engine = system.dsp.engine.as_ref().unwrap();
