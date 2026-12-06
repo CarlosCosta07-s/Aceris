@@ -42,6 +42,13 @@ const GAMEPAD_HOME_NAV_RIGHT: u8 = 1 << 3;
 const MAX_FOLDER_PICKER_DIRECTORIES: usize = 1024;
 const MAX_FOLDER_PICKER_ENTRIES: usize = 8192;
 
+/// Minimum finger travel, expressed in surface pixels, before a tap becomes a drag.
+/// The logical launcher width is 400 units in portrait and 1000 in landscape.
+fn touch_drag_slop(width: u32, height: u32) -> i32 {
+    let logical_width = if height >= width { 400.0 } else { 1000.0 };
+    (width as f32 / logical_width * 8.0).round().max(12.0) as i32
+}
+
 /// Converts a physical stick position to one console-style navigation direction.
 fn gamepad_home_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
     const THRESHOLD: f32 = 0.60;
@@ -3622,7 +3629,7 @@ impl App {
                 // A mostly horizontal swipe scrolls shelves and grids sideways
                 // instead of counting as a tap on the card under the finger.
                 let horizontal = up_x - down_x;
-                let slop = (self.width as i32 / 40).max(16);
+                let slop = touch_drag_slop(self.width, self.height);
                 if horizontal.abs() >= slop && horizontal.abs() > dragged.abs() {
                     let card_step = (self.width as i32 / 5).max(1);
                     let mut steps = -((horizontal as f32 / card_step as f32).round() as i32);
@@ -3640,7 +3647,7 @@ impl App {
                 let row_height = (self.width as f32 / logical_width * logical_row_height)
                     .round()
                     .max(12.0) as i32;
-                if dragged.abs() >= (self.height as i32 / 80).max(12) {
+                if dragged.abs() >= slop {
                     let mut rows = -(dragged as f32 / row_height as f32).round() as i32;
                     if rows == 0 {
                         rows = -dragged.signum();
@@ -3852,7 +3859,7 @@ impl App {
             let end_x = end_x.round() as i32;
             let end_y = end_y.round() as i32;
             let dragged_y = end_y - start_y;
-            let drag_threshold = (self.height as i32 / 80).max(12);
+            let drag_threshold = touch_drag_slop(self.width, self.height);
             if dragged_y.abs() >= drag_threshold {
                 let row_height = folder_picker_layout(self.width, self.height)
                     .map_or(28, |layout| layout.row_height) as f32;
@@ -4690,6 +4697,14 @@ mod tests {
             "aceris-{prefix}-{}-{sequence}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn touch_drag_slop_scales_with_portrait_and_landscape_surface_width() {
+        assert_eq!(touch_drag_slop(400, 800), 12);
+        assert_eq!(touch_drag_slop(1080, 2400), 22);
+        assert_eq!(touch_drag_slop(1000, 562), 12);
+        assert_eq!(touch_drag_slop(2400, 1080), 19);
     }
 
     #[test]
