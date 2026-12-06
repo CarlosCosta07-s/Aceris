@@ -2124,12 +2124,12 @@ fn poll_looper(timeout: Duration, app: &mut App, queue: Raw, pointer_scratch: &m
             break;
         }
         if result == LOOPER_ID_INPUT && !queue.is_null() {
-            drain_input(queue, app, pointer_scratch);
+            drain_input(queue, app, pointer_scratch, &mut gamepad_inputs);
         }
     }
 }
 
-fn drain_input(queue: Raw, app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
+fn drain_input(queue: Raw, app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepad_inputs: &mut AndroidGamepadInputs) {
     loop {
         let mut event = ptr::null_mut();
         // SAFETY: the queue stays valid while attached on this thread.
