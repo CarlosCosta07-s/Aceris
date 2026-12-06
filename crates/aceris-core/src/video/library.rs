@@ -5015,16 +5015,48 @@ impl Library {
                     let (rx, ry, rw, rh) = rect;
                     let t = 2.0;
                     responsive_fill(
-                        frame, width as usize, height as usize, rx, ry, rw, t, scale, color,
+                        frame,
+                        width as usize,
+                        height as usize,
+                        rx,
+                        ry,
+                        rw,
+                        t,
+                        scale,
+                        color,
                     );
                     responsive_fill(
-                        frame, width as usize, height as usize, rx, ry + rh - t, rw, t, scale, color,
+                        frame,
+                        width as usize,
+                        height as usize,
+                        rx,
+                        ry + rh - t,
+                        rw,
+                        t,
+                        scale,
+                        color,
                     );
                     responsive_fill(
-                        frame, width as usize, height as usize, rx, ry, t, rh, scale, color,
+                        frame,
+                        width as usize,
+                        height as usize,
+                        rx,
+                        ry,
+                        t,
+                        rh,
+                        scale,
+                        color,
                     );
                     responsive_fill(
-                        frame, width as usize, height as usize, rx + rw - t, ry, t, rh, scale, color,
+                        frame,
+                        width as usize,
+                        height as usize,
+                        rx + rw - t,
+                        ry,
+                        t,
+                        rh,
+                        scale,
+                        color,
                     );
                 };
 
@@ -5139,10 +5171,14 @@ impl Library {
                     LibraryPage::Settings => {
                         use super::console_ui::settings_geometry as g;
                         if x < ui::home::SIDEBAR_WIDTH {
-                            if let Some(slot) = super::console_ui::geometry::rail_item_at(y, logical_height)
-                                .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
+                            if let Some(slot) =
+                                super::console_ui::geometry::rail_item_at(y, logical_height)
+                                    .filter(|slot| *slot < ui::home::SIDEBAR_ITEM_COUNT)
                             {
-                                let cy = super::console_ui::geometry::rail_item_center_y(slot, logical_height);
+                                let cy = super::console_ui::geometry::rail_item_center_y(
+                                    slot,
+                                    logical_height,
+                                );
                                 outline((10.0, cy - 22.0, 56.0, 44.0));
                             }
                         } else if let Some(index) = g::tab_at(x, y, SettingsSection::ALL.len()) {
