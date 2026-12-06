@@ -13,8 +13,8 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
-    governor::{FrameObservation, HostHints, PerformanceGovernor},
     cheat_store::CheatStore,
+    governor::{FrameObservation, HostHints, PerformanceGovernor},
     loaded_image::{LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config},
     loader::crypto_config::UserCryptoConfig,
     video::{
@@ -701,9 +701,7 @@ fn browse_library(
                         // Keep the library open and return focus to the category row.
                     } else if library.search_is_focused() {
                         library.cancel_text_entry();
-                    } else if library.page()
-                        != aceris_core::video::library::LibraryPage::Home
-                    {
+                    } else if library.page() != aceris_core::video::library::LibraryPage::Home {
                         library.select_page(aceris_core::video::library::LibraryPage::Home);
                     } else {
                         return Ok(None);
@@ -801,10 +799,7 @@ fn browse_library(
                     ) == ClickResult::Activated;
                 }
                 window::WindowEvent::MouseMove { x, y } => {
-                    library.set_mouse_position(Some((
-                        x / scale as i32,
-                        y / scale as i32,
-                    )));
+                    library.set_mouse_position(Some((x / scale as i32, y / scale as i32)));
                 }
                 window::WindowEvent::FocusLost => {
                     library.finish_search();
