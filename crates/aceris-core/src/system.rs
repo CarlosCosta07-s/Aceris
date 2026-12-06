@@ -18124,7 +18124,10 @@ mod tests {
                 .unwrap()
                 .read_memory_bytes(scratch, &mut after)
                 .unwrap();
-            assert_eq!(after, original, "DSP IPC normalization must not mutate guest memory");
+            assert_eq!(
+                after, original,
+                "DSP IPC normalization must not mutate guest memory"
+            );
         };
 
         // Audio-pipe command 0 initializes HLE DSP and signals PIPE interrupt 2.
