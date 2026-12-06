@@ -77,4 +77,31 @@ fn main() {
         );
         save(&dir, &format!("quick_menu_{w}x{h}.png"), w, h, &frame);
     }
+    // Other in-game overlays, over a game-like frame.
+    {
+        use aceris_core::video::quick_menu as qm;
+        let fmt = qm::PixelFormat::Rgba8;
+        let gradient = |w: usize, h: usize| {
+            let mut frame = vec![0u8; w * h * 4];
+            for (i, px) in frame.chunks_exact_mut(4).enumerate() {
+                let (x, y) = (i % w, i / w);
+                px.copy_from_slice(&[(40 + x * 60 / w) as u8, (70 + y * 60 / h) as u8, 120, 255]);
+            }
+            frame
+        };
+        for (w, h) in [(800usize, 480usize), (400, 800)] {
+            let mut f = gradient(w, h);
+            qm::render_confirmation_overlay(&mut f, w as u32, h as u32, fmt, qm::ConfirmationAction::Restart, 1);
+            save(&dir, &format!("confirm_{w}x{h}.png"), w, h, &f);
+            let mut f = gradient(w, h);
+            qm::render_prompt_overlay(&mut f, w as u32, h as u32, fmt, "ACESSO AOS ARQUIVOS", ["Libere o acesso", "para achar jogos."], ["DEPOIS", "PERMITIR"], 1);
+            save(&dir, &format!("prompt_{w}x{h}.png"), w, h, &f);
+            let mut f = gradient(w, h);
+            qm::render_diagnostics_overlay(&mut f, w as u32, h as u32, fmt, 0x0010_2A40, 3, Some("srv:ac cmd 0x0005"), Some("60 FPS  12.1 ms"));
+            save(&dir, &format!("diag_{w}x{h}.png"), w, h, &f);
+            let mut f = gradient(w, h);
+            qm::render_control_editor_hint(&mut f, w as u32, h as u32, fmt);
+            save(&dir, &format!("editor_hint_{w}x{h}.png"), w, h, &f);
+        }
+    }
 }

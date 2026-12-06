@@ -1002,6 +1002,21 @@ pub fn capital_ink_extent(scale: usize) -> (usize, usize) {
     extent
 }
 
+/// Sentence case for text that arrives SHOUTING (all letters uppercase), so
+/// overlays follow the launcher's normal-case style. Mixed-case text is kept.
+pub fn display_case(text: &str) -> String {
+    let mut letters = text.chars().filter(|c| c.is_alphabetic()).peekable();
+    if letters.peek().is_none() || !letters.all(|c| c.is_uppercase()) {
+        return text.to_string();
+    }
+    let lower = text.to_lowercase();
+    let mut chars = lower.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// Draw `y` that vertically centers capital-height text inside a box.
 pub fn centered_text_y(box_y: usize, box_height: usize, scale: usize) -> usize {
     let (top, height) = capital_ink_extent(scale);

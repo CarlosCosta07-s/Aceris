@@ -923,25 +923,12 @@ struct FolderPickerPalette {
     button: u32,
     border: u32,
     accent: u32,
+    /// Touch hides controller-button hints and explains gestures instead.
+    touch: bool,
 }
 
-/// Turns the all-caps notices used by the picker logic into sentence case for
-/// display, leaving mixed-case text (folder names, paths) untouched.
 fn folder_picker_display_case(text: &str) -> String {
-    let has_letters = text.chars().any(char::is_alphabetic);
-    let all_upper = text
-        .chars()
-        .filter(|c| c.is_alphabetic())
-        .all(|c| c.is_uppercase());
-    if !(has_letters && all_upper) {
-        return text.to_string();
-    }
-    let lower = text.to_lowercase();
-    let mut chars = lower.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+    font::display_case(text)
 }
 
 /// Largest font size from `base` down to `base * 0.75` whose text fits.
@@ -1116,6 +1103,17 @@ fn render_folder_picker_overlay(
             "D-pad navegar  ·  A abrir  ·  Start aplicar  ·  B voltar",
             "Aplicar papel de parede",
         ),
+    };
+    let footer = if palette.touch {
+        if english {
+            "Tap a folder to open it  ·  Drag to scroll"
+        } else if spanish {
+            "Toque una carpeta para abrirla  ·  Arrastre para desplazar"
+        } else {
+            "Toque numa pasta para abrir  ·  Arraste para rolar"
+        }
+    } else {
+        footer
     };
     let (local_label, parent_label, cancel_label) = if english {
         ("Location", "Up", "Cancel")
@@ -1309,23 +1307,28 @@ fn render_folder_picker_overlay(
         );
         canvas.rect(x, y, bw, bh, 14.0, palette.card, 0.92);
         canvas.ring(x, y, bw, bh, 14.0, 1.0, palette.border, 0.7);
-        let badge_r = 10.0;
-        let badge_cx = x + 12.0 + badge_r;
-        canvas.circle(badge_cx, y + bh / 2.0, badge_r, palette.selected, 1.0);
-        let badge_size = 12.0;
-        let badge_w = Canvas::measure(badge_size, Weight::Bold, letter);
-        folder_picker_text_in(
-            &mut canvas,
-            rect,
-            badge_cx - badge_w / 2.0,
-            badge_r * 2.0,
-            badge_size,
-            Weight::Bold,
-            brand::TEXT,
-            letter,
-            false,
-        );
-        let text_x = badge_cx + badge_r + 8.0;
+        let mut text_x = x + 14.0;
+        if palette.touch {
+            // Controller key badges mean nothing on a touch screen.
+        } else {
+            let badge_r = 10.0;
+            let badge_cx = x + 12.0 + badge_r;
+            canvas.circle(badge_cx, y + bh / 2.0, badge_r, palette.selected, 1.0);
+            let badge_size = 12.0;
+            let badge_w = Canvas::measure(badge_size, Weight::Bold, letter);
+            folder_picker_text_in(
+                &mut canvas,
+                rect,
+                badge_cx - badge_w / 2.0,
+                badge_r * 2.0,
+                badge_size,
+                Weight::Bold,
+                brand::TEXT,
+                letter,
+                false,
+            );
+            text_x = badge_cx + badge_r + 8.0;
+        }
         folder_picker_text_in(
             &mut canvas,
             rect,
@@ -2744,6 +2747,8 @@ impl App {
                             button: self.library.themed_color(brand::SURFACE_BUTTON),
                             border: self.library.themed_color(brand::BORDER),
                             accent: self.library.ui_accent_color(),
+                            touch: self.library.input_method()
+                                == aceris_core::video::console_ui::InputMethod::Touch,
                         },
                     );
                 }

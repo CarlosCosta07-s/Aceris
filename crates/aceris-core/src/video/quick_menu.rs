@@ -178,10 +178,13 @@ fn confirmation_geometry(width: u32, height: u32) -> Option<ConfirmationGeometry
     let base = geometry(width, height, ACTION_COUNT)?;
     let scale = base.scale;
     let horizontal_padding = 12 * scale;
-    let row_height = 28 * scale;
-    let row_gap = 4 * scale;
+    // Roomier (touch-friendly) buttons when the panel can hold them next to
+    // the title and two body lines.
+    let roomy = base.panel.height >= (2 * 36 + 6 + 12 + 84) * scale;
+    let row_height = if roomy { 36 * scale } else { 28 * scale };
+    let row_gap = if roomy { 6 * scale } else { 4 * scale };
     let total_rows_height = row_height * 2 + row_gap;
-    let bottom_padding = 10 * scale;
+    let bottom_padding = if roomy { 12 * scale } else { 10 * scale };
     if total_rows_height + bottom_padding >= base.panel.height {
         return None;
     }
@@ -491,7 +494,7 @@ pub fn render_diagnostics_overlay(
             .unwrap_or_else(|| "METRICAS DESLIGADAS".to_owned())
     ));
 
-    let panel_height = (18 + lines.len() * 10) * scale;
+    let panel_height = (24 + lines.len() * 11) * scale;
     let panel = Rect {
         x: margin,
         y: margin,
@@ -532,7 +535,7 @@ pub fn render_diagnostics_overlay(
         width as usize,
         height as usize,
         panel.x + 10 * scale,
-        panel.y + 6 * scale,
+        panel.y + 3 * scale,
         scale,
         "ACERIS | DIAGNOSTICO",
         brand::rgb(brand::TEXT),
@@ -544,7 +547,7 @@ pub fn render_diagnostics_overlay(
             width as usize,
             height as usize,
             panel.x + 10 * scale,
-            panel.y + (18 + index * 10) * scale,
+            panel.y + (14 + index * 11) * scale,
             scale,
             line,
             brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -639,39 +642,36 @@ pub fn render_prompt_overlay(
     draw_panel_chrome(frame, width as usize, geometry.panel, scale, format);
 
     let text_x = geometry.panel.x + 18 * scale;
+    let title = font::display_case(title);
+    let body_scale = (scale * 3 / 2).max(2);
+    let title_y = font::centered_text_y(geometry.panel.y + 9 * scale, 30 * scale, text_scale);
     draw_text_for_format(
         frame,
         width as usize,
         height as usize,
         text_x,
-        geometry.panel.y + 12 * scale,
+        title_y,
         text_scale,
-        title,
+        &title,
         brand::rgb(brand::TEXT),
         format,
     );
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        text_x,
-        geometry.panel.y + 42 * scale,
-        text_scale,
-        lines[0],
-        brand::rgb(brand::TEXT),
-        format,
-    );
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        text_x,
-        geometry.panel.y + 58 * scale,
-        text_scale,
-        lines[1],
-        brand::rgb(brand::TEXT),
-        format,
-    );
+    // Body lines sit below the title with a line pitch that clears descenders.
+    let (body_ink_top, _) = font::capital_ink_extent(body_scale);
+    for (index, line) in lines.iter().enumerate() {
+        let ink_top = geometry.panel.y + 44 * scale + index * 12 * body_scale;
+        draw_text_for_format(
+            frame,
+            width as usize,
+            height as usize,
+            text_x,
+            ink_top.saturating_sub(body_ink_top),
+            body_scale,
+            line,
+            brand::rgb(brand::TEXT_MUTED),
+            format,
+        );
+    }
 
     for (index, row) in geometry.rows.iter().enumerate() {
         let is_selected = index == selected.min(1);
@@ -693,19 +693,20 @@ pub fn render_prompt_overlay(
                 frame,
                 width as usize,
                 Rect {
-                    x: row.x,
-                    y: row.y,
+                    x: row.x + 3 * scale,
+                    y: row.y + 7 * scale.min(row.height / 4),
                     width: (3 * scale).min(row.width),
-                    height: row.height,
+                    height: row.height.saturating_sub(14 * scale.min(row.height / 4)),
                 },
                 brand::rgb(brand::ACCENT_RED_LIGHT),
                 255,
                 format,
             );
         }
-        let label_width = font::measure_text(labels[index], text_scale);
+        let label = font::display_case(labels[index]);
+        let label_width = font::measure_text(&label, text_scale);
         let text_x = row.x + row.width.saturating_sub(label_width) / 2;
-        let text_y = row.y + (row.height.saturating_sub(7 * text_scale)) / 2;
+        let text_y = font::centered_text_y(row.y, row.height, text_scale);
         draw_text_for_format(
             frame,
             width as usize,
@@ -713,7 +714,7 @@ pub fn render_prompt_overlay(
             text_x,
             text_y,
             text_scale,
-            labels[index],
+            &label,
             brand::rgb(brand::TEXT),
             format,
         );
