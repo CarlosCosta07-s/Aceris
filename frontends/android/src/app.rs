@@ -6692,6 +6692,16 @@ mod tests {
     }
 
     #[test]
+    fn folder_picker_keeps_touch_targets_large_on_small_portrait_surfaces() {
+        let layout = folder_picker_layout(320, 720).unwrap();
+        assert!(layout.parent.height >= 44);
+        assert!(layout.shortcut_root.height >= 40);
+        assert!(layout.row_height >= 44);
+        assert!(layout.use_current.height >= 44);
+        assert!(layout.cancel.height >= 44);
+    }
+
+    #[test]
     fn folder_picker_shortcut_buttons_are_touch_targets() {
         let directory = unique_temp_dir("folder-picker-shortcut-hit-test");
         fs::create_dir_all(&directory).unwrap();
