@@ -5806,7 +5806,8 @@ mod tests {
         app.screen = Screen::Library;
         app.library.select_page(library::LibraryPage::Settings);
         app.library.activate_settings_selection(1000, 562);
-        app.library.set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
+        app.library
+            .set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
 
         assert!(app.key(AKEYCODE_BACK, true));
         assert_eq!(
