@@ -5805,18 +5805,27 @@ mod tests {
         let (mut app, dir) = app_with_games(1);
         app.screen = Screen::Library;
         app.library.select_page(library::LibraryPage::Settings);
-        app.library.set_input_method(
-            aceris_core::video::console_ui::InputMethod::Touch,
-        );
+        app.library.activate_settings_selection(1000, 562);
+        app.library.set_input_method(aceris_core::video::console_ui::InputMethod::Touch);
 
         assert!(app.key(AKEYCODE_BACK, true));
-        assert!(!app.library.search_is_focused());
+        assert_eq!(
+            app.library.page(),
+            library::LibraryPage::Settings,
+            "the first Back returns focus from settings controls to categories"
+        );
         assert_eq!(
             app.library.input_method(),
             aceris_core::video::console_ui::InputMethod::Touch,
             "Android system Back must not switch touch navigation to desktop keyboard hints"
         );
 
+        assert!(app.key(AKEYCODE_BACK, true));
+        assert_eq!(app.library.page(), library::LibraryPage::Home);
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Touch,
+        );
         fs::remove_dir_all(dir).ok();
     }
 
