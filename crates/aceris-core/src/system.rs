@@ -18448,12 +18448,6 @@ mod tests {
             &[0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32],
         );
         run_one_ipc_svc(&mut system);
-        let tls = system
-            .ncsd_session
-            .as_ref()
-            .unwrap()
-            .current_tls_address()
-            .unwrap();
         assert!(
             system
                 .dsp
