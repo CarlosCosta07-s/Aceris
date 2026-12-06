@@ -227,11 +227,7 @@ impl Arm11Core {
                 Ok(StepEvent::Executed)
             }
             ThumbFastOp::AluRegister { operation, rs, rd } => {
-                self.thumb_alu_decoded(
-                    u32::from(operation),
-                    usize::from(rd),
-                    usize::from(rs),
-                );
+                self.thumb_alu_decoded(u32::from(operation), usize::from(rd), usize::from(rs));
                 Ok(StepEvent::Executed)
             }
         }
