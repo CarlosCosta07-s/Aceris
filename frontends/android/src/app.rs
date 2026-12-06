@@ -5838,13 +5838,8 @@ mod tests {
         app.library.select_page(library::LibraryPage::Home);
 
         // Android remains landscape: tap the second visible home shelf card.
-        let (x, y, width, height) =
-            aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
-        touch(
-            &mut app,
-            x + width * 0.5,
-            y + height * 0.5,
-        );
+        let (x, y, width, height) = aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
+        touch(&mut app, x + width * 0.5, y + height * 0.5);
         release(&mut app);
 
         assert!(matches!(app.screen(), Screen::Library));
