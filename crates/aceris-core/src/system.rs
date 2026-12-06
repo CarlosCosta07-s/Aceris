@@ -18419,19 +18419,29 @@ mod tests {
         );
         assert_eq!(system.pending_dsp_pipe_reads.len(), 1);
 
-        // Starting the audio pipe publishes the 32-byte ndsp address table.
-        assert!(
+        // A WriteProcessPipe service request starts the DSP and publishes
+        // the 32-byte ndsp address table while the original caller is asleep.
+        let write_pipe_source = tls + 0x300;
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .write_memory_bytes(write_pipe_source, &[0, 0, 0, 0])
+            .unwrap();
+        let write_pipe_descriptor = (4 << 14) | (1 << 10) | 2;
+        let write_pipe_request = [
+            0x000D_0082,
+            crate::dsp::AUDIO_PIPE,
+            4,
+            write_pipe_descriptor,
+            write_pipe_source,
+        ];
+        let write_pipe_message = IpcMessage::decode(&write_pipe_request).unwrap();
+        assert_eq!(
             system
-                .dsp
-                .engine
-                .as_mut()
-                .unwrap()
-                .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0])
-        );
-        assert!(
-            system
-                .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
-                .unwrap()
+                .dispatch_dsp_request(thread_id, write_pipe_message)
+                .unwrap(),
+            [0x000D_0040, 0]
         );
         assert!(system.pending_dsp_pipe_reads.is_empty());
         assert_eq!(
@@ -18469,18 +18479,12 @@ mod tests {
             &[0x000E_00C0, crate::dsp::AUDIO_PIPE, 0, 32],
         );
         run_one_ipc_svc(&mut system);
-        assert!(
+        let write_pipe_message = IpcMessage::decode(&write_pipe_request).unwrap();
+        assert_eq!(
             system
-                .dsp
-                .engine
-                .as_mut()
-                .unwrap()
-                .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0])
-        );
-        assert!(
-            system
-                .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
-                .unwrap()
+                .dispatch_dsp_request(thread_id, write_pipe_message)
+                .unwrap(),
+            [0x000D_0040, 0]
         );
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
