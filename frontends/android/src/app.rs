@@ -1987,6 +1987,18 @@ impl App {
         true
     }
 
+    /// Cancels the active pointer stream without interpreting it as a tap.
+    ///
+    /// Android sends ACTION_CANCEL when the system interrupts a gesture (for
+    /// example, when a system overlay takes ownership of the touch stream).
+    /// Releasing through set_pointers([]) would otherwise complete a pending
+    /// launcher tap. Gameplay still receives the normal touch-end transition.
+    pub fn cancel_pointers(&mut self) {
+        self.library_tap = None;
+        self.folder_picker_tap = None;
+        self.set_pointers(&[]);
+    }
+
     /// Replaces the set of touching pointers (multi-touch aware).
     pub fn set_pointers(&mut self, pointers: &[Pointer]) {
         // Launcher taps are completed on release. If a second finger joins,
@@ -4678,6 +4690,36 @@ mod tests {
             "aceris-{prefix}-{}-{sequence}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn cancelled_library_gesture_does_not_activate_pending_tap() {
+        let (mut app, dir) = app_with_games(1);
+        finish_intro_now(&mut app);
+
+        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        assert!(app.library_tap.is_some());
+        app.cancel_pointers();
+
+        assert!(app.library_tap.is_none());
+        assert!(app.pointers.is_empty());
+        assert_eq!(*app.screen(), Screen::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_folder_picker_gesture_does_not_activate_pending_tap() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::FolderPicker;
+
+        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        assert!(app.folder_picker_tap.is_some());
+        app.cancel_pointers();
+
+        assert!(app.folder_picker_tap.is_none());
+        assert!(app.pointers.is_empty());
+        assert_eq!(*app.screen(), Screen::FolderPicker);
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
