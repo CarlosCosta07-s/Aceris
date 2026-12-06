@@ -1502,15 +1502,15 @@ fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Point
     app.on_pause();
 }
 
-fn reset_after_window_focus_loss(app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
+fn reset_after_window_focus_loss(
+    app: &mut App,
+    pointer_scratch: &mut Vec<Pointer>,
+    gamepads: &mut AndroidGamepadInputs,
+) {
     android_log(
         ANDROID_LOG_INFO,
         "Android window lost focus; releasing transient host input",
     );
-    pointer_scratch.clear();
-    app.on_pause();
-}
-
     pointer_scratch.clear();
     gamepads.clear();
     app.on_pause();
