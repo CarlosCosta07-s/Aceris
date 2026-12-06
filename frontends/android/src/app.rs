@@ -1285,6 +1285,10 @@ pub struct App {
     gamepad_axis_settings: GamepadAxisSettings,
     /// Library tap that was pressed and awaits release (taps act on release).
     library_tap: Option<(i32, i32)>,
+    /// Becomes true once a library touch crosses drag slop, even if it returns.
+    library_touch_moved: bool,
+    /// Becomes true once a folder-picker touch crosses drag slop.
+    folder_picker_touch_moved: bool,
     /// Interleaved stereo samples (32728 Hz) mixed since the last [`App::take_audio`].
     audio: Vec<i16>,
     /// Reused half-resolution intro frame to avoid one allocation per animation tick.
@@ -1407,6 +1411,8 @@ impl App {
             gamepad_mapping: GamepadMapping::default(),
             gamepad_axis_settings,
             library_tap: None,
+            library_touch_moved: false,
+            folder_picker_touch_moved: false,
             audio: Vec::new(),
             intro_buffer: Vec::new(),
             intro_started: None,
@@ -1802,6 +1808,8 @@ impl App {
         self.pointers.clear();
         self.library_tap = None;
         self.folder_picker_tap = None;
+        self.library_touch_moved = false;
+        self.folder_picker_touch_moved = false;
         self.menu_tap = None;
         self.menu_button_pointer = None;
         self.control_drag = None;
@@ -2003,6 +2011,8 @@ impl App {
     pub fn cancel_pointers(&mut self) {
         self.library_tap = None;
         self.folder_picker_tap = None;
+        self.library_touch_moved = false;
+        self.folder_picker_touch_moved = false;
         self.set_pointers(&[]);
     }
 
@@ -2014,9 +2024,38 @@ impl App {
         // Gameplay keeps its multi-touch pointers for the emulated touchscreen.
         if pointers.len() > 1 {
             match self.screen {
-                Screen::Library => self.library_tap = None,
-                Screen::FolderPicker => self.folder_picker_tap = None,
+                Screen::Library => {
+                    self.library_tap = None;
+                    self.library_touch_moved = true;
+                }
+                Screen::FolderPicker => {
+                    self.folder_picker_tap = None;
+                    self.folder_picker_touch_moved = true;
+                }
                 _ => {}
+            }
+        }
+        // Once a finger has crossed the drag slop, the gesture must never
+        // become a tap again, even if it returns to its original position.
+        let slop_squared = touch_drag_slop(self.width, self.height).pow(2) as f32;
+        if !self.pointers.is_empty() {
+            if let Some((start_x, start_y)) = self.library_tap {
+                if pointers.iter().any(|pointer| {
+                    (pointer.x - start_x as f32).powi(2)
+                        + (pointer.y - start_y as f32).powi(2)
+                        >= slop_squared
+                }) {
+                    self.library_touch_moved = true;
+                }
+            }
+            if let Some((start_x, start_y)) = self.folder_picker_tap {
+                if pointers.iter().any(|pointer| {
+                    (pointer.x - start_x as f32).powi(2)
+                        + (pointer.y - start_y as f32).powi(2)
+                        >= slop_squared
+                }) {
+                    self.folder_picker_touch_moved = true;
+                }
             }
         }
         let previous = std::mem::take(&mut self.pointers);
@@ -3617,11 +3656,13 @@ impl App {
         if previous.is_empty() {
             if let Some((&_id, &(x, y))) = self.pointers.iter().next() {
                 self.library_tap = Some((x.round() as i32, y.round() as i32));
+                self.library_touch_moved = false;
             }
             return;
         }
         if self.pointers.is_empty() {
             let (_, &(last_x, last_y)) = previous.iter().next().expect("previous not empty");
+            let moved_during_gesture = std::mem::replace(&mut self.library_touch_moved, false);
             if let Some((down_x, down_y)) = self.library_tap.take() {
                 let up_x = last_x.round() as i32;
                 let up_y = last_y.round() as i32;
@@ -3657,7 +3698,7 @@ impl App {
                     }
                     self.library
                         .move_selection_responsive(rows, self.width, self.height);
-                } else {
+                } else if !moved_during_gesture {
                     match self
                         .library
                         .click_responsive(up_x, up_y, self.width, self.height)
@@ -3848,10 +3889,13 @@ impl App {
         if previous.is_empty() {
             if let Some((&_id, &(x, y))) = self.pointers.iter().next() {
                 self.folder_picker_tap = Some((x.round() as i32, y.round() as i32));
+                self.folder_picker_touch_moved = false;
             }
             return;
         }
         if self.pointers.is_empty() {
+            let moved_during_gesture =
+                std::mem::replace(&mut self.folder_picker_touch_moved, false);
             let Some((end_x, end_y)) = previous.values().next().copied() else {
                 self.folder_picker_tap = None;
                 return;
@@ -3877,6 +3921,10 @@ impl App {
                     rows = -dragged_y.signum();
                 }
                 self.move_folder_picker_selection(rows);
+                return;
+            }
+
+            if moved_during_gesture {
                 return;
             }
 
