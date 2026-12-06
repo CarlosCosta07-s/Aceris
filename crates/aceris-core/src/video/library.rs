@@ -14879,6 +14879,33 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn touch_hit_slop_expands_landscape_settings_rows_without_changing_mouse_hits() {
+        use super::super::console_ui::settings_geometry as g;
+
+        let (row_x, row_y, row_width, row_height) = g::row_rect(562.0, 0);
+        let x = ((row_x + row_width * 0.5) * 0.6).round() as i32;
+        // This point is outside the visual row but inside the Android touch
+        // padding for a 1000x600 surface.
+        let y = ((row_y + row_height + 12.0) * 0.6).round() as i32;
+
+        let mut touch = library(1);
+        touch.select_page(LibraryPage::Settings);
+        assert_eq!(
+            touch.click_responsive_touch(x, y, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert!(touch.take_folder_picker_request());
+
+        let mut mouse = library(1);
+        mouse.select_page(LibraryPage::Settings);
+        assert_eq!(
+            mouse.click_responsive(x, y, 1000, 600),
+            ClickResult::Ignored
+        );
+        assert!(!mouse.take_folder_picker_request());
+    }
+
+    #[test]
     fn touch_hit_slop_expands_landscape_settings_tabs_without_changing_mouse_hits() {
         let mut library = library(2);
         library.select_page(LibraryPage::Settings);
