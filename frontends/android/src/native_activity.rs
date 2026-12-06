@@ -1779,7 +1779,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             &mut observed_focus_loss_generation,
             focus_loss_generation,
         ) {
-            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
+            reset_after_window_focus_loss(&mut app, &mut pointer_scratch, &mut gamepad_inputs);
         }
         if take_window_generation_change(&mut observed_window_generation, window_generation) {
             reset_after_native_window_change(
@@ -1794,7 +1794,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             );
         }
         if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
-            reset_after_input_queue_change(&mut app, &mut pointer_scratch);
+            reset_after_input_queue_change(&mut app, &mut pointer_scratch, &mut gamepad_inputs);
         }
         if !resumed {
             storage_checked_resumed = false;
