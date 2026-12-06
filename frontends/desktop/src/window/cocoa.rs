@@ -88,6 +88,7 @@ unsafe extern "C" {
 // NSEventType values.
 const EVENT_LEFT_MOUSE_DOWN: u64 = 1;
 const EVENT_LEFT_MOUSE_UP: u64 = 2;
+const EVENT_MOUSE_MOVED: u64 = 5;
 const EVENT_LEFT_MOUSE_DRAGGED: u64 = 6;
 const EVENT_KEY_DOWN: u64 = 10;
 const EVENT_KEY_UP: u64 = 11;
@@ -362,6 +363,12 @@ impl Window {
                     }
                     // Swallowed: forwarding unhandled keys makes AppKit beep.
                     false
+                }
+                EVENT_MOUSE_MOVED => {
+                    let location = send!(CgPoint; event, sel(c"locationInWindow"));
+                    let (x, y) = (location.x as i32, self.height as i32 - location.y as i32);
+                    events.push(WindowEvent::MouseMove { x, y });
+                    true
                 }
                 EVENT_LEFT_MOUSE_DOWN | EVENT_LEFT_MOUSE_DRAGGED | EVENT_LEFT_MOUSE_UP => {
                     let location = send!(CgPoint; event, sel(c"locationInWindow"));
