@@ -55,7 +55,7 @@ The visual quality bar is a finished first-party console interface: precise alig
 - Selection uses a clear Aceris red focus treatment. Game details show available cover/icon, title, container format, recent/favorite state and the relevant launch/favorite/import actions.
 - Missing cover metadata uses original Aceris geometric artwork in the existing brand palette; user-supplied SMDH icons remain the source for real game icons.
 - Do not restore the old horizontal Home tab bar, oversized administration panels or large collection-summary panel. Keep navigation and command hints consistent with the Home concept.
-- Controller, keyboard, mouse and touch navigation must map to the same actions; focus must always be visible.
+- Controller, keyboard, mouse and touch may reach the same product actions, but each host keeps its own navigation flow and interaction rules; focus must always be visible where focus navigation applies.
 
 ### Android
 
@@ -91,7 +91,9 @@ Components must expose state and actions through explicit Rust data/contracts. R
 ## Interaction and accessibility
 
 - Every interactive element has default, hover (where applicable), focused, pressed, selected, disabled and error states.
-- Keyboard, gamepad, mouse and touch input use one navigation/action model.
+- Desktop and Android keep separate navigation adapters and platform-native interaction rules. Desktop uses keyboard, mouse and physical gamepad; Android uses touch, Android Back, the built-in touch keyboard and optional D-pad/gamepad input.
+- Both adapters invoke the same product actions where appropriate, but must not share desktop shortcuts, hover behavior, Android gestures or touch-target assumptions. Share visual components and state, not navigation behavior.
+- Keyboard/controller focus must remain visible on desktop and when a hardware controller is used on Android; touch interaction must provide clear pressed/selected feedback without requiring hover.
 - Focus order follows visual reading order and focus remains visible.
 - Never communicate status by color alone; pair status color with text or an icon.
 - Empty, loading, missing-art and error states are designed—not blank screens.
