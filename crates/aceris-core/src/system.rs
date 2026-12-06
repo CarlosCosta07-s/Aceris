@@ -528,7 +528,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("boss:P", StubKind::Boss),
     ("act:u", StubKind::Act),
     ("mic:u", StubKind::Mic),
-    ("news:u", StubKind::Unsupported),
+    ("news:u", StubKind::News),
     ("nim:aoc", StubKind::Unsupported),
     ("nim:u", StubKind::Nim),
     ("cam:u", StubKind::Cam),
@@ -578,6 +578,8 @@ enum StubKind {
     IrRst,
     /// `act:u`: account service without a signed-in Nintendo Network ID.
     Act,
+    /// `news:u`: notifications are accepted and discarded.
+    News,
     /// `ir:USER`: infrared link with no peripheral ever connecting.
     IrUser,
     /// `nim:u`: network installation manager with nothing to update or download.
@@ -3938,6 +3940,15 @@ impl System {
         })
     }
 
+    /// `news:u`: AddNotification (0x01) succeeds without storing anything, since
+    /// there is no notification database to show it in.
+    fn dispatch_news_request(message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        match message.header().raw() >> 16 {
+            0x01 => Some(vec![0x0001_0040, 0]),
+            _ => None,
+        }
+    }
+
     fn dispatch_ir_rst_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         let command = message.header().raw() >> 16;
         match command {
@@ -4130,6 +4141,7 @@ impl System {
             StubKind::Boss => self.dispatch_boss_request(&message),
             StubKind::IrRst => self.dispatch_ir_rst_request(&message),
             StubKind::Act => Self::dispatch_act_request(&message),
+            StubKind::News => Self::dispatch_news_request(&message),
             StubKind::IrUser => self.dispatch_ir_user_request(&message),
             StubKind::Nim => self.dispatch_nim_request(&message),
             StubKind::Ldr => {
@@ -16593,6 +16605,28 @@ mod tests {
         let event = call(&mut system, &[0x000C_0000], 4);
         assert_eq!(event[..3], [0x000C_0042, 0, 0]);
         assert_ne!(event[3], 0);
+    }
+
+    #[test]
+    fn news_u_accepts_and_discards_notifications() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_program_ncsd_cartridge_fixture_with_services(
+                    &vec![0xEF00_0032; 30],
+                    &[b"news:u"],
+                )),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let news = open_hle_service(&mut system, b"news:u");
+        let reply = write_tls_ipc_request(&mut system, news, &[0x0001_00C0, 0, 0, 0]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0001_0040, 0]
+        );
     }
 
     #[test]

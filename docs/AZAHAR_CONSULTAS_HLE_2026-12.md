@@ -54,3 +54,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## ir:USER (2026-12-05)
 
 - Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/ir/ir_user.cpp`): cabeçalho de 16 bytes na memória compartilhada (connection_status @8, trying_to_connect_status @9, connected @12, initialized @14); InitializeIrNopShared (0x18) marca `initialized`; RequireConnection (0x06) com dispositivo desconhecido grava connection_status=1 e trying_to_connect_status=2; Disconnect (0x09) zera connection_status e connected; GetReceiveEvent/GetSendEvent/GetConnectionStatusEvent (0x0A–0x0C) entregam eventos; FinalizeIrNop (0x02) libera a memória. Aceris replica isso sem periférico IR (nenhum dispositivo conecta; o caso device_id=1 do Azahar, Circle Pad Pro, não é modelado). Buffers de envio/recepção e SendIrNop seguem não implementados. Validação apenas sintética.
+
+## news:u (2026-12-05)
+
+- Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/news/news_u.cpp`, `news.cpp`): `news:u` expõe somente AddNotification (0x01), que grava a notificação no banco do sistema. Aceris aceita o comando e descarta a notificação (sem banco de notícias nem tela para exibi-la). Validação apenas sintética.
