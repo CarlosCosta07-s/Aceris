@@ -5260,6 +5260,45 @@ mod tests {
     }
 
     #[test]
+    fn landscape_library_multitouch_stays_cancelled_after_one_finger_lifts() {
+        let (mut app, dir) = app_with_games(2);
+        app.resize(1000, 562);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+
+        let (x, y, width, height) = aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
+        let start = (x + width * 0.5, y + height * 0.5);
+        touch(&mut app, start.0, start.1);
+        app.set_pointers(&[
+            Pointer {
+                id: 0,
+                x: start.0,
+                y: start.1,
+            },
+            Pointer {
+                id: 1,
+                x: start.0 + 80.0,
+                y: start.1,
+            },
+        ]);
+        assert!(app.library_tap.is_none());
+
+        // One finger lifts; the remaining finger moves onto the card. This
+        // must not synthesize a fresh tap from the old multi-touch gesture.
+        app.set_pointers(&[Pointer {
+            id: 1,
+            x: start.0 + 20.0,
+            y: start.1,
+        }]);
+        app.set_pointers(&[]);
+        assert!(matches!(app.screen(), Screen::Library));
+        assert_eq!(app.library.selected_index(), 0);
+        assert!(app.library.status_message().is_none());
+        assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn multi_touch_cancels_pending_folder_picker_tap() {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::FolderPicker;
