@@ -153,7 +153,7 @@ impl SettingsSection {
     const fn description(self) -> &'static str {
         match self {
             Self::Library => "Pastas monitoradas, importação e organização da coleção",
-            Self::Performance => "Ajustes de execução e resposta do controle físico",
+            Self::Performance => "Ajustes de execução, controle físico e áudio",
             Self::Controls => "Visibilidade e aparência dos controles de toque",
             Self::Personalization => "Idioma, tema e movimento da interface",
         }
@@ -10092,9 +10092,14 @@ impl Library {
                         .to_string(),
                         "ZONA MORTA DO ANALÓGICO",
                         format!("{}%", self.gamepad_deadzone_percent),
-                        "APLICAÇÃO",
-                        "NO PRÓXIMO JOGO".to_string(),
-                        "PERFIL DE EXECUÇÃO PERSISTENTE",
+                        "SIMULAÇÃO DE FONES",
+                        if self.simulate_headphones_plugged {
+                            "CONECTADOS"
+                        } else {
+                            "DESCONECTADOS"
+                        }
+                        .to_string(),
+                        "PERFIL DE EXECUÇÃO E ÁUDIO PERSISTENTE",
                     ),
                     SettingsSection::Controls if self.touch_keyboard_enabled => (
                         "CONTROLES DE TOQUE",
