@@ -6355,6 +6355,37 @@ mod tests {
     }
 
     #[test]
+    fn folder_picker_shortcut_buttons_are_touch_targets() {
+        let directory = unique_temp_dir("folder-picker-shortcut-hit-test");
+        fs::create_dir_all(&directory).unwrap();
+        let picker = FolderPickerState::open(directory.clone()).unwrap();
+        let layout = folder_picker_layout(800, 1000).unwrap();
+        let center = |rect: FolderPickerRect| {
+            (
+                (rect.x + rect.width / 2) as i32,
+                (rect.y + rect.height / 2) as i32,
+            )
+        };
+
+        for (rect, shortcut) in [
+            (layout.shortcut_root, FolderPickerShortcut::Root),
+            (
+                layout.shortcut_downloads,
+                FolderPickerShortcut::Downloads,
+            ),
+            (layout.shortcut_primary, FolderPickerShortcut::Primary),
+        ] {
+            let (x, y) = center(rect);
+            assert_eq!(
+                folder_picker_hit_test(800, 1000, x, y, &picker),
+                Some(FolderPickerHit::Shortcut(shortcut))
+            );
+        }
+
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
     fn folder_picker_shortcut_buttons_navigate_common_locations() {
         let (mut app, directory) = app_with_games(0);
         let root = directory.join("shared-storage");
