@@ -6369,10 +6369,7 @@ mod tests {
 
         for (rect, shortcut) in [
             (layout.shortcut_root, FolderPickerShortcut::Root),
-            (
-                layout.shortcut_downloads,
-                FolderPickerShortcut::Downloads,
-            ),
+            (layout.shortcut_downloads, FolderPickerShortcut::Downloads),
             (layout.shortcut_primary, FolderPickerShortcut::Primary),
         ] {
             let (x, y) = center(rect);

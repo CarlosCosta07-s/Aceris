@@ -5,7 +5,7 @@
 //! instructions remain on the existing per-instruction path.
 
 use super::thumb::{ThumbDecodeCache, ThumbFastOp};
-use crate::memory::{Bus, ImmutableCodeLocation};
+use crate::memory::Bus;
 
 const CACHE_ENTRIES: usize = 4096;
 const BLOCK_MAX_INSTRUCTIONS: usize = 32;
@@ -29,12 +29,6 @@ impl ThumbBlock {
         (index < self.len()).then_some(self.operations[index])
     }
 
-    fn matches(&self, pc: u32, mode: u32, location: ImmutableCodeLocation) -> bool {
-        self.start_pc == pc
-            && self.mode == mode
-            && self.backing_id == location.backing_id
-            && self.backing_offset == location.offset
-    }
 }
 
 /// Counters for the immutable-text Thumb block cache.
@@ -94,14 +88,9 @@ impl ThumbBlockCache {
             return None;
         }
 
-        let Some(first_location) = bus.immutable_instruction_location(pc, 2) else {
-            self.record_fallback();
-            return None;
-        };
-
         let slot = Self::slot(pc, mode);
-        if let Some(block) = self.entries[slot] {
-            if block.matches(pc, mode, first_location) {
+        if let Some(block) = self.entries[slot].as_ref() {
+            if block.start_pc == pc && block.mode == mode {
                 let cached_size = u32::from(block.len) * 2;
                 let valid = bus
                     .immutable_instruction_location(pc, cached_size)
@@ -115,6 +104,11 @@ impl ThumbBlockCache {
                 }
             }
         }
+
+        let Some(first_location) = bus.immutable_instruction_location(pc, 2) else {
+            self.record_fallback();
+            return None;
+        };
 
         self.stats.misses = self.stats.misses.saturating_add(1);
         let mut operations = [ThumbFastOp::Generic; BLOCK_MAX_INSTRUCTIONS];

@@ -9,7 +9,7 @@ use super::decode_cache::{DecodeCache, FastOp};
 use super::ir::IrInstruction;
 #[cfg(test)]
 use super::ir::IrOperation;
-use crate::memory::{Bus, ImmutableCodeLocation};
+use crate::memory::Bus;
 #[cfg(test)]
 use aceris_common::Result;
 
@@ -46,12 +46,6 @@ impl BasicBlock {
         (index < self.len()).then_some(self.instructions[index])
     }
 
-    fn matches(&self, pc: u32, mode: u32, location: ImmutableCodeLocation) -> bool {
-        self.start_pc == pc
-            && self.mode == mode
-            && self.backing_id == location.backing_id
-            && self.backing_offset == location.offset
-    }
 }
 
 /// Counters for validating the real value of the immutable-text block cache.
@@ -143,13 +137,9 @@ impl BlockCache {
             self.stats.record_fallback();
             return None;
         }
-        let Some(first_location) = bus.immutable_instruction_location(pc, 4) else {
-            self.stats.record_fallback();
-            return None;
-        };
         let slot = Self::slot(pc, mode);
-        if let Some(block) = self.entries[slot] {
-            if block.matches(pc, mode, first_location) {
+        if let Some(block) = self.entries[slot].as_ref() {
+            if block.start_pc == pc && block.mode == mode {
                 let cached_size = u32::from(block.len) * 4;
                 let valid = bus
                     .immutable_instruction_location(pc, cached_size)
@@ -163,6 +153,11 @@ impl BlockCache {
                 }
             }
         }
+
+        let Some(first_location) = bus.immutable_instruction_location(pc, 4) else {
+            self.stats.record_fallback();
+            return None;
+        };
 
         self.stats.misses = self.stats.misses.saturating_add(1);
         let mut instructions = [EMPTY_INSTRUCTION; BLOCK_MAX_INSTRUCTIONS];
