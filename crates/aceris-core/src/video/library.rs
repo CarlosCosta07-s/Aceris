@@ -5004,13 +5004,74 @@ impl Library {
         } else {
             self.render_landscape(frame, width, height, scale, logical_height, background);
         }
-        // A restrained pointer reticle provides desktop hover feedback while
-        // keeping pointer movement independent from controller/keyboard focus.
-        if let Some((mouse_x, mouse_y)) = self.mouse_position {
-            let (x, y) = (mouse_x as f32, mouse_y as f32);
-            let color = brand::ACCENT_RED;
-            responsive_fill(frame, width as usize, height as usize, x - 7.0, y - 1.0, 14.0, 2.0, scale, color);
-            responsive_fill(frame, width as usize, height as usize, x - 1.0, y - 7.0, 2.0, 14.0, scale, color);
+        // Hover is a visual-only state: it never changes the selection used by
+        // keyboard/gamepad navigation and never activates a card.
+        if !portrait && self.page == LibraryPage::Home {
+            if let Some((mouse_x, mouse_y)) = self.mouse_position {
+                let x = mouse_x as f32;
+                let y = mouse_y as f32;
+                let entries = self.home_entries();
+                if let Some(slot) =
+                    super::console_ui::geometry::shelf_slot_at(x, y, logical_height)
+                {
+                    let index = self.home_first_visible(
+                        super::console_ui::geometry::VISIBLE_CARDS,
+                    ) + slot;
+                    if index < entries.len() {
+                        let (card_x, card_y, card_width, card_height) =
+                            super::console_ui::geometry::focused_card_rect(
+                                slot,
+                                logical_height,
+                            );
+                        let color = brand::ACCENT_RED;
+                        let thickness = 2.0;
+                        responsive_fill(
+                            frame,
+                            width as usize,
+                            height as usize,
+                            card_x,
+                            card_y,
+                            card_width,
+                            thickness,
+                            scale,
+                            color,
+                        );
+                        responsive_fill(
+                            frame,
+                            width as usize,
+                            height as usize,
+                            card_x,
+                            card_y + card_height - thickness,
+                            card_width,
+                            thickness,
+                            scale,
+                            color,
+                        );
+                        responsive_fill(
+                            frame,
+                            width as usize,
+                            height as usize,
+                            card_x,
+                            card_y,
+                            thickness,
+                            card_height,
+                            scale,
+                            color,
+                        );
+                        responsive_fill(
+                            frame,
+                            width as usize,
+                            height as usize,
+                            card_x + card_width - thickness,
+                            card_y,
+                            thickness,
+                            card_height,
+                            scale,
+                            color,
+                        );
+                    }
+                }
+            }
         }
         true
     }
