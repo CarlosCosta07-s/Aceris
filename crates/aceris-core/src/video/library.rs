@@ -14228,6 +14228,7 @@ mod tests {
             "aceris-touch-controls-settings-{}",
             std::process::id()
         ));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
         let mut library = Library::new(Vec::new(), dir.display().to_string());
@@ -14235,8 +14236,8 @@ mod tests {
         library.set_touch_keyboard_enabled(true);
         assert!(library.virtual_controls_visible());
 
-        // The Controls category contains a dedicated visibility switch.
-        library.click_responsive(320, 253, 400, 800);
+        // The third portrait tab is Controls; its center is x=247.
+        library.click_responsive(245, 253, 400, 800);
         library.click_responsive(200, 370, 400, 800);
         assert!(!library.virtual_controls_visible());
 
