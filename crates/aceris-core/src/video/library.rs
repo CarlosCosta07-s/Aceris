@@ -4383,9 +4383,7 @@ impl Library {
                     346.0
                 };
                 target = Some((center_x, 125.0));
-            } else if self.page == LibraryPage::Settings
-                && (222.0..286.0).contains(&logical_y)
-            {
+            } else if self.page == LibraryPage::Settings && (222.0..286.0).contains(&logical_y) {
                 let center_x = if logical_x < 104.0 {
                     55.0
                 } else if logical_x < 200.0 {
@@ -4443,11 +4441,7 @@ impl Library {
                 target = toolbar_targets
                     .iter()
                     .filter(|(left, right, _)| (*left..*right).contains(&logical_x))
-                    .min_by(|a, b| {
-                        (logical_x - a.2)
-                            .abs()
-                            .total_cmp(&(logical_x - b.2).abs())
-                    })
+                    .min_by(|a, b| (logical_x - a.2).abs().total_cmp(&(logical_x - b.2).abs()))
                     .map(|(_, _, center_x)| (*center_x, 97.0));
             }
         } else if self.page == LibraryPage::Settings {
