@@ -2064,8 +2064,7 @@ impl App {
             }
             if let Some((start_x, start_y)) = self.folder_picker_tap {
                 if pointers.iter().any(|pointer| {
-                    (pointer.x - start_x as f32).powi(2)
-                        + (pointer.y - start_y as f32).powi(2)
+                    (pointer.x - start_x as f32).powi(2) + (pointer.y - start_y as f32).powi(2)
                         >= slop_squared
                 }) {
                     self.folder_picker_touch_moved = true;
