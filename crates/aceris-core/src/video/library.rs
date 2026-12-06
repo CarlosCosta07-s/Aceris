@@ -14322,6 +14322,25 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn desktop_mouse_position_is_transient_and_rejects_negative_coordinates() {
+        let mut library = library(1);
+
+        assert_eq!(library.mouse_position, None);
+
+        library.set_mouse_position(Some((120, 240)));
+        assert_eq!(library.mouse_position, Some((120, 240)));
+
+        library.set_mouse_position(Some((-1, 240)));
+        assert_eq!(library.mouse_position, None);
+
+        library.set_mouse_position(Some((120, -1)));
+        assert_eq!(library.mouse_position, None);
+
+        library.set_mouse_position(None);
+        assert_eq!(library.mouse_position, None);
+    }
+
+    #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
         library.select_page(LibraryPage::Home);
