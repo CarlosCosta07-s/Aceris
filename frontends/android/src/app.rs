@@ -3856,13 +3856,19 @@ impl App {
                 self.folder_picker_tap = None;
                 return;
             };
-            let Some((_start_x, start_y)) = self.folder_picker_tap.take() else {
+            let Some((start_x, start_y)) = self.folder_picker_tap.take() else {
                 return;
             };
             let end_x = end_x.round() as i32;
             let end_y = end_y.round() as i32;
+            let dragged_x = end_x - start_x;
             let dragged_y = end_y - start_y;
             let drag_threshold = touch_drag_slop(self.width, self.height);
+            if dragged_x.abs() >= drag_threshold && dragged_x.abs() > dragged_y.abs() {
+                // The directory list is vertical. A horizontal swipe is still a
+                // gesture, not a tap on the row underneath the finger.
+                return;
+            }
             if dragged_y.abs() >= drag_threshold {
                 let row_height = folder_picker_layout(self.width, self.height)
                     .map_or(28, |layout| layout.row_height) as f32;
