@@ -18074,6 +18074,115 @@ mod tests {
     }
 
     #[test]
+    fn dsp_ipc_sleep_and_wakeup_signal_pipe_and_zero_interrupts() {
+        use crate::loader::ncsd::session::kernel::EventResetType;
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(13)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let dsp = open_hle_service(&mut system, b"dsp::DSP");
+        let scratch = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap()
+            + 0x200;
+        let descriptor = (4 << 14) | (1 << 10) | 2;
+
+        let register = |system: &mut System, interrupt, channel| {
+            let event = system
+                .ncsd_session
+                .as_mut()
+                .unwrap()
+                .create_event_handle(EventResetType::OneShot)
+                .unwrap();
+            let reply = write_tls_ipc_request(
+                system,
+                dsp,
+                &[0x0015_0082, interrupt, channel, 0, event],
+            );
+            run_one_ipc_svc(system);
+            assert_eq!(
+                read_tls_ipc_response(system, reply, 2),
+                [0x0015_0040, 0]
+            );
+            event
+        };
+
+        let write_pipe = |system: &mut System, command: u8| {
+            system
+                .ncsd_session
+                .as_mut()
+                .unwrap()
+                .write_memory_bytes(scratch, &[command, 0, 0, 0])
+                .unwrap();
+            let reply = write_tls_ipc_request(
+                system,
+                dsp,
+                &[0x000D_0082, 2, 4, descriptor, scratch],
+            );
+            run_one_ipc_svc(system);
+            assert_eq!(
+                read_tls_ipc_response(system, reply, 2),
+                [0x000D_0040, 0]
+            );
+        };
+
+        // Audio-pipe command 0 initializes HLE DSP and signals PIPE interrupt 2.
+        let initial_pipe_event = register(&mut system, 2, 2);
+        let zero_event = register(&mut system, 0, 0);
+        write_pipe(&mut system, 0);
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(initial_pipe_event),
+            Some(true)
+        );
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(zero_event),
+            Some(false)
+        );
+
+        // Replace the one pipe slot, then request sleep. The pipe interrupt is
+        // emitted when sleep takes effect; interrupt Zero follows two DSP ticks later.
+        let sleep_pipe_event = register(&mut system, 2, 2);
+        write_pipe(&mut system, 3);
+        system.run_frame_with_budget(0).unwrap();
+        let session = system.ncsd_session.as_ref().unwrap();
+        assert_eq!(
+            session.event_handle_is_signaled(sleep_pipe_event),
+            Some(true)
+        );
+        assert_eq!(session.event_handle_is_signaled(zero_event), Some(true));
+        assert!(!system.dsp.engine.as_ref().unwrap().is_running());
+
+        // Command 2 restores the saved DSP state and signals the audio-pipe event.
+        let wake_pipe_event = register(&mut system, 2, 2);
+        write_pipe(&mut system, 2);
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(wake_pipe_event),
+            Some(true)
+        );
+        assert!(system.dsp.engine.as_ref().unwrap().is_running());
+    }
+
+    #[test]
     fn dsp_load_component_rejects_bad_firmware_without_partial_dsp_ram_write() {
         let mut system = System::new();
         system
