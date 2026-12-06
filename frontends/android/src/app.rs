@@ -7671,6 +7671,12 @@ mod tests {
         app.pointers.insert(0, (12.0, 34.0));
         app.library_tap = Some((12, 34));
         app.folder_picker_tap = Some((12, 34));
+        app.library_touch_moved = true;
+        app.folder_picker_touch_moved = true;
+        app.menu_tap = Some((12, 34));
+        app.menu_button_pointer = Some(0);
+        app.control_drag = Some((0, 1));
+        app.control_resize = Some((0, 1, 2, 0.5, 1, 3));
 
         app.on_pause();
 
@@ -7682,6 +7688,13 @@ mod tests {
         assert!(app.pointers.is_empty());
         assert!(app.library_tap.is_none());
         assert!(app.folder_picker_tap.is_none());
+        assert!(!app.library_touch_moved);
+        assert!(!app.folder_picker_touch_moved);
+        assert!(app.menu_tap.is_none());
+        assert!(app.menu_button_pointer.is_none());
+        assert!(app.control_drag.is_none());
+        assert!(app.control_resize.is_none());
+        assert_eq!(*app.screen(), Screen::Library);
         assert!(app.system.is_some());
         let after_pause = app.system.as_mut().unwrap().input_mut().snapshot();
         assert_eq!(after_pause.held, 0);
