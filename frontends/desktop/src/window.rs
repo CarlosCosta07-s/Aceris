@@ -111,15 +111,28 @@ pub enum WindowEvent {
     Text(char),
     /// The primary mouse button was pressed at window pixel coordinates.
     /// The mouse moved without a button being held (desktop hover tracking).
-    MouseMove { x: i32, y: i32 },
-    Click { x: i32, y: i32 },
+    MouseMove {
+        x: i32,
+        y: i32,
+    },
+    Click {
+        x: i32,
+        y: i32,
+    },
     /// The mouse wheel moved: negative is up (towards the list start).
     Scroll(i32),
     /// A mapped controller key changed state.
-    Game { key: GameKey, pressed: bool },
+    Game {
+        key: GameKey,
+        pressed: bool,
+    },
     /// The primary mouse button is held (`down`) or was released at a window
     /// pixel; sent for motion while held and on release.
-    Pointer { x: i32, y: i32, down: bool },
+    Pointer {
+        x: i32,
+        y: i32,
+        down: bool,
+    },
     /// The window lost keyboard focus; held input must be released.
     FocusLost,
 }
