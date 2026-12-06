@@ -110,6 +110,8 @@ pub enum WindowEvent {
     /// A printable Unicode character supplied by the platform text-input path.
     Text(char),
     /// The primary mouse button was pressed at window pixel coordinates.
+    /// The mouse moved without a button being held (desktop hover tracking).
+    MouseMove { x: i32, y: i32 },
     Click { x: i32, y: i32 },
     /// The mouse wheel moved: negative is up (towards the list start).
     Scroll(i32),
