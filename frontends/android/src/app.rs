@@ -5990,7 +5990,8 @@ mod tests {
         touch(&mut vertical_app, 510.0, 180.0);
         release(&mut vertical_app);
 
-        assert_eq!(vertical_app.library.selected_index(), 2);
+        // A vertical swipe advances one landscape grid row (three cards).
+        assert_eq!(vertical_app.library.selected_index(), 3);
         assert!(matches!(vertical_app.screen(), Screen::Library));
         assert!(vertical_app.system.is_none());
         assert!(vertical_app.library.status_message().is_none());
@@ -7656,6 +7657,7 @@ mod tests {
     #[test]
     fn android_pause_clears_transient_input_without_discarding_the_app_state() {
         let (mut app, directory) = app_with_games(0);
+        app.screen = Screen::Library;
         app.system = Some(System::new());
         {
             let input = app.system.as_mut().unwrap().input_mut();
