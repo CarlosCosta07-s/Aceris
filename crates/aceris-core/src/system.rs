@@ -18390,22 +18390,31 @@ mod tests {
                 .is_empty()
         );
 
-        assert_eq!(system.ncsd_session.as_ref().unwrap().current_thread_id(), None);
-        assert!(!system
-            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
-            .unwrap());
+        assert_eq!(
+            system.ncsd_session.as_ref().unwrap().current_thread_id(),
+            None
+        );
+        assert!(
+            !system
+                .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+                .unwrap()
+        );
         assert_eq!(system.pending_dsp_pipe_reads.len(), 1);
 
         // Starting the audio pipe publishes the 32-byte ndsp address table.
-        assert!(system
-            .dsp
-            .engine
-            .as_mut()
-            .unwrap()
-            .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0]));
-        assert!(system
-            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
-            .unwrap());
+        assert!(
+            system
+                .dsp
+                .engine
+                .as_mut()
+                .unwrap()
+                .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0])
+        );
+        assert!(
+            system
+                .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+                .unwrap()
+        );
         assert!(system.pending_dsp_pipe_reads.is_empty());
         assert_eq!(
             system.ncsd_session.as_ref().unwrap().current_thread_id(),
@@ -18444,16 +18453,25 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let tls = system.ncsd_session.as_ref().unwrap().current_tls_address().unwrap();
-        assert!(system
-            .dsp
-            .engine
-            .as_mut()
+        let tls = system
+            .ncsd_session
+            .as_ref()
             .unwrap()
-            .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0]));
-        assert!(system
-            .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
-            .unwrap());
+            .current_tls_address()
+            .unwrap();
+        assert!(
+            system
+                .dsp
+                .engine
+                .as_mut()
+                .unwrap()
+                .write_pipe(crate::dsp::AUDIO_PIPE, &[0, 0, 0, 0])
+        );
+        assert!(
+            system
+                .wake_pending_dsp_pipe_reads(crate::dsp::AUDIO_PIPE)
+                .unwrap()
+        );
         assert_eq!(
             read_tls_ipc_response(&mut system, tls + ARM11_TLS_IPC_BUFFER_OFFSET, 2),
             [0x000E_0040, RESULT_INVALID_ADDRESS]
