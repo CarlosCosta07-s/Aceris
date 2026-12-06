@@ -87,6 +87,8 @@ const SEGMENT_BSS: u32 = 3;
 const RELOC_NOTHING: u8 = 0;
 const RELOC_ABSOLUTE: u8 = 2;
 const RELOC_RELATIVE: u8 = 3;
+const RELOC_THUMB_BRANCH: u8 = 10;
+const RELOC_ARM_BRANCH: u8 = 28;
 const RELOC_ABSOLUTE2: u8 = 38;
 
 fn mem_u32<M: CroMemory>(m: &M, a: u32) -> CroResult<u32> {
@@ -208,6 +210,38 @@ impl Cro {
                 target,
                 symbol.wrapping_add(addend).wrapping_sub(future_target),
             ),
+            RELOC_ARM_BRANCH => {
+                // ARM B/BL: signed word offset to the target in bits 23:0.
+                let delta = symbol.wrapping_add(addend).wrapping_sub(future_target) as i32;
+                if delta & 3 != 0 || !(-(1 << 25)..(1 << 25)).contains(&delta) {
+                    return Err(format_error(0x22));
+                }
+                let old = m.read_u32(target).ok_or(ERROR_ILLEGAL_ADDRESS)?;
+                put_u32(
+                    m,
+                    target,
+                    (old & 0xFF00_0000) | ((delta >> 2) as u32 & 0x00FF_FFFF),
+                )
+            }
+            RELOC_THUMB_BRANCH => {
+                // Thumb BL pair: 22 bits of halfword offset split over two
+                // halfwords, each keeping its 5-bit opcode prefix.
+                let delta = symbol.wrapping_add(addend).wrapping_sub(future_target) as i32;
+                if delta & 1 != 0 || !(-(1 << 22)..(1 << 22)).contains(&delta) {
+                    return Err(format_error(0x22));
+                }
+                let offset = (delta >> 1) as u32;
+                let high = 0xF000 | ((offset >> 11) & 0x7FF);
+                let low = 0xF800 | (offset & 0x7FF);
+                for (index, value) in [(0u32, high), (2, low)] {
+                    let address = target.wrapping_add(index);
+                    m.write_u8(address, value as u8)
+                        .ok_or(ERROR_ILLEGAL_ADDRESS)?;
+                    m.write_u8(address.wrapping_add(1), (value >> 8) as u8)
+                        .ok_or(ERROR_ILLEGAL_ADDRESS)?;
+                }
+                Ok(())
+            }
             _ => Err(format_error(0x22)),
         }
     }
@@ -216,6 +250,9 @@ impl Cro {
         match kind {
             RELOC_NOTHING => Ok(()),
             RELOC_ABSOLUTE | RELOC_ABSOLUTE2 | RELOC_RELATIVE => put_u32(m, target, 0),
+            // Branch instructions are left as they are: the previous encoding
+            // is not recorded, so there is nothing to restore.
+            RELOC_ARM_BRANCH | RELOC_THUMB_BRANCH => Ok(()),
             _ => Err(format_error(0x22)),
         }
     }
@@ -1050,6 +1087,45 @@ pub(crate) mod tests {
         cro.apply_relocation_batch(&mut mem, batch, 0x2000, true)
             .unwrap();
         assert!(!cro.batch_resolved(&mem, batch).unwrap());
+    }
+
+    #[test]
+    fn branch_relocations_encode_arm_and_thumb_offsets() {
+        let image = build_lib();
+        let base = 0x0700_0000;
+        let mut mem = SparseMemory::default();
+        mem.write_bytes(base, &image);
+        let cro = Cro::new(base);
+        cro.rebase(&mut mem, image.len() as u32, (0, 0), (0, 0), false)
+            .unwrap();
+        let code = cro.get(&mem, field::CODE_OFFSET).unwrap();
+        // ARM BL with condition AL, branching 0x1000 bytes ahead of its own address.
+        mem.write_u32(code, 0xEB00_0000).unwrap();
+        Cro::apply_relocation(&mut mem, code, RELOC_ARM_BRANCH, 0, code + 0x1000, code).unwrap();
+        assert_eq!(mem.read_u32(code).unwrap(), 0xEB00_0400);
+        // Backward branch keeps the condition byte and sign-extends.
+        Cro::apply_relocation(&mut mem, code, RELOC_ARM_BRANCH, 0, code - 8, code).unwrap();
+        assert_eq!(mem.read_u32(code).unwrap(), 0xEBFF_FFFE);
+        // Misaligned and out-of-range targets are refused.
+        assert_eq!(
+            Cro::apply_relocation(&mut mem, code, RELOC_ARM_BRANCH, 0, code + 2, code),
+            Err(format_error(0x22))
+        );
+        assert_eq!(
+            Cro::apply_relocation(&mut mem, code, RELOC_ARM_BRANCH, 0, code + (1 << 26), code),
+            Err(format_error(0x22))
+        );
+        // Thumb BL pair, 0x2002 bytes ahead: halfword offset 0x1001.
+        Cro::apply_relocation(
+            &mut mem,
+            code + 8,
+            RELOC_THUMB_BRANCH,
+            0,
+            code + 0x200A,
+            code + 8,
+        )
+        .unwrap();
+        assert_eq!(mem.read_u32(code + 8).unwrap(), 0xF801_F002);
     }
 
     #[test]

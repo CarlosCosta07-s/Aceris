@@ -45,3 +45,8 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## nim:u (2026-12-05)
 
 - Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/nim/nim_u.cpp`): Cancel/CommitSystemTitles/FormatSaveData respondem sucesso; GetCustomerSupportCode, IsCommittableAllSystemTitles, IsPendingAutoTitleDownloadTasks e GetNumAutoTitleDownloadTasks devolvem zero/falso; GetProgress devolve registro zerado (13 palavras de resposta); os eventos de fundo para menu e news são entregues como handles. Aceris replica isso; os demais comandos (tarefas, hashes, downloads) seguem não implementados. Os eventos nunca são sinalizados. Validação apenas sintética.
+
+## Relocações de branch do CRO (2026-12-05)
+
+- Azahar rev 3625aa0 (`ldr_ro/cro_helper.cpp`) lista os tipos ThumbBranch(10), ArmBranch(28), ModifyArmBranch(29) e AlignedRelativeAddress(42), mas deixa-os como `UNIMPLEMENTED()`; portanto não há comportamento a extrair dali.
+- Aceris implementa 28 (B/BL ARM, imm24 em palavras, ±32 MiB) e 10 (par BL Thumb, ±4 MiB) a partir da codificação pública das instruções ARM/Thumb; destinos desalinhados ou fora do alcance retornam o erro de formato 0x22 (escolha do Aceris, não observada em hardware). O "clear" desses tipos deixa a instrução intacta. Os tipos 29 e 42 seguem recusados. Validação apenas sintética.
