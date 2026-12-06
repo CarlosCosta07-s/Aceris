@@ -4395,6 +4395,19 @@ impl Library {
                 };
                 target = Some((center_x, 254.0));
             }
+        } else if self.page == LibraryPage::Home {
+            use super::console_ui::geometry;
+            if logical_x < geometry::RAIL_WIDTH + 12.0 {
+                if let Some(slot) = (0..=geometry::RAIL_ITEMS).find(|slot| {
+                    let center = geometry::rail_item_center_y(*slot, logical_height);
+                    (center - 31.0..center + 31.0).contains(&logical_y)
+                }) {
+                    target = Some((
+                        geometry::RAIL_CENTER_X,
+                        geometry::rail_item_center_y(slot, logical_height),
+                    ));
+                }
+            }
         } else if matches!(
             self.page,
             LibraryPage::Games
