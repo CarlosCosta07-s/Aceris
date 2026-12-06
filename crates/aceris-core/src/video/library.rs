@@ -14882,11 +14882,13 @@ mod virtual_control_profile_tests {
     fn touch_hit_slop_expands_landscape_settings_rows_without_changing_mouse_hits() {
         use super::super::console_ui::settings_geometry as g;
 
-        let (row_x, row_y, row_width, row_height) = g::row_rect(562.0, 0);
-        let x = ((row_x + row_width * 0.5) * 0.6).round() as i32;
+        let viewport = ui::Viewport::from_size(1000, 600).unwrap();
+        let (row_x, row_y, row_width, row_height) =
+            g::row_rect(viewport.logical_height, 0);
+        let x = ((row_x + row_width * 0.5) * viewport.scale).round() as i32;
         // This point is outside the visual row but inside the Android touch
-        // padding for a 1000x600 surface.
-        let y = ((row_y + row_height + 12.0) * 0.6).round() as i32;
+        // padding for the actual scale of a 1000x600 surface.
+        let y = ((row_y + row_height + 12.0) * viewport.scale).round() as i32;
 
         let mut touch = library(1);
         touch.select_page(LibraryPage::Settings);
