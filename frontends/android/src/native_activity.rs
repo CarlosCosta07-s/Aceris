@@ -400,8 +400,8 @@ impl AttachedMediaMonitor {
         let call_static: CallStaticObjectMethodAFn = jni_function(self.env, 116)?;
         let get_length: GetArrayLengthFn = jni_function(self.env, 171)?;
         let get_region: GetIntArrayRegionFn = jni_function(self.env, 203)?;
-        let class = self.find_class(b"android/view/InputDevice\\0")?;
-        let get_ids = self.static_method(class, b"getDeviceIds\\0", b"()[I\\0")?;
+        let class = self.find_class(b"android/view/InputDevice\0")?;
+        let get_ids = self.static_method(class, b"getDeviceIds\0", b"()[I\0")?;
         // SAFETY: InputDevice.getDeviceIds() returns a fresh int[] local ref.
         let array = unsafe { call_static(self.env, class, get_ids, ptr::null()) };
         if array.is_null() || self.take_exception() {
@@ -428,8 +428,8 @@ impl AttachedMediaMonitor {
         self.delete_local(array);
         let Some(get_device) = self.static_method(
             class,
-            b"getDevice\\0",
-            b"(I)Landroid/view/InputDevice;\\0",
+            b"getDevice\0",
+            b"(I)Landroid/view/InputDevice;\0",
         ) else {
             self.delete_local(class);
             return None;
@@ -447,7 +447,7 @@ impl AttachedMediaMonitor {
                 continue;
             }
             let sources = self.class_of(device).and_then(|device_class| {
-                let method = self.method(device_class, b"getSources\\0", b"()I\\0");
+                let method = self.method(device_class, b"getSources\0", b"()I\0");
                 self.delete_local(device_class);
                 method.map(|method| {
                     // SAFETY: InputDevice.getSources() returns an int.
