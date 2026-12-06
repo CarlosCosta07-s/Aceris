@@ -965,6 +965,49 @@ pub fn draw_text(
     );
 }
 
+/// Vertical ink extent (top offset from the draw `y`, height) of a capital
+/// letter at `scale` in the active typeface. Measured by rendering, so it stays
+/// right for every typeface instead of assuming a 7-row cell.
+pub fn capital_ink_extent(scale: usize) -> (usize, usize) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<(u8, usize), (usize, usize)>> = RefCell::new(HashMap::new());
+    }
+    let scale = scale.clamp(1, 16);
+    let key = (ACTIVE_TYPEFACE.load(Ordering::Relaxed), scale);
+    if let Some(found) = CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+        return found;
+    }
+    let (width, height) = (scale * 12, scale * 16);
+    let mut canvas = vec![0u8; width * height * 4];
+    draw_text(
+        &mut canvas,
+        width,
+        height,
+        0,
+        0,
+        scale,
+        "H",
+        [255, 255, 255],
+    );
+    let inked = |y: &usize| (0..width).any(|x| canvas[(y * width + x) * 4] > 100);
+    let top = (0..height).find(inked);
+    let bottom = (0..height).rev().find(inked);
+    let extent = match (top, bottom) {
+        (Some(top), Some(bottom)) => (top, bottom - top + 1),
+        _ => (0, GLYPH_HEIGHT * scale),
+    };
+    CACHE.with(|cache| cache.borrow_mut().insert(key, extent));
+    extent
+}
+
+/// Draw `y` that vertically centers capital-height text inside a box.
+pub fn centered_text_y(box_y: usize, box_height: usize, scale: usize) -> usize {
+    let (top, height) = capital_ink_extent(scale);
+    (box_y + box_height.saturating_sub(height) / 2).saturating_sub(top)
+}
+
 fn glyph_with_weight(ch: char, weight: TextWeight) -> [u8; GLYPH_HEIGHT] {
     let rows = glyph(ch);
     match weight {

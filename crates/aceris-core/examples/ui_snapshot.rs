@@ -61,4 +61,20 @@ fn main() {
         let f = intro::render_frame(frame, 1280, 720);
         save(&dir, &format!("intro_{frame:03}.png"), 1280, 720, &f);
     }
+    // In-game quick menu over a neutral frame.
+    for (w, h) in [(800usize, 480usize), (400, 480)] {
+        let mut frame = vec![0u8; w * h * 4];
+        for px in frame.chunks_exact_mut(4) {
+            px.copy_from_slice(&[40, 60, 90, 255]);
+        }
+        aceris_core::video::quick_menu::render_desktop_overlay_with_profile(
+            &mut frame,
+            w as u32,
+            h as u32,
+            aceris_core::video::quick_menu::PixelFormat::Rgba8,
+            1,
+            "PADRÃO GLOBAL",
+        );
+        save(&dir, &format!("quick_menu_{w}x{h}.png"), w, h, &frame);
+    }
 }

@@ -1591,12 +1591,28 @@ fn render_overlay_with_action_count(
         brand::rgb(brand::TEXT),
         format,
     );
+    // The profile label sits on the title row, right-aligned, so the two never
+    // overlap; on very narrow panels it falls back to the line below.
+    let title_width = font::measure_text_with_weight(
+        "MENU DO JOGO",
+        title_text_scale,
+        font::TextWeight::Semibold,
+    );
+    let label_width =
+        font::measure_text_with_weight(profile_label, scale, font::TextWeight::Regular);
+    let panel_right = geometry.panel.x + geometry.panel.width;
+    let right_aligned_x = panel_right.saturating_sub(18 * scale + label_width);
+    let (label_x, label_y) = if right_aligned_x >= title_x + title_width + 12 * scale {
+        (right_aligned_x, title_y + 10 * scale)
+    } else {
+        (title_x, geometry.panel.y + 28 * scale)
+    };
     draw_text_for_format(
         frame,
         width as usize,
         height as usize,
-        title_x,
-        geometry.panel.y + 28 * scale,
+        label_x,
+        label_y,
         scale,
         profile_label,
         brand::rgb(brand::ACCENT_GREEN_LIGHT),
@@ -1622,17 +1638,17 @@ fn render_overlay_with_action_count(
                 frame,
                 width as usize,
                 Rect {
-                    x: row.x,
-                    y: row.y,
+                    x: row.x + 3 * scale,
+                    y: row.y + 7 * scale.min(row.height / 4),
                     width: (3 * scale).min(row.width),
-                    height: row.height,
+                    height: row.height.saturating_sub(14 * scale.min(row.height / 4)),
                 },
                 brand::rgb(brand::ACCENT_RED_LIGHT),
                 255,
                 format,
             );
         }
-        let text_y = row.y + (row.height.saturating_sub(7 * row_text_scale)) / 2;
+        let text_y = font::centered_text_y(row.y, row.height, row_text_scale);
         let label = match index {
             6 => control_reset_label,
             7 => control_scope_label,
@@ -2441,7 +2457,10 @@ mod tests {
         );
 
         let selected = layout.rows[0];
-        let marker = ((selected.y + selected.height / 2) * width as usize + selected.x) * 4;
+        // The selection marker is an inset pill, not a bar on the row edge.
+        let marker =
+            ((selected.y + selected.height / 2) * width as usize + selected.x + 4 * layout.scale)
+                * 4;
         assert_eq!(
             &frame[marker..marker + 3],
             &brand::rgb(brand::ACCENT_RED_LIGHT)

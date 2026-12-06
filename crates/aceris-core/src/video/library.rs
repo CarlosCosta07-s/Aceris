@@ -2894,6 +2894,17 @@ impl Library {
         }
     }
 
+    /// Palette colour mapped through the active theme, for overlays drawn by
+    /// frontends so they match the launcher.
+    pub fn themed_color(&self, color: u32) -> u32 {
+        self.theme_color(color)
+    }
+
+    /// Accent colour (0xRRGGBB) chosen in Personalization.
+    pub fn ui_accent_color(&self) -> u32 {
+        self.ui_preferences.accent.rgb()
+    }
+
     pub fn ui_language(&self) -> &'static str {
         self.ui_preferences.language.id()
     }
