@@ -2042,7 +2042,12 @@ impl App {
                     self.folder_picker_tap = None;
                     self.folder_picker_touch_moved = true;
                 }
-                _ => {}
+                // Quick-menu, confirmation and storage-prompt actions are single-touch.
+                // Keep the pointer stream itself so gameplay and control-editor pinch remain usable.
+                _ => {
+                    self.menu_tap = None;
+                    self.menu_button_pointer = None;
+                }
             }
         }
         // Once a finger has crossed the drag slop, the gesture must never
@@ -5918,6 +5923,35 @@ mod tests {
     }
 
     #[test]
+    fn multi_touch_quick_menu_gesture_does_not_activate_pending_action() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.screen = Screen::GameMenu;
+        app.system = Some(System::new());
+
+        let (x, y) = touch_point_for_quick_menu_action(app.width, app.height, 0);
+        touch(&mut app, x as f32, y as f32);
+        app.set_pointers(&[
+            Pointer {
+                id: 0,
+                x: x as f32,
+                y: y as f32,
+            },
+            Pointer {
+                id: 1,
+                x: 20.0,
+                y: 20.0,
+            },
+        ]);
+
+        assert!(app.menu_tap.is_none());
+        app.set_pointers(&[]);
+        assert!(matches!(app.screen(), Screen::GameMenu));
+        assert!(app.system.is_some());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn cancelled_confirmation_touch_does_not_restart_game() {
         let (mut app, dir) = app_with_games(0);
         app.resize(2400, 1080);
@@ -5935,6 +5969,37 @@ mod tests {
         assert!(matches!(app.screen(), Screen::GameMenuConfirm { .. }));
         assert!(app.system.is_some());
         assert!(app.menu_tap.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn multi_touch_confirmation_gesture_does_not_restart_game() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.screen = Screen::GameMenuConfirm {
+            action: quick_menu::ConfirmationAction::Restart,
+        };
+        app.system = Some(System::new());
+
+        let (x, y) = touch_point_for_confirmation_action(app.width, app.height, 1);
+        touch(&mut app, x as f32, y as f32);
+        app.set_pointers(&[
+            Pointer {
+                id: 0,
+                x: x as f32,
+                y: y as f32,
+            },
+            Pointer {
+                id: 1,
+                x: 20.0,
+                y: 20.0,
+            },
+        ]);
+
+        assert!(app.menu_tap.is_none());
+        app.set_pointers(&[]);
+        assert!(matches!(app.screen(), Screen::GameMenuConfirm { .. }));
+        assert!(app.system.is_some());
         fs::remove_dir_all(dir).ok();
     }
 
@@ -5957,6 +6022,64 @@ mod tests {
         assert!(matches!(app.screen(), Screen::Game));
         assert!(app.menu_button_pointer.is_none());
         assert!(app.system.is_some());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn multi_touch_menu_shortcut_does_not_open_quick_menu() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.system = Some(System::new());
+        app.screen = Screen::Game;
+
+        let (x, y) = (app.width as i32 - 60, 40);
+        touch(&mut app, x as f32, y as f32);
+        assert!(app.menu_button_pointer.is_some());
+        app.set_pointers(&[
+            Pointer {
+                id: 0,
+                x: x as f32,
+                y: y as f32,
+            },
+            Pointer {
+                id: 1,
+                x: 20.0,
+                y: 20.0,
+            },
+        ]);
+
+        assert!(app.menu_button_pointer.is_none());
+        app.set_pointers(&[]);
+        assert!(matches!(app.screen(), Screen::Game));
+        assert!(app.system.is_some());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn multi_touch_storage_prompt_does_not_request_permission() {
+        let (mut app, dir) = app_with_games(0);
+        app.resize(2400, 1080);
+        app.screen = Screen::StorageAccess;
+
+        let (x, y) = touch_point_for_confirmation_action(app.width, app.height, 1);
+        touch(&mut app, x as f32, y as f32);
+        app.set_pointers(&[
+            Pointer {
+                id: 0,
+                x: x as f32,
+                y: y as f32,
+            },
+            Pointer {
+                id: 1,
+                x: 20.0,
+                y: 20.0,
+            },
+        ]);
+
+        assert!(app.menu_tap.is_none());
+        app.set_pointers(&[]);
+        assert!(matches!(app.screen(), Screen::StorageAccess));
+        assert!(!app.storage_request_pending);
         fs::remove_dir_all(dir).ok();
     }
 
