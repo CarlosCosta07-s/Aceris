@@ -18403,11 +18403,7 @@ mod tests {
         assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 30);
         write_tls_static_buffer(&mut system, 0, 30, address_buffer);
         // The service consumes the requested byte count as a u16, not u32.
-        let reply = write_tls_ipc_request(
-            &mut system,
-            dsp,
-            &[0x0010_00C0, 2, 0, 0x0001_001E],
-        );
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 0x0001_001E]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
