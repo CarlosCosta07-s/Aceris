@@ -4788,6 +4788,26 @@ mod tests {
     }
 
     #[test]
+    fn surface_resize_cancels_pending_library_touch() {
+        let (mut app, dir) = app_with_games(1);
+        finish_intro_now(&mut app);
+        app.resize(1000, 600);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 150.0,
+            y: 350.0,
+        }]);
+        assert!(app.library_tap.is_some());
+
+        app.resize(800, 400);
+
+        assert!(app.library_tap.is_none());
+        assert!(app.pointers.is_empty());
+        assert_eq!(*app.screen(), Screen::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn cancelled_folder_picker_gesture_does_not_activate_pending_tap() {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::FolderPicker;
