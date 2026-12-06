@@ -581,7 +581,7 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         x: panel.x + panel.width.saturating_sub(90 * scale),
         y: panel.y + 42 * scale,
         width: 84 * scale,
-        height: 36 * scale,
+        height: 44 * scale,
     };
     let shortcut_side = 16 * scale;
     let shortcut_gap = 8 * scale;
@@ -594,7 +594,7 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         x: panel.x + shortcut_side,
         y: shortcut_y,
         width: shortcut_width,
-        height: 32 * scale,
+        height: 40 * scale,
     };
     let shortcut_downloads = FolderPickerRect {
         x: shortcut_root.x + shortcut_width + shortcut_gap,
@@ -607,19 +607,19 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     let list_top = panel.y + 118 * scale;
     let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
     // Generous row height makes directory selection reliable on touch screens.
-    let row_height = 40 * scale;
+    let row_height = 44 * scale;
     let row_gap = 6 * scale;
     let visible_rows =
         ((footer_top.saturating_sub(list_top) + row_gap) / (row_height + row_gap)).max(1);
     let side = 16 * scale;
     let gap = 12 * scale;
     let button_width = panel.width.saturating_sub(side * 2 + gap) / 2;
-    let button_y = panel.y + panel.height.saturating_sub(36 * scale);
+    let button_y = panel.y + panel.height.saturating_sub(44 * scale);
     let use_current = FolderPickerRect {
         x: panel.x + side,
         y: button_y,
         width: button_width,
-        height: 36 * scale,
+        height: 44 * scale,
     };
     let cancel = FolderPickerRect {
         x: use_current.x + button_width + gap,
