@@ -976,6 +976,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -1119,6 +1120,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -1232,6 +1234,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -1352,6 +1355,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -1557,6 +1561,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
@@ -1640,6 +1645,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.srv_notifications = SrvNotifications::default();
         self.gsp_hw_regs.clear();
@@ -1701,6 +1707,7 @@ impl System {
         self.gsp_service = GspServiceRegistry::new();
         self.gsp_busy_state = GspBusyState::default();
         self.pending_gsp_acquires.clear();
+        self.pending_dsp_pipe_reads.clear();
         self.pending_service_lookups.clear();
         self.gsp_early_acquires.clear();
         self.game_identity = game_identity;
