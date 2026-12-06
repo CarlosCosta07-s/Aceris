@@ -6234,13 +6234,17 @@ impl System {
         session.invalidate_shared_backing_cache(&hid.backing)?;
         if signal {
             for index in [hid_event::PAD0, hid_event::PAD1] {
-                session
-                    .signal_event_handle(hid.events[index])
-                    .map_err(|error| {
-                        Error::Io(io::Error::other(format!(
+                match session.signal_event_handle(hid.events[index]) {
+                    Ok(()) => {}
+                    // The guest closed its copy of the event (for example in
+                    // hidExit); the service has nothing left to signal.
+                    Err(KernelHandleError::InvalidHandle) => {}
+                    Err(error) => {
+                        return Err(Error::Io(io::Error::other(format!(
                             "HID event signal failed: {error:?}"
-                        )))
-                    })?;
+                        ))));
+                    }
+                }
             }
         }
         Ok(())
@@ -15640,6 +15644,14 @@ mod tests {
         let touch = session.read_memory_u32(HID_BASE + 0xC8 + 8).unwrap();
         assert_eq!(touch & 0xFFFF, 33);
         assert_eq!(touch >> 16, 44);
+
+        // After the guest closes its event handles (hidExit) updates keep
+        // working instead of stopping emulation.
+        let session = system.ncsd_session.as_mut().unwrap();
+        for event in events {
+            session.close_handle(*event).unwrap();
+        }
+        system.update_hid(true).unwrap();
     }
 
     /// Opens an HLE service through srv:GetServiceHandle and returns its handle.
