@@ -2099,7 +2099,11 @@ impl App {
 
     /// Handles a hardware key; returns true when the key was consumed.
     pub fn key(&mut self, android_keycode: i32, pressed: bool) -> bool {
-        if matches!(self.screen, Screen::Library) {
+        // Android's system Back action belongs to the touch-first host
+        // navigation model; it must not switch shared command hints to desktop
+        // keyboard labels. Escape on a connected physical keyboard remains
+        // keyboard input.
+        if matches!(self.screen, Screen::Library) && android_keycode != AKEYCODE_BACK {
             self.library
                 .set_input_method(aceris_core::video::console_ui::InputMethod::Keyboard);
         }
@@ -5793,6 +5797,26 @@ mod tests {
             aceris_core::video::console_ui::InputMethod::Touch
         );
         app.set_pointers(&[]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn android_system_back_keeps_touch_navigation_hints_active() {
+        let (mut app, dir) = app_with_games(1);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Settings);
+        app.library.set_input_method(
+            aceris_core::video::console_ui::InputMethod::Touch,
+        );
+
+        assert!(app.key(AKEYCODE_BACK, true));
+        assert!(!app.library.search_is_focused());
+        assert_eq!(
+            app.library.input_method(),
+            aceris_core::video::console_ui::InputMethod::Touch,
+            "Android system Back must not switch touch navigation to desktop keyboard hints"
+        );
+
         fs::remove_dir_all(dir).ok();
     }
 
