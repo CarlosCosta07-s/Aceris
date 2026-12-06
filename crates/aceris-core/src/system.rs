@@ -5047,9 +5047,9 @@ impl System {
             return;
         };
         self.pending_dsp_pipe_reads.retain(|pending| {
-            session.thread_info(pending.thread_id).is_some_and(|info| {
-                info.state != crate::loader::ncsd::session::ThreadState::Exited
-            })
+            session
+                .thread_info(pending.thread_id)
+                .is_some_and(|info| info.state != crate::loader::ncsd::session::ThreadState::Exited)
         });
     }
 
