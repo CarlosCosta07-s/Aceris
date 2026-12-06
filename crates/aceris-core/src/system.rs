@@ -5270,6 +5270,17 @@ impl System {
                 }
                 // Peek first: the guest destination must accept the entire
                 // transfer before bytes are removed from the DSP pipe.
+                let readable = self
+                    .dsp
+                    .engine
+                    .as_ref()
+                    .map_or(0, |engine| engine.pipe_readable(pipe));
+                // Azahar's ReadPipeIfPossible is all-or-nothing: if fewer
+                // bytes are available than requested, it returns an empty
+                // static buffer and leaves the pipe untouched.
+                if command >> 16 == 0x10 && readable < size {
+                    return Ok(vec![command | 0x80, 0, 0]);
+                }
                 let data = self
                     .dsp
                     .engine
@@ -18384,6 +18395,23 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 3),
             [0x0010_0080, 0, 30]
+        );
+        // ReadPipeIfPossible must not return/consume a partial two-byte tail
+        // when the guest requested 30 bytes.
+        write_tls_static_buffer(&mut system, 0, 30, address_buffer);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 30]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0010_0080, 0, 0]
+        );
+        assert_eq!(system.dsp.engine.as_ref().unwrap().pipe_readable(2), 2);
+        write_tls_static_buffer(&mut system, 0, 2, count_buffer);
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0010_00C0, 2, 0, 2]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0010_0080, 0, 2]
         );
         let session = system.ncsd_session.as_mut().unwrap();
         let mut bytes = [0u8; 2];
