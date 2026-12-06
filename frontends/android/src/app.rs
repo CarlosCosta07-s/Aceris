@@ -3600,6 +3600,7 @@ impl App {
         let mut system = System::new();
         system.enable_guest_gpu_rendering();
         system.set_lenient_unimplemented_commands(true);
+        system.set_simulate_headphones_plugged(self.library.simulate_headphones_plugged());
         if self.library.performance_mode() {
             if let Err(error) = system.set_fast_memory(true) {
                 self.library
@@ -4106,6 +4107,7 @@ impl App {
         ));
         system.enable_guest_gpu_rendering();
         system.set_lenient_unimplemented_commands(true);
+        system.set_simulate_headphones_plugged(self.library.simulate_headphones_plugged());
         if self.library.performance_mode() {
             // Opt-in "Desempenho" mode chosen in Settings; never a default.
             if let Err(error) = system.set_fast_memory(true) {
