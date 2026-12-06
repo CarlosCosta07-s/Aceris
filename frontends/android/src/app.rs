@@ -1798,6 +1798,14 @@ impl App {
 
     /// Sets the surface size in pixels; call on creation and resize.
     pub fn resize(&mut self, width: u32, height: u32) {
+        if (self.width != 0 || self.height != 0)
+            && (self.width != width || self.height != height)
+            && !self.pointers.is_empty()
+        {
+            // A rotation or surface resize invalidates coordinates from the
+            // previous orientation. Never complete that stale gesture as a tap.
+            self.cancel_pointers();
+        }
         self.width = width;
         self.height = height;
     }
