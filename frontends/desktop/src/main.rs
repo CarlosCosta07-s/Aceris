@@ -13,6 +13,7 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
+    governor::{FrameObservation, HostHints, PerformanceGovernor},
     cheat_store::CheatStore,
     loaded_image::{LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config},
     loader::crypto_config::UserCryptoConfig,
@@ -243,13 +244,31 @@ fn load_game(
 
 /// Instruction budget per frame; `ACERIS_FRAME_BUDGET` overrides the default.
 fn frame_budget() -> usize {
-    static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    frame_budget_override().unwrap_or(DEFAULT_FRAME_INSTRUCTION_BUDGET)
+}
+
+/// Host power state read from the OS (Linux sysfs); other platforms report none.
+fn desktop_host_hints() -> HostHints {
+    let read = |path: &str| fs::read_to_string(path).ok();
+    let on_battery = read("/sys/class/power_supply/AC/online").is_some_and(|v| v.trim() == "0");
+    let low = read("/sys/class/power_supply/BAT0/capacity")
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .is_some_and(|c| c <= 20);
+    HostHints {
+        thermal_level: 0,
+        battery_saver: on_battery && low,
+    }
+}
+
+/// `ACERIS_FRAME_BUDGET` pins the budget (debugging); without it the
+/// performance governor chooses the budget automatically.
+fn frame_budget_override() -> Option<usize> {
+    static BUDGET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     *BUDGET.get_or_init(|| {
         env::var("ACERIS_FRAME_BUDGET")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|budget| *budget > 0)
-            .unwrap_or(DEFAULT_FRAME_INSTRUCTION_BUDGET)
     })
 }
 
@@ -266,9 +285,14 @@ fn step_after() -> Option<u64> {
 
 /// Runs one bounded frame and prints the first frame's CPU/GPU/LCD diagnostics.
 fn run_frame_with_diagnostics(system: &mut System) -> Result<(), String> {
+    run_frame_governed(system, frame_budget()).map(|_| ())
+}
+
+/// Runs one frame with `budget` instructions; returns (instructions, idle).
+fn run_frame_governed(system: &mut System, budget: usize) -> Result<(u64, bool), String> {
     let stepping = step_after().is_some_and(|after| system.display().frame_number() >= after);
     let report = system
-        .run_frame_with_budget(if stepping { 1 } else { frame_budget() })
+        .run_frame_with_budget(if stepping { 1 } else { budget })
         .map_err(|err| {
             let cpu = system.cpu();
             format!(
@@ -303,7 +327,13 @@ fn run_frame_with_diagnostics(system: &mut System) -> Result<(), String> {
         );
     }
 
-    Ok(())
+    Ok((
+        report.instructions_executed,
+        !matches!(
+            report.cpu_stop_reason,
+            aceris_core::loader::ncsd::Arm11RunStopReason::InstructionBudgetExhausted
+        ),
+    ))
 }
 
 /// Frames of the start-up animation written by `--dump-intro`.
@@ -1433,6 +1463,8 @@ fn emulate(
     gamepad_deadzone_percent: u8,
 ) -> Result<Flow, String> {
     let frame_time = Duration::from_micros(16_667);
+    let mut governor = PerformanceGovernor::new();
+    governor.set_hints(desktop_host_hints());
     let mut keyboard = window::KeyboardInput::default();
     let mut gamepad = GamepadManager::new(settings_directory, system.game_identity());
     let mut audio = audio::AudioOutput::open();
@@ -2169,11 +2201,23 @@ fn emulate(
         let mut audio_elapsed = Duration::ZERO;
         if !menu_open {
             gamepad.apply(&keyboard, system.input_mut(), gamepad_deadzone_percent);
-            let emulation_started = performance.as_ref().map(|_| Instant::now());
-            run_frame_with_diagnostics(system)?;
-            emulation_elapsed = emulation_started
-                .map(|emulation_started| emulation_started.elapsed())
-                .unwrap_or_default();
+            let governed_started = Instant::now();
+            let (instructions, guest_idle) =
+                run_frame_governed(system, frame_budget_override().unwrap_or(governor.budget()))?;
+            let governed_elapsed = governed_started.elapsed();
+            let _ = governor.finish_frame(
+                FrameObservation {
+                    emulation_nanos: governed_elapsed.as_nanos() as u64,
+                    instructions,
+                    guest_idle,
+                },
+                started.elapsed().as_nanos() as u64,
+            );
+            emulation_elapsed = if performance.is_some() {
+                governed_elapsed
+            } else {
+                Duration::ZERO
+            };
 
             let audio_started = performance.as_ref().map(|_| Instant::now());
             if let Some(audio) = audio.as_mut() {

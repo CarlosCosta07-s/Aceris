@@ -66,3 +66,20 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## ptm:gets GetSystemTime (2026-12-05)
 
 - Fato extraído de Azahar rev 3625aa0 (`service/ptm/ptm.cpp`, `kernel/shared_page.cpp`): GetSystemTime (0x0401 em `ptm:gets`) devolve um u64 de milissegundos desde 2000-01-01 (offset de 3 155 673 600 000 ms em relação a 1900). Aceris usa o mesmo relógio da página compartilhada (relógio do host na carga + tempo virtual). O despachante é compartilhado com `ptm:u`/`ptm:play`, então eles também respondem a esse comando. Validação sintética: só confere que o valor é posterior a 2020.
+
+## Governador de desempenho automático (Aceris, 2026-12)
+
+Implementação própria (`crates/aceris-core/src/governor.rs`), sem consulta de código de terceiros.
+Substitui o orçamento fixo de 100 000 instruções/quadro: mede ns por instrução (média móvel),
+ajusta o orçamento para ocupar 85% do quadro (75/55/40% com térmico leve/moderado/severo; ×0,8 com
+economia de bateria), mudanças limitadas a −30%/+25% por quadro, teto de 4 M instruções e piso de 50 k.
+Quadro com guest ocioso não reduz o orçamento e o frontend dorme o resto do quadro (a CPU do host descansa).
+
+- Desktop: ligado ao loop de jogo; `ACERIS_FRAME_BUDGET` continua como fixação para depuração;
+  bateria/AC lida de `/sys/class/power_supply` (Linux).
+- Android: `aceris_system_set_host_hints(thermal 0–3, battery_saver)` e
+  `aceris_system_run_governed_frame(&sleep_ns)`; a ponte Kotlin/Java ainda precisa chamar
+  `PowerManager` (thermal status) — não testado em dispositivo.
+- Validação: testes unitários sintéticos (convergência, limites, térmico, ociosidade). Não há medição
+  de bateria/temperatura reais nem de jogos comerciais. Frameskip e escala de resolução automáticos
+  ainda não existem.

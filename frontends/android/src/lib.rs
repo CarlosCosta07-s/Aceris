@@ -42,6 +42,7 @@ pub const ACERIS_CIA_KEY_MATERIAL_NORMAL: u32 = 1;
 pub struct AcerisSystemHandle {
     system: System,
     last_error: Option<String>,
+    governor: aceris_core::governor::PerformanceGovernor,
 }
 
 /// CPU state exposed for deterministic boot diagnostics on every frontend.
@@ -99,6 +100,7 @@ pub extern "C" fn aceris_system_create() -> *mut AcerisSystemHandle {
     Box::into_raw(Box::new(AcerisSystemHandle {
         system,
         last_error: None,
+        governor: aceris_core::governor::PerformanceGovernor::new(),
     }))
 }
 
@@ -438,6 +440,78 @@ pub unsafe extern "C" fn aceris_system_run_default_frame(handle: *mut AcerisSyst
         .run_frame_with_budget(DEFAULT_FRAME_INSTRUCTION_BUDGET)
     {
         Ok(_) => {
+            handle.last_error = None;
+            ACERIS_STATUS_OK
+        }
+        Err(error) => {
+            handle.last_error = Some(error.to_string());
+            ACERIS_STATUS_FRAME_FAILED
+        }
+    }
+}
+
+/// Feeds host conditions to the automatic performance governor.
+///
+/// `thermal_level`: 0 normal, 1 light, 2 moderate, 3 severe (map Android
+/// `PowerManager` thermal status NONE/LIGHT/MODERATE/SEVERE-or-worse).
+/// `battery_saver`: non-zero while battery saver is on or the charge is low.
+///
+/// # Safety
+/// handle must be a live system instance.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aceris_system_set_host_hints(
+    handle: *mut AcerisSystemHandle,
+    thermal_level: u32,
+    battery_saver: u32,
+) -> i32 {
+    // SAFETY: The caller guarantees the handle's lifetime.
+    let Some(handle) = (unsafe { handle.as_mut() }) else {
+        return ACERIS_STATUS_INVALID_HANDLE;
+    };
+    handle.governor.set_hints(aceris_core::governor::HostHints {
+        thermal_level: thermal_level.min(3) as u8,
+        battery_saver: battery_saver != 0,
+    });
+    ACERIS_STATUS_OK
+}
+
+/// Advances one frame with an automatically chosen instruction budget and
+/// writes how many nanoseconds the host may sleep before the next frame
+/// (0 when the frame already used its whole slot). `out_sleep_nanos` may be null.
+///
+/// # Safety
+/// handle must be live; out_sleep_nanos must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aceris_system_run_governed_frame(
+    handle: *mut AcerisSystemHandle,
+    out_sleep_nanos: *mut u64,
+) -> i32 {
+    // SAFETY: The caller guarantees the handle's lifetime.
+    let Some(handle) = (unsafe { handle.as_mut() }) else {
+        return ACERIS_STATUS_INVALID_HANDLE;
+    };
+    let started = std::time::Instant::now();
+    match handle
+        .system
+        .run_frame_with_budget(handle.governor.budget())
+    {
+        Ok(report) => {
+            let elapsed = started.elapsed().as_nanos() as u64;
+            let sleep = handle.governor.finish_frame(
+                aceris_core::governor::FrameObservation {
+                    emulation_nanos: elapsed,
+                    instructions: report.instructions_executed,
+                    guest_idle: !matches!(
+                        report.cpu_stop_reason,
+                        aceris_core::loader::ncsd::Arm11RunStopReason::InstructionBudgetExhausted
+                    ),
+                },
+                elapsed,
+            );
+            // SAFETY: Null is rejected; otherwise the caller guarantees writability.
+            if let Some(out) = unsafe { out_sleep_nanos.as_mut() } {
+                *out = sleep;
+            }
             handle.last_error = None;
             ACERIS_STATUS_OK
         }
@@ -918,6 +992,28 @@ mod tests {
 
         // SAFETY: handle is live, uniquely owned and destroyed exactly once.
         unsafe { aceris_system_destroy(handle) };
+    }
+
+    #[test]
+    fn governed_frame_and_hints_reject_null_and_accept_live_handles() {
+        // SAFETY: Null handles are rejected before any dereference.
+        unsafe {
+            assert_eq!(
+                aceris_system_set_host_hints(std::ptr::null_mut(), 1, 0),
+                ACERIS_STATUS_INVALID_HANDLE
+            );
+            assert_eq!(
+                aceris_system_run_governed_frame(std::ptr::null_mut(), std::ptr::null_mut()),
+                ACERIS_STATUS_INVALID_HANDLE
+            );
+        }
+        let handle = aceris_system_create();
+        // SAFETY: handle is live and uniquely owned.
+        unsafe {
+            assert_eq!(aceris_system_set_host_hints(handle, 9, 1), ACERIS_STATUS_OK);
+            assert_eq!((*handle).governor.hints().thermal_level, 3);
+            aceris_system_destroy(handle);
+        }
     }
 
     #[test]
