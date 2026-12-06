@@ -3704,7 +3704,16 @@ impl App {
                     return;
                 }
                 let portrait = self.height >= self.width;
-                let logical_row_height = if portrait { 58.0 } else { 94.0 };
+                // Settings rows use the compact console-settings geometry
+                // (54 logical units), not the taller game-library row height.
+                // Keep the existing portrait/list gestures unchanged.
+                let logical_row_height = if portrait {
+                    58.0
+                } else if self.library.page() == library::LibraryPage::Settings {
+                    54.0
+                } else {
+                    94.0
+                };
                 let logical_width = if portrait { 400.0 } else { 1000.0 };
                 let row_height = (self.width as f32 / logical_width * logical_row_height)
                     .round()
