@@ -58,3 +58,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 ## news:u (2026-12-05)
 
 - Fato extraído de Azahar rev 3625aa0 (`src/core/hle/service/news/news_u.cpp`, `news.cpp`): `news:u` expõe somente AddNotification (0x01), que grava a notificação no banco do sistema. Aceris aceita o comando e descarta a notificação (sem banco de notícias nem tela para exibi-la). Validação apenas sintética.
+
+## act:u GetErrorCode (2026-12-05)
+
+- Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/act/act_errors.h` e `act_errors.cpp`): 246 pares descrição de resultado (módulo 83) -> código exibido (ex.: 101 -> 022-0501); resultados de outros módulos ou descrições ausentes mapeiam para 022-9999. Os números foram transcritos para `services/act.rs` (tabela ordenada, busca binária própria). Validação apenas sintética.

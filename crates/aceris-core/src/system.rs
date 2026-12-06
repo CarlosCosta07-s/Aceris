@@ -3850,6 +3850,11 @@ impl System {
         let command = message.header().raw() >> 16;
         match command {
             0x01 | 0x06 => Some(vec![(command << 16) | 0x40, 0]),
+            // GetErrorCode(result): the code the system displays for it.
+            0x02 => {
+                let result = *message.normal_parameters().first()?;
+                Some(vec![0x0002_0080, 0, crate::services::act::error_code(result)])
+            }
             _ => None,
         }
     }
@@ -16532,6 +16537,10 @@ mod tests {
         };
         assert_eq!(call(&mut system, &[0x0001_0040, 0], 2), [0x0001_0040, 0]);
         assert_eq!(call(&mut system, &[0x0006_0040, 0], 2), [0x0006_0040, 0]);
+        assert_eq!(
+            call(&mut system, &[0x0002_0040, (83 << 10) | 101], 3),
+            [0x0002_0080, 0, 220_501]
+        );
     }
 
     #[test]
