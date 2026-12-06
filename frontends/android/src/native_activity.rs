@@ -2724,6 +2724,16 @@ mod gamepad_source_tests {
     }
 
     #[test]
+    fn triggers_from_separate_gamepads_are_combined_independently() {
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.motion_event(10, [0.0, 0.0, 0.8, 0.0]);
+        inputs.motion_event(11, [0.0, 0.0, 0.0, 0.9]);
+        assert_eq!(inputs.current_axes(), [0.0, 0.0, 0.8, 0.9]);
+        inputs.remove_device(10);
+        assert_eq!(inputs.current_axes(), [0.0, 0.0, 0.0, 0.9]);
+    }
+
+    #[test]
     fn inventory_removal_preserves_other_gamepad_state() {
         let mut inputs = AndroidGamepadInputs::default();
         inputs.key_event(10, 96, true);
