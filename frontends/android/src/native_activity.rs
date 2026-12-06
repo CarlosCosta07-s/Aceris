@@ -18,6 +18,7 @@ use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -112,6 +113,7 @@ unsafe extern "C" {
 
     fn AInputEvent_getType(event: *const c_void) -> i32;
     fn AInputEvent_getSource(event: *const c_void) -> i32;
+    fn AInputEvent_getDeviceId(event: *const c_void) -> i32;
     fn AKeyEvent_getAction(event: *const c_void) -> i32;
     fn AKeyEvent_getKeyCode(event: *const c_void) -> i32;
     fn AKeyEvent_getMetaState(event: *const c_void) -> i32;
@@ -1490,21 +1492,27 @@ fn take_queue_generation_change(observed: &mut u64, current: u64) -> bool {
     true
 }
 
-fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
+fn reset_after_input_queue_change(app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
     android_log(
         ANDROID_LOG_INFO,
         "Android input queue changed; releasing transient host input",
     );
     pointer_scratch.clear();
+    gamepads.clear();
     app.on_pause();
 }
 
-fn reset_after_window_focus_loss(app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
+fn reset_after_window_focus_loss(app: &mut App, pointer_scratch: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
     android_log(
         ANDROID_LOG_INFO,
         "Android window lost focus; releasing transient host input",
     );
     pointer_scratch.clear();
+    app.on_pause();
+}
+
+    pointer_scratch.clear();
+    gamepads.clear();
     app.on_pause();
 }
 
@@ -1604,6 +1612,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
     let mut connected_gamepads: Option<Vec<i32>> = None;
+    let mut gamepad_inputs = AndroidGamepadInputs::default();
     let mut audio_pause_state = None;
     let mut last_audio_pause_error: Option<String> = None;
     let mut attached_queue = Raw::default();
@@ -1675,7 +1684,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             &mut observed_focus_loss_generation,
             focus_loss_generation,
         ) {
-            reset_after_window_focus_loss(&mut app, &mut pointer_scratch);
+            reset_after_window_focus_loss(&mut app, &mut pointer_scratch, &mut gamepad_inputs);
         }
         if take_window_generation_change(&mut observed_window_generation, window_generation) {
             reset_after_native_window_change(
@@ -1690,7 +1699,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             );
         }
         if take_queue_generation_change(&mut observed_queue_generation, queue_generation) {
-            reset_after_input_queue_change(&mut app, &mut pointer_scratch);
+            reset_after_input_queue_change(&mut app, &mut pointer_scratch, &mut gamepad_inputs);
         }
         if !resumed {
             storage_checked_resumed = false;
@@ -1828,7 +1837,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 ANDROID_LOG_INFO,
                                 "Android gamepad disconnected; releasing held controller input",
                             );
-                            app.release_gamepad_inputs();
+                            for (keycode, pressed) in gamepad_inputs.remove_devices_not_in(&current) {
+                                app.gamepad_key(keycode, pressed);
+                            }
+                            apply_gamepad_axes(&mut app, gamepad_inputs.current_axes());
                         }
                         for id in added_gamepad_devices(previous, &current) {
                             android_log(
@@ -2131,9 +2143,9 @@ fn drain_input(queue: Raw, app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
                 continue;
             }
             let handled = match AInputEvent_getType(event) {
-                INPUT_EVENT_TYPE_KEY => handle_key(event, app),
+                INPUT_EVENT_TYPE_KEY => handle_key(event, app, gamepad_inputs),
                 INPUT_EVENT_TYPE_MOTION => {
-                    handle_motion(event, app, pointer_scratch);
+                    handle_motion(event, app, pointer_scratch, gamepad_inputs);
                     true
                 }
                 _ => false,
@@ -2143,17 +2155,85 @@ fn drain_input(queue: Raw, app: &mut App, pointer_scratch: &mut Vec<Pointer>) {
     }
 }
 
+#[derive(Default)]
+struct AndroidGamepadDeviceState {
+    pressed_keys: BTreeSet<i32>,
+    axes: [f32; 4],
+    last_activity: u64,
+}
+
+/// Keeps each Android controller independent until inputs are aggregated.
+/// Digital buttons use reference-count semantics; analog input follows the
+/// most recently active non-neutral controller (the 3DS has one Circle Pad).
+#[derive(Default)]
+struct AndroidGamepadInputs {
+    devices: BTreeMap<i32, AndroidGamepadDeviceState>,
+    activity: u64,
+}
+
+impl AndroidGamepadInputs {
+    fn key_event(&mut self, device_id: i32, keycode: i32, pressed: bool) -> Option<bool> {
+        let was_held = self.devices.values().any(|device| device.pressed_keys.contains(&keycode));
+        let device = self.devices.entry(device_id).or_default();
+        if pressed { device.pressed_keys.insert(keycode); } else { device.pressed_keys.remove(&keycode); }
+        let is_held = self.devices.values().any(|device| device.pressed_keys.contains(&keycode));
+        (was_held != is_held).then_some(is_held)
+    }
+
+    fn motion_event(&mut self, device_id: i32, axes: [f32; 4]) -> [f32; 4] {
+        self.activity = self.activity.wrapping_add(1);
+        let device = self.devices.entry(device_id).or_default();
+        device.axes = axes.map(|value| if value.is_finite() { value } else { 0.0 });
+        device.last_activity = self.activity;
+        self.current_axes()
+    }
+
+    fn current_axes(&self) -> [f32; 4] {
+        self.devices.iter()
+            .filter(|(_, device)| device.axes.iter().any(|value| value.abs() > 0.001))
+            .max_by_key(|(_, device)| device.last_activity)
+            .map(|(_, device)| device.axes)
+            .unwrap_or([0.0; 4])
+    }
+
+    fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
+        let Some(removed) = self.devices.remove(&device_id) else { return Vec::new() };
+        removed.pressed_keys.into_iter()
+            .filter(|keycode| !self.devices.values().any(|device| device.pressed_keys.contains(keycode)))
+            .map(|keycode| (keycode, false)).collect()
+    }
+
+    fn remove_devices_not_in(&mut self, connected: &[i32]) -> Vec<(i32, bool)> {
+        let removed: Vec<i32> = self.devices.keys().copied()
+            .filter(|id| !connected.contains(id)).collect();
+        let mut transitions = Vec::new();
+        for id in removed { transitions.extend(self.remove_device(id)); }
+        transitions
+    }
+
+    fn clear(&mut self) {
+        self.devices.clear();
+        self.activity = 0;
+    }
+}
+
+fn apply_gamepad_axes(app: &mut App, axes: [f32; 4]) {
+    app.set_gamepad_axes(axes[0], axes[1]);
+    app.set_gamepad_triggers(axes[2], axes[3]);
+}
+
 /// # Safety
 /// `event` must be a live key event.
-unsafe fn handle_key(event: *mut c_void, app: &mut App) -> bool {
+unsafe fn handle_key(event: *mut c_void, app: &mut App, gamepads: &mut AndroidGamepadInputs) -> bool {
     // SAFETY: caller guarantees a key event.
     // `AKeyEvent_getUnicodeChar` is not part of the NDK: referencing it made
     // `libaceris_android.so` fail to load (`dlopen failed: cannot locate symbol`)
     // and the app closed before the first frame. Characters are derived from
     // the key code and meta state instead.
-    let (source, action, code, meta) = unsafe {
+    let (source, device_id, action, code, meta) = unsafe {
         (
             AInputEvent_getSource(event as *const c_void) as u32,
+            AInputEvent_getDeviceId(event as *const c_void),
             AKeyEvent_getAction(event),
             AKeyEvent_getKeyCode(event),
             AKeyEvent_getMetaState(event),
@@ -2163,7 +2243,7 @@ unsafe fn handle_key(event: *mut c_void, app: &mut App) -> bool {
     match action {
         KEY_ACTION_DOWN => {
             let mut handled = if gamepad_source {
-                app.gamepad_key(code, true)
+                if let Some(pressed) = gamepads.key_event(device_id, code, true) { app.gamepad_key(code, pressed) } else { true }
             } else {
                 app.key(code, true)
             };
@@ -2174,7 +2254,7 @@ unsafe fn handle_key(event: *mut c_void, app: &mut App) -> bool {
         }
         KEY_ACTION_UP => {
             if gamepad_source {
-                app.gamepad_key(code, false)
+                if let Some(pressed) = gamepads.key_event(device_id, code, false) { app.gamepad_key(code, pressed) } else { true }
             } else {
                 app.key(code, false)
             }
@@ -2251,11 +2331,12 @@ fn added_gamepad_devices(previous: &[i32], current: &[i32]) -> Vec<i32> {
 
 /// # Safety
 /// `event` must be a live motion event.
-unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Pointer>) {
+unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Pointer>, gamepads: &mut AndroidGamepadInputs) {
     // SAFETY: caller guarantees a motion event; indices stay below the pointer count.
-    let (source, action, count) = unsafe {
+    let (source, device_id, action, count) = unsafe {
         (
             AInputEvent_getSource(event as *const c_void) as u32,
+            AInputEvent_getDeviceId(event as *const c_void),
             AMotionEvent_getAction(event),
             AMotionEvent_getPointerCount(event),
         )
@@ -2277,10 +2358,13 @@ unsafe fn handle_motion(event: *mut c_void, app: &mut App, pointers: &mut Vec<Po
                         AMotionEvent_getAxisValue(event, MOTION_AXIS_RTRIGGER, 0),
                     )
                 };
-                app.set_gamepad_axes(x, y);
-                app.set_gamepad_triggers(left_trigger, right_trigger);
+                let axes = gamepads.motion_event(device_id, [x, y, left_trigger, right_trigger]);
+                apply_gamepad_axes(app, axes);
             }
-            MOTION_ACTION_CANCEL => app.release_gamepad_inputs(),
+            MOTION_ACTION_CANCEL => {
+                for (keycode, pressed) in gamepads.remove_device(device_id) { app.gamepad_key(keycode, pressed); }
+                apply_gamepad_axes(app, gamepads.current_axes());
+            }
             _ => {}
         }
         return;
@@ -2602,6 +2686,53 @@ unsafe fn copy_frame(frame: &[u8], width: u32, height: u32, buffer: &NativeWindo
 #[cfg(test)]
 mod gamepad_source_tests {
     use super::*;
+
+    #[test]
+    fn two_gamepads_keep_shared_buttons_held_until_both_release() {
+        let mut inputs = AndroidGamepadInputs::default();
+        assert_eq!(inputs.key_event(10, 96, true), Some(true));
+        assert_eq!(inputs.key_event(11, 96, true), None);
+        assert_eq!(inputs.key_event(10, 96, false), None);
+        assert_eq!(inputs.key_event(11, 96, false), Some(false));
+    }
+
+    #[test]
+    fn disconnect_releases_only_keys_not_held_by_another_gamepad() {
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.key_event(10, 96, true);
+        inputs.key_event(10, 97, true);
+        inputs.key_event(11, 96, true);
+        assert_eq!(inputs.remove_device(10), vec![(97, false)]);
+        assert_eq!(inputs.key_event(11, 96, false), Some(false));
+    }
+
+    #[test]
+    fn analog_input_falls_back_when_active_gamepad_disconnects() {
+        let mut inputs = AndroidGamepadInputs::default();
+        assert_eq!(inputs.motion_event(10, [0.7, 0.0, 0.0, 0.0]), [0.7, 0.0, 0.0, 0.0]);
+        assert_eq!(inputs.motion_event(11, [0.0, -0.8, 0.0, 0.0]), [0.0, -0.8, 0.0, 0.0]);
+        inputs.remove_device(11);
+        assert_eq!(inputs.current_axes(), [0.7, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn inventory_removal_preserves_other_gamepad_state() {
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.key_event(10, 96, true);
+        inputs.key_event(11, 97, true);
+        assert_eq!(inputs.remove_devices_not_in(&[11]), vec![(96, false)]);
+        assert_eq!(inputs.key_event(11, 97, false), Some(false));
+    }
+
+    #[test]
+    fn clear_discards_all_controller_contributions() {
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.key_event(10, 96, true);
+        inputs.motion_event(10, [0.4, 0.0, 0.0, 0.0]);
+        inputs.clear();
+        assert_eq!(inputs.current_axes(), [0.0; 4]);
+        assert_eq!(inputs.key_event(10, 96, false), None);
+    }
 
     #[test]
     fn android_graphics_recovery_advances_from_vulkan_to_gl_then_software() {
