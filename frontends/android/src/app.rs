@@ -2051,8 +2051,7 @@ impl App {
         if !self.pointers.is_empty() {
             if let Some((start_x, start_y)) = self.library_tap {
                 if pointers.iter().any(|pointer| {
-                    (pointer.x - start_x as f32).powi(2)
-                        + (pointer.y - start_y as f32).powi(2)
+                    (pointer.x - start_x as f32).powi(2) + (pointer.y - start_y as f32).powi(2)
                         >= slop_squared
                 }) {
                     self.library_touch_moved = true;
@@ -3712,7 +3711,7 @@ impl App {
                 } else if !moved_during_gesture {
                     match self
                         .library
-.click_responsive_touch(up_x, up_y, self.width, self.height)
+                        .click_responsive_touch(up_x, up_y, self.width, self.height)
                     {
                         // On touch devices, one deliberate tap should launch a game.
                         // Desktop keeps the familiar select-then-Enter/double-click flow.
@@ -5324,11 +5323,7 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    fn touch_point_for_quick_menu_action(
-        width: u32,
-        height: u32,
-        expected: usize,
-    ) -> (i32, i32) {
+    fn touch_point_for_quick_menu_action(width: u32, height: u32, expected: usize) -> (i32, i32) {
         for y in (0..height as i32).step_by(4) {
             for x in (0..width as i32).step_by(4) {
                 if quick_menu::hit_test(width, height, x, y) == Some(expected) {
@@ -5339,11 +5334,7 @@ mod tests {
         panic!("quick-menu action {expected} has no touch target");
     }
 
-    fn touch_point_for_confirmation_action(
-        width: u32,
-        height: u32,
-        expected: usize,
-    ) -> (i32, i32) {
+    fn touch_point_for_confirmation_action(width: u32, height: u32, expected: usize) -> (i32, i32) {
         for y in (0..height as i32).step_by(4) {
             for x in (0..width as i32).step_by(4) {
                 if quick_menu::hit_test_confirmation(width, height, x, y) == Some(expected) {
@@ -5955,7 +5946,9 @@ mod tests {
         app.screen = Screen::Game;
 
         let (x, y) = (app.width as i32 - 60, 40);
-        assert!(quick_menu::hit_test_menu_button(app.width, app.height, x, y));
+        assert!(quick_menu::hit_test_menu_button(
+            app.width, app.height, x, y
+        ));
         touch(&mut app, x as f32, y as f32);
         assert!(app.menu_button_pointer.is_some());
 
