@@ -594,7 +594,7 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         x: panel.x + shortcut_side,
         y: shortcut_y,
         width: shortcut_width,
-        height: 40 * scale,
+        height: 48 * scale,
     };
     let shortcut_downloads = FolderPickerRect {
         x: shortcut_root.x + shortcut_width + shortcut_gap,
@@ -6695,7 +6695,7 @@ mod tests {
     fn folder_picker_keeps_touch_targets_large_on_small_portrait_surfaces() {
         let layout = folder_picker_layout(320, 720).unwrap();
         assert!(layout.parent.height >= 48);
-        assert!(layout.shortcut_root.height >= 40);
+        assert!(layout.shortcut_root.height >= 48);
         assert!(layout.row_height >= 48);
         assert!(layout.use_current.height >= 48);
         assert!(layout.cancel.height >= 48);
