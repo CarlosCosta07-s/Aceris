@@ -45,7 +45,6 @@ impl BasicBlock {
     pub(super) fn instruction(&self, index: usize) -> Option<CachedInstruction> {
         (index < self.len()).then_some(self.instructions[index])
     }
-
 }
 
 /// Counters for validating the real value of the immutable-text block cache.

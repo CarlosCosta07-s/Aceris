@@ -28,7 +28,6 @@ impl ThumbBlock {
     pub(super) fn operation(&self, index: usize) -> Option<ThumbFastOp> {
         (index < self.len()).then_some(self.operations[index])
     }
-
 }
 
 /// Counters for the immutable-text Thumb block cache.
