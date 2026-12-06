@@ -24,6 +24,7 @@ const KEY_RELEASE_MASK: c_long = 1 << 1;
 const BUTTON_PRESS_MASK: c_long = 1 << 2;
 const BUTTON_RELEASE_MASK: c_long = 1 << 3;
 const BUTTON1_MOTION_MASK: c_long = 1 << 8;
+const POINTER_MOTION_MASK: c_long = 1 << 6;
 const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 const EXPOSURE_MASK: c_long = 1 << 15;
 const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
@@ -265,6 +266,7 @@ impl Window {
                     | BUTTON_PRESS_MASK
                     | BUTTON_RELEASE_MASK
                     | BUTTON1_MOTION_MASK
+                    | POINTER_MOTION_MASK
                     | FOCUS_CHANGE_MASK
                     | EXPOSURE_MASK
                     | STRUCTURE_NOTIFY_MASK,
@@ -471,11 +473,14 @@ impl Window {
                     }
                     EVENT_MOTION_NOTIFY => {
                         // XMotionEvent shares the x/y offsets of XButtonEvent.
-                        events.push(WindowEvent::Pointer {
-                            x: buffer[8] as u32 as i32,
-                            y: (buffer[8] >> 32) as u32 as i32,
-                            down: true,
-                        });
+                        let x = buffer[8] as u32 as i32;
+                        let y = (buffer[8] >> 32) as u32 as i32;
+                        let state = (buffer[10] >> 32) as u32;
+                        if state & 1 != 0 {
+                            events.push(WindowEvent::Pointer { x, y, down: true });
+                        } else {
+                            events.push(WindowEvent::MouseMove { x, y });
+                        }
                     }
                     EVENT_BUTTON_RELEASE => {
                         if (buffer[10] >> 32) as u32 == 1 {
