@@ -5831,6 +5831,30 @@ mod tests {
     }
 
     #[test]
+    fn one_landscape_home_tap_attempts_to_launch_the_selected_homebrew() {
+        let (mut app, dir) = app_with_games(2);
+        app.resize(1000, 562);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Home);
+
+        // Android remains landscape: tap the second visible home shelf card.
+        let (x, y, width, height) =
+            aceris_core::video::console_ui::geometry::card_rect(1, 562.0);
+        touch(
+            &mut app,
+            x + width * 0.5,
+            y + height * 0.5,
+        );
+        release(&mut app);
+
+        assert!(matches!(app.screen(), Screen::Library));
+        assert_eq!(app.library.selected_index(), 1);
+        assert!(app.library.status_message().is_some());
+        assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn horizontal_swipe_scrolls_the_library_instead_of_launching() {
         let (mut app, dir) = app_with_games(3);
         app.screen = Screen::Library;
