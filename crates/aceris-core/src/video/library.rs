@@ -14484,6 +14484,25 @@ mod virtual_control_profile_tests {
     }
 
     #[test]
+    fn settings_keyboard_focus_remains_independent_from_mouse_hover() {
+        let mut library = library(2);
+        library.select_page(LibraryPage::Settings);
+        library.set_mouse_position(Some((340, 180)));
+
+        library.move_settings_control_vertical(1);
+        assert!(library.settings_controls_focused);
+        assert_eq!(library.settings_control_selected, 0);
+
+        library.move_settings_control_vertical(1);
+        assert_eq!(library.settings_control_selected, 1);
+        assert_eq!(library.mouse_position, Some((340, 180)));
+
+        library.move_settings_control_vertical(-1);
+        assert_eq!(library.settings_control_selected, 0);
+        assert_eq!(library.mouse_position, Some((340, 180)));
+    }
+
+    #[test]
     fn console_home_adapter_renders_and_uses_the_same_shelf_geometry_for_input() {
         let mut library = library(6);
         library.select_page(LibraryPage::Home);
