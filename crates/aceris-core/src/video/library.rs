@@ -14883,8 +14883,7 @@ mod virtual_control_profile_tests {
         use super::super::console_ui::settings_geometry as g;
 
         let viewport = ui::Viewport::from_size(1000, 600).unwrap();
-        let (row_x, row_y, row_width, row_height) =
-            g::row_rect(viewport.logical_height, 0);
+        let (row_x, row_y, row_width, row_height) = g::row_rect(viewport.logical_height, 0);
         let x = ((row_x + row_width * 0.5) * viewport.scale).round() as i32;
         // This point is outside the visual row but inside the Android touch
         // padding for the actual scale of a 1000x600 surface.
