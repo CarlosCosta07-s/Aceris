@@ -379,6 +379,7 @@ pub struct System {
     boss_optout: u8,
     /// `ir:rst` shared-memory block (C-stick/ZL/ZR pad ring, always idle).
     ir_rst_memory: Option<u32>,
+    ir_user_backing: Option<crate::loader::ncsd::process::SharedMemoryBacking>,
     /// `cam:u` camera-less capture state.
     cam: crate::services::cam::Cam,
     /// Events handed out by offline stub services, keyed by service/purpose.
@@ -519,7 +520,7 @@ const STUB_SERVICES: [(&str, StubKind); 40] = [
     ("am:app", StubKind::Am),
     ("ir:rst", StubKind::IrRst),
     ("ir:u", StubKind::Unsupported),
-    ("ir:USER", StubKind::Unsupported),
+    ("ir:USER", StubKind::IrUser),
     ("y2r:u", StubKind::Y2r),
     ("ldr:ro", StubKind::Ldr),
     ("cecd:u", StubKind::Cecd),
@@ -577,6 +578,8 @@ enum StubKind {
     IrRst,
     /// `act:u`: account service without a signed-in Nintendo Network ID.
     Act,
+    /// `ir:USER`: infrared link with no peripheral ever connecting.
+    IrUser,
     /// `nim:u`: network installation manager with nothing to update or download.
     Nim,
     /// `cecd:u`: StreetPass box; no messages, change event never fires.
@@ -917,6 +920,7 @@ impl System {
         self.soc_initialized = false;
         self.boss_optout = 0;
         self.ir_rst_memory = None;
+        self.ir_user_backing = None;
         self.cam = Default::default();
         self.stub_events.clear();
         self.shared_font_handle = None;
@@ -3874,6 +3878,58 @@ impl System {
         })
     }
 
+    /// `ir:USER`: the shared-memory header lives at offset 0 (`connection_status`
+    /// at 8, `trying_to_connect_status` at 9, `connected` at 12, `initialized`
+    /// at 14). No infrared peripheral is modelled, so connection attempts fail.
+    fn dispatch_ir_user_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
+        let command = message.header().raw() >> 16;
+        Some(match command {
+            // InitializeIrNopShared: keep the block and mark its header initialized.
+            0x18 => {
+                let handle = *Self::request_handles(message).first()?;
+                let backing = self.ncsd_session.as_ref()?.memory_block_backing(handle).ok()?;
+                let mut header = [0u8; 16];
+                header[14] = 1;
+                if !backing.write_bytes(0, &header) {
+                    return Some(vec![0x0018_0040, RESULT_INVALID_ENUM]);
+                }
+                self.ir_user_backing = Some(backing);
+                vec![0x0018_0040, 0]
+            }
+            // FinalizeIrNop.
+            0x02 => {
+                self.ir_user_backing = None;
+                vec![0x0002_0040, 0]
+            }
+            // RequireConnection: the device is unknown, so it never connects.
+            0x06 => {
+                if let Some(backing) = &self.ir_user_backing {
+                    backing.write_bytes(8, &[1, 2]);
+                }
+                vec![0x0006_0040, 0]
+            }
+            // Disconnect.
+            0x09 => {
+                if let Some(backing) = &self.ir_user_backing {
+                    backing.write_bytes(8, &[0]);
+                    backing.write_bytes(12, &[0]);
+                }
+                vec![0x0009_0040, 0]
+            }
+            // GetReceiveEvent, GetSendEvent, GetConnectionStatusEvent.
+            0x0A..=0x0C => {
+                let key = match command {
+                    0x0A => "ir:USER:receive",
+                    0x0B => "ir:USER:send",
+                    _ => "ir:USER:connection",
+                };
+                let event = self.stub_event(key)?;
+                vec![(command << 16) | 0x42, 0, 0, event]
+            }
+            _ => return None,
+        })
+    }
+
     fn dispatch_ir_rst_request(&mut self, message: &IpcMessage<'_>) -> Option<Vec<u32>> {
         let command = message.header().raw() >> 16;
         match command {
@@ -4066,6 +4122,7 @@ impl System {
             StubKind::Boss => self.dispatch_boss_request(&message),
             StubKind::IrRst => self.dispatch_ir_rst_request(&message),
             StubKind::Act => Self::dispatch_act_request(&message),
+            StubKind::IrUser => self.dispatch_ir_user_request(&message),
             StubKind::Nim => self.dispatch_nim_request(&message),
             StubKind::Ldr => {
                 let parameters = message.normal_parameters().to_vec();
@@ -8901,6 +8958,7 @@ mod tests {
             b"boss:U",
             b"act:u",
             b"nim:u",
+            b"ir:USER",
         ];
         ipc_program_ncsd_cartridge_fixture_with_services(
             &vec![0xEF00_0032; svc_count],
@@ -16480,6 +16538,53 @@ mod tests {
         let menu = call(&mut system, &[0x0005_0000], 4);
         assert_eq!(menu[..3], [0x0005_0042, 0, 0]);
         assert_ne!(menu[3], 0);
+    }
+
+    #[test]
+    fn ir_user_initializes_its_header_and_never_connects_a_device() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let memory = system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .create_memory_block(0x1000, 3, 3)
+            .unwrap();
+        let backing = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .memory_block_backing(memory)
+            .unwrap();
+        let ir = open_hle_service(&mut system, b"ir:USER");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, ir, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x0018_0182, 0x1000, 0x100, 1, 0x100, 1, 4, 0, memory],
+                2
+            ),
+            [0x0018_0040, 0]
+        );
+        let mut header = [0u8; 16];
+        assert!(backing.read_bytes(0, &mut header));
+        assert_eq!(header[14], 1, "initialized flag");
+        assert_eq!(call(&mut system, &[0x0006_0040, 1], 2), [0x0006_0040, 0]);
+        assert!(backing.read_bytes(0, &mut header));
+        assert_eq!((header[8], header[9], header[12]), (1, 2, 0));
+        let event = call(&mut system, &[0x000C_0000], 4);
+        assert_eq!(event[..3], [0x000C_0042, 0, 0]);
+        assert_ne!(event[3], 0);
     }
 
     #[test]

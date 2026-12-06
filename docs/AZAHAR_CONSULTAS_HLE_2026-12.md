@@ -50,3 +50,7 @@ estruturas, fórmulas, códigos de resultado). As implementações são própria
 
 - Azahar rev 3625aa0 (`ldr_ro/cro_helper.cpp`) lista os tipos ThumbBranch(10), ArmBranch(28), ModifyArmBranch(29) e AlignedRelativeAddress(42), mas deixa-os como `UNIMPLEMENTED()`; portanto não há comportamento a extrair dali.
 - Aceris implementa 28 (B/BL ARM, imm24 em palavras, ±32 MiB) e 10 (par BL Thumb, ±4 MiB) a partir da codificação pública das instruções ARM/Thumb; destinos desalinhados ou fora do alcance retornam o erro de formato 0x22 (escolha do Aceris, não observada em hardware). O "clear" desses tipos deixa a instrução intacta. Os tipos 29 e 42 seguem recusados. Validação apenas sintética.
+
+## ir:USER (2026-12-05)
+
+- Fatos extraídos de Azahar rev 3625aa0 (`src/core/hle/service/ir/ir_user.cpp`): cabeçalho de 16 bytes na memória compartilhada (connection_status @8, trying_to_connect_status @9, connected @12, initialized @14); InitializeIrNopShared (0x18) marca `initialized`; RequireConnection (0x06) com dispositivo desconhecido grava connection_status=1 e trying_to_connect_status=2; Disconnect (0x09) zera connection_status e connected; GetReceiveEvent/GetSendEvent/GetConnectionStatusEvent (0x0A–0x0C) entregam eventos; FinalizeIrNop (0x02) libera a memória. Aceris replica isso sem periférico IR (nenhum dispositivo conecta; o caso device_id=1 do Azahar, Circle Pad Pro, não é modelado). Buffers de envio/recepção e SendIrNop seguem não implementados. Validação apenas sintética.
