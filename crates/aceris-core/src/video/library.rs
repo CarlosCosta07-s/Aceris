@@ -4395,6 +4395,46 @@ impl Library {
                 };
                 target = Some((center_x, 254.0));
             }
+        } else if matches!(
+            self.page,
+            LibraryPage::Games
+                | LibraryPage::Favorites
+                | LibraryPage::Recent
+                | LibraryPage::Homebrew
+        ) {
+            use super::console_ui::geometry;
+            if logical_x < geometry::RAIL_WIDTH + 12.0 {
+                if let Some(slot) = (0..=geometry::RAIL_ITEMS).find(|slot| {
+                    let center = geometry::rail_item_center_y(*slot, logical_height);
+                    (center - 31.0..center + 31.0).contains(&logical_y)
+                }) {
+                    target = Some((
+                        geometry::RAIL_CENTER_X,
+                        geometry::rail_item_center_y(slot, logical_height),
+                    ));
+                }
+            }
+            if target.is_none() && (70.0..124.0).contains(&logical_y) {
+                let toolbar_targets = [
+                    (90.0, 188.0, 139.0),
+                    (182.0, 294.0, 238.0),
+                    (288.0, 416.0, 352.0),
+                    (412.0, 616.0, 520.0),
+                    (612.0, 652.0, 635.0),
+                    (646.0, 774.0, 710.0),
+                    (760.0, 874.0, 817.0),
+                    (862.0, 990.0, 925.0),
+                ];
+                target = toolbar_targets
+                    .iter()
+                    .filter(|(left, right, _)| (*left..*right).contains(&logical_x))
+                    .min_by(|a, b| {
+                        (logical_x - a.2)
+                            .abs()
+                            .total_cmp(&(logical_x - b.2).abs())
+                    })
+                    .map(|(_, _, center_x)| (*center_x, 97.0));
+            }
         } else if self.page == LibraryPage::Settings {
             use super::console_ui::{geometry, settings_geometry as g};
             if logical_x < geometry::RAIL_WIDTH + 12.0 {
