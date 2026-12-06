@@ -3636,8 +3636,11 @@ impl App {
                     if steps == 0 {
                         steps = -horizontal.signum();
                     }
-                    self.library
-                        .move_selection_horizontal_responsive(steps, self.width, self.height);
+                    self.library.move_selection_horizontal_responsive(
+                        steps,
+                        self.width,
+                        self.height,
+                    );
                     self.service_library_picker_requests();
                     return;
                 }
@@ -4690,13 +4693,9 @@ mod tests {
     use std::fs;
 
     fn unique_temp_dir(prefix: &str) -> PathBuf {
-        static NEXT: std::sync::atomic::AtomicU32 =
-            std::sync::atomic::AtomicU32::new(0);
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "aceris-{prefix}-{}-{sequence}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("aceris-{prefix}-{}-{sequence}", std::process::id()))
     }
 
     #[test]
@@ -4712,7 +4711,11 @@ mod tests {
         let (mut app, dir) = app_with_games(1);
         finish_intro_now(&mut app);
 
-        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 120.0,
+            y: 180.0,
+        }]);
         assert!(app.library_tap.is_some());
         app.cancel_pointers();
 
@@ -4727,7 +4730,11 @@ mod tests {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::FolderPicker;
 
-        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 120.0,
+            y: 180.0,
+        }]);
         assert!(app.folder_picker_tap.is_some());
         app.cancel_pointers();
 
@@ -4742,11 +4749,23 @@ mod tests {
         let (mut app, dir) = app_with_games(1);
         finish_intro_now(&mut app);
 
-        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 120.0,
+            y: 180.0,
+        }]);
         assert!(app.library_tap.is_some());
         app.set_pointers(&[
-            Pointer { id: 0, x: 120.0, y: 180.0 },
-            Pointer { id: 1, x: 240.0, y: 180.0 },
+            Pointer {
+                id: 0,
+                x: 120.0,
+                y: 180.0,
+            },
+            Pointer {
+                id: 1,
+                x: 240.0,
+                y: 180.0,
+            },
         ]);
         assert!(app.library_tap.is_none());
 
@@ -4761,7 +4780,11 @@ mod tests {
         let (mut app, dir) = app_with_games(0);
         app.screen = Screen::FolderPicker;
 
-        app.set_pointers(&[Pointer { id: 0, x: 120.0, y: 180.0 }]);
+        app.set_pointers(&[Pointer {
+            id: 0,
+            x: 120.0,
+            y: 180.0,
+        }]);
         assert!(app.folder_picker_tap.is_some());
         app.set_pointers(&[
             Pointer { id: 0, x: 120.0, y: 180.0 },
