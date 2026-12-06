@@ -581,7 +581,7 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         x: panel.x + panel.width.saturating_sub(90 * scale),
         y: panel.y + 42 * scale,
         width: 84 * scale,
-        height: 44 * scale,
+        height: 48 * scale,
     };
     let shortcut_side = 16 * scale;
     let shortcut_gap = 8 * scale;
@@ -607,19 +607,19 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     let list_top = panel.y + 118 * scale;
     let footer_top = panel.y + panel.height.saturating_sub(62 * scale);
     // Generous row height makes directory selection reliable on touch screens.
-    let row_height = 44 * scale;
+    let row_height = 48 * scale;
     let row_gap = 6 * scale;
     let visible_rows =
         ((footer_top.saturating_sub(list_top) + row_gap) / (row_height + row_gap)).max(1);
     let side = 16 * scale;
     let gap = 12 * scale;
     let button_width = panel.width.saturating_sub(side * 2 + gap) / 2;
-    let button_y = panel.y + panel.height.saturating_sub(44 * scale);
+    let button_y = panel.y + panel.height.saturating_sub(48 * scale);
     let use_current = FolderPickerRect {
         x: panel.x + side,
         y: button_y,
         width: button_width,
-        height: 44 * scale,
+        height: 48 * scale,
     };
     let cancel = FolderPickerRect {
         x: use_current.x + button_width + gap,
@@ -6694,11 +6694,11 @@ mod tests {
     #[test]
     fn folder_picker_keeps_touch_targets_large_on_small_portrait_surfaces() {
         let layout = folder_picker_layout(320, 720).unwrap();
-        assert!(layout.parent.height >= 44);
+        assert!(layout.parent.height >= 48);
         assert!(layout.shortcut_root.height >= 40);
-        assert!(layout.row_height >= 44);
-        assert!(layout.use_current.height >= 44);
-        assert!(layout.cancel.height >= 44);
+        assert!(layout.row_height >= 48);
+        assert!(layout.use_current.height >= 48);
+        assert!(layout.cancel.height >= 48);
     }
 
     #[test]
