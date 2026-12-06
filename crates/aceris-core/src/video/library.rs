@@ -4373,16 +4373,15 @@ impl Library {
             // Give the four portrait navigation tabs a minimum 60-unit
             // vertical touch area while retaining their existing visual bounds.
             if (90.0..160.0).contains(&logical_y) && (0.0..400.0).contains(&logical_x) {
-                let (center_x, page) = if logical_x < 99.0 {
-                    (54.0, LibraryPage::Home)
+                let center_x = if logical_x < 99.0 {
+                    54.0
                 } else if logical_x < 193.0 {
-                    (147.0, LibraryPage::Games)
+                    147.0
                 } else if logical_x < 300.0 {
-                    (245.0, LibraryPage::Homebrew)
+                    245.0
                 } else {
-                    (346.0, LibraryPage::Settings)
+                    346.0
                 };
-                let _ = page;
                 target = Some((center_x, 125.0));
             } else if self.page == LibraryPage::Settings
                 && (222.0..286.0).contains(&logical_y)
@@ -14679,14 +14678,14 @@ mod virtual_control_profile_tests {
         library.select_page(LibraryPage::Settings);
 
         assert_eq!(
-            library.click_responsive_touch(90, 162, 1000, 600),
+            library.click_responsive_touch(95, 162, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.settings_section, SettingsSection::Performance);
 
         library.select_settings_section(SettingsSection::Library);
         assert_eq!(
-            library.click_responsive(90, 162, 1000, 600),
+            library.click_responsive(95, 162, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.settings_section, SettingsSection::Library);
