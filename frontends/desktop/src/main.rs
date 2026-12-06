@@ -206,8 +206,10 @@ fn load_game(
     game: &Path,
     settings_directory: &Path,
     fast_memory: bool,
+    simulate_headphones_plugged: bool,
 ) -> Result<LoadedImageIdentity, String> {
     system.set_storage_root(storage_dir_for(game));
+    system.set_simulate_headphones_plugged(simulate_headphones_plugged);
     system
         .set_fast_memory(fast_memory)
         .map_err(|err| format!("could not select the memory mode: {err}"))?;
@@ -616,6 +618,7 @@ fn run_windowed(
             &path,
             &settings_directory,
             library.performance_mode() || env_fast_memory(),
+            library.simulate_headphones_plugged(),
         ) {
             Ok(identity) => identity,
             Err(message) => {
@@ -2402,7 +2405,7 @@ fn run(options: RunOptions) -> ExitCode {
         }
     } else if let Some(game) = &options.game {
         let _loaded_image_identity =
-            match load_game(&mut system, game, &settings_directory, env_fast_memory()) {
+            match load_game(&mut system, game, &settings_directory, env_fast_memory(), false) {
                 Ok(identity) => identity,
                 Err(message) => {
                     eprintln!("error: {message}");
