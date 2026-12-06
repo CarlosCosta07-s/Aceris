@@ -685,7 +685,8 @@ fn browse_library(
                 window::WindowEvent::Key(_) | window::WindowEvent::Text(_) => {
                     library.set_input_method(aceris_core::video::console_ui::InputMethod::Keyboard);
                 }
-                window::WindowEvent::Click { .. }
+                window::WindowEvent::MouseMove { .. }
+                | window::WindowEvent::Click { .. }
                 | window::WindowEvent::Pointer { .. }
                 | window::WindowEvent::Scroll(_) => {
                     library.set_input_method(aceris_core::video::console_ui::InputMethod::Mouse);
