@@ -5921,6 +5921,40 @@ mod tests {
     }
 
     #[test]
+    fn landscape_diagonal_swipe_uses_the_dominant_axis_for_grid_navigation() {
+        // A diagonal gesture with a stronger horizontal component advances
+        // one card horizontally instead of being interpreted as a row swipe.
+        let (mut horizontal_app, horizontal_dir) = app_with_games(6);
+        horizontal_app.resize(1000, 562);
+        horizontal_app.screen = Screen::Library;
+        horizontal_app.library.select_page(library::LibraryPage::Homebrew);
+        touch(&mut horizontal_app, 600.0, 400.0);
+        touch(&mut horizontal_app, 380.0, 310.0);
+        release(&mut horizontal_app);
+
+        assert_eq!(horizontal_app.library.selected_index(), 1);
+        assert!(matches!(horizontal_app.screen(), Screen::Library));
+        assert!(horizontal_app.system.is_none());
+        assert!(horizontal_app.library.status_message().is_none());
+        fs::remove_dir_all(horizontal_dir).ok();
+
+        // Reversing the dominant axis must navigate by rows, not columns.
+        let (mut vertical_app, vertical_dir) = app_with_games(6);
+        vertical_app.resize(1000, 562);
+        vertical_app.screen = Screen::Library;
+        vertical_app.library.select_page(library::LibraryPage::Homebrew);
+        touch(&mut vertical_app, 600.0, 400.0);
+        touch(&mut vertical_app, 510.0, 180.0);
+        release(&mut vertical_app);
+
+        assert_eq!(vertical_app.library.selected_index(), 2);
+        assert!(matches!(vertical_app.screen(), Screen::Library));
+        assert!(vertical_app.system.is_none());
+        assert!(vertical_app.library.status_message().is_none());
+        fs::remove_dir_all(vertical_dir).ok();
+    }
+
+    #[test]
     fn horizontal_swipe_scrolls_the_library_instead_of_launching() {
         let (mut app, dir) = app_with_games(3);
         app.screen = Screen::Library;
