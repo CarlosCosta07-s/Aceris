@@ -1830,10 +1830,7 @@ impl Library {
     }
 
     /// Persists the emulated console's headphone insertion state.
-    pub fn set_simulate_headphones_plugged(
-        &mut self,
-        enabled: bool,
-    ) -> std::io::Result<()> {
+    pub fn set_simulate_headphones_plugged(&mut self, enabled: bool) -> std::io::Result<()> {
         fs::create_dir_all(&self.scan_settings_directory)?;
         let contents = format!(
             "{SIMULATE_HEADPHONES_MAGIC}\nenabled={}\n",
@@ -1853,8 +1850,7 @@ impl Library {
     }
 
     fn toggle_simulate_headphones_from_settings(&mut self) {
-        if let Err(error) =
-            self.set_simulate_headphones_plugged(!self.simulate_headphones_plugged)
+        if let Err(error) = self.set_simulate_headphones_plugged(!self.simulate_headphones_plugged)
         {
             self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
         }
