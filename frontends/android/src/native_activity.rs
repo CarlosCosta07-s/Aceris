@@ -430,11 +430,9 @@ impl AttachedMediaMonitor {
             }
         }
         self.delete_local(array);
-        let Some(get_device) = self.static_method(
-            class,
-            b"getDevice\0",
-            b"(I)Landroid/view/InputDevice;\0",
-        ) else {
+        let Some(get_device) =
+            self.static_method(class, b"getDevice\0", b"(I)Landroid/view/InputDevice;\0")
+        else {
             self.delete_local(class);
             return None;
         };
