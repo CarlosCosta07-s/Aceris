@@ -1920,6 +1920,13 @@ impl App {
                     Screen::Library if self.library.search_is_focused() => {
                         self.library.cancel_text_entry();
                     }
+                    Screen::Library
+                        if self.library.page() == library::LibraryPage::Settings
+                            && self.library.return_settings_focus_to_tabs() => {}
+                    Screen::Library if self.library.page() != library::LibraryPage::Home => {
+                        self.library.select_page(library::LibraryPage::Home);
+                    }
+                    Screen::Library => return false,
                     Screen::Game if self.gamepad_mapping_editor && self.gamepad_mapping_capture => {
                         self.cancel_gamepad_mapping_capture();
                     }
@@ -5242,6 +5249,19 @@ mod tests {
         assert!(matches!(app.screen(), Screen::Library));
         assert!(app.system.is_none());
         assert!(!app.is_game_menu_open());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn library_back_returns_home_before_leaving_the_app() {
+        let (mut app, dir) = app_with_games(0);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Games);
+
+        assert!(app.key(AKEYCODE_BACK, true));
+        assert_eq!(app.library.page(), library::LibraryPage::Home);
+        assert!(!app.key(AKEYCODE_BACK, true));
+
         fs::remove_dir_all(dir).ok();
     }
 
