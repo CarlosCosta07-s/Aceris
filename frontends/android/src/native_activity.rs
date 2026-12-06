@@ -401,7 +401,10 @@ impl AttachedMediaMonitor {
         let get_length: GetArrayLengthFn = jni_function(self.env, 171)?;
         let get_region: GetIntArrayRegionFn = jni_function(self.env, 203)?;
         let class = self.find_class(b"android/view/InputDevice\0")?;
-        let get_ids = self.static_method(class, b"getDeviceIds\0", b"()[I\0")?;
+        let Some(get_ids) = self.static_method(class, b"getDeviceIds\0", b"()[I\0") else {
+            self.delete_local(class);
+            return None;
+        };
         // SAFETY: InputDevice.getDeviceIds() returns a fresh int[] local ref.
         let array = unsafe { call_static(self.env, class, get_ids, ptr::null()) };
         if array.is_null() || self.take_exception() {
