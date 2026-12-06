@@ -813,10 +813,14 @@ fn browse_library(
                 window::CANVAS_HEIGHT as u32,
             );
         }
-        if navigation & LIBRARY_NAV_CANCEL != 0
-            && library.page() == aceris_core::video::library::LibraryPage::Settings
-        {
-            library.return_settings_focus_to_tabs();
+        if navigation & LIBRARY_NAV_CANCEL != 0 {
+            if library.page() == aceris_core::video::library::LibraryPage::Settings
+                && library.return_settings_focus_to_tabs()
+            {
+                // Keep the library open and return focus to the category row.
+            } else if library.page() != aceris_core::video::library::LibraryPage::Home {
+                library.select_page(aceris_core::video::library::LibraryPage::Home);
+            }
         }
         if navigation & LIBRARY_NAV_CONFIRM != 0 {
             let activate = match library.page() {
