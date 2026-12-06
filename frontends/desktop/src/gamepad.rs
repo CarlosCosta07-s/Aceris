@@ -53,6 +53,8 @@ pub(crate) struct GamepadManager {
     active_gamepad: Option<GamepadId>,
     active_device_uuid: Option<[u8; 16]>,
     previous_library_navigation: u8,
+    direction_repeat: DirectionRepeat,
+    navigation_clock: std::time::Instant,
     settings_directory: PathBuf,
     game_identity: Option<GameIdentity>,
     mapping: GamepadMapping,
@@ -81,6 +83,8 @@ impl GamepadManager {
             active_gamepad: None,
             active_device_uuid: None,
             previous_library_navigation: 0,
+            direction_repeat: DirectionRepeat::default(),
+            navigation_clock: std::time::Instant::now(),
             settings_directory: settings_directory.to_path_buf(),
             game_identity,
             mapping: GamepadMapping::load_for_context(settings_directory, None, game_identity),
@@ -132,7 +136,11 @@ impl GamepadManager {
             self.previous_library_navigation = 0;
         }
         self.active_gamepad = active;
-        let newly_pressed = newly_pressed_navigation(current, self.previous_library_navigation);
+        let newly_pressed = self.direction_repeat.update(
+            current,
+            self.previous_library_navigation,
+            self.navigation_clock.elapsed(),
+        );
         self.previous_library_navigation = current;
         newly_pressed
     }
@@ -400,6 +408,35 @@ fn newly_pressed_navigation(current: u8, previous: u8) -> u8 {
     current & !previous
 }
 
+const LIBRARY_NAV_DIRECTIONS: u8 =
+    LIBRARY_NAV_UP | LIBRARY_NAV_DOWN | LIBRARY_NAV_LEFT | LIBRARY_NAV_RIGHT;
+/// Delay before a held direction starts repeating, then the repeat interval.
+const NAV_REPEAT_DELAY: std::time::Duration = std::time::Duration::from_millis(420);
+const NAV_REPEAT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(110);
+
+/// Auto-repeat for held directions so long lists scroll without mashing.
+/// Confirm and cancel stay edge-triggered. `now` is any monotonic clock.
+#[derive(Clone, Copy, Debug, Default)]
+struct DirectionRepeat {
+    next_repeat: Option<std::time::Duration>,
+}
+
+impl DirectionRepeat {
+    fn update(&mut self, current: u8, previous: u8, now: std::time::Duration) -> u8 {
+        let held = current & LIBRARY_NAV_DIRECTIONS;
+        let mut result = newly_pressed_navigation(current, previous);
+        if held == 0 {
+            self.next_repeat = None;
+        } else if held != previous & LIBRARY_NAV_DIRECTIONS || self.next_repeat.is_none() {
+            self.next_repeat = Some(now + NAV_REPEAT_DELAY);
+        } else if self.next_repeat.is_some_and(|due| now >= due) {
+            result |= held;
+            self.next_repeat = Some(now + NAV_REPEAT_INTERVAL);
+        }
+        result
+    }
+}
+
 /// Maps the left stick to one launcher direction. The vertical input is positive up.
 fn library_stick_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
     const THRESHOLD: f32 = 0.60;
@@ -542,6 +579,28 @@ mod tests {
             LIBRARY_NAV_CONFIRM
         );
         assert_eq!(newly_pressed_navigation(current, current), 0);
+    }
+
+    #[test]
+    fn held_directions_repeat_after_a_delay_but_confirm_does_not() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let mut repeat = DirectionRepeat::default();
+        let held = LIBRARY_NAV_DOWN | LIBRARY_NAV_CONFIRM;
+        assert_eq!(repeat.update(held, 0, ms(0)), held);
+        assert_eq!(repeat.update(held, held, ms(200)), 0);
+        assert_eq!(repeat.update(held, held, ms(430)), LIBRARY_NAV_DOWN);
+        assert_eq!(repeat.update(held, held, ms(480)), 0);
+        assert_eq!(repeat.update(held, held, ms(545)), LIBRARY_NAV_DOWN);
+        // Releasing and pressing again restarts the delay.
+        assert_eq!(repeat.update(0, held, ms(600)), 0);
+        assert_eq!(repeat.update(LIBRARY_NAV_UP, 0, ms(610)), LIBRARY_NAV_UP);
+        assert_eq!(repeat.update(LIBRARY_NAV_UP, LIBRARY_NAV_UP, ms(700)), 0);
+        // Changing direction while held is a fresh press, not a repeat.
+        assert_eq!(
+            repeat.update(LIBRARY_NAV_LEFT, LIBRARY_NAV_UP, ms(720)),
+            LIBRARY_NAV_LEFT
+        );
     }
 
     #[test]

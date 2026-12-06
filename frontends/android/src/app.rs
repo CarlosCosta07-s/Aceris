@@ -3592,10 +3592,25 @@ impl App {
         }
         if self.pointers.is_empty() {
             let (_, &(last_x, last_y)) = previous.iter().next().expect("previous not empty");
-            if let Some((_, down_y)) = self.library_tap.take() {
+            if let Some((down_x, down_y)) = self.library_tap.take() {
                 let up_x = last_x.round() as i32;
                 let up_y = last_y.round() as i32;
                 let dragged = up_y - down_y;
+                // A mostly horizontal swipe scrolls shelves and grids sideways
+                // instead of counting as a tap on the card under the finger.
+                let horizontal = up_x - down_x;
+                let slop = (self.width as i32 / 40).max(16);
+                if horizontal.abs() >= slop && horizontal.abs() > dragged.abs() {
+                    let card_step = (self.width as i32 / 5).max(1);
+                    let mut steps = -((horizontal as f32 / card_step as f32).round() as i32);
+                    if steps == 0 {
+                        steps = -horizontal.signum();
+                    }
+                    self.library
+                        .move_selection_horizontal_responsive(steps, self.width, self.height);
+                    self.service_library_picker_requests();
+                    return;
+                }
                 let portrait = self.height >= self.width;
                 let logical_row_height = if portrait { 58.0 } else { 94.0 };
                 let logical_width = if portrait { 400.0 } else { 1000.0 };
@@ -5171,6 +5186,24 @@ mod tests {
         assert_eq!(app.library.selected_index(), 1);
         assert!(app.library.status_message().is_some());
         assert!(app.system.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn horizontal_swipe_scrolls_the_library_instead_of_launching() {
+        let (mut app, dir) = app_with_games(3);
+        app.screen = Screen::Library;
+        app.library.select_page(library::LibraryPage::Homebrew);
+        let before = app.library.selected_index();
+
+        touch(&mut app, 600.0, 400.0);
+        touch(&mut app, 300.0, 404.0);
+        release(&mut app);
+
+        assert!(matches!(app.screen(), Screen::Library));
+        assert!(app.system.is_none());
+        assert!(app.library.status_message().is_none());
+        assert_ne!(app.library.selected_index(), before);
         fs::remove_dir_all(dir).ok();
     }
 

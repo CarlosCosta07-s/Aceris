@@ -7806,7 +7806,7 @@ impl Library {
                 ),
             },
             Tab {
-                icon: Icon::Gear,
+                icon: Icon::Gamepad,
                 label: t("Controles", "Controls", "Controles"),
                 detail: t("Entradas e toque", "Input and touch", "Entrada y táctil"),
             },
