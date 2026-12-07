@@ -6133,20 +6133,22 @@ mod tests {
         app.gamepad_home_navigation = GAMEPAD_HOME_NAV_RIGHT;
         app.folder_picker_navigation_repeat_at = Some(Instant::now());
         assert!(app.set_gamepad_axes(1.0, 0.0));
+        assert!(app.set_profiled_gamepad_button_mask(pad::X));
 
         let before = app.system.as_mut().unwrap().input_mut().snapshot();
-        assert_eq!(before.held & (pad::A | pad::B), pad::A | pad::B);
+        assert_eq!(before.held & (pad::A | pad::X), pad::A | pad::X);
         assert_ne!(before.circle_pad, (0, 0));
 
         app.release_gamepad_inputs();
 
         assert_eq!(app.gamepad_button_mask, 0);
+        assert_eq!(app.profiled_gamepad_button_mask, 0);
         assert_eq!(app.gamepad_trigger_axis_mask, 0);
         assert_eq!(app.gamepad_home_navigation, 0);
         assert!(app.folder_picker_navigation_repeat_at.is_none());
         let after = app.system.as_mut().unwrap().input_mut().snapshot();
         assert_eq!(after.held, pad::A);
-        assert_eq!(after.released & pad::B, pad::B);
+        assert_eq!(after.released & pad::X, pad::X);
         assert_eq!(after.circle_pad, (0, 0));
 
         fs::remove_dir_all(dir).ok();
