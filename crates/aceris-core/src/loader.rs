@@ -15,6 +15,8 @@ pub mod cia;
 /// Importer for caller-provided AES keys and title seeds.
 pub mod crypto_config;
 pub mod ncsd;
+/// Reopenable sources for local and platform-provided game images.
+pub mod source;
 /// Parser and RGB565 icon decoder for 3DS SMDH title metadata.
 pub mod smdh;
 /// Structural parser for 3DSX homebrew executables.
@@ -122,6 +124,18 @@ pub fn identify_file(path: &Path) -> Result<ImageFormat> {
     identify_reader(&mut File::open(path)?)
 }
 
+/// Opens a fresh reader from a reopenable source and identifies its image.
+///
+/// Unlike a single borrowed reader, a source can provide independent readers
+/// for later loading and metadata access without requiring the entire image
+/// to be copied into memory.
+pub fn identify_source<S: source::GameImageSource + ?Sized>(
+    source: &S,
+) -> Result<ImageFormat> {
+    let mut reader = source.open_reader()?;
+    identify_reader(&mut reader)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +216,23 @@ mod tests {
             Err(Error::Io(_))
         ));
         assert_eq!(reader.position(), 0);
+    }
+
+    #[test]
+    fn identify_source_can_reopen_a_standard_3dsx_container() {
+        let path = std::env::temp_dir().join(format!(
+            "aceris-reopenable-homebrew-{}.3dsx",
+            std::process::id()
+        ));
+        std::fs::write(&path, minimal_3dsx()).unwrap();
+        let source = source::PathImageSource::new(&path);
+
+        let first = identify_source(&source);
+        let second = identify_source(&source);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(first.unwrap(), ImageFormat::ThreeDsx);
+        assert_eq!(second.unwrap(), ImageFormat::ThreeDsx);
     }
 
     #[test]
