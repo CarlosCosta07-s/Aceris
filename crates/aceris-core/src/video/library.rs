@@ -69,12 +69,16 @@ pub struct LibraryScanResult {
     cover_images: HashMap<PathBuf, CoverImage>,
     smdh_titles: HashMap<PathBuf, SmdhApplicationTitle>,
     inaccessible_roots: usize,
+    inaccessible_subdirectories: usize,
+    directory_entry_errors: usize,
 }
 
 #[derive(Default)]
 struct DirectoryScanReport {
     entries: Vec<Entry>,
-    inaccessible_directories: usize,
+    inaccessible_roots: usize,
+    inaccessible_subdirectories: usize,
+    directory_entry_errors: usize,
 }
 
 /// Cached artwork used by the game library. Embedded SMDH icons and user
@@ -1294,7 +1298,11 @@ fn scan_games_from_directories_with_report(
         let read = match fs::read_dir(&directory) {
             Ok(read) => read,
             Err(_) => {
-                report.inaccessible_directories += 1;
+                if depth == 0 {
+                    report.inaccessible_roots += 1;
+                } else {
+                    report.inaccessible_subdirectories += 1;
+                }
                 continue;
             }
         };
@@ -1303,7 +1311,7 @@ fn scan_games_from_directories_with_report(
             let item = match item {
                 Ok(item) => item,
                 Err(_) => {
-                    report.inaccessible_directories += 1;
+                    report.directory_entry_errors += 1;
                     continue;
                 }
             };
@@ -1820,7 +1828,9 @@ impl Library {
             entries: report.entries,
             cover_images,
             smdh_titles,
-            inaccessible_roots: report.inaccessible_directories,
+            inaccessible_roots: report.inaccessible_roots,
+            inaccessible_subdirectories: report.inaccessible_subdirectories,
+            directory_entry_errors: report.directory_entry_errors,
         }
     }
 
@@ -1831,16 +1841,21 @@ impl Library {
         self.smdh_titles = result.smdh_titles;
         self.selected = 0;
         self.first_visible = 0;
-        self.status = Some(if self.entries.is_empty() && result.inaccessible_roots > 0 {
+        let inaccessible_directories =
+            result.inaccessible_roots + result.inaccessible_subdirectories;
+        let scan_issues = inaccessible_directories + result.directory_entry_errors;
+        self.status = Some(if self.entries.is_empty() && scan_issues > 0 {
             format!(
-                "NENHUM JOGO ENCONTRADO — {} PASTA(S) INACESSÍVEL(IS); VERIFIQUE AS PERMISSÕES",
-                result.inaccessible_roots
+                "NENHUM JOGO ENCONTRADO — {} PASTA(S) INACESSÍVEL(IS), {} ERRO(S) DE LEITURA",
+                inaccessible_directories,
+                result.directory_entry_errors
             )
-        } else if result.inaccessible_roots > 0 {
+        } else if scan_issues > 0 {
             format!(
-                "BIBLIOTECA: {} JOGO(S) — {} PASTA(S) INACESSÍVEL(IS)",
+                "BIBLIOTECA: {} JOGO(S) — {} PASTA(S) INACESSÍVEL(IS), {} ERRO(S) DE LEITURA",
                 self.entries.len(),
-                result.inaccessible_roots
+                inaccessible_directories,
+                result.directory_entry_errors
             )
         } else {
             format!(
@@ -14259,6 +14274,8 @@ mod tests {
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].title, "working");
         assert_eq!(result.inaccessible_roots, 1);
+        assert_eq!(result.inaccessible_subdirectories, 0);
+        assert_eq!(result.directory_entry_errors, 0);
 
         fs::remove_dir_all(&dir).unwrap();
     }
