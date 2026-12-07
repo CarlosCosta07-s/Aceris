@@ -30,7 +30,8 @@ pub fn gamepad_model_uuid(vendor_id: u32, product_id: u32) -> Option<[u8; 16]> {
     }
 
     // The fixed namespace keeps these model keys separate from ordinary random UUIDs.
-    let mut uuid = *b"ACERISPADv1\0\0\0\0\0";
+    let mut uuid = [0u8; 16];
+    uuid[..11].copy_from_slice(b"ACERISPADv1");
     uuid[12..14].copy_from_slice(&vendor_id.to_be_bytes());
     uuid[14..16].copy_from_slice(&product_id.to_be_bytes());
     Some(uuid)
