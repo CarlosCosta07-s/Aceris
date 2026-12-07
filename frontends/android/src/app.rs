@@ -5603,7 +5603,10 @@ mod tests {
         let (mut app, dir) = app_with_games(0);
         let root = dir.join("storage");
         let selected = root.join("Nintendo").join("3DS");
-        fs::create_dir_all(&selected).unwrap();
+        let nested_game_folder = selected.join("Downloaded");
+        fs::create_dir_all(&nested_game_folder).unwrap();
+        let game_path = nested_game_folder.join("Pokemon.3ds");
+        fs::write(&game_path, b"test game image").unwrap();
         app.set_storage_access(true, Some(root.clone()));
         app.screen = Screen::Library;
         app.open_folder_entry();
@@ -5649,6 +5652,26 @@ mod tests {
                 .directories
                 .iter()
                 .any(|path| path == &expected_selected)
+        );
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.library_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_library_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_library_scan();
+        assert!(
+            app.library_scan_receiver.is_none(),
+            "the selected folder scan should finish in the background"
+        );
+        assert_eq!(
+            app.library.entries().len(),
+            1,
+            "a supported game image in a nested selected folder must appear in the library"
+        );
+        assert_eq!(
+            app.library.entries()[0].path,
+            fs::canonicalize(game_path).unwrap()
         );
 
         fs::remove_dir_all(dir).ok();
