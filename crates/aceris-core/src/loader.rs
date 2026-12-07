@@ -5,7 +5,11 @@
 //! 3DSX homebrew executables before returning them to the system.
 
 use aceris_common::{Error, Result};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 pub mod cia;
 /// Importer for caller-provided AES keys and title seeds.
@@ -71,33 +75,51 @@ pub fn detect_format(data: &[u8]) -> Option<ImageFormat> {
     (header_size == Some(CIA_HEADER_SIZE)).then_some(ImageFormat::Cia)
 }
 
-/// Reads the start of the file at the given path and identifies its format.
+/// Identifies an image through a seekable reader without taking ownership.
 ///
-/// NCSD, CIA and 3DSX images receive structural validation of their public
-/// headers and declared byte ranges. Signature verification, decryption,
-/// relocation and executable execution are not performed.
-pub fn identify_file(path: &Path) -> Result<ImageFormat> {
-    let mut file = File::open(path)?;
-    let file_len = file.metadata()?.len();
-    let mut header = Vec::with_capacity(PROBE_LEN);
-    (&mut file)
-        .take(PROBE_LEN as u64)
-        .read_to_end(&mut header)?;
+/// The reader is always rewound to offset zero before this function returns,
+/// including when format detection or structural validation fails. This lets
+/// callers reuse the same source for the actual loader after identification.
+pub fn identify_reader<R: Read + Seek>(reader: &mut R) -> Result<ImageFormat> {
+    let result = (|| {
+        let file_len = reader.seek(SeekFrom::End(0))?;
+        reader.seek(SeekFrom::Start(0))?;
 
-    let format = detect_format(&header).ok_or(Error::UnsupportedFormat)?;
-    match format {
-        ImageFormat::Ncsd => {
-            ncsd::NcsdHeader::parse(&header, file_len)?;
+        let mut header = Vec::with_capacity(PROBE_LEN);
+        (&mut *reader)
+            .take(PROBE_LEN as u64)
+            .read_to_end(&mut header)?;
+
+        let format = detect_format(&header).ok_or(Error::UnsupportedFormat)?;
+        match format {
+            ImageFormat::Ncsd => {
+                ncsd::NcsdHeader::parse(&header, file_len)?;
+            }
+            ImageFormat::Cia => {
+                cia::CiaHeader::parse(&header, file_len)?;
+            }
+            ImageFormat::ThreeDsx => {
+                threedsx::ThreeDsxImage::parse_reader(reader)?;
+            }
+            _ => {}
         }
-        ImageFormat::Cia => {
-            cia::CiaHeader::parse(&header, file_len)?;
-        }
-        ImageFormat::ThreeDsx => {
-            threedsx::ThreeDsxImage::parse_reader(&mut file)?;
-        }
-        _ => {}
+        Ok(format)
+    })();
+
+    let rewind = reader.seek(SeekFrom::Start(0));
+    match (result, rewind) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error.into()),
+        (Ok(format), Ok(_)) => Ok(format),
     }
-    Ok(format)
+}
+
+/// Opens a local file and identifies its format.
+///
+/// This compatibility wrapper keeps path-based callers working while sharing
+/// the same validation contract as virtual and platform-provided readers.
+pub fn identify_file(path: &Path) -> Result<ImageFormat> {
+    identify_reader(&mut File::open(path)?)
 }
 
 #[cfg(test)]
@@ -156,6 +178,30 @@ mod tests {
         image.extend_from_slice(&[0; 24]);
         image.extend_from_slice(&[0x00, 0x00, 0xA0, 0xE1]);
         image
+    }
+
+    #[test]
+    fn identify_reader_validates_3dsx_and_rewinds_after_success() {
+        let mut reader = std::io::Cursor::new(minimal_3dsx());
+
+        assert_eq!(
+            identify_reader(&mut reader).unwrap(),
+            ImageFormat::ThreeDsx
+        );
+        assert_eq!(reader.position(), 0);
+    }
+
+    #[test]
+    fn identify_reader_rewinds_after_validation_failure() {
+        let mut image = minimal_3dsx();
+        image.truncate(image.len() - 1);
+        let mut reader = std::io::Cursor::new(image);
+
+        assert!(matches!(
+            identify_reader(&mut reader),
+            Err(Error::Io(_))
+        ));
+        assert_eq!(reader.position(), 0);
     }
 
     #[test]
