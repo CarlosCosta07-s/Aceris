@@ -1029,14 +1029,28 @@ impl System {
         self.load_executable_file_with_crypto_config(path, &UserCryptoConfig::default())
     }
 
-    /// Loads the boot NCCH from a CIA when both CIA and NCCH content are clear.
+    /// Loads a clear CIA from a local filesystem path.
+    ///
+    /// This compatibility entry point delegates to the reopenable-source loader.
+    pub fn load_cia_no_crypto_file(&mut self, path: &Path) -> Result<ImageFormat> {
+        let source = loader::source::PathImageSource::new(path);
+        self.load_cia_no_crypto_source(&source)
+    }
+
+    /// Loads the boot NCCH from a CIA when both the outer content and NCCH are clear.
     ///
     /// The selected TMD content hash, NCCH extended-header hash, ExeFS
     /// superblock and .code digest are verified before replacing the active
     /// process. Ticket/TMD signatures and encrypted CIA/NCCH content are not
     /// supported by this bootstrap path; no title is persistently installed.
-    pub fn load_cia_no_crypto_file(&mut self, path: &Path) -> Result<ImageFormat> {
-        let mut archive = CiaArchiveReader::open(File::open(path)?).map_err(|error| {
+    ///
+    /// Each pass opens an independent reader. This lets non-filesystem sources
+    /// provide seekable content while the RomFS remains available after launch.
+    pub fn load_cia_no_crypto_source<S>(&mut self, source: &S) -> Result<ImageFormat>
+    where
+        S: loader::source::GameImageSource + ?Sized,
+    {
+        let mut archive = CiaArchiveReader::open(source.open_reader()?).map_err(|error| {
             Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("could not open CIA archive: {error}"),
@@ -1109,6 +1123,18 @@ impl System {
             })?;
         let mut session = Arm11ProcessSession::from_address_space(address_space);
 
+        // Prepare the optional RomFS before replacing the active process. The
+        // owned reader can outlive the source and is bounded to this CIA range.
+        let romfs = if let Some((offset, size)) = romfs_bytes {
+            let reader = source.open_reader()?;
+            match ncch::romfs::RomFsRangeReader::new(reader, offset, size) {
+                Ok(region) => Some(level3_romfs_region(region, size)),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+
         self.reset_gpu_linear_memory();
         session.attach_gpu_services(self.physical_memory.clone(), self.gpu_address_space.clone());
         session.attach_mpcore_scu(self.mpcore_scu.clone());
@@ -1135,15 +1161,7 @@ impl System {
         self.stub_events.clear();
         self.shared_font_handle = None;
         self.gsp_early_acquires.clear();
-        // Serve the title's cleartext RomFS (if any) through fs:USER, replacing
-        // whatever the previous game had attached.
-        self.romfs = None;
-        if let Some((offset, size)) = romfs_bytes {
-            if let Ok(region) = ncch::romfs::RomFsRangeReader::new(File::open(path)?, offset, size)
-            {
-                self.romfs = Some(level3_romfs_region(region, size));
-            }
-        }
+        self.romfs = romfs;
         self.game_identity = game_identity;
         Ok(ImageFormat::Cia)
     }
@@ -14476,6 +14494,42 @@ mod tests {
         assert_eq!(report.instructions_executed, 2);
         assert_eq!(system.cpu().regs[0], 7);
         assert_eq!(system.cpu().regs[1], 5);
+    }
+
+
+    #[test]
+    fn loads_clear_no_crypto_cia_from_reopenable_source() {
+        struct CountingSource {
+            image: Vec<u8>,
+            opens: std::sync::atomic::AtomicUsize,
+        }
+
+        impl crate::loader::source::GameImageSource for CountingSource {
+            fn open_reader(
+                &self,
+            ) -> std::io::Result<Box<dyn crate::loader::source::ReadSeek>> {
+                self.opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(Box::new(std::io::Cursor::new(self.image.clone())))
+            }
+        }
+
+        let source = CountingSource {
+            image: clear_cia_archive_fixture(),
+            opens: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut system = System::new();
+
+        assert_eq!(
+            system.load_cia_no_crypto_source(&source).unwrap(),
+            ImageFormat::Cia
+        );
+        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(system.image(), Some(ImageFormat::Cia));
+        assert_eq!(
+            system.game_identity(),
+            GameIdentity::from_title_id(0x0004_0000_0000_0001)
+        );
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
     }
 
     fn test_key_x_for_normal_key(normal_key: [u8; 16], key_y: [u8; 16]) -> [u8; 16] {
