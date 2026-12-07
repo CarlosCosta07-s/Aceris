@@ -2344,9 +2344,8 @@ impl AndroidGamepadInputs {
         let stick_axes = stick
             .map(|(_, device)| [device.axes[0], device.axes[1]])
             .unwrap_or([0.0; 2]);
-        let axis_settings = stick.and_then(|(device_id, _)| {
-            self.axis_settings.get(device_id).copied()
-        });
+        let axis_settings =
+            stick.and_then(|(device_id, _)| self.axis_settings.get(device_id).copied());
         // Triggers are independent buttons: combine their raw values across
         // controllers; each controller's mapping is applied separately below.
         let left = self
@@ -2459,11 +2458,7 @@ impl AndroidGamepadInputs {
     }
 }
 
-fn apply_gamepad_axes(
-    app: &mut App,
-    axes: [f32; 4],
-    gamepads: &AndroidGamepadInputs,
-) {
+fn apply_gamepad_axes(app: &mut App, axes: [f32; 4], gamepads: &AndroidGamepadInputs) {
     let (_, axis_settings) = gamepads.current_axes_with_settings();
     if let Some(settings) = axis_settings {
         app.set_profiled_gamepad_axes(axes[0], axes[1], settings);
