@@ -1946,20 +1946,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                     }
                     let current_identity = app.gamepad_profile_identity();
                     if current_identity != loaded_gamepad_profile_identity {
-                        for id in &current {
-                            let model = gamepad_inputs.device_model(*id);
-                            let mapping = GamepadMapping::load_for_context(
-                                &settings_directory,
-                                model,
-                                current_identity,
-                            );
-                            let axis_settings = GamepadAxisSettings::load_for_context(
-                                &settings_directory,
-                                model,
-                                current_identity,
-                            );
-                            gamepad_inputs.set_device_model(*id, model, mapping, axis_settings);
-                        }
+                        reload_gamepad_profiles_for_identity(
+                            &settings_directory,
+                            &mut gamepad_inputs,
+                            &current,
+                            current_identity,
+                        );
                         loaded_gamepad_profile_identity = current_identity;
                         android_log(
                             ANDROID_LOG_INFO,
@@ -2454,6 +2446,21 @@ impl AndroidGamepadInputs {
         self.mappings.clear();
         self.axis_settings.clear();
         self.activity = 0;
+    }
+}
+
+fn reload_gamepad_profiles_for_identity(
+    settings_directory: &Path,
+    gamepads: &mut AndroidGamepadInputs,
+    connected_ids: &[i32],
+    identity: Option<aceris_core::GameIdentity>,
+) {
+    for id in connected_ids {
+        let model = gamepads.device_model(*id);
+        let mapping = GamepadMapping::load_for_context(settings_directory, model, identity);
+        let axis_settings =
+            GamepadAxisSettings::load_for_context(settings_directory, model, identity);
+        gamepads.set_device_model(*id, model, mapping, axis_settings);
     }
 }
 
@@ -3280,6 +3287,81 @@ mod gamepad_source_tests {
         );
         assert_eq!(inputs.device_mapping(first_id), None);
         assert_eq!(inputs.device_axis_settings(first_id), None);
+
+        let _ = std::fs::remove_dir_all(settings_directory);
+    }
+
+    #[test]
+    fn changing_game_reloads_profiles_for_all_connected_controllers() {
+        let settings_directory =
+            std::env::temp_dir().join(format!("aceris-gamepad-game-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&settings_directory);
+        std::fs::create_dir_all(&settings_directory).unwrap();
+
+        let first_model = gamepad_model_uuid(0x045e, 0x028e).unwrap();
+        let second_model = gamepad_model_uuid(0x046d, 0xc216).unwrap();
+        let first_game = aceris_core::GameIdentity::from_title_id(0x0004_0000_1111_0000).unwrap();
+        let second_game = aceris_core::GameIdentity::from_title_id(0x0004_0000_2222_0000).unwrap();
+
+        let mut first_game_mapping = GamepadMapping::default();
+        first_game_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::B),
+        );
+        first_game_mapping.save_for_game(&settings_directory, first_game).unwrap();
+        let mut second_game_mapping = GamepadMapping::default();
+        second_game_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::Y),
+        );
+        second_game_mapping.save_for_game(&settings_directory, second_game).unwrap();
+
+        let mut first_model_axes = GamepadAxisSettings::default();
+        first_model_axes.set_invert_x(true);
+        first_model_axes.save_for_device(&settings_directory, first_model).unwrap();
+        let mut second_model_axes = GamepadAxisSettings::default();
+        second_model_axes.set_invert_y(true);
+        second_model_axes.save_for_device(&settings_directory, second_model).unwrap();
+
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.set_device_model(
+            10,
+            Some(first_model),
+            GamepadMapping::load_for_context(&settings_directory, Some(first_model), Some(first_game)),
+            GamepadAxisSettings::load_for_context(&settings_directory, Some(first_model), Some(first_game)),
+        );
+        inputs.set_device_model(
+            11,
+            Some(second_model),
+            GamepadMapping::load_for_context(&settings_directory, Some(second_model), Some(first_game)),
+            GamepadAxisSettings::load_for_context(&settings_directory, Some(second_model), Some(first_game)),
+        );
+        assert_eq!(
+            inputs.device_mapping(10).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            Some(aceris_core::input_mapping::PadButton::B)
+        );
+        assert_eq!(
+            inputs.device_mapping(11).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            Some(aceris_core::input_mapping::PadButton::A)
+        );
+
+        reload_gamepad_profiles_for_identity(
+            &settings_directory,
+            &mut inputs,
+            &[10, 11],
+            Some(second_game),
+        );
+
+        assert_eq!(
+            inputs.device_mapping(10).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            Some(aceris_core::input_mapping::PadButton::A)
+        );
+        assert_eq!(
+            inputs.device_mapping(11).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            Some(aceris_core::input_mapping::PadButton::Y)
+        );
+        assert_eq!(inputs.device_axis_settings(10), Some(first_model_axes));
+        assert_eq!(inputs.device_axis_settings(11), Some(second_model_axes));
 
         let _ = std::fs::remove_dir_all(settings_directory);
     }
