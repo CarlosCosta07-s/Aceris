@@ -3013,6 +3013,28 @@ mod gamepad_source_tests {
     }
 
     #[test]
+    fn active_stick_uses_its_own_axis_profile() {
+        let mut inputs = AndroidGamepadInputs::default();
+        let mut inverted = GamepadAxisSettings::default();
+        inverted.set_invert_x(true);
+        inputs.set_device_model(3, None, GamepadMapping::default(), inverted);
+        inputs.set_device_model(
+            4,
+            None,
+            GamepadMapping::default(),
+            GamepadAxisSettings::default(),
+        );
+        inputs.motion_event(3, [0.7, 0.0, 0.0, 0.0]);
+        let (axes, settings) = inputs.current_axes_with_settings();
+        assert_eq!(axes[0], 0.7);
+        assert_eq!(settings, Some(inverted));
+        inputs.motion_event(4, [-0.4, 0.0, 0.0, 0.0]);
+        let (axes, settings) = inputs.current_axes_with_settings();
+        assert_eq!(axes[0], -0.4);
+        assert_eq!(settings, Some(GamepadAxisSettings::default()));
+    }
+
+    #[test]
     fn analog_trigger_uses_the_profile_of_its_own_controller() {
         let mut inputs = AndroidGamepadInputs::default();
         let mut mapping = GamepadMapping::default();
