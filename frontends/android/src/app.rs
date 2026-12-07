@@ -18,7 +18,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use aceris_core::cheat_store::CheatStore;
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
-use aceris_core::loader::crypto_config::UserCryptoConfig;
+use aceris_core::loader::{
+    crypto_config::UserCryptoConfig,
+    source::PathImageSource,
+};
 use aceris_core::video::console_ui::{self, Canvas};
 use aceris_core::video::font;
 use aceris_core::video::frontend::{
@@ -3979,7 +3982,7 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_file_with_crypto_config(&path, &crypto) {
+        match system.load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto) {
             Ok(_) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
@@ -4512,7 +4515,7 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_file_with_crypto_config(&path, &crypto) {
+        match system.load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto) {
             Ok(format) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
