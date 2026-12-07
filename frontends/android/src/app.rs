@@ -4251,9 +4251,16 @@ impl App {
                 ));
             }
             Ok(None) => {
-                if let Some(picker) = self.folder_picker.as_mut() {
-                    picker.set_notice("ESTA PASTA JÁ ESTÁ NA BIBLIOTECA");
-                }
+                // A folder can already be registered even when its previous scan
+                // found no games (for example, before storage access was granted).
+                // Selecting it again must retry discovery instead of trapping the
+                // user in the picker with no way to refresh that root.
+                self.close_folder_browser();
+                self.request_library_scan();
+                self.library.set_status(format!(
+                    "PASTA JÁ CADASTRADA: {} — ATUALIZANDO A BIBLIOTECA",
+                    path.display()
+                ));
             }
             Err(error) => {
                 if let Some(picker) = self.folder_picker.as_mut() {
