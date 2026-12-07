@@ -2150,6 +2150,25 @@ impl App {
     /// Android reports positive Y when the physical stick moves down; the 3DS
     /// host input convention uses positive Y for up.
     pub fn set_gamepad_axes(&mut self, x: f32, y: f32) -> bool {
+        self.set_gamepad_axes_with_settings(x, y, self.gamepad_axis_settings)
+    }
+
+    /// Applies a physical stick using the settings selected for that controller.
+    pub fn set_profiled_gamepad_axes(
+        &mut self,
+        x: f32,
+        y: f32,
+        settings: GamepadAxisSettings,
+    ) -> bool {
+        self.set_gamepad_axes_with_settings(x, y, settings)
+    }
+
+    fn set_gamepad_axes_with_settings(
+        &mut self,
+        x: f32,
+        y: f32,
+        axis_settings: GamepadAxisSettings,
+    ) -> bool {
         if self.gamepad_mapping_editor || self.controls_editor {
             self.gamepad_home_navigation = 0;
             return false;
@@ -2233,8 +2252,7 @@ impl App {
             return false;
         };
         let (circle_x, circle_y) =
-            self.gamepad_axis_settings
-                .apply_to_circle_pad(x, -y, deadzone_percent);
+            axis_settings.apply_to_circle_pad(x, -y, deadzone_percent);
         system
             .input_mut()
             .set_circle_pad(i32::from(circle_x), i32::from(circle_y));
