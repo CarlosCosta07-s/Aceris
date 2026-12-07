@@ -2252,8 +2252,7 @@ impl App {
         let Some(system) = self.system.as_mut() else {
             return false;
         };
-        let (circle_x, circle_y) =
-            axis_settings.apply_to_circle_pad(x, -y, deadzone_percent);
+        let (circle_x, circle_y) = axis_settings.apply_to_circle_pad(x, -y, deadzone_percent);
         system
             .input_mut()
             .set_circle_pad(i32::from(circle_x), i32::from(circle_y));
@@ -3239,9 +3238,9 @@ impl App {
             return;
         };
         let physical_mask = self.profiled_gamepad_button_mask
-            | self.gamepad_mapping.mask_for_held_controls(
-                self.gamepad_button_mask | self.gamepad_trigger_axis_mask,
-            );
+            | self
+                .gamepad_mapping
+                .mask_for_held_controls(self.gamepad_button_mask | self.gamepad_trigger_axis_mask);
         let input = system.input_mut();
         input.set_buttons(aceris_core::input::pad_from_frontend_buttons(mask) | physical_mask);
         match touch {
@@ -4241,7 +4240,10 @@ impl App {
             return;
         }
 
-        match self.library.add_scan_directory_recursive_deferred(path.clone()) {
+        match self
+            .library
+            .add_scan_directory_recursive_deferred(path.clone())
+        {
             Ok(Some(_config)) => {
                 self.close_folder_browser();
                 self.request_library_scan();
