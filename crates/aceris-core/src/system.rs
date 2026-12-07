@@ -14496,7 +14496,6 @@ mod tests {
         assert_eq!(system.cpu().regs[1], 5);
     }
 
-
     #[test]
     fn loads_clear_no_crypto_cia_from_reopenable_source() {
         struct CountingSource {
@@ -14505,10 +14504,9 @@ mod tests {
         }
 
         impl crate::loader::source::GameImageSource for CountingSource {
-            fn open_reader(
-                &self,
-            ) -> std::io::Result<Box<dyn crate::loader::source::ReadSeek>> {
-                self.opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            fn open_reader(&self) -> std::io::Result<Box<dyn crate::loader::source::ReadSeek>> {
+                self.opens
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 Ok(Box::new(std::io::Cursor::new(self.image.clone())))
             }
         }
