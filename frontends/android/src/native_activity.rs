@@ -2300,16 +2300,20 @@ impl AndroidGamepadInputs {
         self.current_axes()
     }
 
-    fn current_axes(&self) -> [f32; 4] {
+    fn current_axes_with_settings(&self) -> ([f32; 4], Option<GamepadAxisSettings>) {
         let stick = self
             .devices
             .iter()
             .filter(|(_, device)| device.axes[0].abs() > 0.001 || device.axes[1].abs() > 0.001)
-            .max_by_key(|(_, device)| device.last_activity)
+            .max_by_key(|(_, device)| device.last_activity);
+        let stick_axes = stick
             .map(|(_, device)| [device.axes[0], device.axes[1]])
             .unwrap_or([0.0; 2]);
-        // Triggers are independent buttons: combine them across controllers
-        // instead of allowing one controller's stick to suppress another's.
+        let axis_settings = stick.and_then(|(device_id, _)| {
+            self.axis_settings.get(device_id).copied()
+        });
+        // Triggers are independent buttons: combine their raw values across
+        // controllers; each controller's mapping is applied separately below.
         let left = self
             .devices
             .values()
@@ -2320,7 +2324,11 @@ impl AndroidGamepadInputs {
             .values()
             .map(|device| device.axes[3])
             .fold(0.0_f32, f32::max);
-        [stick[0], stick[1], left, right]
+        ([stick_axes[0], stick_axes[1], left, right], axis_settings)
+    }
+
+    fn current_axes(&self) -> [f32; 4] {
+        self.current_axes_with_settings().0
     }
 
     fn set_device_model(
@@ -2421,7 +2429,12 @@ fn apply_gamepad_axes(
     axes: [f32; 4],
     gamepads: &AndroidGamepadInputs,
 ) {
-    app.set_gamepad_axes(axes[0], axes[1]);
+    let (_, axis_settings) = gamepads.current_axes_with_settings();
+    if let Some(settings) = axis_settings {
+        app.set_profiled_gamepad_axes(axes[0], axes[1], settings);
+    } else {
+        app.set_gamepad_axes(axes[0], axes[1]);
+    }
     if !app.set_profiled_gamepad_button_mask(gamepads.mapped_button_mask()) {
         app.set_gamepad_triggers(axes[2], axes[3]);
     }
