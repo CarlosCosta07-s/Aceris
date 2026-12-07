@@ -1284,17 +1284,27 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
             let Ok(item) = item else {
                 continue;
             };
-            let Ok(file_type) = item.file_type() else {
-                continue;
-            };
             let path = item.path();
+            let file_type = item.file_type();
+            let is_directory = file_type.as_ref().is_ok_and(|kind| kind.is_dir());
+            let is_regular_file = match file_type {
+                Ok(kind) if kind.is_file() => true,
+                Ok(kind) if kind.is_symlink() => {
+                    // Match the desktop scanner's behavior for file links while
+                    // still refusing directory links that could escape the root
+                    // or introduce recursive cycles.
+                    item.metadata().is_ok_and(|metadata| metadata.is_file())
+                }
+                Err(_) => item.metadata().is_ok_and(|metadata| metadata.is_file()),
+                _ => false,
+            };
             // Hidden dot entries are metadata/configuration, not game-library
             // content. An explicitly selected hidden root is still scanned.
             if is_hidden_dot_entry(&path) {
                 continue;
             }
 
-            if file_type.is_dir() {
+            if is_directory {
                 if options.recursive && depth < MAX_SCAN_DEPTH {
                     let identity = scan_path_identity(&path);
                     if visited_directories.insert(identity) {
@@ -1304,7 +1314,7 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
                 continue;
             }
 
-            if !file_type.is_file() || !is_supported_game_image(&path) {
+            if !is_regular_file || !is_supported_game_image(&path) {
                 continue;
             }
 
@@ -14518,6 +14528,29 @@ mod tests {
         );
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_scan_includes_symbolic_links_to_game_files() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("aceris-lib-file-link-{}", std::process::id()));
+        let root = dir.join("root");
+        let external = dir.join("external");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("Pokemon.3ds"), b"x").unwrap();
+        symlink(external.join("Pokemon.3ds"), root.join("Pokemon.3ds")).unwrap();
+
+        let entries = scan_games_from_directories(
+            std::slice::from_ref(&root),
+            ScanOptions { recursive: true },
+        );
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].title, "Pokemon");
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
