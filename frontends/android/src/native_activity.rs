@@ -1959,9 +1959,8 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                         );
                         // A title switch can happen while a physical button is held.
                         // Recompute its emulated destination using the newly loaded profiles.
-                        let _ = app.set_profiled_gamepad_button_mask(
-                            gamepad_inputs.mapped_button_mask(),
-                        );
+                        let _ = app
+                            .set_profiled_gamepad_button_mask(gamepad_inputs.mapped_button_mask());
                         apply_gamepad_axes(
                             &mut app,
                             gamepad_inputs.current_axes(),
@@ -3298,8 +3297,8 @@ mod gamepad_source_tests {
 
     #[test]
     fn changing_game_reloads_profiles_for_all_connected_controllers() {
-        let settings_directory = std::env::temp_dir()
-            .join(format!("aceris-gamepad-game-switch-{}", std::process::id()));
+        let settings_directory =
+            std::env::temp_dir().join(format!("aceris-gamepad-game-switch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&settings_directory);
         std::fs::create_dir_all(&settings_directory).unwrap();
 
