@@ -3201,6 +3201,77 @@ mod gamepad_source_tests {
     }
 
     #[test]
+    fn reconnect_with_new_android_id_restores_model_and_game_profiles() {
+        let settings_directory = std::env::temp_dir().join(format!(
+            "aceris-gamepad-reconnect-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&settings_directory);
+        std::fs::create_dir_all(&settings_directory).unwrap();
+
+        let model = gamepad_model_uuid(0x045e, 0x028e).unwrap();
+        let identity = aceris_core::GameIdentity::from_title_id(0x0004_0000_1234_5600).unwrap();
+        let mut model_mapping = GamepadMapping::default();
+        model_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::X),
+        );
+        model_mapping.save_for_device(&settings_directory, model).unwrap();
+
+        let mut game_mapping = GamepadMapping::default();
+        game_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::Y),
+        );
+        game_mapping.save_for_game(&settings_directory, identity).unwrap();
+
+        let mut model_axes = GamepadAxisSettings::default();
+        model_axes.set_invert_x(true);
+        model_axes.save_for_device(&settings_directory, model).unwrap();
+
+        let mut game_axes = GamepadAxisSettings::default();
+        game_axes.set_invert_y(true);
+        game_axes.save_for_game(&settings_directory, identity).unwrap();
+
+        let mut inputs = AndroidGamepadInputs::default();
+        let first_id = 10;
+        inputs.set_device_model(
+            first_id,
+            Some(model),
+            GamepadMapping::load_for_context(&settings_directory, Some(model), Some(identity)),
+            GamepadAxisSettings::load_for_context(&settings_directory, Some(model), Some(identity)),
+        );
+        assert_eq!(
+            inputs.device_mapping(first_id).unwrap().target(
+                aceris_core::input_mapping::GamepadControl::South
+            ),
+            Some(aceris_core::input_mapping::PadButton::Y)
+        );
+        assert!(inputs.device_axis_settings(first_id).unwrap().invert_y());
+
+        inputs.remove_device(first_id);
+        let reconnected_id = 27;
+        inputs.set_device_model(
+            reconnected_id,
+            Some(model),
+            GamepadMapping::load_for_context(&settings_directory, Some(model), Some(identity)),
+            GamepadAxisSettings::load_for_context(&settings_directory, Some(model), Some(identity)),
+        );
+
+        assert_eq!(
+            inputs.device_mapping(reconnected_id).unwrap().target(
+                aceris_core::input_mapping::GamepadControl::South
+            ),
+            Some(aceris_core::input_mapping::PadButton::Y)
+        );
+        assert!(inputs.device_axis_settings(reconnected_id).unwrap().invert_y());
+        assert_eq!(inputs.device_mapping(first_id), None);
+        assert_eq!(inputs.device_axis_settings(first_id), None);
+
+        let _ = std::fs::remove_dir_all(settings_directory);
+    }
+
+    #[test]
     fn reconnect_detection_reports_only_new_gamepad_ids() {
         assert!(added_gamepad_devices(&[], &[]).is_empty());
         assert_eq!(added_gamepad_devices(&[4], &[4, 8]), vec![8]);
