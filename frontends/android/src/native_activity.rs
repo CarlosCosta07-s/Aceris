@@ -1851,7 +1851,8 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 ANDROID_LOG_INFO,
                                 "Android gamepad disconnected; releasing held controller input",
                             );
-                            for (keycode, pressed) in gamepad_inputs.remove_devices_not_in(&current) {
+                            for (keycode, pressed) in gamepad_inputs.remove_devices_not_in(&current)
+                            {
                                 app.gamepad_key(keycode, pressed);
                             }
                             apply_gamepad_axes(&mut app, gamepad_inputs.current_axes());
