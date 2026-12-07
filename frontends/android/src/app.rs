@@ -2305,6 +2305,8 @@ impl App {
         {
             return false;
         }
+        self.gamepad_button_mask = 0;
+        self.gamepad_trigger_axis_mask = 0;
         self.profiled_gamepad_button_mask = mask;
         self.apply_game_input();
         true
