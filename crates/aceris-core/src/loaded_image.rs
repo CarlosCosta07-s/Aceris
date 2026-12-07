@@ -149,8 +149,12 @@ mod tests {
         let path = temporary_image_path();
         fs::write(&path, b"synthetic homebrew image").expect("synthetic image should be written");
 
-        let loaded = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
-            .expect("homebrew image identity should be calculated");
+        let loaded = identity_for_loaded_source(
+            &PathImageSource::new(&path),
+            ImageFormat::ThreeDsx,
+            None,
+        )
+        .expect("homebrew image identity should be calculated");
 
         assert_eq!(loaded.format, ImageFormat::ThreeDsx);
         assert_eq!(loaded.game_identity, None);
@@ -165,8 +169,12 @@ mod tests {
         fs::write(&path, b"synthetic retail image").expect("synthetic image should be written");
         let game_identity = GameIdentity::from_title_id(0x0004_0000_1234_5600);
 
-        let loaded = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Ncsd, game_identity)
-            .expect("retail image identity should be calculated");
+        let loaded = identity_for_loaded_source(
+            &PathImageSource::new(&path),
+            ImageFormat::Ncsd,
+            game_identity,
+        )
+        .expect("retail image identity should be calculated");
 
         assert_eq!(loaded.game_identity, game_identity);
         assert_eq!(
@@ -182,12 +190,20 @@ mod tests {
         let path = temporary_image_path();
         let game_identity = GameIdentity::from_title_id(0x0004_0000_1234_5600);
         fs::write(&path, b"first revision").expect("first image should be written");
-        let first = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Cia, game_identity)
-            .expect("first identity should be calculated");
+        let first = identity_for_loaded_source(
+            &PathImageSource::new(&path),
+            ImageFormat::Cia,
+            game_identity,
+        )
+        .expect("first identity should be calculated");
 
         fs::write(&path, b"second revision").expect("second image should be written");
-        let second = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Cia, game_identity)
-            .expect("second identity should be calculated");
+        let second = identity_for_loaded_source(
+            &PathImageSource::new(&path),
+            ImageFormat::Cia,
+            game_identity,
+        )
+        .expect("second identity should be calculated");
 
         assert_eq!(
             first.save_state_identity.title_id,
@@ -203,8 +219,12 @@ mod tests {
     #[test]
     fn identity_errors_are_reported_after_the_loader_has_accepted_the_image() {
         let path = temporary_image_path();
-        let error = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
-            .expect_err("a missing image must not receive a save-state identity");
+        let error = identity_for_loaded_source(
+            &PathImageSource::new(&path),
+            ImageFormat::ThreeDsx,
+            None,
+        )
+        .expect_err("a missing image must not receive a save-state identity");
 
         assert!(matches!(
             error,
