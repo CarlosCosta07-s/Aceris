@@ -1293,12 +1293,11 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
             let is_regular_file = match file_type {
                 Ok(kind) if kind.is_file() => true,
                 Ok(kind) if kind.is_symlink() => {
-                    // Match the desktop scanner's behavior for file links while
-                    // still refusing directory links that could escape the root
-                    // or introduce recursive cycles.
-                    item.metadata().is_ok_and(|metadata| metadata.is_file())
+                    // Follow file links only. Directory links are never traversed,
+                    // preventing scans from escaping the selected root or cycling.
+                    fs::metadata(&path).is_ok_and(|metadata| metadata.is_file())
                 }
-                Err(_) => item.metadata().is_ok_and(|metadata| metadata.is_file()),
+                Err(_) => fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()),
                 _ => false,
             };
             // Hidden dot entries are metadata/configuration, not game-library
