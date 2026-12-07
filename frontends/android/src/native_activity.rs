@@ -1896,6 +1896,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                             .as_ref()
                             .and_then(|monitor| monitor.gamepad_model_uuid(id));
                         gamepad_inputs.set_device_model(id, model);
+                        if gamepad_inputs.device_model(id).is_some() {
+                            android_log(
+                                ANDROID_LOG_INFO,
+                                &format!("Android gamepad model profile identified (device id {id})"),
+                            );
+                        }
                     }
                     if let Some(previous) = connected_gamepads.as_ref() {
                         if removed_gamepad_device(previous, &current) {
@@ -2302,6 +2308,10 @@ impl AndroidGamepadInputs {
 
     fn set_device_model(&mut self, device_id: i32, model: Option<[u8; 16]>) {
         self.model_profiles.insert(device_id, model);
+    }
+
+    fn device_model(&self, device_id: i32) -> Option<[u8; 16]> {
+        self.model_profiles.get(&device_id).copied().flatten()
     }
 
     fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
