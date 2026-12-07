@@ -15,8 +15,8 @@ use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
     cheat_store::CheatStore,
     governor::{FrameObservation, HostHints, PerformanceGovernor},
-    loaded_image::{LoadedImageIdentity, load_executable_file_with_identity_and_crypto_config},
-    loader::crypto_config::UserCryptoConfig,
+    loaded_image::{LoadedImageIdentity, load_executable_source_with_identity_and_crypto_config},
+    loader::{crypto_config::UserCryptoConfig, source::PathImageSource},
     video::{
         DualScreenDisplay,
         frontend::{ScreenLayoutMode, screen_layout_canvas_size},
@@ -218,7 +218,8 @@ fn load_game(
     }
     let crypto = UserCryptoConfig::load_from_user_directory(settings_directory)
         .map_err(|err| format!("could not load user decryption material: {err}"))?;
-    let loaded = load_executable_file_with_identity_and_crypto_config(system, game, &crypto)
+    let source = PathImageSource::new(game);
+    let loaded = load_executable_source_with_identity_and_crypto_config(system, &source, &crypto)
         .map_err(|err| format!("could not prepare {}: {err}", game.display()))?;
 
     let cheat_store = CheatStore::new(settings_directory);
