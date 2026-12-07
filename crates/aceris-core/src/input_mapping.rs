@@ -19,6 +19,23 @@ const AXIS_GAME_DIRECTORY: &str = "gamepad_axis_games";
 const AXIS_CONFIG_MAGIC: &str = "ACERIS_GAMEPAD_AXIS_SETTINGS_V1";
 const AXIS_DEADZONE_STEPS: [u8; 5] = [8, 12, 16, 20, 24];
 
+/// Builds a stable profile key for a controller model from Android's USB/Bluetooth
+/// vendor and product identifiers. A missing identifier must fall back to the
+/// global profile; transient Android device IDs and serial numbers are not keys.
+pub fn gamepad_model_uuid(vendor_id: u32, product_id: u32) -> Option<[u8; 16]> {
+    let vendor_id = u16::try_from(vendor_id).ok()?;
+    let product_id = u16::try_from(product_id).ok()?;
+    if vendor_id == 0 || product_id == 0 {
+        return None;
+    }
+
+    // The fixed namespace keeps these model keys separate from ordinary random UUIDs.
+    let mut uuid = *b"ACERISPADv1\\0\\0\\0\\0";
+    uuid[12..14].copy_from_slice(&vendor_id.to_be_bytes());
+    uuid[14..16].copy_from_slice(&product_id.to_be_bytes());
+    Some(uuid)
+}
+
 /// A standardized physical gamepad button before it is mapped to 3DS input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -683,6 +700,23 @@ fn save_profile(path: &Path, mapping: &GamepadMapping) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gamepad_model_identity_is_stable_and_scoped_to_vendor_and_product() {
+        let first = gamepad_model_uuid(0x045e, 0x028e).unwrap();
+        assert_eq!(first, gamepad_model_uuid(0x045e, 0x028e).unwrap());
+        assert_ne!(first, gamepad_model_uuid(0x045e, 0x028f).unwrap());
+        assert_ne!(first, gamepad_model_uuid(0x046d, 0x028e).unwrap());
+        assert_eq!(&first[12..], &[0x04, 0x5e, 0x02, 0x8e]);
+    }
+
+    #[test]
+    fn gamepad_model_identity_rejects_missing_or_out_of_range_identifiers() {
+        assert_eq!(gamepad_model_uuid(0, 0x028e), None);
+        assert_eq!(gamepad_model_uuid(0x045e, 0), None);
+        assert_eq!(gamepad_model_uuid(0x1_045e, 0x028e), None);
+        assert_eq!(gamepad_model_uuid(0x045e, 0x1_028e), None);
+    }
 
     #[test]
     fn default_mapping_matches_the_standard_3ds_controller_layout() {
