@@ -71,6 +71,12 @@ pub struct LibraryScanResult {
     inaccessible_roots: usize,
 }
 
+#[derive(Default)]
+struct DirectoryScanReport {
+    entries: Vec<Entry>,
+    inaccessible_directories: usize,
+}
+
 /// Cached artwork used by the game library. Embedded SMDH icons and user
 /// supplied cover images share the same renderer and are loaded off the frame path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1264,10 +1270,18 @@ pub fn scan_games(directory: &Path) -> Vec<Entry> {
 /// Missing, non-directory, or unreadable roots are skipped independently so
 /// one unavailable folder does not hide games in the remaining folders.
 pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions) -> Vec<Entry> {
+    scan_games_from_directories_with_report(directories, options).entries
+}
+
+/// Performs the traversal once and retains filesystem errors for user-facing diagnostics.
+fn scan_games_from_directories_with_report(
+    directories: &[PathBuf],
+    options: ScanOptions,
+) -> DirectoryScanReport {
     let mut pending = Vec::new();
     let mut visited_directories = std::collections::HashSet::new();
     let mut seen_files = std::collections::HashSet::new();
-    let mut entries = Vec::new();
+    let mut report = DirectoryScanReport::default();
 
     for directory in directories {
         let identity = scan_path_identity(directory);
@@ -1277,13 +1291,21 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
     }
 
     while let Some((directory, depth)) = pending.pop() {
-        let Ok(read) = fs::read_dir(&directory) else {
-            continue;
+        let read = match fs::read_dir(&directory) {
+            Ok(read) => read,
+            Err(_) => {
+                report.inaccessible_directories += 1;
+                continue;
+            }
         };
 
         for item in read {
-            let Ok(item) = item else {
-                continue;
+            let item = match item {
+                Ok(item) => item,
+                Err(_) => {
+                    report.inaccessible_directories += 1;
+                    continue;
+                }
             };
             let path = item.path();
             let file_type = item.file_type();
@@ -1326,7 +1348,7 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
                 continue;
             }
 
-            entries.push(Entry {
+            report.entries.push(Entry {
                 title: path
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into_owned())
@@ -1336,7 +1358,7 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
         }
     }
 
-    entries.sort_by(|left, right| {
+    report.entries.sort_by(|left, right| {
         left.title
             .to_lowercase()
             .cmp(&right.title.to_lowercase())
@@ -1347,7 +1369,7 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
                     .cmp(&right.path.to_string_lossy().to_lowercase())
             })
     });
-    entries
+    report
 }
 
 fn is_hidden_dot_entry(path: &Path) -> bool {
@@ -1785,22 +1807,20 @@ impl Library {
     ///
     /// This function is safe to run on a dedicated worker thread.
     pub fn scan_library_config(config: &LibraryScanConfig) -> LibraryScanResult {
-        // Keep root access diagnostics separate from discovery: the scanner
-        // intentionally skips unavailable folders so one bad root cannot hide
-        // games in the remaining configured locations.
-        let inaccessible_roots = config
-            .directories
-            .iter()
-            .filter(|directory| fs::read_dir(directory).is_err())
-            .count();
-        let mut entries = scan_games_from_config(config);
-        let (cover_images, smdh_titles) = load_game_art_cache(&entries);
-        apply_smdh_titles(&mut entries, &smdh_titles);
+        // Use the traversal's own error report instead of probing only roots
+        // before scanning. This also catches unreadable nested folders and
+        // directory-iterator failures without reading each root twice.
+        let mut report = scan_games_from_directories_with_report(
+            &config.directories,
+            config.options,
+        );
+        let (cover_images, smdh_titles) = load_game_art_cache(&report.entries);
+        apply_smdh_titles(&mut report.entries, &smdh_titles);
         LibraryScanResult {
-            entries,
+            entries: report.entries,
             cover_images,
             smdh_titles,
-            inaccessible_roots,
+            inaccessible_roots: report.inaccessible_directories,
         }
     }
 
