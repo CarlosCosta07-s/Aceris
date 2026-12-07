@@ -14582,7 +14582,9 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default()).unwrap(),
+            system
+                .load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default())
+                .unwrap(),
             ImageFormat::Cia
         );
         assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -15043,7 +15045,8 @@ mod tests {
         std::fs::write(&path, cia).unwrap();
 
         let mut system = System::new();
-        let result = system.load_executable_file_with_crypto_config(&path, &crypto);
+        let source = crate::loader::source::PathImageSource::new(&path);
+        let result = system.load_executable_source_with_crypto_config(&source, &crypto);
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(result.unwrap(), ImageFormat::Cia);
@@ -15209,7 +15212,9 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default()).unwrap(),
+            system
+                .load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default())
+                .unwrap(),
             ImageFormat::Ncsd
         );
         assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 3);
