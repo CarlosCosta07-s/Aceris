@@ -15142,7 +15142,6 @@ mod tests {
         assert_eq!(system.cpu().regs[1], 5);
     }
 
-
     #[test]
     fn loads_no_crypto_ncsd_from_reopenable_source() {
         struct CountingSource {
