@@ -1957,6 +1957,11 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                             ANDROID_LOG_INFO,
                             "Reloaded connected Android controller profiles for active title",
                         );
+                        // A title switch can happen while a physical button is held.
+                        // Recompute its emulated destination using the newly loaded profiles.
+                        let _ = app.set_profiled_gamepad_button_mask(
+                            gamepad_inputs.mapped_button_mask(),
+                        );
                         apply_gamepad_axes(
                             &mut app,
                             gamepad_inputs.current_axes(),
