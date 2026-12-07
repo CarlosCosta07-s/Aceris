@@ -1666,6 +1666,9 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
         .unwrap_or_else(Instant::now);
     let mut connected_gamepads: Option<Vec<i32>> = None;
     let mut gamepad_inputs = AndroidGamepadInputs::default();
+    // Controller profiles include the active title identity; refresh them when
+    // the user launches or closes a game while controllers remain connected.
+    let mut loaded_gamepad_profile_identity = app.gamepad_profile_identity();
     let mut audio_pause_state = None;
     let mut last_audio_pause_error: Option<String> = None;
     let mut attached_queue = Raw::default();
@@ -1936,6 +1939,38 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 &format!("Android gamepad connected (device id {id})"),
                             );
                         }
+                    }
+                    let current_identity = app.gamepad_profile_identity();
+                    if current_identity != loaded_gamepad_profile_identity {
+                        for id in &current {
+                            let model = gamepad_inputs.device_model(*id);
+                            let mapping = GamepadMapping::load_for_context(
+                                &settings_directory,
+                                model,
+                                current_identity,
+                            );
+                            let axis_settings = GamepadAxisSettings::load_for_context(
+                                &settings_directory,
+                                model,
+                                current_identity,
+                            );
+                            gamepad_inputs.set_device_model(
+                                *id,
+                                model,
+                                mapping,
+                                axis_settings,
+                            );
+                        }
+                        loaded_gamepad_profile_identity = current_identity;
+                        android_log(
+                            ANDROID_LOG_INFO,
+                            "Reloaded connected Android controller profiles for active title",
+                        );
+                        apply_gamepad_axes(
+                            &mut app,
+                            gamepad_inputs.current_axes(),
+                            &gamepad_inputs,
+                        );
                     }
                     connected_gamepads = Some(current);
                 }
