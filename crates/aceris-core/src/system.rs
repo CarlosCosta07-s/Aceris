@@ -999,26 +999,53 @@ impl System {
         self.load_3dsx_reader(File::open(path)?)
     }
 
+    /// Loads an executable from a reopenable source with caller-owned key material.
+    ///
+    /// NCSD/CCI and CIA images use the same ticket/NCCH key stores as the path
+    /// loader. Every reader is independently opened by the source, allowing
+    /// filesystem, document-provider and future cached sources to share this
+    /// execution path without converting their identity to a local path.
+    pub fn load_executable_source_with_crypto_config<S>(
+        &mut self,
+        source: &S,
+        crypto: &UserCryptoConfig,
+    ) -> Result<ImageFormat>
+    where
+        S: loader::source::GameImageSource + ?Sized,
+    {
+        match loader::identify_source(source)? {
+            ImageFormat::Ncsd => {
+                // Acquire both readers before replacing the current process.
+                let boot_reader = source.open_reader()?;
+                let romfs_reader = source.open_reader()?;
+                let format =
+                    self.load_ncsd_with_key_store(boot_reader, crypto.ncch_keys())?;
+                self.attach_ncsd_romfs_with_key_store(romfs_reader, crypto.ncch_keys())?;
+                Ok(format)
+            }
+            ImageFormat::Cia => self.load_cia_with_key_stores(
+                source.open_reader()?,
+                crypto.ticket_keys(),
+                crypto.ncch_keys(),
+            ),
+            ImageFormat::ThreeDsx => self.load_3dsx_reader(source.open_reader()?),
+            _ => Err(Error::Unimplemented(
+                "execution loading is not implemented for this image format",
+            )),
+        }
+    }
+
     /// Loads an executable with caller-owned NCCH, ticket and SEEDDB material.
     ///
-    /// NCSD/CCI and CIA images use their key-store launch paths; NoCrypto
-    /// content does not require populated stores. 3DSX homebrew remains
-    /// keyless. Keys are read-only inputs and are not persisted by System.
+    /// This local-filesystem compatibility entry point delegates to the
+    /// reopenable-source loader. Keys are read-only inputs and are not persisted.
     pub fn load_executable_file_with_crypto_config(
         &mut self,
         path: &Path,
         crypto: &UserCryptoConfig,
     ) -> Result<ImageFormat> {
-        match loader::identify_file(path)? {
-            ImageFormat::Ncsd => self.load_ncsd_file_with_key_store(path, crypto.ncch_keys()),
-            ImageFormat::Cia => {
-                self.load_cia_file_with_key_stores(path, crypto.ticket_keys(), crypto.ncch_keys())
-            }
-            ImageFormat::ThreeDsx => self.load_3dsx_file(path),
-            _ => Err(Error::Unimplemented(
-                "execution loading is not implemented for this image format",
-            )),
-        }
+        let source = loader::source::PathImageSource::new(path);
+        self.load_executable_source_with_crypto_config(&source, crypto)
     }
 
     /// Loads an executable using empty caller-owned key stores.
@@ -14555,7 +14582,7 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_executable_source(&source).unwrap(),
+            system.load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default()).unwrap(),
             ImageFormat::Cia
         );
         assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -15182,7 +15209,7 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_executable_source(&source).unwrap(),
+            system.load_executable_source_with_crypto_config(&source, &UserCryptoConfig::default()).unwrap(),
             ImageFormat::Ncsd
         );
         assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 3);
