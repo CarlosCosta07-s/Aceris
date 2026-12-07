@@ -1,10 +1,10 @@
 # Arquitetura de origem de arquivos — desktop e Android SAF
 
-> Decisão de arquitetura proposta — 27/11/2026. Preparação do marco M1.1 do plano de implementação. Este documento define a fronteira técnica antes de alterações no loader ou na biblioteca. Não declara que o seletor de pastas ou a integração SAF já existam.
+> Arquitetura e plano em evolução — decisão inicial de 27/11/2026; estado do core revisado em 07/12/2026. A fronteira de leitura reabrível já foi implementada parcialmente no core e conectada aos frontends por adaptadores locais. Este documento distingue essa base concluída do que ainda falta: SourceId/SourceDescriptor, enumeração de biblioteca por origem e seletor/provedor SAF não estão implementados.
 
 ## 1. Problema observado
 
-A implementação atual representa cada jogo como Entry { title, path: PathBuf }. O scanner usa std::fs::read_dir, canonicalize e metadados do filesystem. A configuração de pastas persiste caminhos absolutos em library_scan_v1.txt. O loader de identificação abre File::open(path), e o fluxo de execução do host também entrega caminhos ao núcleo.
+A biblioteca e o scanner ainda representam cada jogo como uma entrada com `path: PathBuf`. O scanner usa `std::fs::read_dir`, `canonicalize` e metadados do filesystem; a configuração persiste caminhos absolutos em `library_scan_v1.txt`. O core, porém, já não depende exclusivamente dessa representação no carregamento: identificação e execução também aceitam uma origem reabrível, enquanto os frontends atuais ainda adaptam seus caminhos locais por `PathImageSource`.
 
 Esse modelo funciona para diretórios comuns acessíveis ao processo. Ele não representa uma árvore de documentos Android selecionada pelo Storage Access Framework (SAF), que é identificada por URI e depende de permissões concedidas pelo usuário. Uma URI SAF não é um caminho POSIX e não deve ser convertida artificialmente em PathBuf.
 
@@ -42,14 +42,18 @@ A primeira consumidora é a preferência de layout de duas telas. O formato v2 m
 
 O core não deve chamar ContentResolver, DocumentsContract, JNI, Win32, Cocoa ou APIs X11 para localizar arquivos.
 
-A fronteira deve ser semelhante a:
+A primeira fronteira do core já está definida em `crates/aceris-core/src/loader/source.rs`:
 
-- Um contrato compartilhado para identificar uma origem, obter metadados e abrir um fluxo de leitura.
-- Um provedor de biblioteca implementado pelo host, responsável por enumerar as raízes que o usuário selecionou.
-- Um leitor seekable entregue ao loader por Read + Seek, mantendo as validações e limites de intervalo já usados pelos parsers.
-- Erros tipados para permissão revogada, origem indisponível, arquivo removido, formato inválido, falha de leitura e espaço insuficiente.
+- `ReadSeek` combina leitura sequencial e acesso aleatório.
+- `GameImageSource::open_reader()` devolve um leitor independente, possuído e posicionado no byte zero. O leitor não pode emprestar dados da origem, pois pode continuar vivo depois do carregamento inicial (por exemplo, para servir RomFS).
+- `PathImageSource` implementa o contrato para arquivos locais sem transformar esse adaptador em identidade universal da origem.
+- `loader::identify_source` valida a identificação com um leitor novo.
+- `System::load_executable_source_with_crypto_config` encaminha NCSD/CCI, CIA e 3DSX. NCSD abre leitores independentes para executável e RomFS; CIA preserva o leitor do arquivo e deriva dele a região RomFS, inclusive nos caminhos de descriptografia suportados; 3DSX usa leitor seekable próprio.
+- A identidade completa usada por save states pode ser calculada a partir de outro leitor independente, com SHA-256 em blocos limitados.
 
-O contrato exato deve ser definido após o inventário de todos os pontos que ainda abrem Path diretamente. Não criar uma abstração paralela que deixe parte do loader usando URI e outra parte usando caminho sem uma regra clara.
+Desktop e Android já chamam esse caminho compartilhado através de `PathImageSource`; isso comprova a integração do adaptador local, não a existência de providers SAF. A enumeração da biblioteca, favoritos/Recentes e persistência de raízes continuam baseados em caminhos e precisam migrar separadamente.
+
+O próximo estágio precisa acrescentar um provedor de biblioteca por host e descritores de origem serializáveis, sem acoplar o core a ContentResolver, DocumentsContract, JNI, Win32, Cocoa ou APIs X11. Erros tipados para permissão revogada, origem indisponível, arquivo removido, formato inválido, falha de leitura e espaço insuficiente também continuam pendentes.
 
 ### 2.3 Separar provedor de biblioteca de leitor de conteúdo
 
@@ -235,14 +239,14 @@ O marco só pode ser considerado concluído quando:
 
 ## 8. Ordem técnica recomendada
 
-1. Auditar todos os usos de Path/File::open no loader e nos pontos de entrada de System; identificar APIs que já aceitam Read + Seek.
-2. Criar testes de contrato usando Cursor antes de alterar a lógica de carregamento.
-3. Generalizar identificação e parsers de topo para leitores seekable e manter wrappers de caminho para compatibilidade.
-4. Introduzir SourceId/SourceDescriptor sem ainda mudar os hosts; testar migração dos IDs path-v1.
-5. Implementar o provedor local desktop sobre std::fs como primeiro adaptador.
-6. Implementar o seletor de pasta e o provedor SAF no host Android.
-7. Adicionar staging/cache apenas para providers não seekable e documentar limites de espaço.
-8. Integrar varredura assíncrona com progresso e cancelamento depois que as fontes estiverem estáveis.
+1. [x] Generalizar identificação e carregamento do core para `GameImageSource`, mantendo os wrappers por caminho.
+2. [x] Exercitar contrato com `Cursor` e leitores independentes; manter testes de formato, crypto e identidade.
+3. [~] Substituir gradualmente os pontos restantes que abrem `Path/File::open` diretamente no loader, na biblioteca e nos frontends.
+4. [ ] Introduzir `SourceId/SourceDescriptor` e migração transacional dos IDs path-v1 para origens versionadas.
+5. [~] Usar `PathImageSource` como adaptador local desktop/Android; ainda falta o provedor de enumeração da biblioteca por origem.
+6. [ ] Resolver o canal de retorno do seletor SAF em um host Android compatível com a regra Rust-only; persistir URI e permissão concedida.
+7. [ ] Adicionar staging/cache em blocos apenas para providers sem seek confiável e documentar limites de espaço.
+8. [ ] Integrar varredura assíncrona com progresso e cancelamento depois que os descritores de origem estiverem estáveis.
 
 ## 9. Relação com outros documentos
 
