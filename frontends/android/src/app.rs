@@ -5653,6 +5653,32 @@ mod tests {
     }
 
     #[test]
+    fn android_folder_browser_reselecting_a_registered_folder_restarts_the_library_scan() {
+        let (mut app, dir) = app_with_games(0);
+        let selected = dir.join("storage").join("Games");
+        fs::create_dir_all(&selected).unwrap();
+        fs::write(selected.join("Pokemon.3ds"), b"not a valid game image").unwrap();
+
+        app.library
+            .add_scan_directory_recursive_deferred(selected.clone())
+            .unwrap()
+            .expect("the initial folder registration should be new");
+        app.folder_picker = Some(FolderPickerState::open(selected).unwrap());
+        app.folder_picker_purpose = FolderPickerPurpose::Library;
+        app.screen = Screen::FolderPicker;
+
+        app.add_current_folder_to_library();
+
+        assert_eq!(*app.screen(), Screen::Library);
+        assert!(
+            app.library_scan_receiver.is_some(),
+            "reselecting an existing folder must start a fresh background scan"
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn folder_picker_selection_scrolls_multiple_rows_and_clamps_at_the_edges() {
         let (_app, dir) = app_with_games(0);
         let root = dir.join("folder-picker-scroll");
