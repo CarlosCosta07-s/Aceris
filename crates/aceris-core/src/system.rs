@@ -1906,11 +1906,30 @@ impl System {
         self.load_ncsd_with_keys(reader, [0; AES_BLOCK_SIZE], [0; AES_BLOCK_SIZE])
     }
 
+    /// Loads a NoCrypto NCSD image from a reopenable source.
+    ///
+    /// One reader prepares the ARM11 process and another remains available for
+    /// the optional RomFS. Both readers are acquired before the active process
+    /// is replaced, and the RomFS reader owns its backing resources.
+    pub fn load_ncsd_no_crypto_source<S>(&mut self, source: &S) -> Result<ImageFormat>
+    where
+        S: loader::source::GameImageSource + ?Sized,
+    {
+        let boot_reader = source.open_reader()?;
+        let romfs_reader = source.open_reader()?;
+        let format = self.load_ncsd_no_crypto_reader(boot_reader)?;
+        // A missing or unsupported RomFS must not prevent an otherwise valid
+        // cartridge from booting, matching the existing keyed NCSD file path.
+        let _ = self.attach_ncsd_romfs(romfs_reader);
+        Ok(format)
+    }
+
     /// Opens a NoCrypto `.3ds` or `.cci` cartridge without asking for AES keys.
     ///
-    /// Validation and process loading use the same open file handle.
+    /// This local-filesystem adapter delegates to the reopenable-source path.
     pub fn load_ncsd_no_crypto_file(&mut self, path: &Path) -> Result<ImageFormat> {
-        self.load_ncsd_no_crypto_reader(File::open(path)?)
+        let source = loader::source::PathImageSource::new(path);
+        self.load_ncsd_no_crypto_source(&source)
     }
 
     pub fn image(&self) -> Option<ImageFormat> {
@@ -15121,6 +15140,37 @@ mod tests {
         assert_eq!(report.instructions_executed, 2);
         assert_eq!(system.cpu().regs[0], 7);
         assert_eq!(system.cpu().regs[1], 5);
+    }
+
+
+    #[test]
+    fn loads_no_crypto_ncsd_from_reopenable_source() {
+        struct CountingSource {
+            image: Vec<u8>,
+            opens: std::sync::atomic::AtomicUsize,
+        }
+
+        impl crate::loader::source::GameImageSource for CountingSource {
+            fn open_reader(&self) -> std::io::Result<Box<dyn crate::loader::source::ReadSeek>> {
+                self.opens
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(Box::new(std::io::Cursor::new(self.image.clone())))
+            }
+        }
+
+        let source = CountingSource {
+            image: clear_ncsd_cartridge_fixture(),
+            opens: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut system = System::new();
+
+        assert_eq!(
+            system.load_ncsd_no_crypto_source(&source).unwrap(),
+            ImageFormat::Ncsd
+        );
+        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(system.cpu().pc(), 0x0010_0000);
+        assert!(system.ncsd_session().is_some());
     }
 
     #[test]
