@@ -2480,7 +2480,6 @@ impl App {
                     Screen::Intro { .. } => self.finish_intro(),
                     Screen::StorageAccess => self.answer_storage_prompt(false),
                     Screen::FolderPicker => self.go_folder_picker_parent(),
-                    _ => {}
                 }
             }
             return true;
@@ -2647,7 +2646,6 @@ impl App {
                             self.launch_selected();
                         }
                     }
-                    _ => self.launch_selected(),
                 },
                 pad::B
                     if self.library.page() == library::LibraryPage::Settings

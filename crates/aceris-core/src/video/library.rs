@@ -3074,7 +3074,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x173543,
                 brand::SURFACE_CARD => 0x1D4251,
                 brand::SURFACE_RAISED => 0x295566,
-                brand::SURFACE_SELECTED => 0x285B68,
                 brand::SURFACE_BUTTON => 0x234A5A,
                 brand::BORDER => 0x3D7180,
                 _ => color,
@@ -3086,7 +3085,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x13151B,
                 brand::SURFACE_CARD => 0x1A1C23,
                 brand::SURFACE_RAISED => 0x252832,
-                brand::SURFACE_SELECTED => 0x303541,
                 brand::SURFACE_BUTTON => 0x20232B,
                 brand::BORDER => 0x404653,
                 _ => color,
@@ -3100,7 +3098,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x20203A,
                 brand::SURFACE_CARD => 0x292950,
                 brand::SURFACE_RAISED => 0x393967,
-                brand::SURFACE_SELECTED => 0x3E3974,
                 brand::SURFACE_BUTTON => 0x30305A,
                 brand::BORDER => 0x54518A,
                 _ => color,
@@ -3113,7 +3110,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x173346,
                 brand::SURFACE_CARD => 0x1C4054,
                 brand::SURFACE_RAISED => 0x285770,
-                brand::SURFACE_SELECTED => 0x2B6179,
                 brand::SURFACE_BUTTON => 0x244A60,
                 brand::BORDER => 0x477B91,
                 _ => color,
@@ -3126,7 +3122,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x3A1F22,
                 brand::SURFACE_CARD => 0x4B282B,
                 brand::SURFACE_RAISED => 0x613438,
-                brand::SURFACE_SELECTED => 0x773F41,
                 brand::SURFACE_BUTTON => 0x582E31,
                 brand::BORDER => 0x895355,
                 _ => color,
@@ -3139,7 +3134,6 @@ impl Library {
                 brand::SURFACE_PANEL => 0x1C372F,
                 brand::SURFACE_CARD => 0x24483B,
                 brand::SURFACE_RAISED => 0x30604D,
-                brand::SURFACE_SELECTED => 0x376E58,
                 brand::SURFACE_BUTTON => 0x2A5143,
                 brand::BORDER => 0x4C816D,
                 _ => color,
@@ -5149,7 +5143,6 @@ impl Library {
                         }
                     }
 
-                    _ => {}
                 }
                 ClickResult::Ignored
             }
@@ -5519,7 +5512,6 @@ impl Library {
                             }
                         }
                     }
-                    _ => {}
                 }
             }
         }
@@ -9794,7 +9786,6 @@ impl Library {
                     }
                 }
 
-                _ => {}
             }
         } else {
             let page_title = match self.page {
