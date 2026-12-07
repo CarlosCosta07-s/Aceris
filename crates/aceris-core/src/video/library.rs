@@ -14219,6 +14219,30 @@ mod tests {
     }
 
     #[test]
+    fn library_scan_reports_missing_roots_while_preserving_available_games() {
+        let dir = std::env::temp_dir().join(format!(
+            "aceris-lib-scan-report-{}",
+            std::process::id()
+        ));
+        let available = dir.join("available");
+        let missing = dir.join("missing");
+        fs::create_dir_all(&available).unwrap();
+        fs::write(available.join("working.3ds"), b"x").unwrap();
+
+        let config = LibraryScanConfig {
+            directories: vec![missing, available],
+            options: ScanOptions::default(),
+        };
+        let result = Library::scan_library_config(&config);
+
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries[0].title, "working");
+        assert_eq!(result.inaccessible_roots, 1);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn settings_page_adds_removes_and_toggles_persisted_scan_roots() {
         let dir =
             std::env::temp_dir().join(format!("aceris-settings-scan-ui-{}", std::process::id()));
