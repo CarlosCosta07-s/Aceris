@@ -3293,8 +3293,8 @@ mod gamepad_source_tests {
 
     #[test]
     fn changing_game_reloads_profiles_for_all_connected_controllers() {
-        let settings_directory =
-            std::env::temp_dir().join(format!("aceris-gamepad-game-switch-{}", std::process::id()));
+        let settings_directory = std::env::temp_dir()
+            .join(format!("aceris-gamepad-game-switch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&settings_directory);
         std::fs::create_dir_all(&settings_directory).unwrap();
 
@@ -3308,40 +3308,70 @@ mod gamepad_source_tests {
             aceris_core::input_mapping::GamepadControl::South,
             Some(aceris_core::input_mapping::PadButton::B),
         );
-        first_game_mapping.save_for_game(&settings_directory, first_game).unwrap();
+        first_game_mapping
+            .save_for_game(&settings_directory, first_game)
+            .unwrap();
         let mut second_game_mapping = GamepadMapping::default();
         second_game_mapping.set_target(
             aceris_core::input_mapping::GamepadControl::South,
             Some(aceris_core::input_mapping::PadButton::Y),
         );
-        second_game_mapping.save_for_game(&settings_directory, second_game).unwrap();
+        second_game_mapping
+            .save_for_game(&settings_directory, second_game)
+            .unwrap();
 
         let mut first_model_axes = GamepadAxisSettings::default();
         first_model_axes.set_invert_x(true);
-        first_model_axes.save_for_device(&settings_directory, first_model).unwrap();
+        first_model_axes
+            .save_for_device(&settings_directory, first_model)
+            .unwrap();
         let mut second_model_axes = GamepadAxisSettings::default();
         second_model_axes.set_invert_y(true);
-        second_model_axes.save_for_device(&settings_directory, second_model).unwrap();
+        second_model_axes
+            .save_for_device(&settings_directory, second_model)
+            .unwrap();
 
         let mut inputs = AndroidGamepadInputs::default();
         inputs.set_device_model(
             10,
             Some(first_model),
-            GamepadMapping::load_for_context(&settings_directory, Some(first_model), Some(first_game)),
-            GamepadAxisSettings::load_for_context(&settings_directory, Some(first_model), Some(first_game)),
+            GamepadMapping::load_for_context(
+                &settings_directory,
+                Some(first_model),
+                Some(first_game),
+            ),
+            GamepadAxisSettings::load_for_context(
+                &settings_directory,
+                Some(first_model),
+                Some(first_game),
+            ),
         );
         inputs.set_device_model(
             11,
             Some(second_model),
-            GamepadMapping::load_for_context(&settings_directory, Some(second_model), Some(first_game)),
-            GamepadAxisSettings::load_for_context(&settings_directory, Some(second_model), Some(first_game)),
+            GamepadMapping::load_for_context(
+                &settings_directory,
+                Some(second_model),
+                Some(first_game),
+            ),
+            GamepadAxisSettings::load_for_context(
+                &settings_directory,
+                Some(second_model),
+                Some(first_game),
+            ),
         );
         assert_eq!(
-            inputs.device_mapping(10).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            inputs
+                .device_mapping(10)
+                .unwrap()
+                .target(aceris_core::input_mapping::GamepadControl::South),
             Some(aceris_core::input_mapping::PadButton::B)
         );
         assert_eq!(
-            inputs.device_mapping(11).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            inputs
+                .device_mapping(11)
+                .unwrap()
+                .target(aceris_core::input_mapping::GamepadControl::South),
             Some(aceris_core::input_mapping::PadButton::A)
         );
 
@@ -3353,11 +3383,17 @@ mod gamepad_source_tests {
         );
 
         assert_eq!(
-            inputs.device_mapping(10).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            inputs
+                .device_mapping(10)
+                .unwrap()
+                .target(aceris_core::input_mapping::GamepadControl::South),
             Some(aceris_core::input_mapping::PadButton::A)
         );
         assert_eq!(
-            inputs.device_mapping(11).unwrap().target(aceris_core::input_mapping::GamepadControl::South),
+            inputs
+                .device_mapping(11)
+                .unwrap()
+                .target(aceris_core::input_mapping::GamepadControl::South),
             Some(aceris_core::input_mapping::PadButton::Y)
         );
         assert_eq!(inputs.device_axis_settings(10), Some(first_model_axes));
