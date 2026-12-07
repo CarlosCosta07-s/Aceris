@@ -14009,10 +14009,12 @@ mod tests {
         let result = Library::scan_library_config(&config);
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].title, "game");
-        assert!(library
-            .add_scan_directory_recursive_deferred(selected)
-            .unwrap()
-            .is_none());
+        assert!(
+            library
+                .add_scan_directory_recursive_deferred(selected)
+                .unwrap()
+                .is_none()
+        );
 
         fs::remove_dir_all(root).unwrap();
     }
