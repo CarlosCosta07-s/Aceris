@@ -2268,6 +2268,11 @@ impl App {
         true
     }
 
+    /// Identity of the currently loaded title, used to resolve controller profiles.
+    pub fn gamepad_profile_identity(&self) -> Option<aceris_core::GameIdentity> {
+        self.system.as_ref().and_then(System::game_identity)
+    }
+
     /// Handles a key event whose Android input source is a physical gamepad.
     /// Menu navigation retains standard Android button meanings; gameplay uses profiles.
     pub fn gamepad_key(&mut self, android_keycode: i32, pressed: bool) -> bool {
