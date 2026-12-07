@@ -14,10 +14,8 @@
 use crate::aaudio::AAudioOutput;
 use crate::app::{App, Pointer, Screen};
 use crate::performance::FramePerformanceMonitor;
+use aceris_core::input_mapping::{GamepadAxisSettings, GamepadMapping, gamepad_model_uuid};
 use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
-use aceris_core::input_mapping::{
-    gamepad_model_uuid, GamepadAxisSettings, GamepadMapping,
-};
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -481,15 +479,15 @@ impl AttachedMediaMonitor {
         let call_static: CallStaticObjectMethodAFn = jni_function(self.env, 116)?;
         let call_int: CallIntMethodAFn = jni_function(self.env, 51)?;
         let class = self.find_class(b"android/view/InputDevice\0")?;
-        let Some(get_device) = self.static_method(
-            class,
-            b"getDevice\0",
-            b"(I)Landroid/view/InputDevice;\0",
-        ) else {
+        let Some(get_device) =
+            self.static_method(class, b"getDevice\0", b"(I)Landroid/view/InputDevice;\0")
+        else {
             self.delete_local(class);
             return None;
         };
-        let args = [JniValue { int_value: device_id }];
+        let args = [JniValue {
+            int_value: device_id,
+        }];
         // SAFETY: getDevice(int) returns a local InputDevice reference or null.
         let device = unsafe { call_static(self.env, class, get_device, args.as_ptr()) };
         self.delete_local(class);
@@ -512,7 +510,8 @@ impl AttachedMediaMonitor {
             if self.take_exception() {
                 None
             } else {
-                values.and_then(|(vendor, product)| gamepad_model_uuid(vendor as u32, product as u32))
+                values
+                    .and_then(|(vendor, product)| gamepad_model_uuid(vendor as u32, product as u32))
             }
         });
         self.delete_local(device);
@@ -1901,11 +1900,8 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                             .as_ref()
                             .and_then(|monitor| monitor.gamepad_model_uuid(id));
                         let identity = app.gamepad_profile_identity();
-                        let mapping = GamepadMapping::load_for_context(
-                            &settings_directory,
-                            model,
-                            identity,
-                        );
+                        let mapping =
+                            GamepadMapping::load_for_context(&settings_directory, model, identity);
                         let axis_settings = GamepadAxisSettings::load_for_context(
                             &settings_directory,
                             model,
@@ -1915,7 +1911,9 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                         if gamepad_inputs.device_model(id).is_some() {
                             android_log(
                                 ANDROID_LOG_INFO,
-                                &format!("Android gamepad model profile identified (device id {id})"),
+                                &format!(
+                                    "Android gamepad model profile identified (device id {id})"
+                                ),
                             );
                         }
                     }
@@ -1926,12 +1924,18 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 "Android gamepad disconnected; releasing held controller input",
                             );
                             let transitions = gamepad_inputs.remove_devices_not_in(&current);
-                            if !app.set_profiled_gamepad_button_mask(gamepad_inputs.mapped_button_mask()) {
+                            if !app.set_profiled_gamepad_button_mask(
+                                gamepad_inputs.mapped_button_mask(),
+                            ) {
                                 for (keycode, pressed) in transitions {
                                     app.gamepad_key(keycode, pressed);
                                 }
                             }
-                            apply_gamepad_axes(&mut app, gamepad_inputs.current_axes(), &gamepad_inputs);
+                            apply_gamepad_axes(
+                                &mut app,
+                                gamepad_inputs.current_axes(),
+                                &gamepad_inputs,
+                            );
                         }
                         for id in added_gamepad_devices(previous, &current) {
                             android_log(
@@ -1954,12 +1958,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 model,
                                 current_identity,
                             );
-                            gamepad_inputs.set_device_model(
-                                *id,
-                                model,
-                                mapping,
-                                axis_settings,
-                            );
+                            gamepad_inputs.set_device_model(*id, model, mapping, axis_settings);
                         }
                         loaded_gamepad_profile_identity = current_identity;
                         android_log(
