@@ -68,6 +68,7 @@ pub struct LibraryScanResult {
     entries: Vec<Entry>,
     cover_images: HashMap<PathBuf, CoverImage>,
     smdh_titles: HashMap<PathBuf, SmdhApplicationTitle>,
+    inaccessible_roots: usize,
 }
 
 /// Cached artwork used by the game library. Embedded SMDH icons and user
@@ -1784,6 +1785,14 @@ impl Library {
     ///
     /// This function is safe to run on a dedicated worker thread.
     pub fn scan_library_config(config: &LibraryScanConfig) -> LibraryScanResult {
+        // Keep root access diagnostics separate from discovery: the scanner
+        // intentionally skips unavailable folders so one bad root cannot hide
+        // games in the remaining configured locations.
+        let inaccessible_roots = config
+            .directories
+            .iter()
+            .filter(|directory| fs::read_dir(directory).is_err())
+            .count();
         let mut entries = scan_games_from_config(config);
         let (cover_images, smdh_titles) = load_game_art_cache(&entries);
         apply_smdh_titles(&mut entries, &smdh_titles);
@@ -1791,6 +1800,7 @@ impl Library {
             entries,
             cover_images,
             smdh_titles,
+            inaccessible_roots,
         }
     }
 
@@ -1801,10 +1811,23 @@ impl Library {
         self.smdh_titles = result.smdh_titles;
         self.selected = 0;
         self.first_visible = 0;
-        self.status = Some(format!(
-            "BIBLIOTECA ATUALIZADA: {} JOGO(S)",
-            self.entries.len()
-        ));
+        self.status = Some(if self.entries.is_empty() && result.inaccessible_roots > 0 {
+            format!(
+                "NENHUM JOGO ENCONTRADO — {} PASTA(S) INACESSÍVEL(IS); VERIFIQUE AS PERMISSÕES",
+                result.inaccessible_roots
+            )
+        } else if result.inaccessible_roots > 0 {
+            format!(
+                "BIBLIOTECA: {} JOGO(S) — {} PASTA(S) INACESSÍVEL(IS)",
+                self.entries.len(),
+                result.inaccessible_roots
+            )
+        } else {
+            format!(
+                "BIBLIOTECA ATUALIZADA: {} JOGO(S)",
+                self.entries.len()
+            )
+        });
     }
 
     /// Whether the opt-in "Desempenho" mode (fast memory without the precise
