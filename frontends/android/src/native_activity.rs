@@ -2896,6 +2896,28 @@ mod gamepad_source_tests {
     }
 
     #[test]
+    fn model_profiles_are_isolated_and_removed_with_their_device() {
+        let mut inputs = AndroidGamepadInputs::default();
+        let first = gamepad_model_uuid(0x045e, 0x028e);
+        let second = gamepad_model_uuid(0x046d, 0xc216);
+        inputs.set_device_model(10, first);
+        inputs.set_device_model(11, second);
+
+        assert_eq!(inputs.device_model(10), first);
+        assert_eq!(inputs.device_model(11), second);
+        inputs.remove_device(10);
+        assert_eq!(inputs.device_model(10), None);
+        assert_eq!(inputs.device_model(11), second);
+    }
+
+    #[test]
+    fn unknown_gamepad_model_keeps_global_profile_fallback() {
+        let mut inputs = AndroidGamepadInputs::default();
+        inputs.set_device_model(12, None);
+        assert_eq!(inputs.device_model(12), None);
+    }
+
+    #[test]
     fn clear_discards_all_controller_contributions() {
         let mut inputs = AndroidGamepadInputs::default();
         inputs.key_event(10, 96, true);
