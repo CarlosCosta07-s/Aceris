@@ -10,9 +10,13 @@ use aceris_common::Error as CoreError;
 
 use crate::{
     game_identity::GameIdentity,
-    loader::{ImageFormat, crypto_config::UserCryptoConfig},
+    loader::{
+        ImageFormat,
+        crypto_config::UserCryptoConfig,
+        source::{GameImageSource, PathImageSource},
+    },
     save_state::SaveStateIdentity,
-    save_state_identity::{SaveStateIdentityError, identity_from_image_path},
+    save_state_identity::{SaveStateIdentityError, identity_from_image_reader},
     system::System,
 };
 
@@ -48,20 +52,43 @@ pub fn load_executable_file_with_identity_and_crypto_config(
     path: &Path,
     crypto: &UserCryptoConfig,
 ) -> Result<LoadedImageIdentity, LoadIdentifiedImageError> {
-    let format = system
-        .load_executable_file_with_crypto_config(path, crypto)
-        .map_err(LoadIdentifiedImageError::Load)?;
-    identity_for_loaded_image(path, format, system.game_identity())
+    let source = PathImageSource::new(path);
+    load_executable_source_with_identity_and_crypto_config(system, &source, crypto)
 }
 
-/// Associates a validated loader result with the exact full-file fingerprint.
-fn identity_for_loaded_image(
-    path: &Path,
+/// Loads an executable from a reopenable source and records its content identity.
+///
+/// The loader and the SHA-256 pass each receive independent readers. The digest
+/// covers the complete image in bounded memory and is calculated only after
+/// the loader accepts the executable.
+pub fn load_executable_source_with_identity_and_crypto_config<S>(
+    system: &mut System,
+    source: &S,
+    crypto: &UserCryptoConfig,
+) -> Result<LoadedImageIdentity, LoadIdentifiedImageError>
+where
+    S: GameImageSource + ?Sized,
+{
+    let format = system
+        .load_executable_source_with_crypto_config(source, crypto)
+        .map_err(LoadIdentifiedImageError::Load)?;
+    identity_for_loaded_source(source, format, system.game_identity())
+}
+
+/// Associates a validated loader result with the exact full-image fingerprint.
+fn identity_for_loaded_source<S>(
+    source: &S,
     format: ImageFormat,
     game_identity: Option<GameIdentity>,
-) -> Result<LoadedImageIdentity, LoadIdentifiedImageError> {
+) -> Result<LoadedImageIdentity, LoadIdentifiedImageError>
+where
+    S: GameImageSource + ?Sized,
+{
+    let mut reader = source.open_reader().map_err(|error| {
+        LoadIdentifiedImageError::Identity(SaveStateIdentityError::Read(error.kind()))
+    })?;
     let save_state_identity =
-        identity_from_image_path(path, game_identity.map(GameIdentity::title_id))
+        identity_from_image_reader(&mut reader, game_identity.map(GameIdentity::title_id))
             .map_err(LoadIdentifiedImageError::Identity)?;
 
     Ok(LoadedImageIdentity {
@@ -122,7 +149,7 @@ mod tests {
         let path = temporary_image_path();
         fs::write(&path, b"synthetic homebrew image").expect("synthetic image should be written");
 
-        let loaded = identity_for_loaded_image(&path, ImageFormat::ThreeDsx, None)
+        let loaded = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
             .expect("homebrew image identity should be calculated");
 
         assert_eq!(loaded.format, ImageFormat::ThreeDsx);
@@ -138,7 +165,7 @@ mod tests {
         fs::write(&path, b"synthetic retail image").expect("synthetic image should be written");
         let game_identity = GameIdentity::from_title_id(0x0004_0000_1234_5600);
 
-        let loaded = identity_for_loaded_image(&path, ImageFormat::Ncsd, game_identity)
+        let loaded = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Ncsd, game_identity)
             .expect("retail image identity should be calculated");
 
         assert_eq!(loaded.game_identity, game_identity);
@@ -155,11 +182,11 @@ mod tests {
         let path = temporary_image_path();
         let game_identity = GameIdentity::from_title_id(0x0004_0000_1234_5600);
         fs::write(&path, b"first revision").expect("first image should be written");
-        let first = identity_for_loaded_image(&path, ImageFormat::Cia, game_identity)
+        let first = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Cia, game_identity)
             .expect("first identity should be calculated");
 
         fs::write(&path, b"second revision").expect("second image should be written");
-        let second = identity_for_loaded_image(&path, ImageFormat::Cia, game_identity)
+        let second = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::Cia, game_identity)
             .expect("second identity should be calculated");
 
         assert_eq!(
@@ -176,7 +203,7 @@ mod tests {
     #[test]
     fn identity_errors_are_reported_after_the_loader_has_accepted_the_image() {
         let path = temporary_image_path();
-        let error = identity_for_loaded_image(&path, ImageFormat::ThreeDsx, None)
+        let error = identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
             .expect_err("a missing image must not receive a save-state identity");
 
         assert!(matches!(
