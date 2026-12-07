@@ -2353,6 +2353,31 @@ impl Library {
         Ok(Some(self.scan_config.clone()))
     }
 
+    /// Adds a mobile-selected folder and enables recursive discovery.
+    ///
+    /// Android users commonly select a parent folder containing a per-game
+    /// subfolder. Re-selecting an existing root also upgrades older
+    /// non-recursive configurations so its nested games become discoverable.
+    pub fn add_scan_directory_recursive_deferred(
+        &mut self,
+        directory: impl Into<PathBuf>,
+    ) -> std::io::Result<Option<LibraryScanConfig>> {
+        let mut updated = self.scan_config.clone();
+        let added = updated.add_directory(directory);
+        let recursion_changed = !updated.options.recursive;
+        updated.options.recursive = true;
+        if !added && !recursion_changed {
+            return Ok(None);
+        }
+        save_library_scan_config(&self.scan_settings_directory, &updated)?;
+        self.scan_config = updated;
+        self.scan_directory_offset = self.scan_config.directories.len().saturating_sub(1)
+            / VISIBLE_SCAN_DIRECTORIES
+            * VISIBLE_SCAN_DIRECTORIES;
+        self.status = Some("PASTA ADICIONADA — PREPARANDO A BIBLIOTECA".to_string());
+        Ok(Some(self.scan_config.clone()))
+    }
+
     /// Adds a game folder and immediately persists and rescans the library.
     ///
     /// Desktop callers retain the synchronous convenience API; mobile frontends
@@ -13938,6 +13963,43 @@ mod tests {
             .map(|entry| entry.title)
             .collect::<Vec<_>>();
         assert_eq!(titles, ["base", "nested"]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mobile_folder_selection_enables_recursive_scan_even_for_existing_root() {
+        let root = std::env::temp_dir().join(format!(
+            "aceris-mobile-recursive-folder-{}",
+            std::process::id()
+        ));
+        let fallback = root.join("default-games");
+        let selected = root.join("selected-games");
+        let nested = selected.join("pokemon");
+        let settings = root.join("settings");
+        fs::create_dir_all(&fallback).unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("game.3ds"), b"game").unwrap();
+
+        let mut saved = LibraryScanConfig::single_directory(fallback.clone());
+        assert!(saved.add_directory(selected.clone()));
+        save_library_scan_config(&settings, &saved).unwrap();
+
+        let mut library = Library::from_scan_settings(&settings, &fallback);
+        assert!(!library.scan_config().options.recursive);
+        let config = library
+            .add_scan_directory_recursive_deferred(selected.clone())
+            .unwrap()
+            .expect("reselecting the folder must enable recursive discovery");
+
+        assert!(config.options.recursive);
+        let result = Library::scan_library_config(&config);
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries[0].title, "game");
+        assert!(library
+            .add_scan_directory_recursive_deferred(selected)
+            .unwrap()
+            .is_none());
 
         fs::remove_dir_all(root).unwrap();
     }
