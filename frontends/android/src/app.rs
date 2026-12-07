@@ -5674,6 +5674,16 @@ mod tests {
             app.library_scan_receiver.is_some(),
             "reselecting an existing folder must start a fresh background scan"
         );
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while app.library_scan_receiver.is_some() && Instant::now() < deadline {
+            app.poll_library_scan();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_library_scan();
+        assert!(
+            app.library_scan_receiver.is_none(),
+            "the replacement scan should finish without blocking the app"
+        );
 
         let _ = fs::remove_dir_all(dir);
     }
