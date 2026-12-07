@@ -3982,7 +3982,10 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto) {
+        match system.load_executable_source_with_crypto_config(
+            &PathImageSource::new(&path),
+            &crypto,
+        ) {
             Ok(_) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
@@ -4515,7 +4518,10 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto) {
+        match system.load_executable_source_with_crypto_config(
+            &PathImageSource::new(&path),
+            &crypto,
+        ) {
             Ok(format) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
