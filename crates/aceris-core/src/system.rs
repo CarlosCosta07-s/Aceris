@@ -1029,6 +1029,24 @@ impl System {
         self.load_executable_file_with_crypto_config(path, &UserCryptoConfig::default())
     }
 
+    /// Identifies and loads an executable through a reopenable source.
+    ///
+    /// This keyless path supports clear NCSD/CCI and CIA images plus standard
+    /// 3DSX homebrew. Encrypted NCCH/CIA content must use the key-store APIs.
+    pub fn load_executable_source<S>(&mut self, source: &S) -> Result<ImageFormat>
+    where
+        S: loader::source::GameImageSource + ?Sized,
+    {
+        match loader::identify_source(source)? {
+            ImageFormat::Ncsd => self.load_ncsd_no_crypto_source(source),
+            ImageFormat::Cia => self.load_cia_no_crypto_source(source),
+            ImageFormat::ThreeDsx => self.load_3dsx_reader(source.open_reader()?),
+            _ => Err(Error::Unimplemented(
+                "execution loading is not implemented for this image format",
+            )),
+        }
+    }
+
     /// Loads a clear CIA from a local filesystem path.
     ///
     /// This compatibility entry point delegates to the reopenable-source loader.
@@ -14537,10 +14555,10 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_cia_no_crypto_source(&source).unwrap(),
+            system.load_executable_source(&source).unwrap(),
             ImageFormat::Cia
         );
-        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 2);
         assert_eq!(system.image(), Some(ImageFormat::Cia));
         assert_eq!(
             system.game_identity(),
@@ -15164,10 +15182,10 @@ mod tests {
         let mut system = System::new();
 
         assert_eq!(
-            system.load_ncsd_no_crypto_source(&source).unwrap(),
+            system.load_executable_source(&source).unwrap(),
             ImageFormat::Ncsd
         );
-        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(source.opens.load(std::sync::atomic::Ordering::Relaxed), 3);
         assert_eq!(system.cpu().pc(), 0x0010_0000);
         assert!(system.ncsd_session().is_some());
     }
