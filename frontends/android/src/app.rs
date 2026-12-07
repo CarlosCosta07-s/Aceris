@@ -2136,6 +2136,7 @@ impl App {
     /// motion stream, without disturbing keyboard or touchscreen input.
     pub fn release_gamepad_inputs(&mut self) {
         self.gamepad_button_mask = 0;
+        self.profiled_gamepad_button_mask = 0;
         self.gamepad_trigger_axis_mask = 0;
         self.gamepad_home_navigation = 0;
         self.folder_picker_navigation_repeat_at = None;
