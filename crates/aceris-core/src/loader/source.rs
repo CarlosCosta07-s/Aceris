@@ -18,10 +18,11 @@ impl<T: Read + Seek + ?Sized> ReadSeek for T {}
 
 /// Reopens a game image whenever the core needs another independent pass.
 ///
-/// Implementations must return a reader positioned at byte zero. The core
-/// validates this contract through its own format-identification routines.
+/// Implementations must return an independently owned reader positioned at
+/// byte zero. The reader must not borrow from `self`, because the core may keep
+/// it alive after the source object is dropped (for example, while serving RomFS).
 pub trait GameImageSource {
-    fn open_reader(&self) -> io::Result<Box<dyn ReadSeek + '_>>;
+    fn open_reader(&self) -> io::Result<Box<dyn ReadSeek>>;
 }
 
 /// Desktop/local-filesystem source backed by a path.
@@ -44,7 +45,7 @@ impl PathImageSource {
 }
 
 impl GameImageSource for PathImageSource {
-    fn open_reader(&self) -> io::Result<Box<dyn ReadSeek + '_>> {
+    fn open_reader(&self) -> io::Result<Box<dyn ReadSeek>> {
         Ok(Box::new(File::open(&self.path)?))
     }
 }
