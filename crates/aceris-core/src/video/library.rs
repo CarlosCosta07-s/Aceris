@@ -2718,9 +2718,10 @@ impl Library {
 
     /// Queues a host-native directory chooser request from a user action.
     ///
-    /// Desktop resolves this through the operating-system folder dialog. The
-    /// Rust-only Android NativeActivity consumes it with the existing path-entry
-    /// fallback until an activity-result bridge is available.
+    /// Desktop resolves this through the operating-system folder dialog.
+    /// The Rust-only Android NativeActivity handles it with its in-app,
+    /// path-based directory browser; Android SAF tree-URI support is separate
+    /// and is not implied by this request.
     pub fn request_folder_picker(&mut self) {
         self.select_page(LibraryPage::Settings);
         self.search_focused = false;
