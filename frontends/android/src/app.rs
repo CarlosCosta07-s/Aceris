@@ -4241,7 +4241,7 @@ impl App {
             return;
         }
 
-        match self.library.add_scan_directory_deferred(path.clone()) {
+        match self.library.add_scan_directory_recursive_deferred(path.clone()) {
             Ok(Some(_config)) => {
                 self.close_folder_browser();
                 self.request_library_scan();
