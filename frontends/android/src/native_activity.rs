@@ -1922,11 +1922,13 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                                 ANDROID_LOG_INFO,
                                 "Android gamepad disconnected; releasing held controller input",
                             );
-                            for (keycode, pressed) in gamepad_inputs.remove_devices_not_in(&current)
-                            {
-                                app.gamepad_key(keycode, pressed);
+                            let transitions = gamepad_inputs.remove_devices_not_in(&current);
+                            if !app.set_profiled_gamepad_button_mask(gamepad_inputs.mapped_button_mask()) {
+                                for (keycode, pressed) in transitions {
+                                    app.gamepad_key(keycode, pressed);
+                                }
                             }
-                            apply_gamepad_axes(&mut app, gamepad_inputs.current_axes());
+                            apply_gamepad_axes(&mut app, gamepad_inputs.current_axes(), &gamepad_inputs);
                         }
                         for id in added_gamepad_devices(previous, &current) {
                             android_log(
@@ -2333,6 +2335,32 @@ impl AndroidGamepadInputs {
         self.axis_settings.insert(device_id, axis_settings);
     }
 
+    fn mapped_button_mask(&self) -> u32 {
+        self.devices
+            .iter()
+            .filter_map(|(device_id, device)| {
+                self.mappings.get(device_id).map(|mapping| {
+                    mapping.mask_from_pressed(|control| {
+                        let digital = device.pressed_keys.iter().any(|keycode| {
+                            crate::app::gamepad_control_from_android_keycode(*keycode)
+                                == Some(control)
+                        });
+                        let analog_trigger = match control {
+                            aceris_core::input_mapping::GamepadControl::LeftTrigger => {
+                                device.axes[2].is_finite() && device.axes[2].clamp(0.0, 1.0) >= 0.5
+                            }
+                            aceris_core::input_mapping::GamepadControl::RightTrigger => {
+                                device.axes[3].is_finite() && device.axes[3].clamp(0.0, 1.0) >= 0.5
+                            }
+                            _ => false,
+                        };
+                        digital || analog_trigger
+                    })
+                })
+            })
+            .fold(0, |mask, device_mask| mask | device_mask)
+    }
+
     fn device_mapping(&self, device_id: i32) -> Option<GamepadMapping> {
         self.mappings.get(&device_id).copied()
     }
@@ -2388,9 +2416,15 @@ impl AndroidGamepadInputs {
     }
 }
 
-fn apply_gamepad_axes(app: &mut App, axes: [f32; 4]) {
+fn apply_gamepad_axes(
+    app: &mut App,
+    axes: [f32; 4],
+    gamepads: &AndroidGamepadInputs,
+) {
     app.set_gamepad_axes(axes[0], axes[1]);
-    app.set_gamepad_triggers(axes[2], axes[3]);
+    if !app.set_profiled_gamepad_button_mask(gamepads.mapped_button_mask()) {
+        app.set_gamepad_triggers(axes[2], axes[3]);
+    }
 }
 
 /// # Safety
@@ -2418,7 +2452,10 @@ unsafe fn handle_key(
     match action {
         KEY_ACTION_DOWN => {
             let mut handled = if gamepad_source {
-                if let Some(pressed) = gamepads.key_event(device_id, code, true) {
+                let transition = gamepads.key_event(device_id, code, true);
+                if app.set_profiled_gamepad_button_mask(gamepads.mapped_button_mask()) {
+                    true
+                } else if let Some(pressed) = transition {
                     app.gamepad_key(code, pressed)
                 } else {
                     true
@@ -2433,7 +2470,10 @@ unsafe fn handle_key(
         }
         KEY_ACTION_UP => {
             if gamepad_source {
-                if let Some(pressed) = gamepads.key_event(device_id, code, false) {
+                let transition = gamepads.key_event(device_id, code, false);
+                if app.set_profiled_gamepad_button_mask(gamepads.mapped_button_mask()) {
+                    true
+                } else if let Some(pressed) = transition {
                     app.gamepad_key(code, pressed)
                 } else {
                     true
@@ -2547,13 +2587,16 @@ unsafe fn handle_motion(
                     )
                 };
                 let axes = gamepads.motion_event(device_id, [x, y, left_trigger, right_trigger]);
-                apply_gamepad_axes(app, axes);
+                apply_gamepad_axes(app, axes, gamepads);
             }
             MOTION_ACTION_CANCEL => {
-                for (keycode, pressed) in gamepads.remove_device(device_id) {
-                    app.gamepad_key(keycode, pressed);
+                let transitions = gamepads.remove_device(device_id);
+                if !app.set_profiled_gamepad_button_mask(gamepads.mapped_button_mask()) {
+                    for (keycode, pressed) in transitions {
+                        app.gamepad_key(keycode, pressed);
+                    }
                 }
-                apply_gamepad_axes(app, gamepads.current_axes());
+                apply_gamepad_axes(app, gamepads.current_axes(), gamepads);
             }
             _ => {}
         }
@@ -2928,6 +2971,47 @@ mod gamepad_source_tests {
         inputs.key_event(11, 97, true);
         assert_eq!(inputs.remove_devices_not_in(&[11]), vec![(96, false)]);
         assert_eq!(inputs.key_event(11, 97, false), Some(false));
+    }
+
+    #[test]
+    fn mapped_button_mask_uses_each_controllers_own_profile() {
+        let mut inputs = AndroidGamepadInputs::default();
+        let mut first = GamepadMapping::default();
+        first.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::B),
+        );
+        let mut second = GamepadMapping::default();
+        second.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::X),
+        );
+        inputs.set_device_model(1, None, first, GamepadAxisSettings::default());
+        inputs.set_device_model(2, None, second, GamepadAxisSettings::default());
+        inputs.key_event(1, 96, true);
+        inputs.key_event(2, 96, true);
+
+        assert_eq!(
+            inputs.mapped_button_mask(),
+            aceris_core::input::pad::B | aceris_core::input::pad::X
+        );
+        inputs.key_event(1, 96, false);
+        assert_eq!(inputs.mapped_button_mask(), aceris_core::input::pad::X);
+    }
+
+    #[test]
+    fn analog_trigger_uses_the_profile_of_its_own_controller() {
+        let mut inputs = AndroidGamepadInputs::default();
+        let mut mapping = GamepadMapping::default();
+        mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::LeftTrigger,
+            Some(aceris_core::input_mapping::PadButton::ZL),
+        );
+        inputs.set_device_model(7, None, mapping, GamepadAxisSettings::default());
+        inputs.motion_event(7, [0.0, 0.0, 0.8, 0.0]);
+        assert_eq!(inputs.mapped_button_mask(), aceris_core::input::pad::ZL);
+        inputs.motion_event(7, [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(inputs.mapped_button_mask(), 0);
     }
 
     #[test]
