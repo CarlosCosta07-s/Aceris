@@ -1568,6 +1568,8 @@ pub struct App {
     key_mask: u32,
     /// Digital physical gamepad controls currently held.
     gamepad_button_mask: u16,
+    /// Physical controls already mapped independently by the Android host.
+    profiled_gamepad_button_mask: u32,
     /// L2/R2 state derived from Android's analog trigger axes.
     gamepad_trigger_axis_mask: u16,
     /// Last analog direction used for edge-triggered Home navigation.
@@ -1700,6 +1702,7 @@ impl App {
             pointers: BTreeMap::new(),
             key_mask: 0,
             gamepad_button_mask: 0,
+            profiled_gamepad_button_mask: 0,
             gamepad_trigger_axis_mask: 0,
             gamepad_home_navigation: 0,
             folder_picker_navigation_repeat_at: None,
@@ -2119,6 +2122,7 @@ impl App {
         self.control_resize = None;
         self.key_mask = 0;
         self.gamepad_button_mask = 0;
+        self.profiled_gamepad_button_mask = 0;
         self.gamepad_trigger_axis_mask = 0;
         self.gamepad_home_navigation = 0;
         self.folder_picker_navigation_repeat_at = None;
@@ -2271,6 +2275,21 @@ impl App {
     /// Identity of the currently loaded title, used to resolve controller profiles.
     pub fn gamepad_profile_identity(&self) -> Option<aceris_core::GameIdentity> {
         self.system.as_ref().and_then(System::game_identity)
+    }
+
+    /// Replaces the Android host's already-mapped physical button mask.
+    /// Returns false outside gameplay so launcher navigation and mapping capture
+    /// continue through the standard Android key path.
+    pub fn set_profiled_gamepad_button_mask(&mut self, mask: u32) -> bool {
+        if !matches!(self.screen, Screen::Game)
+            || self.controls_editor
+            || self.gamepad_mapping_editor
+        {
+            return false;
+        }
+        self.profiled_gamepad_button_mask = mask;
+        self.apply_game_input();
+        true
     }
 
     /// Handles a key event whose Android input source is a physical gamepad.
@@ -3198,9 +3217,10 @@ impl App {
         let Some(system) = self.system.as_mut() else {
             return;
         };
-        let physical_mask = self
-            .gamepad_mapping
-            .mask_for_held_controls(self.gamepad_button_mask | self.gamepad_trigger_axis_mask);
+        let physical_mask = self.profiled_gamepad_button_mask
+            | self.gamepad_mapping.mask_for_held_controls(
+                self.gamepad_button_mask | self.gamepad_trigger_axis_mask,
+            );
         let input = system.input_mut();
         input.set_buttons(aceris_core::input::pad_from_frontend_buttons(mask) | physical_mask);
         match touch {
@@ -4738,7 +4758,7 @@ const AKEYCODE_DEL: i32 = 67;
 const AKEYCODE_BUTTON_L2: i32 = 104;
 const AKEYCODE_BUTTON_R2: i32 = 105;
 
-fn gamepad_control_from_android_keycode(code: i32) -> Option<GamepadControl> {
+pub fn gamepad_control_from_android_keycode(code: i32) -> Option<GamepadControl> {
     Some(match code {
         19 => GamepadControl::DPadUp,
         20 => GamepadControl::DPadDown,
