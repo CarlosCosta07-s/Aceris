@@ -15,7 +15,9 @@ use crate::aaudio::AAudioOutput;
 use crate::app::{App, Pointer, Screen};
 use crate::performance::FramePerformanceMonitor;
 use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
-use aceris_core::input_mapping::gamepad_model_uuid;
+use aceris_core::input_mapping::{
+    gamepad_model_uuid, GamepadAxisSettings, GamepadMapping,
+};
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -1895,7 +1897,18 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                         let model = media_monitor
                             .as_ref()
                             .and_then(|monitor| monitor.gamepad_model_uuid(id));
-                        gamepad_inputs.set_device_model(id, model);
+                        let identity = app.gamepad_profile_identity();
+                        let mapping = GamepadMapping::load_for_context(
+                            &settings_directory,
+                            model,
+                            identity,
+                        );
+                        let axis_settings = GamepadAxisSettings::load_for_context(
+                            &settings_directory,
+                            model,
+                            identity,
+                        );
+                        gamepad_inputs.set_device_model(id, model, mapping, axis_settings);
                         if gamepad_inputs.device_model(id).is_some() {
                             android_log(
                                 ANDROID_LOG_INFO,
@@ -2253,6 +2266,8 @@ struct AndroidGamepadDeviceState {
 struct AndroidGamepadInputs {
     devices: BTreeMap<i32, AndroidGamepadDeviceState>,
     model_profiles: BTreeMap<i32, Option<[u8; 16]>>,
+    mappings: BTreeMap<i32, GamepadMapping>,
+    axis_settings: BTreeMap<i32, GamepadAxisSettings>,
     activity: u64,
 }
 
@@ -2306,8 +2321,24 @@ impl AndroidGamepadInputs {
         [stick[0], stick[1], left, right]
     }
 
-    fn set_device_model(&mut self, device_id: i32, model: Option<[u8; 16]>) {
+    fn set_device_model(
+        &mut self,
+        device_id: i32,
+        model: Option<[u8; 16]>,
+        mapping: GamepadMapping,
+        axis_settings: GamepadAxisSettings,
+    ) {
         self.model_profiles.insert(device_id, model);
+        self.mappings.insert(device_id, mapping);
+        self.axis_settings.insert(device_id, axis_settings);
+    }
+
+    fn device_mapping(&self, device_id: i32) -> Option<GamepadMapping> {
+        self.mappings.get(&device_id).copied()
+    }
+
+    fn device_axis_settings(&self, device_id: i32) -> Option<GamepadAxisSettings> {
+        self.axis_settings.get(&device_id).copied()
     }
 
     fn device_model(&self, device_id: i32) -> Option<[u8; 16]> {
@@ -2316,6 +2347,8 @@ impl AndroidGamepadInputs {
 
     fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
         self.model_profiles.remove(&device_id);
+        self.mappings.remove(&device_id);
+        self.axis_settings.remove(&device_id);
         let Some(removed) = self.devices.remove(&device_id) else {
             return Vec::new();
         };
@@ -2349,6 +2382,8 @@ impl AndroidGamepadInputs {
     fn clear(&mut self) {
         self.devices.clear();
         self.model_profiles.clear();
+        self.mappings.clear();
+        self.axis_settings.clear();
         self.activity = 0;
     }
 }
@@ -2893,6 +2928,35 @@ mod gamepad_source_tests {
         inputs.key_event(11, 97, true);
         assert_eq!(inputs.remove_devices_not_in(&[11]), vec![(96, false)]);
         assert_eq!(inputs.key_event(11, 97, false), Some(false));
+    }
+
+    #[test]
+    fn controller_mapping_and_axis_settings_are_isolated_per_device() {
+        let mut inputs = AndroidGamepadInputs::default();
+        let mut first_mapping = GamepadMapping::default();
+        first_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::B),
+        );
+        let mut second_mapping = GamepadMapping::default();
+        second_mapping.set_target(
+            aceris_core::input_mapping::GamepadControl::South,
+            Some(aceris_core::input_mapping::PadButton::X),
+        );
+        let mut first_axes = GamepadAxisSettings::default();
+        first_axes.set_invert_x(true);
+        let second_axes = GamepadAxisSettings::default();
+        inputs.set_device_model(10, None, first_mapping, first_axes);
+        inputs.set_device_model(11, None, second_mapping, second_axes);
+
+        assert_eq!(inputs.device_mapping(10), Some(first_mapping));
+        assert_eq!(inputs.device_mapping(11), Some(second_mapping));
+        assert_eq!(inputs.device_axis_settings(10), Some(first_axes));
+        assert_eq!(inputs.device_axis_settings(11), Some(second_axes));
+        inputs.remove_device(10);
+        assert_eq!(inputs.device_mapping(10), None);
+        assert_eq!(inputs.device_axis_settings(10), None);
+        assert_eq!(inputs.device_mapping(11), Some(second_mapping));
     }
 
     #[test]
