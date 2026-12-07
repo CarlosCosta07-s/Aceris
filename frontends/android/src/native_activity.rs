@@ -15,6 +15,7 @@ use crate::aaudio::AAudioOutput;
 use crate::app::{App, Pointer, Screen};
 use crate::performance::FramePerformanceMonitor;
 use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
+use aceris_core::input_mapping::gamepad_model_uuid;
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -470,6 +471,50 @@ impl AttachedMediaMonitor {
         self.delete_local(class);
         gamepads.sort_unstable();
         Some(gamepads)
+    }
+
+    /// Resolves a connected Android input device to the Aceris model-profile key.
+    /// Missing or unsupported vendor/product IDs intentionally produce no model profile.
+    fn gamepad_model_uuid(&self, device_id: i32) -> Option<[u8; 16]> {
+        let call_static: CallStaticObjectMethodAFn = jni_function(self.env, 116)?;
+        let call_int: CallIntMethodAFn = jni_function(self.env, 51)?;
+        let class = self.find_class(b"android/view/InputDevice\0")?;
+        let Some(get_device) = self.static_method(
+            class,
+            b"getDevice\0",
+            b"(I)Landroid/view/InputDevice;\0",
+        ) else {
+            self.delete_local(class);
+            return None;
+        };
+        let args = [JniValue { int_value: device_id }];
+        // SAFETY: getDevice(int) returns a local InputDevice reference or null.
+        let device = unsafe { call_static(self.env, class, get_device, args.as_ptr()) };
+        self.delete_local(class);
+        if device.is_null() || self.take_exception() {
+            return None;
+        }
+        let result = self.class_of(device).and_then(|device_class| {
+            let vendor = self.method(device_class, b"getVendorId\0", b"()I\0");
+            let product = self.method(device_class, b"getProductId\0", b"()I\0");
+            let values = vendor.zip(product).map(|(vendor, product)| {
+                // SAFETY: both InputDevice accessors return primitive int values.
+                unsafe {
+                    (
+                        call_int(self.env, device, vendor, ptr::null()),
+                        call_int(self.env, device, product, ptr::null()),
+                    )
+                }
+            });
+            self.delete_local(device_class);
+            if self.take_exception() {
+                None
+            } else {
+                values.and_then(|(vendor, product)| gamepad_model_uuid(vendor as u32, product as u32))
+            }
+        });
+        self.delete_local(device);
+        result
     }
 
     /// Associates the physical volume rocker with game output after the first
@@ -1845,6 +1890,13 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                     .as_ref()
                     .and_then(AttachedMediaMonitor::connected_gamepad_ids)
                 {
+                    let previous_ids = connected_gamepads.as_deref().unwrap_or(&[]);
+                    for id in added_gamepad_devices(previous_ids, &current) {
+                        let model = media_monitor
+                            .as_ref()
+                            .and_then(|monitor| monitor.gamepad_model_uuid(id));
+                        gamepad_inputs.set_device_model(id, model);
+                    }
                     if let Some(previous) = connected_gamepads.as_ref() {
                         if removed_gamepad_device(previous, &current) {
                             android_log(
@@ -2194,6 +2246,7 @@ struct AndroidGamepadDeviceState {
 #[derive(Default)]
 struct AndroidGamepadInputs {
     devices: BTreeMap<i32, AndroidGamepadDeviceState>,
+    model_profiles: BTreeMap<i32, Option<[u8; 16]>>,
     activity: u64,
 }
 
@@ -2247,7 +2300,12 @@ impl AndroidGamepadInputs {
         [stick[0], stick[1], left, right]
     }
 
+    fn set_device_model(&mut self, device_id: i32, model: Option<[u8; 16]>) {
+        self.model_profiles.insert(device_id, model);
+    }
+
     fn remove_device(&mut self, device_id: i32) -> Vec<(i32, bool)> {
+        self.model_profiles.remove(&device_id);
         let Some(removed) = self.devices.remove(&device_id) else {
             return Vec::new();
         };
@@ -2280,6 +2338,7 @@ impl AndroidGamepadInputs {
 
     fn clear(&mut self) {
         self.devices.clear();
+        self.model_profiles.clear();
         self.activity = 0;
     }
 }
