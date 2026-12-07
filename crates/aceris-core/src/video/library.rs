@@ -1286,7 +1286,10 @@ pub fn scan_games_from_directories(directories: &[PathBuf], options: ScanOptions
             };
             let path = item.path();
             let file_type = item.file_type();
-            let is_directory = file_type.as_ref().is_ok_and(|kind| kind.is_dir());
+            let is_directory = match file_type.as_ref() {
+                Ok(kind) => kind.is_dir(),
+                Err(_) => item.metadata().is_ok_and(|metadata| metadata.is_dir()),
+            };
             let is_regular_file = match file_type {
                 Ok(kind) if kind.is_file() => true,
                 Ok(kind) if kind.is_symlink() => {
