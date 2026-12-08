@@ -4010,8 +4010,10 @@ impl App {
         }
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
-        if let Some(shared_root) = self.storage_root.as_ref() {
-            let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+        if self.storage_access == StorageAccess::Granted {
+            if let Some(shared_root) = self.storage_root.as_ref() {
+                let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+            }
         }
         let settings_directory = self.games_dir.join(".aceris");
         let crypto = match UserCryptoConfig::load_from_user_directory(&settings_directory) {
@@ -4543,8 +4545,10 @@ impl App {
         }
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
-        if let Some(shared_root) = self.storage_root.as_ref() {
-            let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+        if self.storage_access == StorageAccess::Granted {
+            if let Some(shared_root) = self.storage_root.as_ref() {
+                let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+            }
         }
         self.active_image_identity = None;
 
