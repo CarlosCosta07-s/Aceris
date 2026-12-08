@@ -518,7 +518,9 @@ impl PicaVertexShaderProgram {
                         index,
                         target: usize::MAX,
                     })?;
+            let instruction_next_index = next_index;
             let mut jump_target = None;
+            let mut break_pending = opcode == PicaShaderOpcode::Break;
             match opcode {
                 PicaShaderOpcode::Nop => {}
                 PicaShaderOpcode::End => {
@@ -539,7 +541,7 @@ impl PicaVertexShaderProgram {
                         emitted_primitives,
                     ));
                 }
-                PicaShaderOpcode::Break => machine.break_loop(index, &mut next_index)?,
+                PicaShaderOpcode::Break => {}
                 PicaShaderOpcode::BreakC
                 | PicaShaderOpcode::Call
                 | PicaShaderOpcode::CallC
@@ -549,7 +551,13 @@ impl PicaVertexShaderProgram {
                 | PicaShaderOpcode::Loop
                 | PicaShaderOpcode::JmpC
                 | PicaShaderOpcode::JmpU => {
-                    machine.execute_flow(index, decoded, &mut next_index, &mut jump_target)?;
+                    machine.execute_flow(
+                        index,
+                        decoded,
+                        &mut next_index,
+                        &mut jump_target,
+                        &mut break_pending,
+                    )?;
                 }
                 PicaShaderOpcode::Emit => {
                     if geometry_output_mask.is_none() {
@@ -571,7 +579,12 @@ impl PicaVertexShaderProgram {
                 }
                 _ => machine.execute(index, decoded)?,
             }
-            machine.resolve_control_flow(&mut next_index, jump_target);
+            machine.resolve_control_flow(
+                instruction_next_index,
+                &mut next_index,
+                jump_target,
+                break_pending,
+            );
             index = next_index;
         }
     }
@@ -628,8 +641,7 @@ struct LoopFrame {
     end_pc: usize,
     remaining_iterations: u16,
     step: i32,
-    call_depth: usize,
-    if_depth: usize,
+    previous_loop_counter: i32,
 }
 
 fn push_bounded<T>(stack: &mut Vec<T>, frame: T, capacity: usize) {
@@ -990,6 +1002,7 @@ impl Machine<'_> {
         decoded: DecodedShaderInstruction,
         next_pc: &mut usize,
         jump_target: &mut Option<usize>,
+        break_pending: &mut bool,
     ) -> Result<(), PicaShaderExecError> {
         let opcode = decoded.opcode;
         match opcode {
@@ -1010,7 +1023,7 @@ impl Machine<'_> {
                 match opcode {
                     PicaShaderOpcode::BreakC => {
                         if condition {
-                            self.break_loop(index, next_pc)?;
+                            *break_pending = true;
                         }
                     }
                     PicaShaderOpcode::Call | PicaShaderOpcode::CallC => {
@@ -1205,6 +1218,7 @@ impl Machine<'_> {
             });
         }
 
+        let previous_loop_counter = self.loop_counter;
         self.loop_counter = i32::from(integer[1]);
         push_bounded(
             &mut self.loop_stack,
@@ -1213,57 +1227,53 @@ impl Machine<'_> {
                 end_pc,
                 remaining_iterations: u16::from(integer[0]) + 1,
                 step: i32::from(integer[2]),
-                call_depth: self.call_stack.len(),
-                if_depth: self.if_stack.len(),
+                previous_loop_counter,
             },
             LOOP_STACK_LIMIT,
         );
         Ok(())
     }
 
-    fn break_loop(&mut self, index: usize, next_pc: &mut usize) -> Result<(), PicaShaderExecError> {
-        let frame = *self
-            .loop_stack
-            .last()
-            .ok_or(PicaShaderExecError::BreakOutsideLoop { index })?;
-
-        if self.call_stack.len() != frame.call_depth {
-            return Err(PicaShaderExecError::BreakInsideCall { index });
-        }
-        if self.if_stack.len() != frame.if_depth {
-            return Err(PicaShaderExecError::BreakInsideIf { index });
-        }
-
-        self.loop_stack.pop();
-        *next_pc = frame.end_pc;
-        Ok(())
-    }
-
-    /// The PICA200 has independent CALL, IF and LOOP stacks. Each sees the
-    /// instruction's next PC; the resulting PC priority is LOOP, IF, CALL,
-    /// then JMP. CALL may pop repeatedly, while IF and LOOP pop at most once.
-    fn resolve_control_flow(&mut self, next_pc: &mut usize, jump_target: Option<usize>) {
-        let mut loop_pc = *next_pc;
-        let mut loop_updated = false;
-        if let Some(frame) = self.loop_stack.last_mut() {
-            if loop_pc == frame.end_pc {
-                self.loop_counter = self.loop_counter.wrapping_add(frame.step);
-                if frame.remaining_iterations > 1 {
-                    frame.remaining_iterations -= 1;
-                    loop_pc = frame.start_pc;
-                } else {
-                    self.loop_stack.pop();
-                }
-                loop_updated = true;
+    /// Resolves the three independent PICA flow stacks after the instruction.
+    ///
+    /// Azahar compares CALL, IF and LOOP boundaries with the original
+    /// fall-through PC. Their resulting PC priority is LOOP, then IF, then
+    /// CALL, then JMP. BREAK is a deferred LOOP-stack signal: CALL/IF scopes
+    /// that also end at this instruction are resolved before the loop exits.
+    fn resolve_control_flow(
+        &mut self,
+        instruction_next_pc: usize,
+        next_pc: &mut usize,
+        jump_target: Option<usize>,
+        break_pending: bool,
+    ) {
+        // CALL may unwind multiple nested scopes that share an end address.
+        // The PICA interpreter has a hardware quirk on the fourth pop: the
+        // frame is removed, but its return address is not applied.
+        let mut call_pc = instruction_next_pc;
+        let mut call_updated = false;
+        for pop_index in 0..CALL_STACK_LIMIT {
+            let Some(frame) = self.call_stack.last().copied() else {
+                break;
+            };
+            if frame.end_pc != call_pc {
+                break;
+            }
+            self.call_stack.pop();
+            if pop_index < CALL_STACK_LIMIT - 1 {
+                call_pc = frame.return_pc;
+                call_updated = true;
             }
         }
 
-        let mut if_pc = *next_pc;
+        // IF boundaries are checked against the instruction's original
+        // fall-through PC, not the return address produced by CALL unwinding.
+        let mut if_pc = instruction_next_pc;
         let mut if_updated = false;
         if self
             .if_stack
             .last()
-            .is_some_and(|frame| if_pc == frame.else_pc)
+            .is_some_and(|frame| frame.else_pc == instruction_next_pc)
         {
             if let Some(frame) = self.if_stack.pop() {
                 if_pc = frame.resume_pc;
@@ -1271,16 +1281,26 @@ impl Machine<'_> {
             }
         }
 
-        let mut call_pc = *next_pc;
-        let mut call_updated = false;
-        while self
-            .call_stack
-            .last()
-            .is_some_and(|frame| call_pc == frame.end_pc)
-        {
-            if let Some(frame) = self.call_stack.pop() {
-                call_pc = frame.return_pc;
-                call_updated = true;
+        let mut loop_pc = instruction_next_pc;
+        let mut loop_updated = false;
+        if let Some(frame) = self.loop_stack.last().copied() {
+            if frame.end_pc == instruction_next_pc || break_pending {
+                self.loop_counter = self.loop_counter.wrapping_add(frame.step);
+                if !break_pending && frame.remaining_iterations > 1 {
+                    if let Some(active) = self.loop_stack.last_mut() {
+                        active.remaining_iterations -= 1;
+                    }
+                    loop_pc = frame.start_pc;
+                } else {
+                    self.loop_stack.pop();
+                    // Nested loops restore the enclosing loop's aL value.
+                    // The outermost loop leaves its final updated value.
+                    if !self.loop_stack.is_empty() {
+                        self.loop_counter = frame.previous_loop_counter;
+                    }
+                    loop_pc = frame.end_pc;
+                }
+                loop_updated = true;
             }
         }
 
@@ -2522,7 +2542,7 @@ mod tests {
     }
 
     #[test]
-    fn break_leaves_the_innermost_loop() {
+    fn break_leaves_the_innermost_loop_and_updates_a_l() {
         let program = PicaVertexShaderProgram::from_words(
             &[
                 format3(0x29, 0, 3, 0),
@@ -2537,7 +2557,61 @@ mod tests {
         .with_special_registers(0, [[3, 0, 1, 0], [0; 4], [0; 4], [0; 4]]);
         let result = program.run(0, &inputs([4.0; 4], [0.0; 4])).unwrap();
         assert_eq!(result.outputs[0], [0.0; 4]);
+        assert_eq!(result.loop_counter, 1);
         assert_eq!(result.executed_instructions, 3);
+    }
+
+    #[test]
+    fn break_inside_a_call_is_deferred_until_call_and_loop_stacks_resolve() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[
+                format3(0x29, 0, 5, 0), // LOOP body 1..=5
+                format2(0x24, 1, 4, 0, false, false), // CALL pc 4..5
+                format1_unary(0x13, O0, V0), // skipped by BREAK
+                NOP,
+                0x20 << 26, // BREAK at the end of the called subroutine
+                NOP,
+                END,
+            ],
+            &[plain_descriptor(0b1111)],
+            &[],
+        )
+        .with_special_registers(0, [[0, 0, 1, 0], [0; 4], [0; 4], [0; 4]]);
+        let result = program.run(0, &inputs([6.0; 4], [0.0; 4])).unwrap();
+
+        assert_eq!(result.outputs[0], [0.0; 4]);
+        assert_eq!(result.loop_counter, 1);
+        assert_eq!(result.executed_instructions, 4);
+    }
+
+    #[test]
+    fn nested_loops_restore_the_outer_loop_counter() {
+        let mut uniforms = [[0.0; 4]; 96];
+        uniforms[10] = [10.0; 4];
+        uniforms[20] = [20.0; 4];
+        let program = PicaVertexShaderProgram::from_words(
+            &[
+                format3(0x29, 0, 8, 0), // outer: aL=10, one iteration
+                format1_unary(0x13, O0, C0) | (3 << 19),
+                format3(0x29, 0, 5, 1), // inner: aL=20, one iteration
+                format1_unary(0x13, O1, C0) | (3 << 19),
+                NOP,
+                NOP,
+                format1_unary(0x13, O2, C0) | (3 << 19),
+                NOP,
+                NOP,
+                END,
+            ],
+            &[plain_descriptor(0b1111)],
+            &uniforms,
+        )
+        .with_special_registers(0, [[0, 10, 1, 0], [0, 20, 2, 0], [0; 4], [0; 4]]);
+        let result = program.run(0, &inputs([0.0; 4], [0.0; 4])).unwrap();
+
+        assert_eq!(result.outputs[0], [10.0; 4]);
+        assert_eq!(result.outputs[1], [20.0; 4]);
+        assert_eq!(result.outputs[2], [10.0; 4]);
+        assert_eq!(result.loop_counter, 11);
     }
 
     #[test]
