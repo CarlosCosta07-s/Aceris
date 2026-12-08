@@ -1,14 +1,14 @@
 # Notas de transferência entre IAs — Aceris
 
-> **Política vigente do mantenedor — 04/12/2026:** as regras anteriores incompatíveis foram substituídas por três princípios: (1) todo o emulador em Rust; (2) não copiar código de terceiros, mas reproduzir funcionalidades e valores técnicos relacionados ao 3DS com implementação própria; (3) usar ideias e padrões de otimização sem reutilizar o mesmo código. Azahar é a referência técnica principal. Os registros abaixo são históricos e não prevalecem sobre a política atual.
+> **Política vigente do mantenedor — 08/12/2026:** todo o produto permanece 100% Rust. O mantenedor autorizou transcrever e adaptar código do Azahar para Rust, desde que cada arquivo seja auditado quanto à licença, mantenha os avisos exigidos e seja registrado em `docs/AZAHAR_PROVENANCE.md`. Essa autorização substitui a restrição de cópia anotada em 04/12; [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md) é a fonte normativa. Todo trabalho continua exclusivamente na branch `main`, sem criar branches. Os registros antigos abaixo permanecem históricos.
 
 
 > **Leitura obrigatória ao retomar o trabalho.** Esta nota registra alterações autorizadas pelo mantenedor e evita que uma IA restaure ou sobrescreva trabalho de outra.
 
 
-## Política atual — 04/12/2026
+## Política atual — 08/12/2026
 
-A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). Todo o produto deve ser implementado em Rust. Funcionalidades, semânticas, protocolos, formatos e valores relacionados ao Nintendo 3DS podem ser reproduzidos com implementação própria, mas não se pode copiar código-fonte de terceiros. Ideias de otimização podem ser seguidas, desde que o código seja independente. Azahar é a referência técnica principal.
+A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). Todo o produto deve ser implementado em Rust. O código do Azahar pode ser transcrito/adaptado para Rust nos limites dessa autorização; cada transposição precisa preservar os avisos/licença, fixar o commit upstream, explicar as alterações e atualizar o ledger de proveniência. Azahar é a referência técnica principal. O trabalho ocorre somente na branch existente `main`; não criar branches.
 
 As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
