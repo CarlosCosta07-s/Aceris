@@ -4,8 +4,8 @@
 //! contract. The DSP service's `LoadComponent` path validates a caller-provided
 //! DSP1 segment table and its SHA-256 digests. Like Azahar's HLE, Aceris does not
 //! authenticate the RSA signature, execute the DSP program, or copy its segments
-//! into the mapped 0x80000-byte DSP RAM at `0x1FF00000`. Audio is modelled through the shared
-//! memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
+//! into the mapped 0x80000-byte DSP RAM at `0x1FF00000`.
+//! Audio is modelled through the shared memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
 //! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
 //! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
 //! with linear interpolation, per-voice simple/biquad filters, three mixers
