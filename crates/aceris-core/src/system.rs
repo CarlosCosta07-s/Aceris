@@ -7177,6 +7177,20 @@ impl System {
         self.submit_pica_command_list_from_physical_memory(address, word_count)
     }
 
+    /// Routes P3D requests raised by PICA command execution through the guest GSP queues.
+    fn dispatch_pending_pica_interrupts(&mut self) -> Result<()> {
+        let pending = self.gpu.take_pending_p3d_interrupts();
+        for _ in 0..pending {
+            self.dispatch_gsp_interrupt(GspInterruptId::P3d)
+                .map_err(|error| {
+                    Error::Io(io::Error::other(format!(
+                        "PICA200 P3D interrupt delivery failed: {error}"
+                    )))
+                })?;
+        }
+        Ok(())
+    }
+
     /// Reads a PICA200 command list from an already translated physical address.
     pub fn submit_pica_command_list_from_physical_memory(
         &mut self,
@@ -7272,6 +7286,7 @@ impl System {
                 let flushed = session.flush(&mut self.physical_memory);
                 (result, flushed, session.take_skipped_reasons())
             };
+            self.dispatch_pending_pica_interrupts()?;
             for reason in skipped {
                 self.unhandled
                     .insert(format!("PICA200 draw skipped: {reason}"));
@@ -7320,6 +7335,7 @@ impl System {
                 let flushed = session.flush(&mut self.physical_memory);
                 (result, flushed)
             };
+            self.dispatch_pending_pica_interrupts()?;
 
             let (report, render) = result.map_err(|error| {
                 Error::Io(io::Error::new(
@@ -7337,7 +7353,9 @@ impl System {
             return Ok(report);
         }
 
-        self.gpu.execute_command_list(&words).map_err(|error| {
+        let result = self.gpu.execute_command_list(&words);
+        self.dispatch_pending_pica_interrupts()?;
+        result.map_err(|error| {
             Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("invalid PICA200 command list: {error}"),
@@ -7711,17 +7729,9 @@ impl System {
                         report.gas_blend_update_requested |= arguments.update_gas_blend;
                         if client_has_rendering_right {
                             self.dispatch_gsp_process_command_list(arguments)
-                                .and_then(|()| {
+                                .map(|()| {
                                     report.command_lists_submitted =
                                         report.command_lists_submitted.saturating_add(1);
-                                    // The PICA finishes the list: raise P3D so a guest
-                                    // waiting on it (gspWaitForP3D) can continue. Lists
-                                    // run synchronously here, so it is raised at once.
-                                    self.dispatch_gsp_interrupt(GspInterruptId::P3d)
-                                        .map(|_| ())
-                                        .map_err(|error| {
-                                            GspGxCommandQueueError::ProcessMemory(error.to_string())
-                                        })
                                 })
                         } else {
                             Ok(())
@@ -10794,12 +10804,9 @@ mod tests {
         let relay_queue = GspInterruptRelayQueue::parse(&relay_queue_bytes).unwrap();
         assert_eq!(
             relay_queue.pending_interrupts().unwrap(),
-            // Each ProcessCommandList raises P3D; the MemoryFill raises PSC0.
-            vec![
-                GspInterruptId::P3d,
-                GspInterruptId::P3d,
-                GspInterruptId::Psc0
-            ]
+            // PICA raises P3D only on a matching IRQ_REQUEST write; this
+            // fixture contains no such write. MemoryFill raises PSC0.
+            vec![GspInterruptId::Psc0]
         );
         assert_eq!(
             system
@@ -13044,7 +13051,7 @@ mod tests {
         let relay_queue = GspInterruptRelayQueue::parse(&relay_bytes).unwrap();
         assert_eq!(
             relay_queue.pending_interrupts().unwrap(),
-            [GspInterruptId::P3d, GspInterruptId::Ppf]
+            [GspInterruptId::Ppf]
         );
 
         let mut published_vertices = [0u8; 8];
