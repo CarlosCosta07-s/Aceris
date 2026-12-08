@@ -16671,7 +16671,7 @@ mod tests {
                 0,
             ]
         };
-        // SDMC archive (9) is not implemented.
+        // SDMC archive (9) requires a configured host storage root.
         let reply = write_tls_ipc_request(&mut system, fs, &words(9, 1));
         run_one_ipc_svc(&mut system);
         assert_eq!(
@@ -19275,6 +19275,106 @@ mod tests {
         assert_eq!(first.touch, Some((10, 20)));
         assert_eq!(system.input().snapshot_held(), crate::input::pad::A);
     }
+
+    #[test]
+    fn fs_user_opens_and_reads_dsp_firmware_from_sdmc() {
+        let root =
+            std::env::temp_dir().join(format!("aceris-sdmc-dspfirm-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let firmware = b"independent DSP firmware fixture";
+        let firmware_path = root.join("sdmc").join("3ds").join("dspfirm.cdc");
+        std::fs::create_dir_all(firmware_path.parent().unwrap()).unwrap();
+        std::fs::write(&firmware_path, firmware).unwrap();
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(8)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        system.set_storage_root(&root);
+        let fs = open_hle_service(&mut system, b"fs:USER");
+        let tls = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_tls_address()
+            .unwrap();
+        let archive_path_address = tls + 0x300;
+        let file_path_address = tls + 0x320;
+        let output_address = tls + 0x400;
+        let file_path = b"/3ds/dspfirm.cdc\\0";
+
+        {
+            let session = system.ncsd_session.as_mut().unwrap();
+            session
+                .write_memory_bytes(archive_path_address, &[0])
+                .unwrap();
+            session
+                .write_memory_bytes(file_path_address, file_path)
+                .unwrap();
+        }
+        write_tls_static_buffer(&mut system, 0, 1, archive_path_address);
+        write_tls_static_buffer(
+            &mut system,
+            1,
+            u32::try_from(file_path.len()).unwrap(),
+            file_path_address,
+        );
+
+        let archive_path_descriptor = (1 << 14) | 2;
+        let file_path_descriptor =
+            (u32::try_from(file_path.len()).unwrap() << 14) | (1 << 10) | 2;
+        let open = [
+            0x0803_0204,
+            0, // transaction
+            9, // SDMC archive
+            1, // empty binary archive path
+            1,
+            3, // UTF-8 file path
+            u32::try_from(file_path.len()).unwrap(),
+            1, // read-only
+            0,
+            archive_path_descriptor,
+            archive_path_address,
+            file_path_descriptor,
+            file_path_address,
+        ];
+        let reply = write_tls_ipc_request(&mut system, fs, &open);
+        run_one_ipc_svc(&mut system);
+        let opened = read_tls_ipc_response(&mut system, reply, 4);
+        assert_eq!(&opened[..3], &[0x0803_0042, 0, 0x10]);
+        let file = opened[3];
+
+        let read = [
+            0x0802_00C2,
+            0, // offset low
+            0, // offset high
+            u32::try_from(firmware.len()).unwrap(),
+            (u32::try_from(firmware.len()).unwrap() << 4) | 12,
+            output_address,
+        ];
+        let reply = write_tls_ipc_request(&mut system, file, &read);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0802_0082, 0, u32::try_from(firmware.len()).unwrap()]
+        );
+
+        let mut actual = vec![0; firmware.len()];
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .read_memory_bytes(output_address, &mut actual)
+            .unwrap();
+        assert_eq!(actual, firmware);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
 
 #[cfg(test)]
