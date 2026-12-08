@@ -498,18 +498,38 @@ impl PicaVertexShaderProgram {
                     budget: MAX_SHADER_EXECUTION_INSTRUCTIONS,
                 });
             }
-            let word = self
-                .code
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or(PicaShaderExecError::InstructionNotUploaded { index })?;
-            let decoded = self
-                .decoded
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or(PicaShaderExecError::UnsupportedOpcode { index, word })?;
+            // Azahar reserves the last word of the 4096-entry PICA
+            // program space as an implicit END, regardless of the uploaded
+            // contents at that address. Real PICA snapshots always carry the
+            // full transfer space; short synthetic programs retain strict
+            // uploaded-word validation.
+            let implicit_end = self.code.len() == VSH_CODE_TRANSFER_WORDS
+                && index >= VSH_CODE_TRANSFER_WORDS - 1;
+            let (word, decoded) = if implicit_end {
+                (
+                    0x22 << 26,
+                    DecodedShaderInstruction {
+                        opcode: PicaShaderOpcode::End,
+                        instruction: None,
+                        descriptor_index: None,
+                        descriptor: None,
+                    },
+                )
+            } else {
+                let word = self
+                    .code
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or(PicaShaderExecError::InstructionNotUploaded { index })?;
+                let decoded = self
+                    .decoded
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or(PicaShaderExecError::UnsupportedOpcode { index, word })?;
+                (word, decoded)
+            };
             let opcode = decoded.opcode;
             executed_instructions += 1;
             let mut next_index =
@@ -2650,6 +2670,26 @@ mod tests {
         // 257 therefore restores as 1, which selects c1 rather than c0.
         assert_eq!(result.outputs[2], [20.0; 4]);
         assert_eq!(result.loop_counter, 3);
+    }
+
+    #[test]
+    fn full_pica_program_space_uses_an_implicit_end_at_the_last_word() {
+        let mut code = vec![Some(NOP); VSH_CODE_TRANSFER_WORDS];
+        code[0] = Some(format1_unary(0x13, O0, V0));
+        code[VSH_CODE_TRANSFER_WORDS - 2] = Some(format1_unary(0x13, O1, V1));
+        // Even an explicitly unsupported opcode in the reserved last slot is
+        // treated as END by the reference interpreter.
+        code[VSH_CODE_TRANSFER_WORDS - 1] = Some(0x10 << 26);
+        let mut descriptors = vec![None; VSH_OPDESC_TRANSFER_WORDS];
+        descriptors[0] = Some(plain_descriptor(0b1111));
+        let program = PicaVertexShaderProgram::new(code, descriptors, vec![]);
+        let result = program
+            .run(0, &inputs([3.0; 4], [7.0; 4]))
+            .unwrap();
+
+        assert_eq!(result.outputs[0], [3.0; 4]);
+        assert_eq!(result.outputs[1], [7.0; 4]);
+        assert_eq!(result.executed_instructions, VSH_CODE_TRANSFER_WORDS);
     }
 
     #[test]
