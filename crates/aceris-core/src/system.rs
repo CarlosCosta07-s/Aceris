@@ -1018,8 +1018,7 @@ impl System {
                 // Acquire both readers before replacing the current process.
                 let boot_reader = source.open_reader()?;
                 let romfs_reader = source.open_reader()?;
-                let format =
-                    self.load_ncsd_with_key_store(boot_reader, crypto.ncch_keys())?;
+                let format = self.load_ncsd_with_key_store(boot_reader, crypto.ncch_keys())?;
                 self.attach_ncsd_romfs_with_key_store(romfs_reader, crypto.ncch_keys())?;
                 Ok(format)
             }
@@ -7728,11 +7727,10 @@ impl System {
                         report.cache_flush_requested |= arguments.flush_buffer;
                         report.gas_blend_update_requested |= arguments.update_gas_blend;
                         if client_has_rendering_right {
-                            self.dispatch_gsp_process_command_list(arguments)
-                                .map(|()| {
-                                    report.command_lists_submitted =
-                                        report.command_lists_submitted.saturating_add(1);
-                                })
+                            self.dispatch_gsp_process_command_list(arguments).map(|()| {
+                                report.command_lists_submitted =
+                                    report.command_lists_submitted.saturating_add(1);
+                            })
                         } else {
                             Ok(())
                         }
