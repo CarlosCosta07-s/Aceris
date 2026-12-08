@@ -491,6 +491,7 @@ impl PicaVertexShaderProgram {
         };
         let mut index = entry;
         let mut executed_instructions = 0usize;
+        let mut should_stop = false;
         loop {
             if executed_instructions >= MAX_SHADER_EXECUTION_INSTRUCTIONS {
                 return Err(PicaShaderExecError::InstructionBudgetExceeded {
@@ -524,22 +525,9 @@ impl PicaVertexShaderProgram {
             match opcode {
                 PicaShaderOpcode::Nop => {}
                 PicaShaderOpcode::End => {
-                    let output_registers = machine.outputs[0];
-                    let emitted_primitives = machine
-                        .geometry_emitter
-                        .take()
-                        .map(|emitter| emitter.emitted_primitives)
-                        .unwrap_or_default();
-                    return Ok((
-                        PicaVertexShaderOutput {
-                            outputs: output_registers,
-                            executed_instructions,
-                            comparison_flags: machine.comparison_flags,
-                            address_registers: machine.address_registers,
-                            loop_counter: machine.loop_counter,
-                        },
-                        emitted_primitives,
-                    ));
+                    // The reference interpreter resolves CALL/IF/LOOP stack
+                    // boundaries for END before terminating the shader.
+                    should_stop = true;
                 }
                 PicaShaderOpcode::Break => {}
                 PicaShaderOpcode::BreakC
@@ -586,6 +574,24 @@ impl PicaVertexShaderProgram {
                 break_pending,
             );
             index = next_index;
+            if should_stop {
+                let output_registers = machine.outputs[0];
+                let emitted_primitives = machine
+                    .geometry_emitter
+                    .take()
+                    .map(|emitter| emitter.emitted_primitives)
+                    .unwrap_or_default();
+                return Ok((
+                    PicaVertexShaderOutput {
+                        outputs: output_registers,
+                        executed_instructions,
+                        comparison_flags: machine.comparison_flags,
+                        address_registers: machine.address_registers,
+                        loop_counter: machine.loop_counter,
+                    },
+                    emitted_primitives,
+                ));
+            }
         }
     }
 }
@@ -1486,6 +1492,7 @@ mod tests {
     const C0: u32 = 0x20;
     const O0: u32 = 0x00;
     const O1: u32 = 0x01;
+    const O2: u32 = 0x02;
     const R0_DEST: u32 = 0x10;
 
     const IDENTITY: u32 = 0x1B; // x, y, z, w
@@ -2642,6 +2649,35 @@ mod tests {
         // 257 therefore restores as 1, which selects c1 rather than c0.
         assert_eq!(result.outputs[2], [20.0; 4]);
         assert_eq!(result.loop_counter, 3);
+    }
+
+    #[test]
+    fn end_resolves_the_active_loop_boundary_before_terminating() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[format3(0x29, 0, 1, 0), END],
+            &[],
+            &[],
+        )
+        .with_special_registers(0, [[1, 5, 2, 0], [0; 4], [0; 4], [0; 4]]);
+        let result = program.run(0, &inputs([0.0; 4], [0.0; 4])).unwrap();
+
+        // The loop's end is the END instruction. Azahar applies the loop step
+        // and updates its counter before honoring END's stop request.
+        assert_eq!(result.loop_counter, 7);
+        assert_eq!(result.executed_instructions, 2);
+    }
+
+    #[test]
+    fn break_without_an_active_loop_is_non_fatal() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[0x20 << 26, format1_unary(0x13, O0, V0), END],
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+        let result = program.run(0, &inputs([7.0; 4], [0.0; 4])).unwrap();
+
+        assert_eq!(result.outputs[0], [7.0; 4]);
+        assert_eq!(result.executed_instructions, 3);
     }
 
     #[test]
