@@ -76,6 +76,8 @@ impl PicaColorBufferFormatSelector {
 pub enum PicaColorBufferFormat {
     /// 32-bit RGBA8, stored in memory as A, B, G, R.
     Rgba8,
+    /// 24-bit RGB8, stored in memory as B, G, R.
+    Rgb8,
     /// 16-bit RGB5A1.
     Rgb5A1,
     /// 16-bit RGB565.
@@ -88,6 +90,7 @@ impl PicaColorBufferFormat {
     pub const fn bytes_per_pixel(self) -> usize {
         match self {
             Self::Rgba8 => 4,
+            Self::Rgb8 => 3,
             Self::Rgb5A1 | Self::Rgb565 | Self::Rgba4 => 2,
         }
     }
@@ -107,6 +110,7 @@ impl PicaColorBufferFormat {
         let format = selector.raw_value();
         match (pixel_size, selector) {
             (2, PicaColorBufferFormatSelector::Rgba8) => Ok(Self::Rgba8),
+            (0 | 2, PicaColorBufferFormatSelector::Rgb8) => Ok(Self::Rgb8),
             (0, PicaColorBufferFormatSelector::Rgb5A1) => Ok(Self::Rgb5A1),
             (0, PicaColorBufferFormatSelector::Rgb565) => Ok(Self::Rgb565),
             (0, PicaColorBufferFormatSelector::Rgba4) => Ok(Self::Rgba4),
@@ -387,6 +391,7 @@ impl PicaColorBufferFormat {
         let [red, green, blue, alpha] = rgba;
         match self {
             Self::Rgba8 => output.copy_from_slice(&[alpha, blue, green, red]),
+            Self::Rgb8 => output.copy_from_slice(&[blue, green, red]),
             Self::Rgb5A1 => {
                 let value = (reduce(red, 5) << 11)
                     | (reduce(green, 5) << 6)
@@ -411,6 +416,7 @@ impl PicaColorBufferFormat {
     fn decode_pixel(self, input: &[u8]) -> [u8; 4] {
         match self {
             Self::Rgba8 => [input[3], input[2], input[1], input[0]],
+            Self::Rgb8 => [input[2], input[1], input[0], 255],
             Self::Rgb5A1 => {
                 let value = u16::from_le_bytes([input[0], input[1]]);
                 [
@@ -574,6 +580,7 @@ mod tests {
     ) -> PicaRenderTargetConfig {
         let (pixel_size, format_bits) = match format {
             PicaColorBufferFormat::Rgba8 => (2u32, 0u32),
+            PicaColorBufferFormat::Rgb8 => (0, 1),
             PicaColorBufferFormat::Rgb5A1 => (0, 2),
             PicaColorBufferFormat::Rgb565 => (0, 3),
             PicaColorBufferFormat::Rgba4 => (0, 4),
@@ -649,17 +656,44 @@ mod tests {
             );
         }
 
-        // RGB8 is a known format name, but its PICA internal pixel-size
-        // combination is unresolved and must remain fail-closed.
+        // Azahar's internal framebuffer enum uses selector 1 for the
+        // three-byte RGB8 render target. Its software framebuffer chooses the
+        // byte width from the format selector, not from the low pixel-size bits.
         for pixel_size in [0u8, 2u8] {
-            assert_eq!(
-                PicaRenderTargetConfig::from_registers(0, u32::from(pixel_size) | (1 << 16), 0, 8,),
-                Err(PicaRenderTargetError::UnsupportedColorFormat {
-                    pixel_size,
-                    format: 1,
-                })
-            );
+            let target = PicaRenderTargetConfig::from_registers(
+                0,
+                u32::from(pixel_size) | (1 << 16),
+                0,
+                8,
+            )
+            .unwrap();
+            assert_eq!(target.format, PicaColorBufferFormat::Rgb8);
+            assert_eq!(target.format.bytes_per_pixel(), 3);
         }
+    }
+
+    #[test]
+    fn rgb8_rasterizer_round_trips_three_byte_bgr_pixels_through_morton_tiles() {
+        let rasterizer = patterned_rasterizer(16, 8);
+        let target = target_config(
+            FCRAM_BASE + 0xA0_000,
+            16,
+            8,
+            PicaColorBufferFormat::Rgb8,
+            PicaRenderBlockMode::Blocks8x8,
+        );
+        let mut memory = GpuPhysicalMemory::new();
+
+        let report = target.write_rasterizer(&rasterizer, &mut memory).unwrap();
+        assert_eq!(report.bytes_written, 16 * 8 * 3);
+        assert_eq!(
+            target.read_rgba8(&memory).unwrap(),
+            rasterizer
+                .color_buffer()
+                .chunks_exact(4)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -730,6 +764,7 @@ mod tests {
     fn packed_pica_formats_round_trip_with_only_quantization_error() {
         let rasterizer = patterned_rasterizer(8, 8);
         for format in [
+            PicaColorBufferFormat::Rgb8,
             PicaColorBufferFormat::Rgb5A1,
             PicaColorBufferFormat::Rgb565,
             PicaColorBufferFormat::Rgba4,
@@ -750,6 +785,7 @@ mod tests {
                 .zip(decoded.chunks_exact(4))
             {
                 let tolerance = match format {
+                    PicaColorBufferFormat::Rgb8 => 0,
                     PicaColorBufferFormat::Rgb5A1 => 5,
                     PicaColorBufferFormat::Rgb565 => 5,
                     PicaColorBufferFormat::Rgba4 => 9,
@@ -763,7 +799,9 @@ mod tests {
                 }
                 if matches!(
                     format,
-                    PicaColorBufferFormat::Rgb5A1 | PicaColorBufferFormat::Rgb565
+                    PicaColorBufferFormat::Rgb8
+                        | PicaColorBufferFormat::Rgb5A1
+                        | PicaColorBufferFormat::Rgb565
                 ) {
                     assert_eq!(round_trip[3], 255);
                 }
@@ -835,6 +873,7 @@ mod tests {
         let rgba4 = PicaColorBufferFormat::Rgba4.quantize(pixel);
         assert_eq!(rgba4.map(|channel| channel % 17), [0; 4]);
         for format in [
+            PicaColorBufferFormat::Rgb8,
             PicaColorBufferFormat::Rgb565,
             PicaColorBufferFormat::Rgb5A1,
             PicaColorBufferFormat::Rgba4,
