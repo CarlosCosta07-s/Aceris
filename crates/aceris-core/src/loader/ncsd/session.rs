@@ -93,6 +93,13 @@ pub const RESULT_PROCESS_NOT_FOUND: u32 = 0xD880_07FA;
 pub const RESULT_THREAD_NOT_FOUND: u32 = 0xD900_1819;
 
 /// Kernel result for an interrupt ID that already has a binding.
+/// Max guest instructions between two clock polls for them to count as a busy-wait.
+const SPIN_POLL_MAX_GAP: u64 = 4096;
+/// Polls in a row before the busy-wait fast-forward starts.
+const SPIN_POLLS_BEFORE_SKIP: u32 = 16;
+/// Virtual ticks skipped per poll once a busy-wait is detected (about 15 us).
+const SPIN_SKIP_TICKS: u64 = 4096;
+
 const RESULT_INTERRUPT_ALREADY_BOUND: u32 = 0xD8E0_07F0;
 /// Kernel result for an unsupported event/interrupt configuration.
 const RESULT_INTERRUPT_INVALID_COMBINATION: u32 = 0xD8E0_07EE;
@@ -292,6 +299,14 @@ pub struct Arm11ProcessSession {
     current_call_executed: u64,
     /// End of the current time slice; GetSystemTick never reads past it.
     tick_ceiling_ns: Option<u64>,
+    /// Consecutive GetSystemTick polls with almost no work in between (a busy-wait).
+    tick_spin_polls: u32,
+    /// Instructions executed in the batch at the previous GetSystemTick poll.
+    tick_last_poll_ahead: u64,
+    /// Virtual ticks skipped while the guest only spins on the clock.
+    tick_spin_bonus: u64,
+    /// Last value returned, so the clock never runs backwards across slices.
+    tick_last_returned: u64,
     scheduler: Arm11ThreadScheduler,
     address_space: Arm11CodeAddressSpace,
     svc_dispatcher: Arm11SvcDispatcher,
@@ -350,6 +365,10 @@ impl Arm11ProcessSession {
             unaccounted_instructions: 0,
             current_call_executed: 0,
             tick_ceiling_ns: None,
+            tick_spin_polls: 0,
+            tick_last_poll_ahead: 0,
+            tick_spin_bonus: 0,
+            tick_last_returned: 0,
         }
     }
 
@@ -2359,6 +2378,8 @@ impl Arm11ProcessSession {
     pub fn begin_time_slice(&mut self, end_ns: Option<u64>) {
         self.tick_ceiling_ns = end_ns;
         self.unaccounted_instructions = 0;
+        self.tick_last_poll_ahead = 0;
+        self.tick_spin_bonus = 0;
     }
 
     fn run_instructions_inner(&mut self, instruction_budget: usize) -> Result<Arm11RunReport> {
@@ -4173,15 +4194,29 @@ impl Arm11ProcessSession {
         let mut ticks = (elapsed_ns * TICKS_PER_SECOND) / 1_000_000_000;
         // Time passes while instructions run: add what this batch has executed
         // so far, without ever passing the end of the current time slice.
-        let ahead = u128::from(
-            self.unaccounted_instructions
-                .saturating_add(self.current_call_executed),
-        );
+        let executed = self
+            .unaccounted_instructions
+            .saturating_add(self.current_call_executed);
+        // A thread that polls the clock again after only a few instructions is
+        // waiting for time to pass. Burning interpreter time on that wait gains
+        // nothing, so after a short run of such polls let the virtual clock
+        // skip ahead (still bounded by the end of the slice below).
+        if executed.saturating_sub(self.tick_last_poll_ahead) < SPIN_POLL_MAX_GAP {
+            self.tick_spin_polls = self.tick_spin_polls.saturating_add(1);
+        } else {
+            self.tick_spin_polls = 0;
+        }
+        self.tick_last_poll_ahead = executed;
+        if self.tick_spin_polls >= SPIN_POLLS_BEFORE_SKIP {
+            self.tick_spin_bonus = self.tick_spin_bonus.saturating_add(SPIN_SKIP_TICKS);
+        }
+        let ahead = u128::from(executed) + u128::from(self.tick_spin_bonus);
         let mut advanced = ticks + ahead;
         if let Some(ceiling_ns) = self.tick_ceiling_ns {
             advanced = advanced.min((u128::from(ceiling_ns) * TICKS_PER_SECOND) / 1_000_000_000);
         }
-        ticks = ticks.max(advanced);
+        ticks = ticks.max(advanced).max(u128::from(self.tick_last_returned));
+        self.tick_last_returned = ticks as u64;
 
         let core = self
             .scheduler

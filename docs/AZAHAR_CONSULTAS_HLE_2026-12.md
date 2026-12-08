@@ -104,3 +104,11 @@ Implementação própria, sem consulta de código de terceiros: `governor::host_
 Limite: apps Android costumam ser barrados nesses arquivos — nesse caso as dicas ficam em "normal"
 (não há o status térmico oficial via `PowerManager`; isso exigiria JNI e não foi feito). Validado
 apenas com árvore sysfs sintética em teste unitário; sem medição em dispositivo real.
+
+### Avanço rápido de espera ocupada (2026-12-08)
+
+Heurística própria (sem código de terceiros): mais de 16 chamadas seguidas a GetSystemTick, com menos de 4096
+instruções entre elas, fazem o relógio virtual saltar 4096 ticks por chamada, sempre limitado ao fim da fatia e
+sem nunca regredir. Evita gastar interpretador numa espera que só depende do tempo. Validação: 2051 testes do
+núcleo passam; Cookie Clicker em 400 quadros fez 315 SendSyncRequest (SVC 0x32) contra 179 leituras ROMFS da
+medição anterior, que não é a mesma métrica — não é prova de ganho. Ainda sem listas de GPU em 700 quadros.
