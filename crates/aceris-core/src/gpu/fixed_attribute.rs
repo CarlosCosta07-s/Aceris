@@ -29,16 +29,30 @@ impl Float24 {
     }
 
     /// Converts the PICA 1-sign / 7-exponent / 16-mantissa representation to
-    /// f32. Exponent zero is flushed to positive zero, matching the documented
-    /// PICA shader input behavior for subnormal values. Exponent 0x7F maps to
-    /// IEEE infinity/NaN; normal exponents use the PICA bias of 63.
+    /// f32. Nonzero exponent-zero values are normalized without changing their
+    /// magnitude, matching the reference interpreter's f24-to-f32 conversion.
+    /// Exponent 0x7F maps to IEEE infinity/NaN; normal exponents use the PICA
+    /// bias of 63.
     pub fn to_f32(self) -> f32 {
         let sign = (self.0 >> 23) & 1;
         let exponent = (self.0 >> 16) & 0x7F;
         let mantissa = self.0 & 0xFFFF;
 
         if exponent == 0 {
-            return 0.0;
+            if mantissa == 0 {
+                return f32::from_bits(sign << 31);
+            }
+
+            let mut ieee_exponent = 65u32;
+            let mut normalized_mantissa = mantissa;
+            while normalized_mantissa & 0x1_0000 == 0 {
+                ieee_exponent -= 1;
+                normalized_mantissa <<= 1;
+            }
+            let bits = (sign << 31)
+                | (ieee_exponent << 23)
+                | ((normalized_mantissa & 0xFFFF) << 7);
+            return f32::from_bits(bits);
         }
 
         let ieee_exponent = if exponent == 0x7F {
@@ -133,9 +147,23 @@ mod tests {
     }
 
     #[test]
-    fn flushes_float24_subnormals_to_positive_zero() {
-        assert_eq!(Float24::from_bits(0x0000_0001).to_f32().to_bits(), 0);
-        assert_eq!(Float24::from_bits(0x0080_0000).to_f32().to_bits(), 0);
+    fn decodes_float24_subnormals_without_losing_their_magnitude() {
+        assert_eq!(
+            Float24::from_bits(0x0000_0001).to_f32().to_bits(),
+            49 << 23
+        );
+        assert_eq!(
+            Float24::from_bits(0x0000_8000).to_f32().to_bits(),
+            64 << 23
+        );
+        assert_eq!(
+            Float24::from_bits(0x0000_FFFF).to_f32().to_bits(),
+            (64 << 23) | (0xFFFE << 7)
+        );
+        assert_eq!(
+            Float24::from_bits(0x0080_0000).to_f32().to_bits(),
+            0x8000_0000
+        );
     }
 
     #[test]
