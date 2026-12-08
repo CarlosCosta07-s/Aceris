@@ -252,36 +252,7 @@ fn frame_budget() -> usize {
 
 /// Host power state read from the OS (Linux sysfs); other platforms report none.
 fn desktop_host_hints() -> HostHints {
-    let read = |path: &str| fs::read_to_string(path).ok();
-    let on_battery = read("/sys/class/power_supply/AC/online").is_some_and(|v| v.trim() == "0");
-    let low = read("/sys/class/power_supply/BAT0/capacity")
-        .and_then(|v| v.trim().parse::<u8>().ok())
-        .is_some_and(|c| c <= 20);
-    HostHints {
-        thermal_level: thermal_level_from_millicelsius(hottest_thermal_zone_millicelsius()),
-        battery_saver: on_battery && low,
-    }
-}
-
-/// Hottest reading among the Linux thermal zones, if any are exposed.
-fn hottest_thermal_zone_millicelsius() -> Option<i64> {
-    let zones = fs::read_dir("/sys/class/thermal").ok()?;
-    zones
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("thermal_zone"))
-        .filter_map(|entry| fs::read_to_string(entry.path().join("temp")).ok())
-        .filter_map(|text| text.trim().parse::<i64>().ok())
-        .max()
-}
-
-/// Maps a die temperature to the governor's 0–3 throttling levels.
-fn thermal_level_from_millicelsius(temperature: Option<i64>) -> u8 {
-    match temperature {
-        Some(value) if value >= 95_000 => 3,
-        Some(value) if value >= 85_000 => 2,
-        Some(value) if value >= 75_000 => 1,
-        _ => 0,
-    }
+    aceris_core::governor::host_hints_from_sysfs(std::path::Path::new("/sys/class"))
 }
 
 /// `ACERIS_FRAME_BUDGET` pins the budget (debugging); without it the
@@ -2684,15 +2655,6 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn die_temperature_maps_to_throttling_levels() {
-        assert_eq!(super::thermal_level_from_millicelsius(None), 0);
-        assert_eq!(super::thermal_level_from_millicelsius(Some(60_000)), 0);
-        assert_eq!(super::thermal_level_from_millicelsius(Some(75_000)), 1);
-        assert_eq!(super::thermal_level_from_millicelsius(Some(88_000)), 2);
-        assert_eq!(super::thermal_level_from_millicelsius(Some(97_000)), 3);
-    }
-
     use super::*;
 
     fn strings(args: &[&str]) -> Vec<String> {

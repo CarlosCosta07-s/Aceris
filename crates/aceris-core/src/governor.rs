@@ -112,8 +112,122 @@ impl PerformanceGovernor {
     }
 }
 
+/// Maps a die temperature (millidegrees Celsius) to throttling levels 0–3.
+pub fn thermal_level_from_millicelsius(temperature: Option<i64>) -> u8 {
+    match temperature {
+        Some(value) if value >= 95_000 => 3,
+        Some(value) if value >= 85_000 => 2,
+        Some(value) if value >= 75_000 => 1,
+        _ => 0,
+    }
+}
+
+/// Maps a battery/skin temperature (tenths of a degree Celsius, as Android
+/// exposes `power_supply/*/temp`) to throttling levels 0–3. Batteries run far
+/// cooler than a die, so the thresholds are lower.
+pub fn thermal_level_from_battery_decicelsius(temperature: Option<i64>) -> u8 {
+    match temperature {
+        Some(value) if value >= 460 => 3,
+        Some(value) if value >= 430 => 2,
+        Some(value) if value >= 400 => 1,
+        _ => 0,
+    }
+}
+
+/// Normalizes a thermal-zone reading to millidegrees. Zones normally report
+/// millidegrees; a few report whole degrees, and garbage is dropped.
+fn normalize_zone_reading(raw: i64) -> Option<i64> {
+    match raw {
+        value if (1..200).contains(&value) => Some(value * 1000),
+        value if (1_000..=200_000).contains(&value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Best-effort host hints from a Linux/Android `/sys/class` tree (`root` is
+/// normally `/sys/class`). Anything unreadable simply contributes nothing —
+/// apps are often barred from these files — so the result is only ever a
+/// hint that makes the governor more conservative.
+pub fn host_hints_from_sysfs(root: &std::path::Path) -> HostHints {
+    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).ok();
+    let number = |path: std::path::PathBuf| read(path).and_then(|v| v.trim().parse::<i64>().ok());
+
+    let zone_temperature = std::fs::read_dir(root.join("thermal"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("thermal_zone")
+        })
+        .filter_map(|entry| number(entry.path().join("temp")))
+        .filter_map(normalize_zone_reading)
+        .max();
+
+    let mut thermal = thermal_level_from_millicelsius(zone_temperature);
+    let mut battery_saver = false;
+    if let Ok(supplies) = std::fs::read_dir(root.join("power_supply")) {
+        for supply in supplies.filter_map(Result::ok) {
+            let dir = supply.path();
+            if read(dir.join("type")).is_none_or(|kind| kind.trim() != "Battery") {
+                continue;
+            }
+            thermal = thermal.max(thermal_level_from_battery_decicelsius(number(
+                dir.join("temp"),
+            )));
+            let discharging = read(dir.join("status")).is_some_and(|v| v.trim() == "Discharging");
+            let low = number(dir.join("capacity")).is_some_and(|capacity| capacity <= 20);
+            battery_saver |= discharging && low;
+        }
+    }
+    HostHints {
+        thermal_level: thermal,
+        battery_saver,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn die_temperature_maps_to_throttling_levels() {
+        assert_eq!(thermal_level_from_millicelsius(None), 0);
+        assert_eq!(thermal_level_from_millicelsius(Some(60_000)), 0);
+        assert_eq!(thermal_level_from_millicelsius(Some(75_000)), 1);
+        assert_eq!(thermal_level_from_millicelsius(Some(88_000)), 2);
+        assert_eq!(thermal_level_from_millicelsius(Some(97_000)), 3);
+    }
+
+    #[test]
+    fn sysfs_hints_read_zones_and_battery() {
+        let root = std::env::temp_dir().join(format!("aceris-sysfs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let zone = root.join("thermal/thermal_zone0");
+        let battery = root.join("power_supply/battery");
+        std::fs::create_dir_all(&zone).unwrap();
+        std::fs::create_dir_all(&battery).unwrap();
+        std::fs::write(zone.join("temp"), "88000\n").unwrap();
+        std::fs::write(battery.join("type"), "Battery\n").unwrap();
+        std::fs::write(battery.join("temp"), "415\n").unwrap();
+        std::fs::write(battery.join("status"), "Discharging\n").unwrap();
+        std::fs::write(battery.join("capacity"), "15\n").unwrap();
+        let hints = host_hints_from_sysfs(&root);
+        assert_eq!(hints.thermal_level, 2);
+        assert!(hints.battery_saver);
+        std::fs::write(battery.join("status"), "Charging\n").unwrap();
+        assert!(!host_hints_from_sysfs(&root).battery_saver);
+        assert_eq!(
+            host_hints_from_sysfs(&root.join("missing")),
+            HostHints::default()
+        );
+        assert_eq!(thermal_level_from_battery_decicelsius(Some(445)), 2);
+        assert_eq!(normalize_zone_reading(45), Some(45_000));
+        assert_eq!(normalize_zone_reading(-5), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     fn busy(governor: &mut PerformanceGovernor, nanos_per_instruction: f64) {

@@ -95,3 +95,12 @@ Implementação própria: `session.rs` soma ao tempo virtual as instruções já
 Efeito medido (Cookie Clicker, 1500 quadros, headless): mesmo pc final que antes, e passa a haver
 áudio drenado; loops de espera com `GetSystemTick` deixam de ver o mesmo valor repetido.
 Limite: carregamento continua lento (limitado pela velocidade do interpretador); ainda sem listas de GPU.
+
+## Dicas térmicas/bateria no Android e PC (2026-12-08)
+
+Implementação própria, sem consulta de código de terceiros: `governor::host_hints_from_sysfs` lê
+`/sys/class/thermal/thermal_zone*/temp` e `/sys/class/power_supply/*` (bateria: `temp` em décimos de
+°C, `status`, `capacity`). PC e Android usam a mesma função; o Android a relê a cada 300 quadros.
+Limite: apps Android costumam ser barrados nesses arquivos — nesse caso as dicas ficam em "normal"
+(não há o status térmico oficial via `PowerManager`; isso exigiria JNI e não foi feito). Validado
+apenas com árvore sysfs sintética em teste unitário; sem medição em dispositivo real.

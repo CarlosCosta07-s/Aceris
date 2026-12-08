@@ -1613,6 +1613,8 @@ pub struct App {
     first_guest_frame_pending: bool,
     /// Chooses the per-frame instruction budget from measured host speed.
     governor: aceris_core::governor::PerformanceGovernor,
+    /// Frames until the host temperature/battery hints are read again.
+    host_hints_countdown: u32,
 }
 
 impl App {
@@ -1729,6 +1731,7 @@ impl App {
             turbo_percent: 0,
             first_guest_frame_pending: false,
             governor: aceris_core::governor::PerformanceGovernor::new(),
+            host_hints_countdown: 0,
         };
         if load_wallpaper_in_background {
             if let Some(directory) = saved_wallpaper_directory {
@@ -3011,6 +3014,15 @@ impl App {
             }
             // A panic inside the emulator must not take the whole app down:
             // it becomes a normal "execution stopped" message instead.
+            if self.host_hints_countdown == 0 {
+                // Best effort: Android may deny these files, which just leaves the hints at normal.
+                self.governor
+                    .set_hints(aceris_core::governor::host_hints_from_sysfs(
+                        std::path::Path::new("/sys/class"),
+                    ));
+                self.host_hints_countdown = 300;
+            }
+            self.host_hints_countdown -= 1;
             let budget = self.governor.budget();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 system.run_frame_with_budget(budget)
