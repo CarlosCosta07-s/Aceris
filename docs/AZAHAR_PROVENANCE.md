@@ -1,0 +1,34 @@
+# Proveniência de código — Azahar
+
+Este registro identifica, de forma explícita, cada componente do Aceris transposto ou adaptado do Azahar. Atualize este arquivo na mesma alteração que introduzir código derivado.
+
+**Projeto de referência:** https://github.com/azahar-emu/azahar  
+**Licença declarada na raiz consultada:** GPL-3.0 (GPL-3.0-or-later para o Aceris). A release 2127.0 informa a mudança para GPLv3+ e exige que downstreams expostos ao código cumpram os termos.  
+**Revisão de referência inicial:** branch `master`, consultada em 08/12/2026. Cada transposição futura deve fixar um SHA de commit; não basta registrar `master`.
+
+## Convenção obrigatória nos arquivos Rust
+
+```rust
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/<commit>/<path>
+// Upstream commit: <full SHA>
+// Upstream file license: <SPDX identifier>
+// Ported on: YYYY-MM-DD
+// Aceris changes: <summary>
+// See docs/AZAHAR_PROVENANCE.md for details.
+```
+
+Para trechos parciais, delimite o bloco e mantenha o cabeçalho original aplicável. Não atribua ao Azahar código que foi escrito independentemente.
+
+## Ledger de transposições
+
+| Aceris path / módulo | Azahar path | Commit upstream | Licença do arquivo | Tipo | Testes / validação | Estado |
+|---|---|---|---|---|---|---|
+| — | — | — | — | — | — | Nenhum código-fonte foi transposto nesta alteração; esta página estabelece rastreabilidade e política. |
+
+## Registro de pesquisa inicial
+
+- Repositório Azahar: https://github.com/azahar-emu/azahar
+- Licença raiz observada: GPL-3.0.
+- Release 2127.0: registra a mudança de GPLv2+ para GPLv3+ e orienta projetos downstream a atualizar metadados e cumprir os termos: https://github.com/azahar-emu/azahar/releases
+- A licença de cada arquivo e de cada dependência ainda deve ser verificada individualmente antes de transpor código.
