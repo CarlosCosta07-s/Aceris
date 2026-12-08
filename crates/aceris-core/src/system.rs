@@ -10704,7 +10704,7 @@ mod tests {
             read_tls_ipc_response(&mut system, trigger_buffer, 2),
             vec![0x000C_0040, 0]
         );
-        assert_eq!(system.gpu().register(REG_IRQ_REQUEST), Some(0x0000_0078));
+        assert_eq!(system.gpu().register(0x010), Some(0x0000_0078));
         let mut queue_header = [0u8; GSP_GX_COMMAND_QUEUE_HEADER_SIZE];
         system
             .ncsd_session
