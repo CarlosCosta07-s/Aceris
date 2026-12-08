@@ -24,7 +24,7 @@ Para trechos parciais, delimite o bloco e mantenha o cabeçalho original aplicá
 
 | Aceris path / módulo | Azahar path | Commit upstream | Licença do arquivo | Tipo | Testes / validação | Estado |
 |---|---|---|---|---|---|---|
-| — | — | — | — | — | — | Nenhum código-fonte foi transposto nesta alteração; esta página estabelece rastreabilidade e política. |
+| `crates/aceris-core/src/gpu/pica200.rs` — PICA IRQ startup defaults | `src/video_core/pica/pica_core.cpp` (`PicaCore::InitializeRegs`) and `src/video_core/pica/regs_internal.h` | `ad8526c4cfba63ec0aa69b14fc08a6b667417b09` | GPL-3.0-or-later | AZAHAR-DERIVED (three initialization values; offsets cross-checked against `regs_internal.h`) | Reset/default regression test added; CI not yet run in this session | Integrated; IRQ request side effects remain separate work |
 
 ## Registro de pesquisa inicial
 
