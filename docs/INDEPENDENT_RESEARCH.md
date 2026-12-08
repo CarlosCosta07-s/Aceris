@@ -1,18 +1,18 @@
 # Pesquisa técnica independente
 
-> **Política vigente do mantenedor — 04/12/2026:** todo o Aceris deve ser implementado em Rust. Não se pode copiar código-fonte de terceiros; é permitido reproduzir funcionalidades, semânticas, valores e comportamentos do Nintendo 3DS mediante implementação própria. Estratégias de otimização podem ser seguidas como ideias, mas não com o mesmo código. O Azahar é a referência técnica principal. Consulte [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md).
+> **Política vigente do mantenedor — 08/12/2026:** todo o Aceris deve ser implementado em Rust. A autorização de 08/12 permite transcrever e adaptar código do Azahar para Rust quando necessário para completar subsistemas, respeitando a licença específica de cada arquivo, preservando avisos e registrando commit/caminho/testes em `docs/AZAHAR_PROVENANCE.md`. Esta regra substitui a restrição de cópia registrada em 04/12. Consulte [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md).
 
 ## 1. Objetivo
 
-Acelerar o Aceris usando especificações públicas, documentação de hardware, descrições independentes de formatos e protocolos, testes próprios e comportamento observável. O resultado de cada pesquisa deve ser uma especificação verificável que oriente uma implementação original em Rust.
+Acelerar o Aceris usando especificações públicas, documentação de hardware, descrições independentes de formatos e protocolos, testes próprios e comportamento observável. Quando a autorização vigente permitir transposição de código de referência, o resultado deve ser um port Rust pequeno, integrado, atribuído e testável; nos demais casos, implementar a semântica de forma independente.
 
-Azahar e outras referências podem ser estudados para identificar funcionalidades e semânticas do Nintendo 3DS. O Aceris implementa esses comportamentos em Rust, com código próprio; otimizações podem seguir as mesmas ideias, mas não o mesmo código.
+Azahar é a referência principal. O Aceris permanece 100% Rust; trechos autorizados podem ser transcritos/adaptados para Rust com proveniência e licenças preservadas.
 
 ## 2. Política atual de consulta e implementação
 
 - Use o Azahar como referência principal para inventariar capacidades, comandos, opções, registradores, formatos, valores, estados e comportamentos do Nintendo 3DS que estejam ausentes ou incompletos no Aceris.
 - É permitido reproduzir funcionalidades e semânticas relacionadas ao 3DS. A implementação do Aceris deve ser escrita em Rust.
-- Não copie código-fonte de terceiros. Não faça tradução linha a linha nem porte corpos de funções. Reimplemente a funcionalidade com código Rust próprio.
+- A regra de não copiar código foi substituída em 08/12/2026 pela autorização específica para transcrever/adaptar Azahar. Portes devem ser incrementais, em Rust, com cabeçalho DERIVED FROM AZAHAR, commit upstream fixado, licença do arquivo auditada e registro no ledger. Outros componentes/terceiros continuam sujeitos à licença e autorização aplicáveis.
 - Estratégias de otimização podem ser estudadas e aplicadas como padrões gerais; o código e a implementação concreta devem ser independentes e o ganho deve ser medido no Aceris.
 - Registre o projeto, a revisão, o caminho consultado e a licença declarada no arquivo. A raiz do Azahar declara GPL-3.0; arquivos individuais podem indicar outra licença, como GPL-2.0.
 - Diferencie comportamento de hardware do 3DS de escolhas próprias do Azahar, como opções de interface, backend e conveniência.
@@ -24,7 +24,7 @@ Azahar e outras referências podem ser estudados para identificar funcionalidade
 Cada tarefa técnica deve seguir esta sequência:
 
 1. **Definir a pergunta:** formular um comportamento observável e delimitado, evitando objetivos vagos como “melhorar a GPU”.
-2. **Localizar fontes:** priorizar manuais oficiais e documentação independente. Quando o código de um emulador open source for útil, verificar primeiro a licença do repositório, o cabeçalho/licença do arquivo e a revisão exata; registrar a consulta e não copiar sua implementação. Wikis de engenharia reversa devem ser identificadas como fontes não oficiais.
+2. **Localizar fontes:** priorizar documentação oficial/independente; ao transpor Azahar, verificar o cabeçalho/licença do arquivo e fixar o SHA upstream antes da edição. Wikis de engenharia reversa devem ser identificadas como fontes não oficiais.
 3. **Registrar evidências:** anotar a afirmação, a URL, o tipo de fonte, a data de consulta, o nível de confiança e eventuais divergências.
 4. **Escrever o contrato:** descrever entradas, saídas, estados, erros, efeitos colaterais, ordenação e limites de memória a partir do comportamento observado, sem copiar código-fonte.
 5. **Derivar testes próprios:** construir casos pequenos e determinísticos diretamente do contrato. Para cada caso, registrar os bytes/valores de entrada e o resultado esperado.
