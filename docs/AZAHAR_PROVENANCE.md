@@ -25,6 +25,7 @@ Para trechos parciais, delimite o bloco e mantenha o cabeçalho original aplicá
 | Aceris path / módulo | Azahar path | Commit upstream | Licença do arquivo | Tipo | Testes / validação | Estado |
 |---|---|---|---|---|---|---|
 | `crates/aceris-core/src/gpu/pica200.rs` — PICA IRQ startup defaults | `src/video_core/pica/pica_core.cpp` (`PicaCore::InitializeRegs`) and `src/video_core/pica/regs_internal.h` | `ad8526c4cfba63ec0aa69b14fc08a6b667417b09` | GPL-3.0-or-later | AZAHAR-DERIVED (three initialization values; offsets cross-checked against `regs_internal.h`) | Reset/default regression test added; CI not yet run in this session | Integrated; IRQ request side effects remain separate work |
+| `crates/aceris-core/src/gpu/pica200.rs`, `crates/aceris-core/src/system.rs` — IRQ_REQUEST byte comparison, P3D event and IRQ_AUTOSTOP | `src/video_core/pica/pica_core.cpp` (`PicaCore::HandleSpecialReg`, `PicaCore::WriteInternalReg`) | `50e23483c5a5a0d23e3814064ab63fd7e002be62` | GPL-3.0-or-later | AZAHAR-DERIVED (register side effect and byte-lane comparison; Rust records P3D pending and routes via GSP) | PICA tests cover match/no-match/autostop disabled/enabled; GSP guest-driven integration test added; CI pending | Integrated in `main`; CI not yet verified |
 
 ## Registro de pesquisa inicial
 
