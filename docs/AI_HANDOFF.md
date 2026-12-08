@@ -3192,3 +3192,10 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Android monta `<armazenamento compartilhado>/Aceris/sdmc` somente quando a permissão compartilhada está concedida; caso contrário, mantém o SDMC no armazenamento privado por jogo. O desktop mantém o caminho por jogo existente.
 - A regressão `fs_user_opens_and_reads_dsp_firmware_from_sdmc` abre `/3ds/dspfirm.cdc` pelo IPC guest `OpenFileDirectly` e lê bytes de uma montagem separada. Fixture sintético somente; nenhum firmware foi copiado ou adicionado.
 - Commits de implementação: `8d448782` (storage), `85b3d087` (core/teste), `dacd1834` (Android) e a checagem de permissão compartilhada registrada na sequência. A validação remota ainda deve ser consultada antes de afirmar que CI passou.
+
+
+## Correção da descrição do HLE DSP e cobertura GetSize — 08/12/2026
+
+- O cabeçalho de `dsp.rs` foi alinhado ao comportamento real do método `Dsp::load_component` e ao HLE do Azahar: validação estrutural e SHA-256 do DSP1, sem autenticar RSA, executar instruções DSP ou copiar segmentos para DSP RAM.
+- O teste `fs_user_opens_and_reads_dsp_firmware_from_sdmc` agora cobre também `GetSize` entre `OpenFileDirectly` e `Read`, refletindo a sequência estática do Cookie Clicker.
+- A fixture segue sintética; isso não é uma validação do firmware do usuário nem de áudio real.
