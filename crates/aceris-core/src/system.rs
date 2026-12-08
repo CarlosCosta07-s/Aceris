@@ -19363,6 +19363,20 @@ mod tests {
         assert_eq!(&opened[..3], &[0x0803_0042, 0, 0x10]);
         let file = opened[3];
 
+        // The Cookie Clicker initialization path queries the firmware size
+        // immediately after OpenFileDirectly, before reading its contents.
+        let reply = write_tls_ipc_request(&mut system, file, &[0x0804_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 4),
+            [
+                0x0804_0102,
+                0,
+                u32::try_from(firmware.len()).unwrap(),
+                0
+            ]
+        );
+
         let read = [
             0x0802_00C2,
             0, // offset low
