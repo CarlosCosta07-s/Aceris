@@ -1611,6 +1611,8 @@ pub struct App {
     turbo_percent: u16,
     /// Emits one diagnostic pair around the first ARM11 guest frame after launch.
     first_guest_frame_pending: bool,
+    /// Chooses the per-frame instruction budget from measured host speed.
+    governor: aceris_core::governor::PerformanceGovernor,
 }
 
 impl App {
@@ -1726,6 +1728,7 @@ impl App {
             storage_prompt_selected: 1,
             turbo_percent: 0,
             first_guest_frame_pending: false,
+            governor: aceris_core::governor::PerformanceGovernor::new(),
         };
         if load_wallpaper_in_background {
             if let Some(directory) = saved_wallpaper_directory {
@@ -3006,11 +3009,37 @@ impl App {
             if is_first_guest_frame {
                 app_log_info("GAME_BOOT_FIRST_GUEST_FRAME_BEGIN");
             }
-            if let Err(error) = system.run_frame() {
+            // A panic inside the emulator must not take the whole app down:
+            // it becomes a normal "execution stopped" message instead.
+            let budget = self.governor.budget();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                system.run_frame_with_budget(budget)
+            }));
+            let outcome = match outcome {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(payload) => Err(format!(
+                    "erro interno do emulador ({})",
+                    panic_message(payload.as_ref())
+                )),
+            };
+            if let Ok(report) = &outcome {
+                self.governor.finish_frame(
+                    aceris_core::governor::FrameObservation {
+                        emulation_nanos: guest_frame_started.elapsed().as_nanos() as u64,
+                        instructions: report.instructions_executed,
+                        guest_idle: !matches!(
+                            report.cpu_stop_reason,
+                            aceris_core::loader::ncsd::Arm11RunStopReason::InstructionBudgetExhausted
+                        ),
+                    },
+                    tick_started.elapsed().as_nanos() as u64,
+                );
+            }
+            if let Err(error) = outcome {
                 if is_first_guest_frame {
                     app_log_info(&format!("GAME_BOOT_FIRST_GUEST_FRAME_FAILED error={error}"));
                 }
-                failure = Some(error.to_string());
+                failure = Some(error);
                 break;
             }
             if is_first_guest_frame {
@@ -4925,6 +4954,15 @@ fn next_turbo_percent(current: u16) -> u16 {
         .position(|&step| step == current)
         .unwrap_or(0);
     TURBO_STEPS[(index + 1) % TURBO_STEPS.len()]
+}
+
+/// Best-effort text of a caught panic payload.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "causa desconhecida".to_string())
 }
 
 fn turbo_frame_count(percent: u16) -> usize {
@@ -7571,6 +7609,16 @@ mod tests {
         assert!(layout.row_height >= 48);
         assert!(layout.use_current.height >= 48);
         assert!(layout.cancel.height >= 48);
+    }
+
+    #[test]
+    fn caught_panics_become_readable_messages() {
+        let payload = std::panic::catch_unwind(|| panic!("boom {}", 7)).unwrap_err();
+        assert_eq!(panic_message(payload.as_ref()), "boom 7");
+        let payload = std::panic::catch_unwind(|| panic!("fixed")).unwrap_err();
+        assert_eq!(panic_message(payload.as_ref()), "fixed");
+        let payload = std::panic::catch_unwind(|| std::panic::panic_any(5u8)).unwrap_err();
+        assert_eq!(panic_message(payload.as_ref()), "causa desconhecida");
     }
 
     #[test]

@@ -294,9 +294,13 @@ fn run_frame_with_diagnostics(system: &mut System) -> Result<(), String> {
 /// Runs one frame with `budget` instructions; returns (instructions, idle).
 fn run_frame_governed(system: &mut System, budget: usize) -> Result<(u64, bool), String> {
     let stepping = step_after().is_some_and(|after| system.display().frame_number() >= after);
-    let report = system
-        .run_frame_with_budget(if stepping { 1 } else { budget })
-        .map_err(|err| {
+    // A panic inside the core is reported like any other emulation failure
+    // instead of tearing the whole window down.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        system.run_frame_with_budget(if stepping { 1 } else { budget })
+    }));
+    let report = match outcome {
+        Ok(result) => result.map_err(|err| {
             let cpu = system.cpu();
             format!(
                 "emulation stopped: {err} (pc={:#010X} lr={:#010X} r0-r7={:x?})",
@@ -304,7 +308,16 @@ fn run_frame_governed(system: &mut System, budget: usize) -> Result<(u64, bool),
                 cpu.regs[14],
                 &cpu.regs[0..8]
             )
-        })?;
+        })?,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown cause".to_string());
+            return Err(format!("emulation stopped: core panic: {detail}"));
+        }
+    };
 
     if stepping {
         let cpu = system.cpu();
