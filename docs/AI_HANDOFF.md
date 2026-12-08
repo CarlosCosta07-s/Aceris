@@ -3172,3 +3172,15 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Com a recarga ligada, o preditor/índice do segundo bloco são restaurados antes de decodificar a primeira amostra do loop; com a recarga desligada, a sequência mantém o estado produzido pelo bloco anterior.
 - A semântica testada corresponde à documentação pública CSND Shared Memory: o comando 0xC configura o estado do segundo bloco e o bit 31, controlado por 0xD, determina se o estado é recarregado na repetição. Referência consultada em 30/11/2026: https://docs.mikage.app/CSND_Shared_Memory/ (seções Command 0xC e Command 0xD).
 - Teste sintético apenas; não representa validação em hardware nem compatibilidade com jogos. A CI deste commit precisa concluir.
+
+
+## Cookie Clicker — dependência externa antes do DSP (08/12/2026)
+
+- A inspeção do CIA fornecido nesta sessão confirmou NCCH NoCrypto, hashes TMD/ExeFS consistentes e ACL explícita para `cfg:u`, `dsp::DSP` e `fs:USER`.
+- A desmontagem do `.code` identifica que `Sound.init` (VMA `0x0010F7B0`) entra na rotina LPP `0x001E8848`. Antes do primeiro pedido DSP, essa rotina abre pelo `fs:USER OpenFileDirectly` (header `0x08030204`) o arquivo `/3ds/dspfirm.cdc` no archive ID 9 (SDMC) e consulta seu tamanho (`0x08040000`). A rotina de setup `dsp::DSP` em `0x001EBD88` ocorre depois.
+- O CIA não inclui esse arquivo no ExeFS nem no RomFS. A árvore RomFS contém apenas arquivos da aplicação e diretório `data`. O arquivo é dependência externa de SDMC, relativa ao storage root: desktop `<game>.aceris-data/sdmc/3ds/dspfirm.cdc`; Android `<games>/saves/<game file name>/sdmc/3ds/dspfirm.cdc`.
+- A ACI não concede `cfg:i` ou `cfg:s`, mas permite `cfg:u`; o guest tenta os três nomes nessa ordem e tem fallback para `cfg:u`. Não relaxar a ACL. `dsp::DSP` já é permitido.
+- `system.rs` agora registra falhas de `OpenFile`/`OpenFileDirectly` com tipo de archive, caminho guest, erro host e código FS em `System::unhandled_requests()`; `ACERIS_TRACE_SVC=1` também imprime o caminho decodificado e o resultado.
+- É uma conclusão estática, ainda não uma reprodução runtime: o Aceris não pôde ser clonado/compilado nesta sessão por falha de DNS para github.com, e a pasta SDMC externa do usuário não foi inspecionada. A ausência do arquivo no CIA é confirmada; a ausência na SDMC externa é uma hipótese até executar o jogo com tracing.
+- Mesmo com o arquivo externo presente, o DSP HLE atual valida o componente, mas não executa o firmware DSP1; não afirmar áudio funcional. Não adicionar firmware, CIA, ROM ou chave ao repositório/CI.
+- Fonte de detalhes e procedimento de reprodução: `docs/REAL_HOMEBREW_TESTING.md`. Todos os commits desta investigação foram feitos diretamente em `main`.
