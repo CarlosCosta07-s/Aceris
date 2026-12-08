@@ -2,26 +2,23 @@
 
 ## Regras vigentes
 
-Antes de contribuir, leia [Regras vigentes de desenvolvimento](docs/REGRAS_PARA_IA.md). A política atual é composta por três princípios:
+1. Todo o código de produto deve ser Rust.
+2. O mantenedor autorizou a transposição/adaptação de código do Azahar para Rust.
+3. Toda parte derivada deve ser explicitamente identificada no próprio arquivo e em `docs/AZAHAR_PROVENANCE.md`.
+4. Verificar a licença do arquivo-fonte específico antes de portar. A licença raiz do Azahar é GPL-3.0, mas arquivos e dependências podem ter licenças distintas.
+5. Preservar avisos de copyright e cumprir as condições da licença de origem. Não remover cabeçalhos nem atribuições.
+6. Não substituir código Aceris funcional sem comparar comportamento, testes e custo de integração.
 
-1. Todo o emulador deve ser implementado em Rust.
-2. Não copiar código de terceiros. É permitido reproduzir funcionalidades, semânticas, comportamentos e valores técnicos relacionados ao Nintendo 3DS, implementando-os independentemente.
-3. É permitido adotar ideias e padrões de otimização de outros projetos, mas o código da otimização deve ser próprio.
+## Processo obrigatório para cada transposição
 
-O Azahar é a principal referência técnica para identificar funcionalidades, modos, opções, valores e comportamentos do Nintendo 3DS que ainda faltam no Aceris. Consulte também documentação técnica do console e mantenha os resultados de cada implementação verificáveis.
-
-## Pesquisa e implementação
-
-- Compare a funcionalidade existente no Aceris com o comportamento relevante do Azahar.
-- Verifique a licença do repositório e os cabeçalhos dos arquivos consultados para manter rastreabilidade. A licença pode variar entre arquivos.
-- Reproduza a capacidade ou o comportamento do 3DS em Rust; não copie código-fonte, não traduza linha a linha e não porte corpos de função.
-- Para otimizações, identifique a ideia geral, avalie se ela se aplica ao Aceris, escreva uma implementação Rust independente e meça o efeito.
-- Prefira testes próprios que verifiquem resultados e casos-limite do hardware. Separe fatos documentados, hipóteses, resultados sintéticos e observações em hardware.
-- Registre limitações que permaneçam depois da implementação.
-
-## Verificação recomendada
-
-Quando aplicável, execute:
+- Registrar URL, caminho e commit exato do arquivo de origem.
+- Ler o arquivo completo e seus cabeçalhos de licença.
+- Mapear dependências, tipos, invariantes e contratos.
+- Portar um componente pequeno para Rust e adaptar interfaces ao Aceris.
+- Marcar o arquivo/bloco com `DERIVED FROM AZAHAR` e explicar as alterações.
+- Atualizar `docs/AZAHAR_PROVENANCE.md` na mesma alteração.
+- Criar testes Aceris para resultados, erros e casos-limite.
+- Executar, quando aplicável:
 
 ```sh
 cargo fmt --all --check
@@ -29,4 +26,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Informe exatamente quais verificações foram executadas e seus resultados. O README e o roadmap devem refletir o estado observado, sem anunciar compatibilidade não demonstrada.
+- Atualizar o roadmap somente com o que foi efetivamente integrado e verificado.
+
+## Classificação de origem
+
+- `AZAHAR-DERIVED`: código transcrito/adaptado do Azahar.
+- `INDEPENDENT`: implementação escrita independentemente, ainda que tenha consultado documentação ou observado comportamento do Azahar.
+- `THIRD-PARTY`: dependência externa, com licença própria registrada.
+
+Não usar a expressão “trazido do Azahar” para uma implementação independente. Não omitir a origem de código derivado.
