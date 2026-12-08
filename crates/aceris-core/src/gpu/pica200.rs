@@ -26,6 +26,15 @@ use super::vertex_shader::{
 /// Number of 32-bit internal PICA200 registers addressable by command ID.
 pub const REGISTER_COUNT: usize = 0x400;
 
+/// PICA IRQ request register (internal register index 0x10).
+pub const REG_IRQ_REQUEST: u16 = 0x010;
+/// PICA IRQ compare register (internal register index 0x20).
+pub const REG_IRQ_COMPARE: u16 = 0x020;
+/// PICA IRQ mask register (internal register index 0x30).
+pub const REG_IRQ_MASK: u16 = 0x030;
+/// PICA IRQ autostop register (internal register index 0x34).
+pub const REG_IRQ_AUTOSTOP: u16 = 0x034;
+
 /// PICA viewport horizontal half-size, encoded as float24.
 pub const REG_VIEWPORT_WIDTH: u16 = 0x041;
 /// Reciprocal viewport width (retained for diagnostics and future derivative rules).
@@ -851,8 +860,19 @@ pub struct Pica200 {
 
 impl Default for Pica200 {
     fn default() -> Self {
+        let mut registers = [0; REGISTER_COUNT];
+        // DERIVED FROM AZAHAR
+        // Upstream: https://github.com/azahar-emu/azahar/blob/ad8526c4cfba63ec0aa69b14fc08a6b667417b09/src/video_core/pica/pica_core.cpp
+        // Upstream commit: ad8526c4cfba63ec0aa69b14fc08a6b667417b09
+        // Upstream file license: GPL-3.0-or-later
+        // Ported on: 2026-12-08
+        // Aceris changes: initialize the same GSP/PICA defaults in the register-file representation.
+        registers[usize::from(REG_IRQ_AUTOSTOP)] = 1;
+        registers[usize::from(REG_IRQ_MASK)] = 0xFFFF_FFF0;
+        // Older libctru applications may not initialize IRQ_CMP before issuing IRQ requests.
+        registers[usize::from(REG_IRQ_COMPARE)] = 0x1234_5678;
         Self {
-            registers: [0; REGISTER_COUNT],
+            registers,
             fog_lut: [0; FOG_LUT_ENTRY_COUNT],
             gas_lut: [0; GAS_LUT_ENTRY_COUNT],
             lighting_luts: Box::new([[0; 256]; LIGHTING_LUT_TABLE_COUNT]),
@@ -2247,6 +2267,23 @@ fn apply_byte_mask(target: &mut u32, value: u32, mask: u8) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn initializes_pica_irq_registers_from_azahar_gsp_defaults() {
+        let mut pica = Pica200::new();
+        assert_eq!(pica.register(REG_IRQ_AUTOSTOP), Some(1));
+        assert_eq!(pica.register(REG_IRQ_MASK), Some(0xFFFF_FFF0));
+        assert_eq!(pica.register(REG_IRQ_COMPARE), Some(0x1234_5678));
+
+        // Reset must restore startup values, not retain guest-written state.
+        pica.write_register(REG_IRQ_AUTOSTOP, 0).unwrap();
+        pica.write_register(REG_IRQ_MASK, 0).unwrap();
+        pica.write_register(REG_IRQ_COMPARE, 0).unwrap();
+        pica.reset();
+        assert_eq!(pica.register(REG_IRQ_AUTOSTOP), Some(1));
+        assert_eq!(pica.register(REG_IRQ_MASK), Some(0xFFFF_FFF0));
+        assert_eq!(pica.register(REG_IRQ_COMPARE), Some(0x1234_5678));
+    }
+
     #[test]
     fn cull_and_scissor_registers_decode_from_guest_writes() {
         let mut pica = Pica200::new();
