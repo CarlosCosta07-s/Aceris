@@ -2408,8 +2408,8 @@ impl Arm11ProcessSession {
                 let pc = core.pc();
                 if (low..=high).contains(&pc) {
                     eprintln!(
-                        "watch pc={pc:#010X} lr={:#010X} r0={:#x} r1={:#x} r2={:#x} r3={:#x}",
-                        core.regs[14], core.regs[0], core.regs[1], core.regs[2], core.regs[3]
+                        "watch pc={pc:#010X} cpsr={:#010X} regs={:08X?}",
+                        core.cpsr.0, core.regs
                     );
                 }
             }
