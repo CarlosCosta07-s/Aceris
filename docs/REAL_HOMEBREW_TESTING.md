@@ -151,18 +151,27 @@ execução, onde o jogo solicita os serviços. O limite de 450 quadros correspon
 à janela usada na validação visual anterior, não é uma afirmação de que o áudio
 vá inicializar até esse quadro.
 
+A rotina de inicialização interna do LPP identificada por disassembly fica em
+`0x001E8848`; o caminho que prepara o DSP fica em `0x001EBD88`. Use também
+`ACERIS_WATCH_PC` para registrar cada instrução desse intervalo. O watch mostra
+`PC`, `CPSR` e todos os registradores `r0-r15`, incluindo `SP` e `LR`.
+Ativá-lo força o despacho preciso, desabilitando o caminho rápido da CPU; a
+execução ficará mais lenta e seus tempos não devem ser usados como benchmark.
+
 PowerShell:
 
 ```powershell
 $env:ACERIS_TRACE_SVC = "1"
-cargo run --release -p aceris-core --example benchmark -- "C:\CAMINHO\Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> .\aceris-cookie-clicker-ipc.txt
+$env:ACERIS_WATCH_PC = "001E8848-001EBD88"
+cargo run --release -p aceris-core --example benchmark -- "C:\\CAMINHO\\Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> .\\aceris-cookie-clicker-ipc.txt
 Remove-Item Env:ACERIS_TRACE_SVC
+Remove-Item Env:ACERIS_WATCH_PC
 ```
 
 Linux/macOS:
 
 ```sh
-ACERIS_TRACE_SVC=1 cargo run --release -p aceris-core --example benchmark -- "/caminho/Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> ./aceris-cookie-clicker-ipc.txt
+ACERIS_TRACE_SVC=1 ACERIS_WATCH_PC=001E8848-001EBD88 cargo run --release -p aceris-core --example benchmark -- "/caminho/Cookie Clicker.cia" --warmup 0 --frames 450 --instruction-budget 4000000 2> ./aceris-cookie-clicker-ipc.txt
 ```
 
 Procure primeiro por `srv:GetServiceHandle` e `service=Dsp` no trace. Para cada
