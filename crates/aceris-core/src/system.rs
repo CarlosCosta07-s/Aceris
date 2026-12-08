@@ -17373,8 +17373,7 @@ mod tests {
                 [0; AES_BLOCK_SIZE],
             )
             .unwrap();
-        system.set_storage_root(&storage_root);
-        assert!(system.set_sdmc_root(&sdmc_root));
+        system.set_storage_root(&root);
         let fs = open_hle_service(&mut system, b"fs:USER");
         let scratch = system
             .ncsd_session
@@ -19309,7 +19308,8 @@ mod tests {
                 [0; AES_BLOCK_SIZE],
             )
             .unwrap();
-        system.set_storage_root(&root);
+        system.set_storage_root(&storage_root);
+        assert!(system.set_sdmc_root(&sdmc_root));
         let fs = open_hle_service(&mut system, b"fs:USER");
         let tls = system
             .ncsd_session
