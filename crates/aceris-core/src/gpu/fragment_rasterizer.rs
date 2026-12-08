@@ -20,7 +20,10 @@ use super::{
     PicaVertexOutputMap, SoftwareRasterizer, Viewport,
 };
 
-const CLIP_W_EPSILON: f32 = 1.0e-6;
+// Azahar's PICA software clipper uses a float24 epsilon of 1.0e-5 for
+// the positive-W plane. Keep this separate from the smaller canonical-plane
+// comparison tolerance below.
+const CLIP_W_EPSILON: f32 = 1.0e-5;
 const PICA_CLIP_PLANE_EPSILON: f32 = 1.0e-8;
 const MAX_CLIPPED_VERTICES: usize = 11;
 
@@ -1288,6 +1291,16 @@ mod tests {
         }
         pica.write_register(REG_TEXUNIT_CONFIG, 0).unwrap();
         pica.write_register(REG_LOGIC_OP, 3).unwrap();
+    }
+
+    #[test]
+    fn pica_positive_w_clip_uses_the_reference_float24_epsilon() {
+        assert_eq!(
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.0e-5]),
+            0.0
+        );
+        assert!(PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.9e-6]) < 0.0);
+        assert!(PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.01e-5]) > 0.0);
     }
 
     #[test]
