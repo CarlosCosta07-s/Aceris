@@ -1013,12 +1013,17 @@ fn to_screen(
     let ndc_x = clip_x * reciprocal_w;
     let ndc_y = clip_y * reciprocal_w;
     let ndc_z = clip_z * reciprocal_w;
-    let x = viewport.x + (ndc_x + 1.0) * (viewport.width * 0.5);
-    let y = if flip_viewport {
-        viewport.y + (ndc_y + 1.0) * (viewport.height * 0.5)
+    // The PICA viewport's local X/Y positions are converted to unsigned
+    // 12.4 fixed point before the window corner is applied. This matches the
+    // reference rasterizer's round(value * 16) and 16-bit saturation.
+    let local_x = quantize_pica_viewport_position((ndc_x + 1.0) * (viewport.width * 0.5));
+    let local_y = if flip_viewport {
+        quantize_pica_viewport_position((ndc_y + 1.0) * (viewport.height * 0.5))
     } else {
-        viewport.y + (1.0 - ndc_y) * (viewport.height * 0.5)
+        quantize_pica_viewport_position((1.0 - ndc_y) * (viewport.height * 0.5))
     };
+    let x = viewport.x + local_x;
+    let y = viewport.y + local_y;
     if !reciprocal_w.is_finite() || !ndc_x.is_finite() || !ndc_y.is_finite() || !ndc_z.is_finite() {
         return Err(PicaFragmentRasterError::InvalidPerspectiveDivide);
     }
@@ -1040,6 +1045,14 @@ fn to_screen(
         depth,
         reciprocal_w,
     })
+}
+
+/// Converts a PICA-local viewport position to unsigned 12.4 fixed point.
+///
+/// The reference software rasterizer rounds pixel coordinates to the nearest
+/// sixteenth and saturates them to the 16-bit unsigned fixed-point range.
+fn quantize_pica_viewport_position(value: f32) -> f32 {
+    (value * 16.0).round().clamp(0.0, 65_535.0) / 16.0
 }
 
 /// Whether the scissor discards the pixel at top-left coordinates (`x`, `y`).
@@ -1206,6 +1219,17 @@ mod tests {
         REG_FRAGOP_ALPHA_TEST, REG_LOGIC_OP, REG_STENCIL_OP, REG_STENCIL_TEST,
         REG_TEXENV_UPDATE_BUFFER, REG_TEXUNIT_CONFIG, TEXENV_STAGE_SOURCE_REGISTERS,
     };
+
+    #[test]
+    fn pica_viewport_positions_use_unsigned_sixteenth_pixel_fixed_point() {
+        assert_eq!(quantize_pica_viewport_position(1.03125), 1.0625);
+        assert_eq!(quantize_pica_viewport_position(1.0), 1.0);
+        assert_eq!(
+            quantize_pica_viewport_position(5000.0),
+            4095.9375
+        );
+        assert_eq!(quantize_pica_viewport_position(-1.0), 0.0);
+    }
 
     fn fragment_vertex(position: [f32; 4], color: [f32; 4]) -> PicaFragmentVertex {
         PicaFragmentVertex {
