@@ -544,9 +544,9 @@ pub struct PicaViewportState {
     /// Half of the viewport height, in pixels.
     pub half_height: f32,
     /// Left edge in PICA screen coordinates.
-    pub origin_x: i32,
+    pub origin_x: u16,
     /// Bottom edge in PICA screen coordinates (Y increases upward).
-    pub origin_y: i32,
+    pub origin_y: u16,
     /// Raw reciprocal-width register, retained without interpretation.
     pub inverse_width_raw: u32,
     /// Raw reciprocal-height register, retained without interpretation.
@@ -617,8 +617,8 @@ pub struct PicaDepthState {
     pub buffering: PicaDepthBuffering,
 }
 
-fn decode_window_coordinate_10(value: u32) -> i32 {
-    (value & 0x03FF) as i32
+fn decode_window_coordinate_10(value: u32) -> u16 {
+    (value & 0x03FF) as u16
 }
 /// First documented framebuffer-state register.
 pub const REG_COLOR_OPERATION: u16 = 0x100;
