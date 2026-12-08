@@ -856,6 +856,22 @@ mod tests {
     }
 
     #[test]
+    fn rgb8_uses_bgr_byte_order_and_opaque_alpha() {
+        let mut encoded = [0u8; 3];
+        PicaColorBufferFormat::Rgb8.encode_pixel([11, 22, 33, 44], &mut encoded);
+
+        assert_eq!(encoded, [33, 22, 11]);
+        assert_eq!(
+            PicaColorBufferFormat::Rgb8.decode_pixel(&encoded),
+            [11, 22, 33, 255]
+        );
+        assert_eq!(
+            PicaColorBufferFormat::Rgb8.quantize([11, 22, 33, 44]),
+            [11, 22, 33, 255]
+        );
+    }
+
+    #[test]
     fn quantize_rounds_to_each_formats_precision_and_alpha() {
         let pixel = [100, 150, 200, 77];
         assert_eq!(PicaColorBufferFormat::Rgba8.quantize(pixel), pixel);
