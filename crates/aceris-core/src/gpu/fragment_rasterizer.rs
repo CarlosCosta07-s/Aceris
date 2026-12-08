@@ -911,11 +911,11 @@ fn clip_polygon(
     let mut output = Vec::with_capacity(MAX_CLIPPED_VERTICES);
     let mut previous = *polygon.last().expect("non-empty polygon checked");
     let mut previous_distance = plane.distance(previous.varying.clip_position);
-    let mut previous_inside = previous_distance >= 0.0;
+    let mut previous_inside = previous_distance >= -PICA_CLIP_PLANE_EPSILON;
 
     for current in polygon {
         let current_distance = plane.distance(current.varying.clip_position);
-        let current_inside = current_distance >= 0.0;
+        let current_inside = current_distance >= -PICA_CLIP_PLANE_EPSILON;
 
         if current_inside != previous_inside {
             let denominator = previous_distance - current_distance;
@@ -923,7 +923,10 @@ fn clip_polygon(
                 return Err(PicaFragmentRasterError::InvalidClipIntersection);
             }
             let amount = previous_distance / denominator;
-            if !amount.is_finite() || !(0.0..=1.0).contains(&amount) {
+            // Azahar classifies against a small epsilon but computes the
+            // intersection on the mathematical plane. A vertex accepted
+            // within the epsilon band can therefore yield a slight extrapolation.
+            if !amount.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipIntersection);
             }
             output.push(previous.interpolate(current, amount));
@@ -954,12 +957,13 @@ fn clip_pica_plane(
         return Ok(polygon);
     }
 
+    // Keep the raw plane distance for intersections. Azahar applies the
+    // epsilon only to the inside/outside classification, not to the plane.
     let distance = |position: [f32; 4]| {
         position[0] * coefficients[0]
             + position[1] * coefficients[1]
             + position[2] * coefficients[2]
             + position[3] * coefficients[3]
-            + PICA_CLIP_PLANE_EPSILON
     };
 
     let mut output = Vec::with_capacity(MAX_CLIPPED_VERTICES);
@@ -968,21 +972,21 @@ fn clip_pica_plane(
     if !previous_distance.is_finite() {
         return Err(PicaFragmentRasterError::InvalidClipPlane);
     }
-    let mut previous_inside = previous_distance >= 0.0;
+    let mut previous_inside = previous_distance >= -PICA_CLIP_PLANE_EPSILON;
 
     for current in polygon {
         let current_distance = distance(current.varying.clip_position);
         if !current_distance.is_finite() {
             return Err(PicaFragmentRasterError::InvalidClipPlane);
         }
-        let current_inside = current_distance >= 0.0;
+        let current_inside = current_distance >= -PICA_CLIP_PLANE_EPSILON;
 
         if current_inside != previous_inside {
             let denominator = previous_distance - current_distance;
             if denominator == 0.0 || !denominator.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipPlane);
             }
-            let amount = (previous_distance / denominator).clamp(0.0, 1.0);
+            let amount = previous_distance / denominator;
             if !amount.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipPlane);
             }
@@ -1294,13 +1298,21 @@ mod tests {
     }
 
     #[test]
-    fn pica_positive_w_clip_uses_the_reference_float24_epsilon() {
-        assert_eq!(
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.0e-5]),
-            0.0
-        );
-        assert!(PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.9e-6]) < 0.0);
-        assert!(PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.01e-5]) > 0.0);
+    fn pica_clip_planes_use_epsilon_for_classification_not_intersection() {
+        let at_positive_w_plane =
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.0e-5]);
+        assert_eq!(at_positive_w_plane, 0.0);
+
+        let inside_epsilon_band =
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.995e-6]);
+        let outside_epsilon_band =
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.98e-6]);
+        assert!(inside_epsilon_band >= -PICA_CLIP_PLANE_EPSILON);
+        assert!(outside_epsilon_band < -PICA_CLIP_PLANE_EPSILON);
+
+        // The distance stays measured against w=1e-5; epsilon is applied only
+        // by clip_polygon when it determines which side is inside.
+        assert!(inside_epsilon_band < 0.0);
     }
 
     #[test]
@@ -2013,6 +2025,19 @@ mod tests {
             .unwrap();
         let stored = depth_config.read_stencil_values(&memory).unwrap().unwrap();
         assert_eq!(stored[pixel_index], 11);
+    }
+
+    #[test]
+    fn custom_pica_clip_plane_intersection_uses_the_unshifted_plane() {
+        let first = ClipVertex {
+            varying: fragment_vertex([-1.0e-8, 0.0, 0.0, 1.0], [0.0; 4]),
+        };
+        let second = ClipVertex {
+            varying: fragment_vertex([-2.0e-8, 0.0, 0.0, 1.0], [1.0; 4]),
+        };
+
+        let clipped = clip_pica_plane(vec![first, second], [1.0, 0.0, 0.0, 0.0]);
+        assert!(clipped.is_ok());
     }
 
     #[test]
