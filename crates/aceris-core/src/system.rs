@@ -8716,6 +8716,9 @@ impl System {
             Ok(())
         };
         let end = now(self).saturating_add(slice_ns);
+        if let Some(session) = self.ncsd_session.as_mut() {
+            session.begin_time_slice(Some(end));
+        }
         let mut executed = 0u64;
         let mut stop_reason = Arm11RunStopReason::InstructionBudgetExhausted;
         loop {
@@ -8753,6 +8756,9 @@ impl System {
         }
         let current = now(self);
         advance(self, end.saturating_sub(current))?;
+        if let Some(session) = self.ncsd_session.as_mut() {
+            session.begin_time_slice(None);
+        }
         Ok(Arm11RunReport {
             instructions_executed: executed,
             stop_reason,

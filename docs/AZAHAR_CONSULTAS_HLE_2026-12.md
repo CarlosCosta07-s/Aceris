@@ -83,3 +83,15 @@ Quadro com guest ocioso não reduz o orçamento e o frontend dorme o resto do qu
 - Validação: testes unitários sintéticos (convergência, limites, térmico, ociosidade). Não há medição
   de bateria/temperatura reais nem de jogos comerciais. Frameskip e escala de resolução automáticos
   ainda não existem.
+
+## GetSystemTick contínuo (2026-12-08)
+
+Consulta: Azahar rev 3625aa0046807c877a232e9d61a62941009f1a63 (`src/core/hle/kernel/svc.cpp`,
+`src/core/core_timing.cpp`, GPLv2+) — apenas o fato de que `GetSystemTick` devolve os ticks do timer
+do núcleo, que avançam continuamente com a execução, e não só a cada fim de fatia. Sem cópia de código.
+
+Implementação própria: `session.rs` soma ao tempo virtual as instruções já executadas no lote atual
+(`unaccounted_instructions` + `current_call_executed`), limitadas ao fim da fatia (`tick_ceiling_ns`).
+Efeito medido (Cookie Clicker, 1500 quadros, headless): mesmo pc final que antes, e passa a haver
+áudio drenado; loops de espera com `GetSystemTick` deixam de ver o mesmo valor repetido.
+Limite: carregamento continua lento (limitado pela velocidade do interpretador); ainda sem listas de GPU.

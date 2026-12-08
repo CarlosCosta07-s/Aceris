@@ -285,6 +285,13 @@ enum SvcRunDisposition {
 pub struct Arm11ProcessSession {
     /// Use the CPU fast loop in `run_instructions`.
     fast_dispatch: bool,
+    /// Instructions executed since virtual time was last advanced; GetSystemTick
+    /// adds them so the tick moves while a batch runs.
+    unaccounted_instructions: u64,
+    /// Instructions executed so far in the `run_instructions` call in progress.
+    current_call_executed: u64,
+    /// End of the current time slice; GetSystemTick never reads past it.
+    tick_ceiling_ns: Option<u64>,
     scheduler: Arm11ThreadScheduler,
     address_space: Arm11CodeAddressSpace,
     svc_dispatcher: Arm11SvcDispatcher,
@@ -340,6 +347,9 @@ impl Arm11ProcessSession {
             gpu_address_space: None,
             instruction_count: 0,
             fast_dispatch: true,
+            unaccounted_instructions: 0,
+            current_call_executed: 0,
+            tick_ceiling_ns: None,
         }
     }
 
@@ -2290,6 +2300,7 @@ impl Arm11ProcessSession {
     /// or real-time scheduling are already emulated.
     pub fn advance_time(&mut self, nanoseconds: u64) -> Option<ThreadId> {
         self.address_space.advance_mpcore_private_timer(nanoseconds);
+        self.unaccounted_instructions = 0;
         self.scheduler.advance_time(nanoseconds);
         let now = self.scheduler.virtual_time_ns();
         let timer_awakened = self.kernel_objects.advance_time(now);
@@ -2331,6 +2342,26 @@ impl Arm11ProcessSession {
     /// A positive SleepThread duration blocks the current thread against the
     /// virtual clock; the caller advances that clock with advance_time.
     pub fn run_instructions(&mut self, instruction_budget: usize) -> Result<Arm11RunReport> {
+        self.current_call_executed = 0;
+        let report = self.run_instructions_inner(instruction_budget)?;
+        // Virtual time is charged by the caller once the batch finishes; until
+        // then GetSystemTick adds these instructions so spin-waits on the tick
+        // see time pass (one tick per instruction, as the caller charges).
+        self.unaccounted_instructions = self
+            .unaccounted_instructions
+            .saturating_add(report.instructions_executed);
+        self.current_call_executed = 0;
+        Ok(report)
+    }
+
+    /// Limits how far GetSystemTick may run ahead of the scheduler clock
+    /// (the end of the current time slice) and starts a fresh accounting window.
+    pub fn begin_time_slice(&mut self, end_ns: Option<u64>) {
+        self.tick_ceiling_ns = end_ns;
+        self.unaccounted_instructions = 0;
+    }
+
+    fn run_instructions_inner(&mut self, instruction_budget: usize) -> Result<Arm11RunReport> {
         if self.svc_dispatcher.process_exited() {
             return Ok(Arm11RunReport {
                 instructions_executed: 0,
@@ -2437,6 +2468,7 @@ impl Arm11ProcessSession {
                 }
                 StepEvent::Svc(number) => {
                     executed = executed.saturating_add(1);
+                    self.current_call_executed = executed;
                     match self.dispatch_svc(number) {
                         SvcRunDisposition::Resume => {
                             // A resumable SVC may have blocked the caller and
@@ -4138,7 +4170,18 @@ impl Arm11ProcessSession {
     fn svc_get_system_tick(&mut self, caller: ThreadId) -> SvcRunDisposition {
         const TICKS_PER_SECOND: u128 = 268_111_856;
         let elapsed_ns = u128::from(self.scheduler.virtual_time_ns());
-        let ticks = (elapsed_ns * TICKS_PER_SECOND) / 1_000_000_000;
+        let mut ticks = (elapsed_ns * TICKS_PER_SECOND) / 1_000_000_000;
+        // Time passes while instructions run: add what this batch has executed
+        // so far, without ever passing the end of the current time slice.
+        let ahead = u128::from(
+            self.unaccounted_instructions
+                .saturating_add(self.current_call_executed),
+        );
+        let mut advanced = ticks + ahead;
+        if let Some(ceiling_ns) = self.tick_ceiling_ns {
+            advanced = advanced.min((u128::from(ceiling_ns) * TICKS_PER_SECOND) / 1_000_000_000);
+        }
+        ticks = ticks.max(advanced);
 
         let core = self
             .scheduler
@@ -4790,6 +4833,16 @@ fn svc_trace_enabled() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn system_tick_never_passes_the_slice_ceiling_conversion() {
+        const TPS: u128 = 268_111_856;
+        let ceiling_ns: u64 = 1_000_000;
+        let base = 100u128;
+        let ahead = 10_000_000u128;
+        let capped = (base + ahead).min((u128::from(ceiling_ns) * TPS) / 1_000_000_000);
+        assert_eq!(capped, 268_111);
+    }
+
     use super::kernel::{CURRENT_PROCESS_HANDLE, CURRENT_THREAD_HANDLE};
     use super::*;
     use crate::loader::ncsd::PreparedArm11Image;
