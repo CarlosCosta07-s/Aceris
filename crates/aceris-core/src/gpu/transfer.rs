@@ -550,11 +550,18 @@ fn validate_request(request: DisplayTransferRequest) -> Result<(), DisplayTransf
     }
 
     let block32 = request.flags & DISPLAY_TRANSFER_BLOCKS_32X32 != 0;
-    let (effective_output_width, effective_output_height) = effective_output_dimensions(request)?;
-    if block32 && (effective_output_width % 32 != 0 || effective_output_height % 32 != 0) {
+    // Bit 16 selects the input/output tile organization using the dimensions
+    // programmed in the transfer registers. For tiled-to-linear downscaling,
+    // the physical linear destination may be smaller; its row alignment is
+    // validated separately below.
+    let programmed_output_width = usize::from(request.output_width);
+    let programmed_output_height = usize::from(request.output_height);
+    if block32
+        && (programmed_output_width % 32 != 0 || programmed_output_height % 32 != 0)
+    {
         return Err(DisplayTransferError::Block32DimensionsNotAligned {
-            width: effective_output_width as u16,
-            height: effective_output_height as u16,
+            width: request.output_width,
+            height: request.output_height,
         });
     }
 
@@ -905,26 +912,56 @@ mod tests {
     }
 
     #[test]
-    fn block32_mode_requires_effective_output_dimensions_aligned_to_32() {
-        let mut bad = request(
+    fn block32_mode_requires_programmed_output_dimensions_aligned_to_32() {
+        let mut valid = request(
             SOURCE,
             DESTINATION,
             DISPLAY_TRANSFER_BLOCKS_32X32 | DISPLAY_TRANSFER_CROP,
         );
-        bad.input_width = 96;
-        bad.input_height = 64;
-        bad.output_width = 64;
-        bad.output_height = 64;
+        valid.input_width = 96;
+        valid.input_height = 64;
+        valid.output_width = 64;
+        valid.output_height = 64;
         assert_eq!(
-            display_transfer_buffer_sizes(bad).unwrap().1,
+            display_transfer_buffer_sizes(valid).unwrap().1,
             (64 * 64 * 4) as usize
         );
 
-        bad.output_width = 48;
+        valid.output_width = 48;
         assert_eq!(
-            display_transfer_buffer_sizes(bad),
+            display_transfer_buffer_sizes(valid),
             Err(DisplayTransferError::Block32DimensionsNotAligned {
                 width: 48,
+                height: 64,
+            })
+        );
+    }
+
+    #[test]
+    fn block32_tiled_to_linear_downscale_checks_programmed_dimensions_not_effective_width() {
+        let mut downscale = request(
+            SOURCE,
+            DESTINATION,
+            DISPLAY_TRANSFER_BLOCKS_32X32 | DISPLAY_TRANSFER_SCALE_X,
+        );
+        downscale.input_width = 96;
+        downscale.input_height = 64;
+        downscale.output_width = 96;
+        downscale.output_height = 64;
+
+        let (source_bytes, destination_bytes) =
+            display_transfer_buffer_sizes(downscale).unwrap();
+        assert_eq!(source_bytes, 96 * 64 * 4);
+        assert_eq!(destination_bytes, 48 * 64 * 4);
+
+        // 80 is not a valid programmed 32x32 transfer width, even though
+        // its downscaled physical destination would be 40 pixels wide.
+        downscale.input_width = 80;
+        downscale.output_width = 80;
+        assert_eq!(
+            display_transfer_buffer_sizes(downscale),
+            Err(DisplayTransferError::Block32DimensionsNotAligned {
+                width: 80,
                 height: 64,
             })
         );
