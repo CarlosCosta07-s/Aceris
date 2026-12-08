@@ -37,6 +37,23 @@ adb install -r build/aceris.apk
 
 Após instalar, validar ciclo de vida, recriação de superfície, pausa/retomada e confirmar que mudanças na posição física do aparelho não mudam o app para retrato. Validar também toque multitoque, teclas, gamepad, áudio e homebrew. Registrar aparelho, Android, ABI, comandos e logs.
 
+## SDMC compartilhado
+
+Quando a permissão de armazenamento compartilhado está concedida, o frontend
+Android monta `<armazenamento compartilhado>/Aceris/sdmc` como raiz do archive
+SDMC do Nintendo 3DS. Para o homebrew Cookie Clicker investigado, o arquivo
+externo esperado fica em:
+
+```text
+<armazenamento compartilhado>/Aceris/sdmc/3ds/dspfirm.cdc
+```
+
+Os saves continuam isolados em `<games>/saves/<nome do jogo>`. Se a permissão
+de armazenamento compartilhado não estiver concedida, o Aceris mantém o SDMC
+padrão dentro da pasta de dados por jogo. O firmware não é distribuído pelo
+Aceris: use somente arquivos extraídos legalmente pelo próprio usuário e nunca
+adicione esse arquivo ao repositório, CI ou releases.
+
 ## Dados e limitações
 
 Use apenas jogos obtidos legalmente pelo usuário. Nunca inclua CIA, 3DS, firmware, chaves ou saves no repositório/CI/issues/releases. Ainda não há teste documentado de APK em aparelho físico; eixos analógicos, remapeamento, HID, pause/resume e áudio real precisam de validação.
