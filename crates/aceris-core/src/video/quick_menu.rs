@@ -325,53 +325,31 @@ pub fn render_control_editor_hint(
     let scale = (width.min(height) / 240).clamp(1, 4) as usize;
     let panel = Rect {
         x: 8 * scale,
-        y: (height as usize * 42 / 100).saturating_sub(23 * scale),
+        y: (height as usize * 42 / 100).saturating_sub(29 * scale),
         width: (width as usize - 116 * scale).min(230 * scale),
-        height: 46 * scale,
+        height: 58 * scale,
     };
-    blend_rounded_rect(
-        frame,
-        width as usize,
-        panel,
-        brand::rgb(brand::SURFACE_PANEL),
-        238,
-        9 * scale,
-        format,
-    );
-    draw_border(frame, width as usize, panel, scale, format);
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        panel.x + 10 * scale,
-        panel.y + 5 * scale,
-        scale,
-        "ARRASTE: MOVER",
-        brand::rgb(brand::TEXT),
-        format,
-    );
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        panel.x + 10 * scale,
-        panel.y + 18 * scale,
-        scale,
-        "PINCA: TAMANHO",
-        brand::rgb(brand::TEXT),
-        format,
-    );
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        panel.x + 10 * scale,
-        panel.y + 31 * scale,
-        scale,
-        "VOLTAR: SALVAR",
-        brand::rgb(brand::ACCENT_GREEN_LIGHT),
-        format,
-    );
+    draw_panel_chrome(frame, width as usize, panel, scale, format);
+    let lines = [
+        ("Arraste: mover", brand::TEXT),
+        ("Pinça: tamanho", brand::TEXT),
+        ("Voltar: salvar", brand::ACCENT_RED_LIGHT),
+    ];
+    let top = panel.y + 8 * scale;
+    let pitch = (panel.height - 12 * scale) / 3;
+    for (index, (line, color)) in lines.iter().enumerate() {
+        draw_text_for_format(
+            frame,
+            width as usize,
+            height as usize,
+            panel.x + 12 * scale,
+            font::centered_text_y(top + index * pitch, pitch, scale),
+            scale,
+            line,
+            brand::rgb(*color),
+            format,
+        );
+    }
     true
 }
 
