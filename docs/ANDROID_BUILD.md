@@ -40,8 +40,9 @@ Após instalar, validar ciclo de vida, recriação de superfície, pausa/retomad
 ## SDMC compartilhado
 
 Quando a permissão de armazenamento compartilhado está concedida, o frontend
-Android monta `<armazenamento compartilhado>/Aceris/sdmc` como raiz do archive
-SDMC do Nintendo 3DS. Para o homebrew Cookie Clicker investigado, o arquivo
+Android cria `<armazenamento compartilhado>/Aceris/sdmc/3ds` e monta
+`<armazenamento compartilhado>/Aceris/sdmc` como raiz do archive SDMC do
+Nintendo 3DS. Para o homebrew Cookie Clicker investigado, o arquivo
 externo esperado fica em:
 
 ```text
