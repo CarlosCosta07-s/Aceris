@@ -2179,6 +2179,11 @@ impl Pica200 {
 
     pub fn reset(&mut self) {
         self.registers.fill(0);
+        // DERIVED FROM AZAHAR: restore the GSP-owned PICA IRQ defaults on reset too.
+        // Upstream: https://github.com/azahar-emu/azahar/blob/ad8526c4cfba63ec0aa69b14fc08a6b667417b09/src/video_core/pica/pica_core.cpp
+        self.registers[usize::from(REG_IRQ_AUTOSTOP)] = 1;
+        self.registers[usize::from(REG_IRQ_MASK)] = 0xFFFF_FFF0;
+        self.registers[usize::from(REG_IRQ_COMPARE)] = 0x1234_5678;
         self.fog_lut.fill(0);
         self.gas_lut.fill(0);
         self.lighting_luts.fill([0; 256]);
