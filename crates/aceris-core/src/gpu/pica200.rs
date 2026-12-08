@@ -1560,10 +1560,7 @@ impl Pica200 {
 
         let request = self.registers[usize::from(REG_IRQ_REQUEST)];
         let compare = self.registers[usize::from(REG_IRQ_COMPARE)];
-        let matches = (0..4).any(|byte| {
-            ((request >> (byte * 8)) & 0xFF) == ((compare >> (byte * 8)) & 0xFF)
-        });
-        if !matches {
+        if !pica_irq_request_matches(request, compare) {
             return (false, false);
         }
 
@@ -2048,7 +2045,7 @@ impl Pica200 {
         words: &[u32],
         mut observer: Option<&mut DrawObserver<'_, E>>,
     ) -> Result<PicaCommandListReport, PicaCommandListRunError<E>> {
-        validate_command_list(words)?;
+        validate_command_list(words, &self.registers)?;
         let mut report = PicaCommandListReport::default();
         let mut cursor = 0usize;
 
@@ -2276,7 +2273,16 @@ impl Pica200 {
     }
 }
 
-fn validate_command_list(words: &[u32]) -> Result<(), PicaCommandError> {
+fn validate_command_list(
+    words: &[u32],
+    initial_registers: &[u32; REGISTER_COUNT],
+) -> Result<(), PicaCommandError> {
+    // Validation stays atomic for malformed lists, but mirrors IRQ_AUTOSTOP:
+    // once a matching IRQ_REQUEST is reached, words after that point are not
+    // part of the command list execution and therefore are not validated.
+    let mut irq_request = initial_registers[usize::from(REG_IRQ_REQUEST)];
+    let mut irq_compare = initial_registers[usize::from(REG_IRQ_COMPARE)];
+    let mut irq_autostop = initial_registers[usize::from(REG_IRQ_AUTOSTOP)];
     let mut cursor = 0usize;
     while cursor < words.len() {
         let command_offset = cursor;
@@ -2311,10 +2317,44 @@ fn validate_command_list(words: &[u32]) -> Result<(), PicaCommandError> {
                 parameter_index: extra_parameters,
             });
         }
+        for parameter_index in 0..=extra_parameters {
+            let register = if consecutive {
+                register_id + parameter_index as u32
+            } else {
+                register_id
+            };
+            let value = if parameter_index == 0 {
+                words[cursor]
+            } else {
+                words[cursor + 1 + parameter_index]
+            };
+            let target = match register as u16 {
+                REG_IRQ_REQUEST => Some(&mut irq_request),
+                REG_IRQ_COMPARE => Some(&mut irq_compare),
+                REG_IRQ_AUTOSTOP => Some(&mut irq_autostop),
+                _ => None,
+            };
+            if let Some(target) = target {
+                apply_byte_mask(target, value, ((header >> 16) & 0xF) as u8);
+            }
+            if register as u16 == REG_IRQ_REQUEST
+                && pica_irq_request_matches(irq_request, irq_compare)
+                && irq_autostop != 0
+            {
+                return Ok(());
+            }
+        }
+
         // Commands are padded to a multiple of two words (8-byte alignment).
         cursor += (command_words + 1) & !1;
     }
     Ok(())
+}
+
+fn pica_irq_request_matches(request: u32, compare: u32) -> bool {
+    (0..4).any(|byte| {
+        ((request >> (byte * 8)) & 0xFF) == ((compare >> (byte * 8)) & 0xFF)
+    })
 }
 
 fn apply_byte_mask(target: &mut u32, value: u32, mask: u8) {
@@ -2363,6 +2403,26 @@ mod tests {
         assert_eq!(report.p3d_interrupts, 1);
         assert!(report.stopped_by_irq_autostop);
         assert_eq!(pica.register(0x100), Some(0));
+        assert_eq!(pica.take_pending_p3d_interrupts(), 1);
+    }
+
+    #[test]
+    fn irq_autostop_ignores_malformed_command_words_after_the_interrupt() {
+        let mut pica = Pica200::new();
+        let words = [
+            0x0000_0078,
+            (0xF << 16) | u32::from(REG_IRQ_REQUEST),
+            0xDEAD_BEEF,
+            (0xF << 16) | (1 << 31) | 0x3FF,
+            0x1234_5678,
+        ];
+
+        let report = pica.execute_command_list(&words).unwrap();
+
+        assert_eq!(report.commands, 1);
+        assert_eq!(report.register_writes, 1);
+        assert_eq!(report.p3d_interrupts, 1);
+        assert!(report.stopped_by_irq_autostop);
         assert_eq!(pica.take_pending_p3d_interrupts(), 1);
     }
 
