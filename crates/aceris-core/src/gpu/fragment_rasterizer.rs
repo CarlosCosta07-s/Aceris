@@ -20,11 +20,12 @@ use super::{
     PicaVertexOutputMap, SoftwareRasterizer, Viewport,
 };
 
-// Azahar's PICA software clipper uses a float24 epsilon of 1.0e-5 for
-// the positive-W plane. Keep this separate from the smaller canonical-plane
-// comparison tolerance below.
-const CLIP_W_EPSILON: f32 = 1.0e-5;
+// Azahar biases the PICA W clipping equation by +1.0e-5, then applies
+// its shared -1.0e-8 inside tolerance. This is not a strict w >= 1.0e-5 test.
+const PICA_CLIP_W_BIAS: f32 = 1.0e-5;
 const PICA_CLIP_PLANE_EPSILON: f32 = 1.0e-8;
+// Aceris keeps a separate defensive guard before the perspective divide.
+const PERSPECTIVE_DIVIDE_W_EPSILON: f32 = 1.0e-6;
 const MAX_CLIPPED_VERTICES: usize = 11;
 
 /// PICA200 homogeneous clip planes.
@@ -62,7 +63,7 @@ impl PicaClipPlane {
             Self::Top => w - y,
             Self::Near => z + w,
             Self::Far => -z,
-            Self::PositiveW => w - CLIP_W_EPSILON,
+            Self::PositiveW => w + PICA_CLIP_W_BIAS,
         }
     }
 }
@@ -1013,7 +1014,7 @@ fn to_screen(
     flip_viewport: bool,
 ) -> Result<ScreenVertex, PicaFragmentRasterError> {
     let [clip_x, clip_y, clip_z, clip_w] = vertex.varying.clip_position;
-    if !clip_w.is_finite() || clip_w < CLIP_W_EPSILON {
+    if !clip_w.is_finite() || clip_w < PERSPECTIVE_DIVIDE_W_EPSILON {
         return Err(PicaFragmentRasterError::InvalidPerspectiveDivide);
     }
     let reciprocal_w = clip_w.recip();
@@ -1298,21 +1299,20 @@ mod tests {
     }
 
     #[test]
-    fn pica_clip_planes_use_epsilon_for_classification_not_intersection() {
-        let at_positive_w_plane =
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 1.0e-5]);
-        assert_eq!(at_positive_w_plane, 0.0);
+    fn pica_w_clip_uses_the_reference_positive_bias_and_shared_inside_tolerance() {
+        let at_negative_bias = PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.0e-5]);
+        assert_eq!(at_negative_bias, 0.0);
 
         let inside_epsilon_band =
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.995e-6]);
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.0005e-5]);
         let outside_epsilon_band =
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, 9.98e-6]);
+            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.002e-5]);
         assert!(inside_epsilon_band >= -PICA_CLIP_PLANE_EPSILON);
         assert!(outside_epsilon_band < -PICA_CLIP_PLANE_EPSILON);
 
-        // The distance stays measured against w=1e-5; epsilon is applied only
-        // by clip_polygon when it determines which side is inside.
-        assert!(inside_epsilon_band < 0.0);
+        // The independent divide guard is a defensive Aceris check, not the
+        // positive-W plane equation copied from Azahar.
+        assert_eq!(PERSPECTIVE_DIVIDE_W_EPSILON, 1.0e-6);
     }
 
     #[test]
