@@ -4011,8 +4011,8 @@ impl App {
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
         if self.storage_access == StorageAccess::Granted {
-            if let Some(shared_root) = self.storage_root.as_ref() {
-                let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+            if let Some(sdmc_folder) = self.shared_sdmc_folder() {
+                let _ = system.set_sdmc_root(sdmc_folder);
             }
         }
         let settings_directory = self.games_dir.join(".aceris");
@@ -4476,10 +4476,23 @@ impl App {
             .map(|root| root.join("Aceris").join("games"))
     }
 
+    /// The guest-visible SDMC root, `<shared storage>/Aceris/sdmc`.
+    pub fn shared_sdmc_folder(&self) -> Option<PathBuf> {
+        self.storage_root
+            .as_ref()
+            .map(|root| root.join("Aceris").join("sdmc"))
+    }
+
     fn adopt_shared_games_folder(&mut self) {
         let Some(folder) = self.shared_games_folder() else {
             return;
         };
+        if let Some(sdmc_folder) = self.shared_sdmc_folder() {
+            if fs::create_dir_all(sdmc_folder.join("3ds")).is_err() {
+                self.library
+                    .set_status("NÃO FOI POSSÍVEL CRIAR A PASTA ACERIS/SDMC/3DS");
+            }
+        }
         if storage_flag(&self.games_dir, SHARED_GAMES_FOLDER_ADDED_KEY) {
             // Access may have been regranted; refresh without blocking the UI.
             self.request_library_scan();
@@ -4546,8 +4559,8 @@ impl App {
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         system.set_storage_root(self.games_dir.join("saves").join(save_name));
         if self.storage_access == StorageAccess::Granted {
-            if let Some(shared_root) = self.storage_root.as_ref() {
-                let _ = system.set_sdmc_root(shared_root.join("Aceris").join("sdmc"));
+            if let Some(sdmc_folder) = self.shared_sdmc_folder() {
+                let _ = system.set_sdmc_root(sdmc_folder);
             }
         }
         self.active_image_identity = None;
@@ -5532,6 +5545,12 @@ mod tests {
         assert_eq!(*app.screen(), Screen::Library);
         let folder = root.join("Aceris").join("games");
         assert!(folder.is_dir(), "public games folder is created");
+        let sdmc = root.join("Aceris").join("sdmc");
+        assert!(
+            sdmc.join("3ds").is_dir(),
+            "shared SDMC firmware folder is created"
+        );
+        assert_eq!(app.shared_sdmc_folder().as_deref(), Some(sdmc.as_path()));
         assert!(
             app.library
                 .scan_config()
