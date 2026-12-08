@@ -641,7 +641,7 @@ struct LoopFrame {
     end_pc: usize,
     remaining_iterations: u16,
     step: i32,
-    previous_loop_counter: i32,
+    previous_loop_counter: u8,
 }
 
 fn push_bounded<T>(stack: &mut Vec<T>, frame: T, capacity: usize) {
@@ -1218,7 +1218,7 @@ impl Machine<'_> {
             });
         }
 
-        let previous_loop_counter = self.loop_counter;
+        let previous_loop_counter = self.loop_counter as u8;
         self.loop_counter = i32::from(integer[1]);
         push_bounded(
             &mut self.loop_stack,
@@ -1296,7 +1296,7 @@ impl Machine<'_> {
                     // Nested loops restore the enclosing loop's aL value.
                     // The outermost loop leaves its final updated value.
                     if !self.loop_stack.is_empty() {
-                        self.loop_counter = frame.previous_loop_counter;
+                        self.loop_counter = i32::from(frame.previous_loop_counter);
                     }
                     loop_pc = frame.end_pc;
                 }
@@ -2612,6 +2612,36 @@ mod tests {
         assert_eq!(result.outputs[1], [20.0; 4]);
         assert_eq!(result.outputs[2], [10.0; 4]);
         assert_eq!(result.loop_counter, 11);
+    }
+
+    #[test]
+    fn nested_loop_restores_the_reference_interpreters_eight_bit_a_l_snapshot() {
+        let mut uniforms = [[0.0; 4]; 96];
+        uniforms[0] = [10.0; 4];
+        uniforms[1] = [20.0; 4];
+        let program = PicaVertexShaderProgram::from_words(
+            &[
+                format3(0x29, 0, 8, 0), // outer: aL=255, two iterations, step=2
+                format3(0x29, 0, 5, 1), // inner: aL=10, one iteration
+                NOP,
+                NOP,
+                NOP,
+                NOP,
+                format1_unary(0x13, O2, C0) | (3 << 19), // reads c1 after restore
+                NOP,
+                NOP,
+                END,
+            ],
+            &[plain_descriptor(0b1111)],
+            &uniforms,
+        )
+        .with_special_registers(0, [[1, 255, 2, 0], [0, 10, 1, 0], [0; 4], [0; 4]]);
+        let result = program.run(0, &inputs([0.0; 4], [0.0; 4])).unwrap();
+
+        // The reference interpreter stores previous aL in an unsigned byte.
+        // 257 therefore restores as 1, which selects c1 rather than c0.
+        assert_eq!(result.outputs[2], [20.0; 4]);
+        assert_eq!(result.loop_counter, 3);
     }
 
     #[test]
