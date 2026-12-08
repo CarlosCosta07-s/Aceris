@@ -178,11 +178,25 @@ pub struct DirEntry {
 #[derive(Clone, Debug)]
 pub struct Storage {
     root: PathBuf,
+    /// Optional host directory mounted as the guest-visible SDMC root.
+    sdmc_root: Option<PathBuf>,
 }
 
 impl Storage {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            sdmc_root: None,
+        }
+    }
+
+    /// Mounts a host directory as the guest-visible SDMC archive root.
+    ///
+    /// The directory itself represents the SD card root; guest path
+    /// `/3ds/example.bin` resolves below it, not below a nested `sdmc`
+    /// directory. Save data and extdata remain under the primary root.
+    pub fn set_sdmc_root(&mut self, root: impl Into<PathBuf>) {
+        self.sdmc_root = Some(root.into());
     }
 
     pub fn root(&self) -> &Path {
@@ -190,6 +204,11 @@ impl Storage {
     }
 
     fn archive_directory(&self, kind: ArchiveKind) -> PathBuf {
+        if kind == ArchiveKind::Sdmc {
+            if let Some(root) = self.sdmc_root.as_ref() {
+                return root.clone();
+            }
+        }
         self.root.join(kind.relative_directory())
     }
 
@@ -489,6 +508,28 @@ mod tests {
         ));
         storage.open_file(kind, "/made", true, true, true).unwrap();
         storage.delete_file(kind, "/made").unwrap();
+    }
+
+    #[test]
+    fn sdmc_can_be_mounted_outside_the_per_game_storage_root() {
+        let root = std::env::temp_dir().join(format!(
+            "aceris-storage-sdmc-mount-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let per_game = root.join("per-game");
+        let shared_sdmc = root.join("shared-sdmc");
+        fs::create_dir_all(shared_sdmc.join("3ds")).unwrap();
+
+        let mut storage = Storage::new(&per_game);
+        storage.set_sdmc_root(&shared_sdmc);
+        storage
+            .create_file(ArchiveKind::Sdmc, "/3ds/dspfirm.cdc", 4)
+            .unwrap();
+
+        assert!(shared_sdmc.join("3ds/dspfirm.cdc").is_file());
+        assert!(!per_game.join("sdmc").exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
