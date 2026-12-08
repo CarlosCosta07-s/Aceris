@@ -5,10 +5,10 @@
 //! CALL/IF/LOOP stacks. Geometry-shader runs additionally process EMIT/SETEMIT
 //! through the geometry primitive emitter.
 //!
-//! Shader register reads and writes are quantized to the PICA 1.7.16
-//! float24 representation, including round-to-nearest-even and subnormal flush.
-//! Reciprocal/transcendental hardware approximations and exact hardware timing
-//! are still not modeled.
+//! Shader vectors use f32 host values, matching Azahar's current f24 wrapper:
+//! packed float24 inputs are decoded at their boundaries, while arithmetic
+//! results remain f32 intermediates. Exact hardware timing and the hardware's
+//! reciprocal/transcendental approximations are not modeled.
 
 use super::pica200::{
     GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT, GSH_OPDESC_TRANSFER_WORDS, Pica200,
@@ -851,7 +851,7 @@ impl Machine<'_> {
         };
         for lane in 0..4u8 {
             if descriptor.destination_lane_enabled(lane) {
-                target[usize::from(lane)] = round_pica_float24(result[usize::from(lane)]);
+                target[usize::from(lane)] = result[usize::from(lane)];
             }
         }
         Ok(())
@@ -861,10 +861,10 @@ impl Machine<'_> {
     fn read_register(&self, source: Source) -> [f32; 4] {
         let register = usize::from(source.register);
         if register < 0x10 {
-            return self.inputs[register].map(round_pica_float24);
+            return self.inputs[register];
         }
         if register < 0x20 {
-            return self.temporaries[register - 0x10].map(round_pica_float24);
+            return self.temporaries[register - 0x10];
         }
         let relative_offset = match source.address_index {
             0 => 0,
@@ -888,7 +888,6 @@ impl Machine<'_> {
                 .get(constant_index as usize)
                 .copied()
                 .unwrap_or([0.0; 4])
-                .map(round_pica_float24)
         }
     }
 
@@ -1398,111 +1397,45 @@ fn lanewise(a: [f32; 4], b: [f32; 4], operation: impl Fn(f32, f32) -> f32) -> [f
     ]
 }
 
-/// Converts an IEEE f32 value to the PICA 1.7.16 register format and back.
+/// PICA multiplication, matching the float24 wrapper used by Azahar.
 ///
-/// PICA has a seven-bit exponent with bias 63 and a sixteen-bit mantissa.
-/// The normal f32 exponent is therefore shifted by 64; mantissa reduction
-/// uses round-to-nearest-even. Exponent zero and values below the PICA normal
-/// range flush to positive zero. The all-ones PICA exponent represents
-/// infinity/NaN.
-fn round_pica_float24(value: f32) -> f32 {
-    let bits = value.to_bits();
-    let sign = bits & 0x8000_0000;
-    let exponent = ((bits >> 23) & 0xFF) as i32;
-    let mantissa = bits & 0x007F_FFFF;
-
-    if exponent == 0 || exponent < 65 {
-        return 0.0;
-    }
-
-    if exponent == 0xFF {
-        let payload = mantissa >> 7;
-        let payload = if mantissa != 0 && payload == 0 {
-            1
-        } else {
-            payload
-        };
-        return f32::from_bits(sign | (0xFF << 23) | (payload << 7));
-    }
-
-    if exponent >= 191 {
-        return f32::from_bits(sign | (0xFF << 23));
-    }
-
-    let mut pica_exponent = exponent - 64;
-    let mut pica_mantissa = mantissa >> 7;
-    let discarded = mantissa & 0x7F;
-    if discarded > 0x40 || (discarded == 0x40 && pica_mantissa & 1 != 0) {
-        pica_mantissa += 1;
-    }
-
-    if pica_mantissa == 0x1_0000 {
-        pica_mantissa = 0;
-        pica_exponent += 1;
-    }
-    if pica_exponent >= 0x7F {
-        return f32::from_bits(sign | (0xFF << 23));
-    }
-
-    let ieee_exponent = (pica_exponent + 64) as u32;
-    f32::from_bits(sign | (ieee_exponent << 23) | (pica_mantissa << 7))
-}
-
-/// Flushes values below the PICA float1.7.16 normal range to positive zero.
-fn flush_pica_subnormal(value: f32) -> f32 {
-    round_pica_float24(value)
-}
-
-/// PICA multiplication: inputs/results are float24-quantized, infinity times
-/// zero is zero, NaN times zero remains NaN, and negative zero becomes +0.
+/// The software reference keeps arithmetic intermediates in f32. Its
+/// multiplication special case maps infinity-times-zero to zero while
+/// preserving NaN operands and signed zero.
 fn pica_mul(a: f32, b: f32) -> f32 {
-    let a = flush_pica_subnormal(a);
-    let b = flush_pica_subnormal(b);
     let product = a * b;
-    let should_be_zero = product == 0.0 || (product.is_nan() && !a.is_nan() && !b.is_nan());
-    if should_be_zero {
+    if product.is_nan() && !a.is_nan() && !b.is_nan() {
         0.0
     } else {
-        round_pica_float24(product)
+        product
     }
 }
 
-/// PICA MAX returns its second operand when the first operand is NaN.
+/// PICA MAX returns its second operand when the values compare equal or the
+/// first operand is NaN.
 fn pica_max(a: f32, b: f32) -> f32 {
-    if a >= b { a } else { b }
+    if a > b { a } else { b }
 }
 
-/// PICA MIN returns its second operand when the first operand is NaN.
+/// PICA MIN returns its second operand when the values compare equal or the
+/// first operand is NaN.
 fn pica_min(a: f32, b: f32) -> f32 {
     if a < b { a } else { b }
 }
 
-/// Reciprocal with PICA's lack of negative zero and float24 subnormal flushing.
+/// Reciprocal using the f32 intermediate behaviour of the reference interpreter.
 fn pica_rcp(value: f32) -> f32 {
-    let value = flush_pica_subnormal(value);
-    if value == 0.0 {
-        f32::INFINITY
-    } else {
-        round_pica_float24(1.0 / value)
-    }
+    1.0 / value
 }
 
-/// Reciprocal square root with PICA's zero and negative-domain behavior.
+/// Reciprocal square root using the f32 intermediate behaviour of the
+/// reference interpreter.
 fn pica_rsq(value: f32) -> f32 {
-    let value = flush_pica_subnormal(value);
-    if value == 0.0 {
-        f32::INFINITY
-    } else if value < 0.0 {
-        f32::NAN
-    } else {
-        round_pica_float24(1.0 / value.sqrt())
-    }
+    1.0 / value.sqrt()
 }
 
 fn dot(a: [f32; 4], b: [f32; 4], lanes: usize) -> f32 {
-    (0..lanes).fold(0.0, |sum, lane| {
-        round_pica_float24(sum + pica_mul(a[lane], b[lane]))
-    })
+    (0..lanes).fold(0.0, |sum, lane| sum + pica_mul(a[lane], b[lane]))
 }
 
 fn compare(a: f32, b: f32, operation: u8) -> bool {
@@ -2668,79 +2601,42 @@ mod tests {
     }
 
     #[test]
-    fn float24_rounding_uses_nearest_even_for_the_sixteen_bit_mantissa() {
-        let exponent = 127u32 << 23;
-        let even_tie = f32::from_bits(exponent | (0x1234 << 7) | 0x40);
-        let odd_tie = f32::from_bits(exponent | (0x1235 << 7) | 0x40);
-
+    fn shader_registers_preserve_f32_intermediates_like_the_reference_wrapper() {
+        let precise = f32::from_bits((127 << 23) | (0x1234 << 7) | 1);
         assert_eq!(
-            round_pica_float24(even_tie).to_bits(),
-            exponent | (0x1234 << 7)
-        );
-        assert_eq!(
-            round_pica_float24(odd_tie).to_bits(),
-            exponent | (0x1236 << 7)
+            run_one(
+                format1_unary(0x13, O0, V0),
+                plain_descriptor(0b1111),
+                [precise; 4],
+                [0.0; 4],
+            ),
+            [precise; 4]
         );
     }
 
     #[test]
-    fn float24_rounding_carries_mantissa_overflow_into_the_exponent() {
-        let value = f32::from_bits((127 << 23) | 0x7F_FFFF);
-        let rounded = round_pica_float24(value);
-
-        assert_eq!(rounded.to_bits(), 128 << 23);
-    }
-
-    #[test]
-    fn float24_rounding_flushes_subnormals_and_preserves_special_values() {
-        let below_pica_range = f32::from_bits((64 << 23) | 0x7F_FFFF);
-        let minimum_pica_normal = f32::from_bits(65 << 23);
-
-        assert_eq!(round_pica_float24(-0.0).to_bits(), 0);
-        assert_eq!(round_pica_float24(below_pica_range).to_bits(), 0);
-        assert_eq!(round_pica_float24(minimum_pica_normal), minimum_pica_normal);
-        assert_eq!(round_pica_float24(f32::INFINITY), f32::INFINITY);
-        assert_eq!(round_pica_float24(f32::NEG_INFINITY), f32::NEG_INFINITY);
-        assert!(round_pica_float24(f32::from_bits(0x7F80_0001)).is_nan());
-    }
-
-    #[test]
-    fn float24_rounding_overflow_becomes_infinity() {
-        let largest_finite_pica_exponent =
-            f32::from_bits((190 << 23) | 0x7F_FFFF);
-
-        assert_eq!(
-            round_pica_float24(largest_finite_pica_exponent),
-            f32::INFINITY
-        );
-    }
-
-    #[test]
-    fn pica_multiply_preserves_nan_zero_products_but_clears_infinity_zero() {
+    fn pica_multiply_preserves_nan_zero_products_signed_zero_and_infinity_zero_rule() {
         assert_eq!(pica_mul(f32::INFINITY, 0.0), 0.0);
         assert!(pica_mul(f32::NAN, 0.0).is_nan());
-        assert_eq!(pica_mul(-0.0, 2.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(pica_mul(-0.0, 2.0).to_bits(), (-0.0f32).to_bits());
     }
 
     #[test]
-    fn pica_mul_flushes_float24_subnormal_inputs_and_outputs() {
-        let largest_subnormal = f32::from_bits((64 << 23) | 0x7F_FFFF);
-        let smallest_normal = f32::from_bits(65 << 23);
-        assert_eq!(pica_mul(largest_subnormal, 2.0), 0.0);
-        assert_eq!(pica_mul(smallest_normal, 0.5), 0.0);
-        assert!(pica_mul(f32::NAN, 0.0).is_nan());
-        assert_eq!(pica_mul(f32::INFINITY, 0.0), 0.0);
+    fn pica_multiply_keeps_f32_subnormal_intermediates() {
+        let small_normalized_f32 = f32::from_bits(64 << 23);
+        assert_eq!(pica_mul(small_normalized_f32, 1.0), small_normalized_f32);
+        assert_eq!(pica_mul(small_normalized_f32, 2.0), f32::from_bits(65 << 23));
     }
 
     #[test]
-    fn pica_reciprocal_and_rsq_handle_zero_infinity_and_negative_values() {
+    fn pica_reciprocal_and_rsq_handle_signed_zero_infinity_and_negative_values() {
         assert_eq!(pica_rcp(0.0), f32::INFINITY);
-        assert_eq!(pica_rcp(-0.0), f32::INFINITY);
-        assert_eq!(pica_rcp(f32::NEG_INFINITY).to_bits(), 0.0f32.to_bits());
+        assert_eq!(pica_rcp(-0.0), f32::NEG_INFINITY);
+        assert_eq!(pica_rcp(f32::NEG_INFINITY).to_bits(), (-0.0f32).to_bits());
         assert_eq!(pica_rcp(f32::INFINITY), 0.0);
 
         assert_eq!(pica_rsq(0.0), f32::INFINITY);
-        assert_eq!(pica_rsq(-0.0), f32::INFINITY);
+        assert_eq!(pica_rsq(-0.0), f32::NEG_INFINITY);
         assert_eq!(pica_rsq(f32::INFINITY), 0.0);
         assert!(pica_rsq(-2.0).is_nan());
         assert!(pica_rsq(f32::NEG_INFINITY).is_nan());
