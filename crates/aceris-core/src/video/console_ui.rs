@@ -2830,7 +2830,11 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
                     );
                 }
                 canvas.text(
-                    right - width - 14.0,
+                    if row.enabled {
+                        right - width - 14.0
+                    } else {
+                        right - width
+                    },
                     cy - 5.0,
                     14.0,
                     Weight::Semibold,
@@ -2838,20 +2842,22 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
                     alpha,
                     &text,
                 );
-                canvas.polyline(
-                    &[
-                        (right - 8.0, cy - 5.0),
-                        (right - 3.0, cy),
-                        (right - 8.0, cy + 5.0),
-                    ],
-                    2.0,
-                    if selected {
-                        canvas.accent
-                    } else {
-                        brand::TEXT_SUBTLE
-                    },
-                    alpha,
-                );
+                if row.enabled {
+                    canvas.polyline(
+                        &[
+                            (right - 8.0, cy - 5.0),
+                            (right - 3.0, cy),
+                            (right - 8.0, cy + 5.0),
+                        ],
+                        2.0,
+                        if selected {
+                            canvas.accent
+                        } else {
+                            brand::TEXT_SUBTLE
+                        },
+                        alpha,
+                    );
+                }
             }
             SettingsValue::Action(text) => {
                 let width = Canvas::measure(14.0, Weight::Semibold, text);
