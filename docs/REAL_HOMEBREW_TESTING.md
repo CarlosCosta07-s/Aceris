@@ -142,6 +142,57 @@ O arquivo anexado nesta sessão foi mantido fora do repositório. Seu SHA-256 lo
 
 - O frontend Android agora preserva o primeiro diagnóstico `srv:GetServiceHandle` (ou a primeira solicitação HLE não atendida) no status da biblioteca quando o usuário sai do jogo. Se o guest parar por erro, a mensagem de interrupção também inclui esse diagnóstico. Assim o ensaio do Cookie Clicker pode ser inspecionado no próprio aparelho após voltar à biblioteca.
 
+
+### Static analysis update — external DSP firmware file (08/12/2026)
+
+The maintainer-supplied Cookie Clicker CIA was inspected locally and was not
+added to Git. Its boot NCCH is NoCrypto, its TMD content digest matches the
+content bytes, and its ACI grants `cfg:u`, `dsp::DSP`, and `fs:USER`.
+The executable's `.code` image was decompressed locally and disassembled for
+this investigation.
+
+The LPP audio initialization routine at VMA `0x001E8848` does more than
+request the DSP service. Before reaching the DSP setup at `0x001EBD88`, it
+opens an external file through `fs:USER OpenFileDirectly` (IPC header
+`0x08030204`): archive ID `9` (SDMC), path `/3ds/dspfirm.cdc`. It then queries
+the returned file handle with `GetSize` (header `0x08040000`). The DSP setup
+later obtains `dsp::DSP` and sends its first DSP IPC request.
+
+The CIA itself does not contain `/3ds/dspfirm.cdc`: the NCCH ExeFS contains
+`.code`, `banner`, `icon` and `logo`; its RomFS contains the application's
+own files under the root and `data`, with no `3ds/dspfirm.cdc`. This file is
+therefore an external SDMC dependency, not something the emulator can read
+from this CIA's RomFS.
+
+Aceris maps SDMC under the configured storage root:
+- Desktop: `<game>.aceris-data/sdmc/3ds/dspfirm.cdc`.
+- Android: `<games>/saves/<game file name>/sdmc/3ds/dspfirm.cdc`.
+
+The guest's CFG lookup tries `cfg:i`, `cfg:s`, then `cfg:u`. This CIA's ACI
+allows `cfg:u` (not `cfg:i` or `cfg:s`), and Aceris has the corresponding
+`cfg:u` endpoint and `GetConfigInfoBlk2` command. The supported sound-mode
+block is `0x00070001`. Do not weaken the service ACL to make the other names
+succeed: the guest has a permitted fallback. The ACI also explicitly permits
+`dsp::DSP`.
+
+**Interpretation:** the missing external SDMC file is a concrete, static
+candidate for the failure before any `dsp::DSP` IPC appears in the earlier
+trace. It is not yet a runtime-confirmed diagnosis: Aceris could not be built
+or run in this analysis environment, and the configured external SDMC folder
+was not inspected. The absence of the file from the CIA is confirmed; the
+presence or absence of a separately supplied copy in the user's SDMC is not.
+
+Aceris now records failed `fs:USER OpenFile`/`OpenFileDirectly` attempts with
+the archive, guest path, host error and 3DS result in
+`System::unhandled_requests()`; `ACERIS_TRACE_SVC=1` also prints the decoded
+path and open result. This should make the next local run distinguish a
+missing `dspfirm.cdc` from a service-manager or DSP IPC failure.
+
+Even with that file present, this does not prove audible output: the current
+DSP HLE validates DSP1 component data but does not execute the DSP firmware.
+No firmware, ROM, key or CIA was added to the repository or CI.
+
+
 ## Capturar o diagnóstico de `Sound.init` e DSP
 
 O trace IPC agora mostra o tipo do serviço, o handle, a requisição e a resposta.
