@@ -3536,10 +3536,30 @@ impl Library {
                         }),
                     ),
                 ];
-                for control in &mut controls {
-                    control.enabled = available;
+                if available {
+                    rows.extend(controls);
+                } else {
+                    // Without touch these four rows would all read "Unavailable":
+                    // show one explanatory row instead of a wall of disabled ones.
+                    let mut note = controls.remove(0);
+                    note.label = text(
+                        "Controles na tela",
+                        "On-screen controls",
+                        "Controles en pantalla",
+                    )
+                    .to_string();
+                    note.detail = text(
+                        "Usados em dispositivos com tela de toque; no PC use teclado ou controle",
+                        "Used on touch devices; on PC use keyboard or gamepad",
+                        "Para pantallas táctiles; en PC usa teclado o mando",
+                    )
+                    .to_string();
+                    note.value = V::Choice(
+                        text("Só com toque", "Touch only", "Solo táctil").to_string(),
+                    );
+                    note.enabled = false;
+                    rows.push(note);
                 }
-                rows.extend(controls);
             }
             SettingsSection::Personalization => {
                 let prefs = self.ui_preferences;

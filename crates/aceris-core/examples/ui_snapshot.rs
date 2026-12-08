@@ -49,6 +49,16 @@ fn main() {
         720,
         &lib.render_responsive(1280, 720),
     );
+    for (name, y) in [("performance", 247), ("controls", 329)] {
+        lib.click_responsive(270, y, 1280, 720);
+        save(
+            &dir,
+            &format!("settings_{name}.png"),
+            1280,
+            720,
+            &lib.render_responsive(1280, 720),
+        );
+    }
     lib.request_custom_wallpaper_picker();
     save(
         &dir,
