@@ -258,8 +258,29 @@ fn desktop_host_hints() -> HostHints {
         .and_then(|v| v.trim().parse::<u8>().ok())
         .is_some_and(|c| c <= 20);
     HostHints {
-        thermal_level: 0,
+        thermal_level: thermal_level_from_millicelsius(hottest_thermal_zone_millicelsius()),
         battery_saver: on_battery && low,
+    }
+}
+
+/// Hottest reading among the Linux thermal zones, if any are exposed.
+fn hottest_thermal_zone_millicelsius() -> Option<i64> {
+    let zones = fs::read_dir("/sys/class/thermal").ok()?;
+    zones
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("thermal_zone"))
+        .filter_map(|entry| fs::read_to_string(entry.path().join("temp")).ok())
+        .filter_map(|text| text.trim().parse::<i64>().ok())
+        .max()
+}
+
+/// Maps a die temperature to the governor's 0–3 throttling levels.
+fn thermal_level_from_millicelsius(temperature: Option<i64>) -> u8 {
+    match temperature {
+        Some(value) if value >= 95_000 => 3,
+        Some(value) if value >= 85_000 => 2,
+        Some(value) if value >= 75_000 => 1,
+        _ => 0,
     }
 }
 
@@ -2223,6 +2244,9 @@ fn emulate(
         let mut audio_elapsed = Duration::ZERO;
         if !menu_open {
             gamepad.apply(&keyboard, system.input_mut(), gamepad_deadzone_percent);
+            if system.display().frame_number() % 300 == 0 {
+                governor.set_hints(desktop_host_hints());
+            }
             let governed_started = Instant::now();
             let (instructions, guest_idle) =
                 run_frame_governed(system, frame_budget_override().unwrap_or(governor.budget()))?;
@@ -2660,6 +2684,15 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn die_temperature_maps_to_throttling_levels() {
+        assert_eq!(super::thermal_level_from_millicelsius(None), 0);
+        assert_eq!(super::thermal_level_from_millicelsius(Some(60_000)), 0);
+        assert_eq!(super::thermal_level_from_millicelsius(Some(75_000)), 1);
+        assert_eq!(super::thermal_level_from_millicelsius(Some(88_000)), 2);
+        assert_eq!(super::thermal_level_from_millicelsius(Some(97_000)), 3);
+    }
+
     use super::*;
 
     fn strings(args: &[&str]) -> Vec<String> {
