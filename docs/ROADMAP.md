@@ -167,6 +167,7 @@ Este documento registra o estado observado no código. Não marque um item como 
 ### GPU PICA200
 
 - [x] Banco inicial de 0x400 registradores PICA200
+- [x] Valores de inicialização GSP/PICA para `IRQ_AUTOSTOP` (0x034), `IRQ_MASK` (0x030) e `IRQ_COMPARE` (0x020) portados do Azahar (`PicaCore::InitializeRegs`, commit `ad8526c4cfba63ec0aa69b14fc08a6b667417b09`); teste verifica construção e reset. Isso não implementa ainda o comparador/geração do IRQ P3D ao escrever `IRQ_REQUEST`.
 - [x] Decodificador de command lists com parâmetros, cabeçalhos, máscaras de byte, escrita consecutiva e validação de limites
 - [x] Descritores e acknowledgement dos canais de command buffer 0 e 1
 - [~] Integração no ciclo de frame: captura descritores dos dois canais PICA200, lê command buffers do backing físico FCRAM/VRAM e aplica as escritas aos registradores. O teste `arm11_cpu_gsp_render_transfer_and_lcd_scanout_share_published_fcram` agora percorre CPU→FCRAM→fila GX escrita pelo guest→GSP `SendSyncRequest`→FlushCacheRegions/ProcessCommandList→PICA→DisplayTransfer→PPF→scanout das duas LCDs. Os registradores PICA/GeometryPipeline, shaders de teste e PDC continuam preparados pelo fixture host-side; isso não equivale a executar shaders PICA reais de um jogo nem a boot comercial.
