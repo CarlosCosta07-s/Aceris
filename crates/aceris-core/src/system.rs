@@ -10667,8 +10667,10 @@ mod tests {
             assert!(session.set_current_register(4, first_command_address));
             assert!(session.set_current_register(5, 0xDEAD_BEEF));
             assert!(session.set_current_register(6, 0x000F_0100));
-            assert!(session.set_current_register(7, 0xCAFE_BABE));
-            assert!(session.set_current_register(8, 0x000F_0101));
+            // The second PICA write matches IRQ_COMPARE's low byte (0x78).
+            // Default IRQ_AUTOSTOP must stop the list after raising P3D.
+            assert!(session.set_current_register(7, 0x0000_0078));
+            assert!(session.set_current_register(8, 0x000F_0010));
             for _ in 0..4 {
                 assert_eq!(session.step().unwrap(), crate::cpu::StepEvent::Executed);
             }
@@ -10804,9 +10806,10 @@ mod tests {
         let relay_queue = GspInterruptRelayQueue::parse(&relay_queue_bytes).unwrap();
         assert_eq!(
             relay_queue.pending_interrupts().unwrap(),
-            // PICA raises P3D only on a matching IRQ_REQUEST write; this
-            // fixture contains no such write. MemoryFill raises PSC0.
-            vec![GspInterruptId::Psc0]
+            // The first command list explicitly writes a matching IRQ_REQUEST,
+            // which raises P3D; MemoryFill raises PSC0. The second list has no
+            // matching request and must not produce another P3D event.
+            vec![GspInterruptId::P3d, GspInterruptId::Psc0]
         );
         assert_eq!(
             system
