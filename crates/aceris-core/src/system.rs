@@ -3255,18 +3255,43 @@ impl System {
                         let Some(path) = self.fs_guest_path(&message, path_type, true) else {
                             return Ok(reply_error(FS_RESULT_INVALID_PATH));
                         };
-                        let Some(storage) = self.storage.as_ref() else {
-                            return Ok(reply_error(RESULT_FS_NOT_FOUND));
-                        };
-                        let file = match storage.open_file(
-                            kind,
-                            &path,
-                            flags & OPEN_READ != 0,
-                            flags & OPEN_WRITE != 0,
-                            flags & OPEN_CREATE != 0,
-                        ) {
-                            Ok(file) => file,
-                            Err(error) => return Ok(storage_error(error)),
+                        if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                            eprintln!(
+                                "  fs open {} archive={kind:?} path={path:?} flags={flags:#x}",
+                                if direct { "direct" } else { "by-handle" }
+                            );
+                        }
+                        let open_result = self.storage.as_ref().map(|storage| {
+                            storage.open_file(
+                                kind,
+                                &path,
+                                flags & OPEN_READ != 0,
+                                flags & OPEN_WRITE != 0,
+                                flags & OPEN_CREATE != 0,
+                            )
+                        });
+                        let file = match open_result {
+                            Some(Ok(file)) => file,
+                            Some(Err(error)) => {
+                                let result = fs_storage_result(&error);
+                                self.unhandled.insert(format!(
+                                    "fs:USER {} archive={kind:?} path={path:?} failed: {error:?} (result {result:#010X})",
+                                    if direct { "OpenFileDirectly" } else { "OpenFile" }
+                                ));
+                                if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                                    eprintln!(
+                                        "  fs open failed archive={kind:?} path={path:?}: {error:?} ({result:#010X})"
+                                    );
+                                }
+                                return Ok(reply_error(result));
+                            }
+                            None => {
+                                self.unhandled.insert(format!(
+                                    "fs:USER {} archive={kind:?} path={path:?} failed: storage root is not configured",
+                                    if direct { "OpenFileDirectly" } else { "OpenFile" }
+                                ));
+                                return Ok(reply_error(RESULT_FS_NOT_FOUND));
+                            }
                         };
                         let session = self
                             .ncsd_session
