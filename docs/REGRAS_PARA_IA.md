@@ -1,35 +1,35 @@
 # Regras vigentes de desenvolvimento — Aceris
 
-> **Atualização do mantenedor — 04/12/2026.** Este documento substitui as políticas anteriores incompatíveis. As três regras abaixo são a referência normativa atual do projeto.
+> Atualização do mantenedor — 08/12/2026. Azahar passa a ser a fonte principal de código de referência e de transposição, mantendo Rust como linguagem obrigatória do produto.
 
-## 1. O emulador inteiro deve ser escrito em Rust
+## 1. Rust obrigatório
 
-Toda implementação do emulador Aceris — núcleo, CPU, memória, GPU, DSP, serviços HLE, loaders, interface e frontends desktop/Android — deve ser escrita em Rust. APIs de sistema podem ser chamadas por FFI quando necessário, mas a lógica e a implementação do emulador permanecem em Rust.
+Toda lógica incorporada ao Aceris — inclusive código derivado/transcrito de outros projetos — deve ser implementada em Rust. Não adicionar C, C++, C#, Java ou Kotlin como implementação do emulador. FFI só pode ser usada para chamar APIs nativas quando necessário; a lógica do emulador permanece Rust.
 
-## 2. É permitido reproduzir funcionalidades e fatos técnicos do Nintendo 3DS
+## 2. Uso de código do Azahar autorizado
 
-É proibido copiar código-fonte de terceiros. Entretanto, podemos reproduzir no Aceris qualquer funcionalidade, operação, comportamento, protocolo, formato, registrador, constante, valor, sequência de comandos, limite ou regra técnica, desde que esteja relacionado ao Nintendo 3DS e seja implementado independentemente em Rust.
+O mantenedor autorizou expressamente estudar, transcrever, adaptar e portar para Rust código-fonte do [Azahar](https://github.com/azahar-emu/azahar), para completar subsistemas ausentes ou incompletos do Aceris. A transposição deve ser feita por partes pequenas, compiláveis e testáveis. Não copiar um subsistema inteiro sem entender dependências, contratos e diferenças de arquitetura.
 
-Isso inclui alcançar paridade funcional com recursos de outros emuladores: o objetivo é reproduzir o comportamento do console e oferecer as mesmas capacidades ao usuário, não reutilizar a implementação de outro projeto.
+O código derivado deve manter os avisos de copyright/licença aplicáveis e cumprir a GPL-3.0-or-later quando a origem estiver sob essa licença. Antes de cada transposição, verificar o cabeçalho e a licença específica do arquivo de origem: a licença da raiz do Azahar não substitui a auditoria de arquivos de terceiros ou componentes com licenças diferentes.
 
-"Copiar uma função" significa implementar a mesma capacidade ou semântica observável, e não copiar seu corpo de código, tradução linha a linha ou fonte original.
+## 3. Identificação obrigatória de toda parte derivada
 
-## 3. Otimizações podem seguir as mesmas ideias, nunca o mesmo código
+Toda parte trazida do Azahar deve ser identificável sem ambiguidade:
 
-Podemos estudar e adotar a mesma estratégia geral de otimização de outro emulador — por exemplo, cache, batching, paralelismo, redução de alocações, caminhos rápidos, agendamento ou organização de trabalho — quando fizer sentido para o Aceris.
+- Cabeçalho no arquivo Rust: `// DERIVED FROM AZAHAR`, caminho original, revisão/commit de origem, licença do arquivo, data da transposição e resumo das alterações.
+- Registro em `docs/AZAHAR_PROVENANCE.md`, com caminho Aceris, caminho Azahar, commit de origem, licença, tipo de transposição (literal/adaptada/reimplementação), testes e estado.
+- Se uma função, módulo ou algoritmo for parcialmente derivado, marcar o bloco exato com comentários de início/fim. Não marcar arquivos inteiros quando só uma parte tiver origem externa.
+- Não remover avisos originais de copyright, autoria ou licença.
+- Código escrito independentemente, mesmo quando inspirado por Azahar, deve ser classificado como `independent` e não como código transcrito.
 
-A implementação deve ser própria e em Rust. Não copiar o código da otimização nem reproduzir literalmente sua implementação. Medir o resultado no Aceris; não presumir que uma otimização de outro projeto terá o mesmo ganho aqui.
+É proibido afirmar que código veio do Azahar sem evidência de origem; também é proibido omitir a origem de código efetivamente derivado.
 
-## Azahar como referência técnica principal
+## 4. Estratégia de portabilidade
 
-O [Azahar](https://github.com/azahar-emu/azahar) deve ser consultado sistematicamente ao completar funcionalidades do 3DS. Compare o que o Aceris já implementa com as capacidades, modos, opções, valores e comportamentos relevantes do Azahar. Use também documentação técnica do 3DS e testes próprios para distinguir fatos de hardware de escolhas específicas do emulador.
+Priorizar os componentes Azahar que resolvam lacunas reais no Aceris. Para cada componente: (1) mapear dependências e contratos; (2) auditar licença; (3) portar para Rust; (4) integrar à arquitetura existente; (5) criar testes de equivalência/regressão; (6) executar build e testes; (7) atualizar o ledger e roadmap. Preservar implementações Aceris que já funcionem, substituindo-as apenas quando houver benefício demonstrado.
 
-Ao registrar uma consulta, anote a revisão, o caminho consultado e a licença indicada no repositório/arquivo. A licença pode variar entre arquivos: a raiz do Azahar declara GPL-3.0, mas existem arquivos com cabeçalhos GPL-2.0. Essa informação serve para rastreabilidade; a regra do Aceris continua sendo não copiar código de terceiros.
+## 5. Validação e honestidade
 
-Não trate uma opção exclusiva de frontend, driver ou conveniência do Azahar como comportamento obrigatório do hardware. Não marque um subsistema como compatível só por reproduzir a saída do Azahar: valide com contratos técnicos, testes de regressão e, quando disponível, hardware real.
+Diferenciar código transcrito, código adaptado, código independente, stub, teste sintético, execução guest-driven, homebrew real e validação em hardware. Nunca marcar uma tarefa como concluída apenas por portar código. Registrar exatamente quais comandos/testes foram executados e seus resultados. Não declarar compatibilidade comercial ou desempenho sem evidência.
 
-## Evidência e honestidade técnica
-
-Diferencie implementação parcial, teste sintético, integração guest-driven, execução em homebrew real e validação em hardware. Registre falhas e simplificações conhecidas. Não declare compilação, teste, desempenho ou compatibilidade que não tenham sido efetivamente verificados.
-
-Carlos Costa é o mantenedor e pode atualizar estas regras. Qualquer orientação histórica conflitante nos documentos antigos não prevalece sobre este arquivo.
+Carlos Costa é o mantenedor e pode atualizar estas regras.
