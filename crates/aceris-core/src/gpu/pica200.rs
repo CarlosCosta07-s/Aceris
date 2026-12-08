@@ -2347,6 +2347,67 @@ mod tests {
     }
 
     #[test]
+    fn irq_request_match_raises_p3d_and_autostop_stops_following_writes() {
+        let mut pica = Pica200::new();
+        let words = [
+            0x0000_0078,
+            (0xF << 16) | u32::from(REG_IRQ_REQUEST),
+            0xDEAD_BEEF,
+            (0xF << 16) | 0x100,
+        ];
+
+        let report = pica.execute_command_list(&words).unwrap();
+
+        assert_eq!(report.commands, 1);
+        assert_eq!(report.register_writes, 1);
+        assert_eq!(report.p3d_interrupts, 1);
+        assert!(report.stopped_by_irq_autostop);
+        assert_eq!(pica.register(0x100), Some(0));
+        assert_eq!(pica.take_pending_p3d_interrupts(), 1);
+    }
+
+    #[test]
+    fn irq_request_without_matching_byte_does_not_interrupt_or_autostop() {
+        let mut pica = Pica200::new();
+        let words = [
+            0,
+            (0xF << 16) | u32::from(REG_IRQ_REQUEST),
+            0xDEAD_BEEF,
+            (0xF << 16) | 0x100,
+        ];
+
+        let report = pica.execute_command_list(&words).unwrap();
+
+        assert_eq!(report.commands, 2);
+        assert_eq!(report.register_writes, 2);
+        assert_eq!(report.p3d_interrupts, 0);
+        assert!(!report.stopped_by_irq_autostop);
+        assert_eq!(pica.register(0x100), Some(0xDEAD_BEEF));
+        assert_eq!(pica.take_pending_p3d_interrupts(), 0);
+    }
+
+    #[test]
+    fn irq_request_continues_when_autostop_is_disabled() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_IRQ_AUTOSTOP, 0).unwrap();
+        let words = [
+            0x0000_0078,
+            (0xF << 16) | u32::from(REG_IRQ_REQUEST),
+            0xDEAD_BEEF,
+            (0xF << 16) | 0x100,
+        ];
+
+        let report = pica.execute_command_list(&words).unwrap();
+
+        assert_eq!(report.commands, 2);
+        assert_eq!(report.register_writes, 2);
+        assert_eq!(report.p3d_interrupts, 1);
+        assert!(!report.stopped_by_irq_autostop);
+        assert_eq!(pica.register(0x100), Some(0xDEAD_BEEF));
+        assert_eq!(pica.take_pending_p3d_interrupts(), 1);
+    }
+
+    #[test]
     fn cull_and_scissor_registers_decode_from_guest_writes() {
         let mut pica = Pica200::new();
         assert_eq!(pica.cull_mode(), PicaCullMode::KeepAll);
