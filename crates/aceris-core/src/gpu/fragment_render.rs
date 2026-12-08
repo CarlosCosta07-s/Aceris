@@ -410,11 +410,12 @@ impl PicaFragmentRenderSession {
     }
 }
 
-fn pica_viewport_top(height: f32, origin_y: i32, viewport_height: f32, flip: bool) -> f32 {
+fn pica_viewport_top(height: f32, origin_y: u16, viewport_height: f32, flip: bool) -> f32 {
+    let origin_y = f32::from(origin_y);
     if flip {
-        origin_y as f32
+        origin_y
     } else {
-        height - (origin_y as f32 + viewport_height)
+        height - (origin_y + viewport_height)
     }
 }
 
@@ -492,8 +493,10 @@ mod orientation_tests {
     }
 
     #[test]
-    fn framebuffer_flip_preserves_negative_guest_viewport_origins() {
-        assert_eq!(pica_viewport_top(240.0, -12, 100.0, false), 152.0);
-        assert_eq!(pica_viewport_top(240.0, -12, 100.0, true), -12.0);
+    fn framebuffer_flip_preserves_large_unsigned_guest_viewport_corners() {
+        // The guest corner is an unsigned ten-bit coordinate, so values above
+        // the current framebuffer height are valid even when off-screen.
+        assert_eq!(pica_viewport_top(240.0, 1012, 100.0, false), -872.0);
+        assert_eq!(pica_viewport_top(240.0, 1012, 100.0, true), 1012.0);
     }
 }
