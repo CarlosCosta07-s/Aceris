@@ -21,7 +21,7 @@ default-members = [
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.87"
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/CarlosCosta07-s/Aceris"
 authors = ["Aceris contributors"]
 
