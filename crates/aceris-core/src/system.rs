@@ -10665,12 +10665,12 @@ mod tests {
 
             // The guest writes both command lists into FCRAM using ARM11 STRs.
             assert!(session.set_current_register(4, first_command_address));
-            assert!(session.set_current_register(5, 0xDEAD_BEEF));
-            assert!(session.set_current_register(6, 0x000F_0100));
-            // The second PICA write matches IRQ_COMPARE's low byte (0x78).
-            // Default IRQ_AUTOSTOP must stop the list after raising P3D.
-            assert!(session.set_current_register(7, 0x0000_0078));
-            assert!(session.set_current_register(8, 0x000F_0010));
+            // The first guest command list writes a value matching IRQ_COMPARE's
+            // low byte (0x78). IRQ_AUTOSTOP must generate P3D for this client.
+            assert!(session.set_current_register(5, 0x0000_0078));
+            assert!(session.set_current_register(6, 0x000F_0010));
+            assert!(session.set_current_register(7, 0xCAFE_BABE));
+            assert!(session.set_current_register(8, 0x000F_0101));
             for _ in 0..4 {
                 assert_eq!(session.step().unwrap(), crate::cpu::StepEvent::Executed);
             }
@@ -10704,7 +10704,7 @@ mod tests {
             read_tls_ipc_response(&mut system, trigger_buffer, 2),
             vec![0x000C_0040, 0]
         );
-        assert_eq!(system.gpu().register(0x100), Some(0xDEAD_BEEF));
+        assert_eq!(system.gpu().register(REG_IRQ_REQUEST), Some(0x0000_0078));
         let mut queue_header = [0u8; GSP_GX_COMMAND_QUEUE_HEADER_SIZE];
         system
             .ncsd_session
