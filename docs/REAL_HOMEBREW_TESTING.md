@@ -235,3 +235,21 @@ O trace pode ser grande. Mantenha o CIA e o arquivo completo localmente; para
 revisão, compartilhe somente as linhas relevantes de `srv:` e `service=Dsp`,
 incluindo as respostas imediatamente anteriores ao erro `Sound.init`.
 
+
+## Montagem separada do SDMC para o firmware DSP (08/12/2026)
+
+O core agora permite montar o archive SDMC em uma pasta host independente da
+raiz que contém saves e extdata. No Android, quando o acesso ao armazenamento
+compartilhado foi concedido, a raiz montada é
+`<armazenamento compartilhado>/Aceris/sdmc`; o arquivo investigado pelo
+Cookie Clicker deve estar em `Aceris/sdmc/3ds/dspfirm.cdc`. Sem essa permissão,
+o frontend mantém o SDMC privado por jogo em
+`<games>/saves/<nome do jogo>/sdmc`. No desktop, o caminho por jogo continua
+sendo `<game>.aceris-data/sdmc`.
+
+A regressão `fs_user_opens_and_reads_dsp_firmware_from_sdmc` cobre o fluxo
+guest-facing `fs:USER OpenFileDirectly` no archive 9, abertura do caminho
+UTF-8 `/3ds/dspfirm.cdc` e leitura do conteúdo pela sessão de arquivo. O teste
+usa bytes sintéticos: não contém firmware real, não carrega o componente DSP1,
+não valida a inicialização do Cookie Clicker e não prova áudio audível. A CI
+deste commit precisa concluir antes de marcar a regressão como aprovada.
