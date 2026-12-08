@@ -2886,11 +2886,17 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         canvas.rect(px + pw - 8.0, thumb_y, 3.0, thumb_h, 1.5, brand::TEXT, 0.4);
     }
     if let Some(footer) = &view.footer {
-        let text = super::text::ellipsize(footer, 12.0, ui_weight(Weight::Regular), 520.0);
+        let footer = super::font::display_case(footer);
+        let text = super::text::ellipsize(
+            &footer,
+            13.0,
+            ui_weight(Weight::Regular),
+            (pw - 48.0).max(120.0),
+        );
         canvas.text(
             px + 24.0,
-            62.0,
-            12.0,
+            68.0,
+            13.0,
             Weight::Regular,
             brand::TEXT_MUTED,
             1.0,
