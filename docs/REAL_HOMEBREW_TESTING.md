@@ -249,7 +249,8 @@ sendo `<game>.aceris-data/sdmc`.
 
 A regressão `fs_user_opens_and_reads_dsp_firmware_from_sdmc` cobre o fluxo
 guest-facing `fs:USER OpenFileDirectly` no archive 9, abertura do caminho
-UTF-8 `/3ds/dspfirm.cdc` e leitura do conteúdo pela sessão de arquivo. O teste
-usa bytes sintéticos: não contém firmware real, não carrega o componente DSP1,
-não valida a inicialização do Cookie Clicker e não prova áudio audível. A CI
-deste commit precisa concluir antes de marcar a regressão como aprovada.
+UTF-8 `/3ds/dspfirm.cdc`, consulta `GetSize` e leitura do conteúdo pela sessão
+de arquivo. O teste usa bytes sintéticos: não contém firmware real, não carrega
+o componente DSP1, não valida a inicialização do Cookie Clicker e não prova
+áudio audível. A CI deste commit precisa concluir antes de marcar a regressão
+como aprovada.
