@@ -53,7 +53,7 @@ pub const REG_DEPTHMAP_TRANSFORM_ENABLE: u16 = 0x04C;
 pub const REG_DEPTHMAP_SCALE: u16 = 0x04D;
 /// PICA normalized-depth offset, encoded as float24.
 pub const REG_DEPTHMAP_OFFSET: u16 = 0x04E;
-/// PICA viewport origin; signed 10-bit X and Y fields.
+/// PICA viewport corner; unsigned 10-bit X and Y window coordinates.
 pub const REG_VIEWPORT_XY: u16 = 0x068;
 /// GPUREG_DEPTHMAP_MODE: bit 0 selects Z buffering (1) or W buffering (0).
 pub const REG_DEPTHMAP_MODE: u16 = 0x06D;
@@ -617,8 +617,8 @@ pub struct PicaDepthState {
     pub buffering: PicaDepthBuffering,
 }
 
-fn sign_extend_10(value: u32) -> i32 {
-    ((value & 0x03FF) << 22) as i32 >> 22
+fn decode_window_coordinate_10(value: u32) -> i32 {
+    (value & 0x03FF) as i32
 }
 /// First documented framebuffer-state register.
 pub const REG_COLOR_OPERATION: u16 = 0x100;
@@ -1367,8 +1367,8 @@ impl Pica200 {
 
     /// Decodes the live guest viewport registers.
     ///
-    /// PICA stores half-width/half-height in float24 registers and a signed
-    /// 10-bit origin. The origin's Y coordinate is measured from the bottom;
+    /// PICA stores half-width/half-height in float24 registers and an unsigned
+    /// 10-bit window corner. The origin's Y coordinate is measured from the bottom;
     /// the presentation surface uses a top-left origin, so the render session
     /// performs that coordinate conversion after it knows the target height.
     pub fn viewport_state(&self) -> PicaViewportState {
@@ -1377,8 +1377,8 @@ impl Pica200 {
             half_width: Float24::from_bits(self.register(REG_VIEWPORT_WIDTH).unwrap_or(0)).to_f32(),
             half_height: Float24::from_bits(self.register(REG_VIEWPORT_HEIGHT).unwrap_or(0))
                 .to_f32(),
-            origin_x: sign_extend_10(origin),
-            origin_y: sign_extend_10(origin >> 16),
+            origin_x: decode_window_coordinate_10(origin),
+            origin_y: decode_window_coordinate_10(origin >> 16),
             inverse_width_raw: self.register(REG_VIEWPORT_INV_WIDTH).unwrap_or(0),
             inverse_height_raw: self.register(REG_VIEWPORT_INV_HEIGHT).unwrap_or(0),
         }
@@ -3768,7 +3768,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_guest_viewport_half_sizes_and_signed_origin() {
+    fn decodes_guest_viewport_half_sizes_and_unsigned_window_corner() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_VIEWPORT_WIDTH, 0x0041_0000).unwrap(); // 4.0
         gpu.write_register(REG_VIEWPORT_HEIGHT, 0x0040_0000)
@@ -3777,7 +3777,7 @@ mod tests {
             .unwrap();
         gpu.write_register(REG_VIEWPORT_INV_HEIGHT, 0x8765_4321)
             .unwrap();
-        let origin_x = (-7i32 as u32) & 0x03FF;
+        let origin_x = 1017u32;
         let origin_y = 11u32 & 0x03FF;
         gpu.write_register(REG_VIEWPORT_XY, origin_x | (origin_y << 16))
             .unwrap();
@@ -3787,7 +3787,7 @@ mod tests {
             PicaViewportState {
                 half_width: 4.0,
                 half_height: 2.0,
-                origin_x: -7,
+                origin_x: 1017,
                 origin_y: 11,
                 inverse_width_raw: 0x1234_5678,
                 inverse_height_raw: 0x8765_4321,
