@@ -1190,13 +1190,14 @@ impl Machine<'_> {
         }
 
         if condition {
-            if instruction_count != 0 {
-                push_bounded(
-                    &mut self.if_stack,
-                    IfFrame { else_pc, resume_pc },
-                    IF_STACK_LIMIT,
-                );
-            }
+            // The reference interpreter pushes an IF frame even when the
+            // encoded body length is zero; the frame closes at its boundary
+            // during the common post-instruction stack-resolution step.
+            push_bounded(
+                &mut self.if_stack,
+                IfFrame { else_pc, resume_pc },
+                IF_STACK_LIMIT,
+            );
         } else {
             *next_pc = else_pc;
         }
