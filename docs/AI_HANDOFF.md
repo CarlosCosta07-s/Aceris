@@ -3178,9 +3178,17 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 
 - A inspeção do CIA fornecido nesta sessão confirmou NCCH NoCrypto, hashes TMD/ExeFS consistentes e ACL explícita para `cfg:u`, `dsp::DSP` e `fs:USER`.
 - A desmontagem do `.code` identifica que `Sound.init` (VMA `0x0010F7B0`) entra na rotina LPP `0x001E8848`. Antes do primeiro pedido DSP, essa rotina abre pelo `fs:USER OpenFileDirectly` (header `0x08030204`) o arquivo `/3ds/dspfirm.cdc` no archive ID 9 (SDMC) e consulta seu tamanho (`0x08040000`). A rotina de setup `dsp::DSP` em `0x001EBD88` ocorre depois.
-- O CIA não inclui esse arquivo no ExeFS nem no RomFS. A árvore RomFS contém apenas arquivos da aplicação e diretório `data`. O arquivo é dependência externa de SDMC, relativa ao storage root: desktop `<game>.aceris-data/sdmc/3ds/dspfirm.cdc`; Android `<games>/saves/<game file name>/sdmc/3ds/dspfirm.cdc`.
+- O CIA não inclui esse arquivo no ExeFS nem no RomFS. A árvore RomFS contém apenas arquivos da aplicação e diretório `data`. O arquivo é dependência externa de SDMC: desktop `<game>.aceris-data/sdmc/3ds/dspfirm.cdc`; Android, com armazenamento compartilhado concedido, `<armazenamento compartilhado>/Aceris/sdmc/3ds/dspfirm.cdc`; sem a permissão, permanece o fallback privado por jogo `<games>/saves/<game file name>/sdmc/3ds/dspfirm.cdc`.
 - A ACI não concede `cfg:i` ou `cfg:s`, mas permite `cfg:u`; o guest tenta os três nomes nessa ordem e tem fallback para `cfg:u`. Não relaxar a ACL. `dsp::DSP` já é permitido.
 - `system.rs` agora registra falhas de `OpenFile`/`OpenFileDirectly` com tipo de archive, caminho guest, erro host e código FS em `System::unhandled_requests()`; `ACERIS_TRACE_SVC=1` também imprime o caminho decodificado e o resultado.
 - É uma conclusão estática, ainda não uma reprodução runtime: o Aceris não pôde ser clonado/compilado nesta sessão por falha de DNS para github.com, e a pasta SDMC externa do usuário não foi inspecionada. A ausência do arquivo no CIA é confirmada; a ausência na SDMC externa é uma hipótese até executar o jogo com tracing.
 - Mesmo com o arquivo externo presente, o DSP HLE atual valida o componente, mas não executa o firmware DSP1; não afirmar áudio funcional. Não adicionar firmware, CIA, ROM ou chave ao repositório/CI.
 - Fonte de detalhes e procedimento de reprodução: `docs/REAL_HOMEBREW_TESTING.md`. Todos os commits desta investigação foram feitos diretamente em `main`.
+
+## SDMC independente por frontend — 08/12/2026 (ChatGPT)
+
+- `Storage` agora aceita uma raiz SDMC separada da raiz primária de saves e extdata; as operações do guest no archive ID 9 resolvem diretamente nessa raiz, mantendo a sanitização dos caminhos.
+- `System::set_sdmc_root` expõe essa montagem ao frontend e informa quando a raiz primária ainda não foi configurada.
+- Android monta `<armazenamento compartilhado>/Aceris/sdmc` somente quando a permissão compartilhada está concedida; caso contrário, mantém o SDMC no armazenamento privado por jogo. O desktop mantém o caminho por jogo existente.
+- A regressão `fs_user_opens_and_reads_dsp_firmware_from_sdmc` abre `/3ds/dspfirm.cdc` pelo IPC guest `OpenFileDirectly` e lê bytes de uma montagem separada. Fixture sintético somente; nenhum firmware foi copiado ou adicionado.
+- Commits de implementação: `8d448782` (storage), `85b3d087` (core/teste), `dacd1834` (Android) e a checagem de permissão compartilhada registrada na sequência. A validação remota ainda deve ser consultada antes de afirmar que CI passou.
