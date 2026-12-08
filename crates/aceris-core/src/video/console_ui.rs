@@ -1068,23 +1068,38 @@ pub fn draw_icon(
             }
         }
         Icon::Touch => {
-            canvas.polyline(&[p(10.0, 20.0), p(10.0, 6.5)], stroke * 1.15, color, alpha);
-            let (gx, gy) = p(10.0, 6.5);
+            // Tap target: a fingertip dot with two ripples around it.
+            let (cx0, cy0) = p(12.0, 12.0);
+            canvas.circle(cx0, cy0, 2.6 * k, color, alpha);
             canvas.arc(
-                gx,
-                gy,
-                4.3 * k,
-                20.0,
-                160.0,
+                cx0,
+                cy0,
+                6.2 * k,
+                0.0,
+                360.0,
+                stroke * 0.85,
+                color,
+                alpha * 0.85,
+            );
+            canvas.arc(
+                cx0,
+                cy0,
+                9.6 * k,
+                215.0,
+                325.0,
                 stroke * 0.8,
                 color,
-                alpha * 0.8,
+                alpha * 0.6,
             );
-            canvas.polyline(
-                &[p(10.0, 12.0), p(16.5, 13.0), p(16.0, 20.0)],
-                stroke,
+            canvas.arc(
+                cx0,
+                cy0,
+                9.6 * k,
+                35.0,
+                145.0,
+                stroke * 0.8,
                 color,
-                alpha,
+                alpha * 0.6,
             );
         }
     }

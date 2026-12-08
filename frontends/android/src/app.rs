@@ -1357,7 +1357,8 @@ fn render_folder_picker_overlay(
             width: layout.panel.width.saturating_sub(32 * layout.scale),
             height: layout.row_height,
         };
-        let selected = index == picker.selected;
+        // Touch has no cursor: only controller/keyboard show the focus ring.
+        let selected = index == picker.selected && !palette.touch;
         let (x, y, rw, rh) = (
             logical(row.x),
             logical(row.y),

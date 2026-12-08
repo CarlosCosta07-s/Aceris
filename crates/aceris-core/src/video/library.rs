@@ -5699,8 +5699,8 @@ impl Library {
                     scale,
                     36.0,
                     270.0,
+                    88.0,
                     100.0,
-                    120.0,
                     entry,
                     self.cover_images.get(&entry.path),
                     small_scale,
@@ -5709,10 +5709,10 @@ impl Library {
                     frame,
                     width,
                     height,
-                    150.0,
+                    138.0,
                     284.0,
                     body_scale,
-                    &truncate(&entry.title, 18),
+                    &truncate(&entry.title, 26),
                     brand::TEXT,
                 );
                 let extension = entry
@@ -5724,7 +5724,7 @@ impl Library {
                     frame,
                     width,
                     height,
-                    152.0,
+                    140.0,
                     312.0,
                     small_scale,
                     &format!(".{}", extension.to_ascii_uppercase()),
@@ -5734,7 +5734,7 @@ impl Library {
                     frame,
                     width,
                     height,
-                    152.0,
+                    140.0,
                     337.0,
                     small_scale,
                     if self.recent_count() > 0 {
@@ -10947,26 +10947,52 @@ fn render_cover_art(
     }
     let direction = if hash & 1 == 0 { 1.0 } else { -1.0 };
     let band_y = y + cover_height * (0.18 + (hash % 9) as f32 * 0.012);
-    responsive_line(
-        frame,
-        width,
-        height,
+    // Decorative bands are clipped to the cover so thick strokes and round
+    // caps never spill over the neighbouring card or its title.
+    let inset = (minimum * 0.04).max(2.0);
+    let clip_x = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let (left, right) = (x + inset, x + cover_width - inset);
+        let t = |px: f32| ((px - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        let (ta, tb) = (t(left), t(right));
+        (
+            x0 + (x1 - x0) * ta,
+            y0 + (y1 - y0) * ta,
+            x0 + (x1 - x0) * tb,
+            y0 + (y1 - y0) * tb,
+        )
+    };
+    let (ax, ay, bx, by) = clip_x(
         x - 8.0,
         band_y,
         x + cover_width + 8.0,
         band_y + cover_height * 0.22 * direction,
-        minimum * 0.055,
-        scale,
-        accent,
     );
     responsive_line(
         frame,
         width,
         height,
+        ax,
+        ay,
+        bx,
+        by,
+        minimum * 0.055,
+        scale,
+        accent,
+    );
+    let (ax, ay, bx, by) = clip_x(
         x - 6.0,
         y + cover_height * 0.82,
         x + cover_width + 6.0,
         y + cover_height * 0.58,
+    );
+    responsive_line(
+        frame,
+        width,
+        height,
+        ax,
+        ay,
+        bx,
+        by,
         minimum * 0.018,
         scale,
         highlight,

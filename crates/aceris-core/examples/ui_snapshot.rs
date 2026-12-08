@@ -1,6 +1,6 @@
 //! Development tool: renders launcher pages and intro frames to PNG files.
 //! Usage: cargo run -p aceris-core --example ui_snapshot -- <OUT_DIR>
-use aceris_core::video::{intro, library, png};
+use aceris_core::video::{console_ui, intro, library, png};
 use std::path::PathBuf;
 
 fn save(dir: &std::path::Path, name: &str, w: usize, h: usize, rgba: &[u8]) {
@@ -23,6 +23,7 @@ fn main() {
         "Corrida Turbo.3ds",
         "Puzzle Celeste.cci",
         "Mundo Azul.cia",
+        "Pokemon Ultra Sun (USA) (En,Ja,Fr,De,Es,It,Ko,Zh).cia",
     ] {
         let _ = std::fs::write(games.join(name), b"x");
     }
@@ -30,7 +31,7 @@ fn main() {
         let _ = std::fs::write(games.join("Homebrew").join(name), b"x");
     }
     let lib = library::Library::from_scan_settings(&games.join(".aceris"), &games);
-    for (w, h) in [(1280u32, 720u32), (2400, 1080)] {
+    for (w, h) in [(1280u32, 720u32), (2400, 1080), (1604, 720)] {
         let f = lib.render_responsive(w, h);
         save(
             &dir,
@@ -41,6 +42,17 @@ fn main() {
         );
     }
     let mut lib = lib;
+    for (name, method, w, h) in [
+        ("home_touch_2400x1080.png", console_ui::InputMethod::Touch, 2400u32, 1080u32),
+        ("home_touch_portrait_1080x2400.png", console_ui::InputMethod::Touch, 1080, 2400),
+        ("home_gamepad_1280x720.png", console_ui::InputMethod::Gamepad, 1280, 720),
+        ("home_keyboard_1280x720.png", console_ui::InputMethod::Keyboard, 1280, 720),
+    ] {
+        lib.set_input_method(method);
+        let f = lib.render_responsive(w, h);
+        save(&dir, name, w as usize, h as usize, &f);
+    }
+    lib.set_input_method(console_ui::InputMethod::Keyboard);
     lib.select_page(library::LibraryPage::Settings);
     save(
         &dir,
