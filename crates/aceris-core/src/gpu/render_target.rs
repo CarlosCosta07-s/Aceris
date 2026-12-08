@@ -3,7 +3,7 @@
 //! The render target is described by GPUREG_COLORBUFFER_LOC/FORMAT,
 //! GPUREG_FRAMEBUFFER_BLOCK32 and GPUREG_FRAMEBUFFER_DIM. This module decodes
 //! those values and provides 8x8 and 32x32 block encoders/decoders for the
-//! software rasterizer's RGBA8 color output.
+//! software rasterizer's RGBA8, RGB8 and packed 16-bit color outputs.
 //!
 //! Public documentation identifies both block sizes but does not specify the
 //! 32x32 intra-block order. That mode is modeled as a row-major grid of tiles,
@@ -31,10 +31,10 @@ const DIMENSION_HEIGHT_MASK: u32 = 0x3FF;
 
 /// Raw three-bit GPUREG_COLORBUFFER_FORMAT format selector.
 ///
-/// RGB8 is named because it appears in the Azahar framebuffer enum, but the
-/// independently documented pixel-size/format pairing is not established.
-/// It is therefore identified for diagnostics without enabling framebuffer
-/// writes or inventing a pixel-size combination.
+/// The RGB8 selector is implemented as a three-byte BGR pixel, matching
+/// Azahar's software framebuffer codec. The low pixel-size field is retained
+/// as a separate register check; the reference codec chooses bytes per pixel
+/// from the format selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PicaColorBufferFormatSelector {
     Rgba8,
