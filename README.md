@@ -18,7 +18,7 @@ O nome vem da **acerola**, a pequena fruta vermelha cheia de energia.
 
 ## Princípios
 
-- **Implementação original.** Todo código do produto é escrito independentemente em Rust. Fontes open source de outros emuladores podem ser consultadas como referência técnica após verificação da licença do projeto e do arquivo; código, assets e testes não são copiados, traduzidos, portados nem reproduzidos estruturalmente. Veja as [regras obrigatórias para IAs](docs/REGRAS_PARA_IA.md), a [pesquisa técnica independente](docs/INDEPENDENT_RESEARCH.md) e a [política de contribuição](CONTRIBUTING.md).
+- **Rust de ponta a ponta.** O mantenedor autorizou transcrever e adaptar código do Azahar para Rust. Todo trecho derivado será identificado no próprio arquivo e registrado em [docs/AZAHAR_PROVENANCE.md](docs/AZAHAR_PROVENANCE.md), com caminho e commit de origem, licença e testes. Consulte as [regras vigentes](docs/REGRAS_PARA_IA.md) e a [política de contribuição](CONTRIBUTING.md).
 - **Rust de ponta a ponta**, com um núcleo independente de plataforma.
 - **Núcleo independente:** `aceris-core` usa Rust e crates internos. A apresentação host em `aceris-graphics` utiliza `wgpu`, `pollster` e `raw-window-handle`; essas dependências não fornecem a lógica de emulação PICA200.
 - **PC e Android** compartilhando o mesmo núcleo.
@@ -85,4 +85,4 @@ Paleta, regras de uso e pendências: [`docs/IDENTIDADE_VISUAL.md`](docs/IDENTIDA
 
 ## Licença
 
-[MIT](LICENSE).
+O projeto passa a ser distribuído sob [GNU GPL-3.0-or-later](LICENSE), necessária para a integração de código derivado do Azahar. O aviso/licença MIT histórico está preservado em [LICENSE-MIT](LICENSE-MIT) para os componentes originalmente publicados sob MIT. Cada arquivo derivado mantém os avisos e a licença de sua origem; consulte o [registro de proveniência](docs/AZAHAR_PROVENANCE.md).
