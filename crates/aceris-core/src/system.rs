@@ -1880,6 +1880,18 @@ impl System {
         self.storage = Some(crate::storage::Storage::new(root));
     }
 
+    /// Mounts a separate host directory as the guest-visible SDMC archive.
+    ///
+    /// Call this after `set_storage_root`. Returns false when no primary
+    /// storage root has been configured; save data remains on the primary root.
+    pub fn set_sdmc_root(&mut self, root: impl Into<std::path::PathBuf>) -> bool {
+        let Some(storage) = self.storage.as_mut() else {
+            return false;
+        };
+        storage.set_sdmc_root(root);
+        true
+    }
+
     /// Serves an already-prepared RomFS region to the guest through `fs:USER`.
     pub fn attach_romfs(&mut self, region: crate::fs::RomFsRegion) {
         self.romfs = Some(region);
@@ -17361,7 +17373,8 @@ mod tests {
                 [0; AES_BLOCK_SIZE],
             )
             .unwrap();
-        system.set_storage_root(&root);
+        system.set_storage_root(&storage_root);
+        assert!(system.set_sdmc_root(&sdmc_root));
         let fs = open_hle_service(&mut system, b"fs:USER");
         let scratch = system
             .ncsd_session
@@ -19282,7 +19295,9 @@ mod tests {
             std::env::temp_dir().join(format!("aceris-sdmc-dspfirm-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let firmware = b"independent DSP firmware fixture";
-        let firmware_path = root.join("sdmc").join("3ds").join("dspfirm.cdc");
+        let storage_root = root.join("per-game-storage");
+        let sdmc_root = root.join("shared-sdmc");
+        let firmware_path = sdmc_root.join("3ds").join("dspfirm.cdc");
         std::fs::create_dir_all(firmware_path.parent().unwrap()).unwrap();
         std::fs::write(&firmware_path, firmware).unwrap();
 
