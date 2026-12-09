@@ -36,7 +36,7 @@ As variantes ainda não cobertas continuam no interpretador genérico, incluindo
 
 ### 1. Cache de blocos básicos
 
-**Primeira versão implementada:** cache direto de 256 entradas por núcleo, com até 16 instruções A32 por bloco. A compilação só ocorre quando o bus confirma que o intervalo pertence a texto executável, contíguo e imutável. O cache usa identidade do backing, deslocamento inicial, PC e modo; no acerto, o bus revalida a faixa inteira. O adapter MMU valida permissões de execução, fronteiras de página e continuidade da tradução física.
+**Primeira versão implementada:** cache direto de 4096 entradas por núcleo, com até 16 instruções A32 por bloco. A implementação atual em cpu/block_cache.rs usa somente texto imutável confirmado pelo bus. A compilação só ocorre quando o bus confirma que o intervalo pertence a texto executável, contíguo e imutável. O cache usa identidade do backing, deslocamento inicial, PC e modo; no acerto, o bus revalida a faixa inteira. O adapter MMU valida permissões de execução, fronteiras de página e continuidade da tradução física.
 
 Os blocos terminam em branch ou transferência de registradores múltiplos. Encodings genéricos ou instruções que exigem o passo preciso ficam fora do bloco e usam o loop existente. Buses sem contrato explícito de texto imutável (por exemplo, RAM gravável) continuam no caminho por instrução. A compilação usa fetch especulativo sem propagar ao estado guest um fault de instrução futura, e o adapter MMU preserva esse comportamento. Assim, a primeira versão evita precisar invalidar blocos após escrita guest, DMA ou sincronização de código, porque não aceita esse tipo de backing.
 
@@ -146,7 +146,7 @@ A implementação do Aceris permanece independente e em Rust. A cache `wgpu::Pip
 
 ## Thumb — comparação do despacho rápido com o caminho preciso (29/11/2026)
 
-O Aceris já possui um cache de decodificação Thumb indexado pela codificação de 16 bits e `execute_thumb_fast` para famílias aritméticas comuns. `Arm11Core::run_fast` usa esse caminho e mantém o interpretador Thumb genérico como fallback. Portanto, esta etapa **não** cria um segundo decoder, não adiciona uma cache redundante e não afirma que já exista cache de blocos Thumb.
+O Aceris possui cache de decodificação Thumb, execute_thumb_fast e ThumbBlockCache integrado em Arm11Core::run_fast. O cache de blocos Thumb atual tem 4096 entradas, até 32 operações por bloco e só compila trechos imutáveis certificados pelo bus; branches, memória e instruções genéricas seguem no fallback preciso.
 
 O benchmark de componentes agora executa um laço Thumb idêntico por `step` e por `run_fast`:
 - fixture de quatro instruções (MOVS, ADDS, CMP e branch de retorno) montada antes da medição;
@@ -155,4 +155,25 @@ O benchmark de componentes agora executa um laço Thumb idêntico por `step` e p
 - comparação integral dos registradores, CPSR e PC entre os dois caminhos;
 - falha explícita do benchmark em caso de divergência.
 
-Isto dá uma base objetiva para decidir se uma futura otimização por blocos Thumb vale o custo. O perfil não usa MMU, scheduler, interrupções ou conteúdo de jogo, e não deve ser apresentado como FPS ou ganho de gameplay. A CI executa o perfil sintético; o throughput real deve ser coletado também em PC e aparelho Android físico antes de alterar o caminho quente.
+O benchmark diferencial entre step e run_fast continua útil, mas agora deve medir também hits/misses do ThumbBlockCache e comparar o estado completo após o mesmo orçamento. O perfil sintético não inclui MMU, scheduler, interrupções ou conteúdo de jogo e não equivale a FPS de gameplay. O throughput real ainda precisa ser medido em PC e aparelho Android físico.
+
+
+## Revisão do código executável — 09/12/2026
+
+Esta revisão corrige descrições históricas que ficaram atrás do código:
+
+- A32: block_cache.rs tem 4096 slots e blocos de até 16 instruções A32, condicionados a texto imutável e executável. O cache não é genérico para RAM mutável.
+- Thumb: thumb_block_cache.rs tem 4096 slots e blocos de até 32 operações Thumb atualmente decodificadas. Operações de memória, branches e encodings genéricos continuam no caminho de compatibilidade.
+- IR: IrInstruction / IrOperation já são a representação executada pelos blocos A32; não é apenas uma fase planejada. O IR e o interpretador preciso devem continuar sob testes diferenciais.
+- MMU: existe caminho de execução em lote com tradução (run_fast_translated), preservando a validação de permissões/faults e fallback preciso.
+- GPU: o wgpu apresenta frames LCD já compostos; isso ainda não é renderização PICA200 acelerada por shader host.
+
+### Próxima sequência técnica
+
+1. Recuperar CI verde após a alteração de interpolação de ganho do DSP e correção de validação de caminhos; não avançar na GPU enquanto testes fundamentais estiverem vermelhos.
+2. Adicionar cobertura diferencial para ThumbBlockCache em modo MMU quando o contrato de texto imutável puder ser validado sem propagar faults futuros.
+3. Medir separadamente hit-rate e custo de revalidação de backing para caches A32 e Thumb; expandir blocos apenas se o benchmark integrado mostrar benefício.
+4. Fechar o caminho DSP com testes de transição de ganho, fim de buffer, interrupções/status e comparação de saída por amostra. Não equiparar mix sintético à reprodução audível.
+5. No PICA, priorizar testes de referência para rasterização, texturas e readback antes de tentar uma tradução host de pipeline.
+
+Nenhum destes pontos declara ganho de desempenho de jogo sem benchmark integrado e repetível.
