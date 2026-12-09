@@ -85,6 +85,15 @@ fn main() {
         lib.select_page(page);
         save(&dir, &format!("page_{name}.png"), 1280, 720, &lib.render_responsive(1280, 720));
     }
+    lib.select_page(library::LibraryPage::Games);
+    for (w, h) in [(800u32, 480u32), (1604, 720)] {
+        save(&dir, &format!("page_games_{w}x{h}.png"), w as usize, h as usize, &lib.render_responsive(w, h));
+    }
+    lib.set_input_method(console_ui::InputMethod::Touch);
+    save(&dir, "page_games_touch_1604x720.png", 1604, 720, &lib.render_responsive(1604, 720));
+    lib.set_input_method(console_ui::InputMethod::Gamepad);
+    lib.toggle_view_mode();
+    save(&dir, "page_games_list.png", 1280, 720, &lib.render_responsive(1280, 720));
     lib.select_page(library::LibraryPage::Home);
     lib.set_input_method(console_ui::InputMethod::Keyboard);
     lib.select_page(library::LibraryPage::Settings);
