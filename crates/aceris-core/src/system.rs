@@ -19330,7 +19330,7 @@ mod tests {
         let archive_path_address = tls + 0x300;
         let file_path_address = tls + 0x320;
         let output_address = tls + 0x400;
-        let file_path = b"/3ds/dspfirm.cdc\\0";
+        let file_path = b"/3ds/dspfirm.cdc\0";
 
         {
             let session = system.ncsd_session.as_mut().unwrap();
