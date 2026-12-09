@@ -19383,12 +19383,7 @@ mod tests {
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 4),
-            [
-                0x0804_0102,
-                0,
-                u32::try_from(firmware.len()).unwrap(),
-                0,
-            ]
+            [0x0804_0102, 0, u32::try_from(firmware.len()).unwrap(), 0,]
         );
 
         let read = [
@@ -19417,7 +19412,6 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
 }
 
 #[cfg(test)]
