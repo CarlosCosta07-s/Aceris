@@ -14,6 +14,9 @@ pub const NAV_LEFT: u8 = 1 << 2;
 pub const NAV_RIGHT: u8 = 1 << 3;
 pub const NAV_CONFIRM: u8 = 1 << 4;
 pub const NAV_CANCEL: u8 = 1 << 5;
+/// Shoulder buttons: previous / next section (Settings tab, collection tab).
+pub const NAV_SECTION_PREV: u8 = 1 << 6;
+pub const NAV_SECTION_NEXT: u8 = 1 << 7;
 pub const NAV_DIRECTIONS: u8 = NAV_UP | NAV_DOWN | NAV_LEFT | NAV_RIGHT;
 
 /// Stick deflection needed before it counts as a direction press.

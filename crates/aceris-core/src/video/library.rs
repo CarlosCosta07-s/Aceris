@@ -12,11 +12,11 @@ use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhApplicationTitle, SmdhIcon};
 use crate::loader::threedsx::ThreeDsxImage;
 use aceris_common::{brand, ui};
 use std::cell::Cell;
-use std::time::Instant;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Draws legacy library text with the same hierarchy used by responsive screens.
 /// Headings and selected-size labels use the shared semibold weight; compact
@@ -204,6 +204,7 @@ enum SettingId {
     WallpaperFolder,
     Dim,
     Motion,
+    MotionSpeed,
     StatusBar,
     Hints,
     Typeface,
@@ -408,8 +409,59 @@ impl UiAccent {
     }
 }
 
+/// How quickly launcher motion (shelf scrolling, focus growth) settles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MotionSpeed {
+    Relaxed,
+    #[default]
+    Normal,
+    Quick,
+}
+
+impl MotionSpeed {
+    const ALL: [Self; 3] = [Self::Relaxed, Self::Normal, Self::Quick];
+    fn next(self) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|speed| *speed == self)
+            .unwrap_or(1);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Relaxed => "relaxed",
+            Self::Normal => "normal",
+            Self::Quick => "quick",
+        }
+    }
+    fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|speed| speed.id() == id)
+    }
+    /// Multiplier applied to the shelf easing rates.
+    const fn rate_scale(self) -> f32 {
+        match self {
+            Self::Relaxed => 0.6,
+            Self::Normal => 1.0,
+            Self::Quick => 1.7,
+        }
+    }
+    fn label(self, language: UiLanguage) -> &'static str {
+        let (pt, en, es) = match self {
+            Self::Relaxed => ("Suave", "Relaxed", "Suave"),
+            Self::Normal => ("Normal", "Normal", "Normal"),
+            Self::Quick => ("Rápida", "Quick", "Rápida"),
+        };
+        match language {
+            UiLanguage::PortugueseBr => pt,
+            UiLanguage::English => en,
+            UiLanguage::Spanish => es,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct UiPreferences {
+    motion_speed: MotionSpeed,
     language: UiLanguage,
     theme: UiTheme,
     motion_enabled: bool,
@@ -428,6 +480,7 @@ impl Default for UiPreferences {
             language: UiLanguage::PortugueseBr,
             theme: UiTheme::Aceris,
             motion_enabled: true,
+            motion_speed: MotionSpeed::Normal,
             wallpaper_enabled: true,
             typeface: font::Typeface::default(),
             backdrop: super::backdrop::BackdropStyle::Gradient,
@@ -511,6 +564,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
     let mut language = None;
     let mut theme = None;
     let mut motion_enabled = None;
+    let mut motion_speed = None;
     let mut wallpaper_enabled = None;
     let mut typeface = None;
     let mut backdrop = None;
@@ -542,6 +596,10 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             ("theme", "mint") if theme.is_none() => theme = Some(UiTheme::Mint),
             ("motion", "true") if motion_enabled.is_none() => motion_enabled = Some(true),
             ("motion", "false") if motion_enabled.is_none() => motion_enabled = Some(false),
+            ("motion_speed", id) if motion_speed.is_none() => match MotionSpeed::from_id(id) {
+                Some(value) => motion_speed = Some(value),
+                None => return UiPreferences::default(),
+            },
             ("wallpaper", "true") if wallpaper_enabled.is_none() => wallpaper_enabled = Some(true),
             ("wallpaper", "false") if wallpaper_enabled.is_none() => {
                 wallpaper_enabled = Some(false)
@@ -585,6 +643,7 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
             language,
             theme,
             motion_enabled,
+            motion_speed: motion_speed.unwrap_or_default(),
             wallpaper_enabled: wallpaper_enabled.unwrap_or(true),
             typeface: typeface.unwrap_or_default(),
             // Files from before animated backgrounds: "wallpaper=false" meant
@@ -606,10 +665,11 @@ fn load_ui_preferences(directory: &Path) -> UiPreferences {
 fn save_ui_preferences(directory: &Path, preferences: UiPreferences) -> std::io::Result<()> {
     fs::create_dir_all(directory)?;
     let contents = format!(
-        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\nwallpaper={}\nfont={}\nbackdrop={}\naccent={}\ndim={}\nstatus_bar={}\nhints={}\n",
+        "{UI_PREFERENCES_MAGIC}\nlanguage={}\ntheme={}\nmotion={}\nmotion_speed={}\nwallpaper={}\nfont={}\nbackdrop={}\naccent={}\ndim={}\nstatus_bar={}\nhints={}\n",
         preferences.language.id(),
         preferences.theme.id(),
         preferences.motion_enabled,
+        preferences.motion_speed.id(),
         preferences.wallpaper_enabled,
         preferences.typeface.id(),
         preferences.backdrop.id(),
@@ -1838,10 +1898,8 @@ impl Library {
         // Use the traversal's own error report instead of probing only roots
         // before scanning. This also catches unreadable nested folders and
         // directory-iterator failures without reading each root twice.
-        let mut report = scan_games_from_directories_with_report(
-            &config.directories,
-            config.options,
-        );
+        let mut report =
+            scan_games_from_directories_with_report(&config.directories, config.options);
         let (cover_images, smdh_titles) = load_game_art_cache(&report.entries);
         apply_smdh_titles(&mut report.entries, &smdh_titles);
         LibraryScanResult {
@@ -1867,8 +1925,7 @@ impl Library {
         self.status = Some(if self.entries.is_empty() && scan_issues > 0 {
             format!(
                 "NENHUM JOGO ENCONTRADO — {} PASTA(S) INACESSÍVEL(IS), {} ERRO(S) DE LEITURA",
-                inaccessible_directories,
-                result.directory_entry_errors
+                inaccessible_directories, result.directory_entry_errors
             )
         } else if scan_issues > 0 {
             format!(
@@ -1878,10 +1935,7 @@ impl Library {
                 result.directory_entry_errors
             )
         } else {
-            format!(
-                "BIBLIOTECA ATUALIZADA: {} JOGO(S)",
-                self.entries.len()
-            )
+            format!("BIBLIOTECA ATUALIZADA: {} JOGO(S)", self.entries.len())
         });
     }
 
@@ -3229,6 +3283,12 @@ impl Library {
         self.update_ui_preferences(preferences);
     }
 
+    fn cycle_ui_motion_speed(&mut self) {
+        let mut preferences = self.ui_preferences;
+        preferences.motion_speed = preferences.motion_speed.next();
+        self.update_ui_preferences(preferences);
+    }
+
     fn toggle_ui_status_bar(&mut self) {
         let mut preferences = self.ui_preferences;
         preferences.status_bar_visible = !preferences.status_bar_visible;
@@ -3463,20 +3523,6 @@ impl Library {
                     V::Toggle(self.performance_mode),
                 ));
                 rows.push(row(
-                    SettingId::Deadzone,
-                    text(
-                        "Zona morta do analógico",
-                        "Analog dead zone",
-                        "Zona muerta del analógico",
-                    ),
-                    text(
-                        "Sensibilidade mínima do controle físico",
-                        "Minimum physical controller sensitivity",
-                        "Sensibilidad mínima del mando físico",
-                    ),
-                    V::Choice(format!("{}%", self.gamepad_deadzone_percent())),
-                ));
-                rows.push(row(
                     SettingId::SimulateHeadphones,
                     text(
                         "Simular fones conectados",
@@ -3574,12 +3620,25 @@ impl Library {
                         "Para pantallas táctiles; en PC usa teclado o mando",
                     )
                     .to_string();
-                    note.value = V::Choice(
-                        text("Só com toque", "Touch only", "Solo táctil").to_string(),
-                    );
+                    note.value =
+                        V::Choice(text("Só com toque", "Touch only", "Solo táctil").to_string());
                     note.enabled = false;
                     rows.push(note);
                 }
+                rows.push(row(
+                    SettingId::Deadzone,
+                    text(
+                        "Zona morta do analógico",
+                        "Analog dead zone",
+                        "Zona muerta del analógico",
+                    ),
+                    text(
+                        "Sensibilidade mínima do controle físico",
+                        "Minimum physical controller sensitivity",
+                        "Sensibilidad mínima del mando físico",
+                    ),
+                    V::Choice(format!("{}%", self.gamepad_deadzone_percent())),
+                ));
             }
             SettingsSection::Personalization => {
                 let prefs = self.ui_preferences;
@@ -3663,6 +3722,22 @@ impl Library {
                     ),
                     V::Toggle(prefs.motion_enabled),
                 ));
+                let mut speed_row = row(
+                    SettingId::MotionSpeed,
+                    text(
+                        "Velocidade do movimento",
+                        "Motion speed",
+                        "Velocidad del movimiento",
+                    ),
+                    text(
+                        "Rolagem e foco dos cards",
+                        "Shelf scrolling and card focus",
+                        "Desplazamiento y foco de las tarjetas",
+                    ),
+                    V::Choice(prefs.motion_speed.label(prefs.language).to_string()),
+                );
+                speed_row.enabled = prefs.motion_enabled;
+                rows.push(speed_row);
                 rows.push(row(
                     SettingId::StatusBar,
                     text("Barra de status", "Status bar", "Barra de estado"),
@@ -3765,6 +3840,7 @@ impl Library {
             SettingId::WallpaperFolder => self.request_custom_wallpaper_picker(),
             SettingId::Dim => self.cycle_ui_dim(),
             SettingId::Motion => self.toggle_ui_motion(),
+            SettingId::MotionSpeed => self.cycle_ui_motion_speed(),
             SettingId::StatusBar => self.toggle_ui_status_bar(),
             SettingId::Hints => self.toggle_ui_hints(),
             SettingId::Typeface => self.cycle_ui_typeface(),
@@ -4210,6 +4286,27 @@ impl Library {
         Some(self.activate_home_selection(width, height))
     }
 
+    /// L/R: previous or next section of the current page.
+    fn step_section(&mut self, delta: i32) {
+        match self.page {
+            LibraryPage::Settings => {
+                self.select_settings_section(self.settings_section.move_by(delta));
+            }
+            LibraryPage::Games | LibraryPage::Recent | LibraryPage::Homebrew => {
+                const TABS: [LibraryPage; 3] = [
+                    LibraryPage::Games,
+                    LibraryPage::Recent,
+                    LibraryPage::Homebrew,
+                ];
+                let current = TABS.iter().position(|page| *page == self.page).unwrap_or(0);
+                let next = (current as i32 + delta.signum()).clamp(0, 2) as usize;
+                self.select_page(TABS[next]);
+                self.home_focus = HomeFocus::Games;
+            }
+            LibraryPage::Home | LibraryPage::Favorites => {}
+        }
+    }
+
     /// Applies one batch of launcher navigation bits (see `launcher_nav`).
     ///
     /// Both frontends call this with the same mask semantics, so a gamepad
@@ -4221,7 +4318,8 @@ impl Library {
         height: u32,
     ) -> crate::launcher_nav::NavigationOutcome {
         use crate::launcher_nav::{
-            NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_UP, NavigationOutcome,
+            NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_SECTION_NEXT,
+            NAV_SECTION_PREV, NAV_UP, NavigationOutcome,
         };
         if mask == 0 {
             return NavigationOutcome::Handled;
@@ -4238,6 +4336,11 @@ impl Library {
         }
         if mask & NAV_RIGHT != 0 {
             self.move_selection_horizontal_responsive(1, width, height);
+        }
+        let section_step =
+            i32::from(mask & NAV_SECTION_NEXT != 0) - i32::from(mask & NAV_SECTION_PREV != 0);
+        if section_step != 0 {
+            self.step_section(section_step);
         }
         if mask & NAV_CANCEL != 0 {
             if self.page == LibraryPage::Settings && self.return_settings_focus_to_tabs() {
@@ -4304,9 +4407,11 @@ impl Library {
     fn step_shelf_animation(&self, target_position: f32, target_focus: f32) -> (f32, f32) {
         let mut animation = self.shelf_animation.get();
         let now = Instant::now();
-        let dt = animation
-            .last_update
-            .map(|last| now.duration_since(last).as_secs_f32().min(SHELF_MAX_FRAME_DT));
+        let dt = animation.last_update.map(|last| {
+            now.duration_since(last)
+                .as_secs_f32()
+                .min(SHELF_MAX_FRAME_DT)
+        });
         animation.last_update = Some(now);
         let snap = match dt {
             None => true,
@@ -4320,8 +4425,9 @@ impl Library {
             animation.position = target_position;
             animation.focus = target_focus;
         } else if let Some(dt) = dt {
-            let camera = 1.0 - (-dt * SHELF_CAMERA_RATE).exp();
-            let focus = 1.0 - (-dt * SHELF_FOCUS_RATE).exp();
+            let speed = self.ui_preferences.motion_speed.rate_scale();
+            let camera = 1.0 - (-dt * SHELF_CAMERA_RATE * speed).exp();
+            let focus = 1.0 - (-dt * SHELF_FOCUS_RATE * speed).exp();
             animation.position += (target_position - animation.position) * camera;
             animation.focus += (target_focus - animation.focus) * focus;
             if (animation.position - target_position).abs() < 0.005 {
@@ -4332,7 +4438,10 @@ impl Library {
             }
         }
         self.shelf_animation.set(animation);
-        (animation.position + self.shelf_drag_cards.get(), animation.focus)
+        (
+            animation.position + self.shelf_drag_cards.get(),
+            animation.focus,
+        )
     }
 
     fn home_first_visible(&self, visible_cards: usize) -> usize {
@@ -4486,19 +4595,14 @@ impl Library {
         }
 
         let command_top = ui::home::command_bar_top(logical_height);
-        if y >= command_top {
-            let action = if (492.0..620.0).contains(&x) {
-                Some(0)
-            } else if (630.0..770.0).contains(&x) {
-                Some(1)
-            } else if (774.0..892.0).contains(&x) {
-                Some(2)
-            } else if (892.0..1000.0).contains(&x) {
-                Some(3)
-            } else {
-                None
-            };
-            if let Some(action) = action {
+        let hints = self.collection_hints();
+        let hint = if self.ui_preferences.hints_visible {
+            super::console_ui::hint_at(&hints, self.input_method, logical_height, x, y)
+        } else {
+            None
+        };
+        if hint.is_some() || y >= command_top {
+            if let Some(action) = hint {
                 self.home_focus = HomeFocus::Actions;
                 self.home_action_selected = action;
                 match action {
@@ -4623,7 +4727,7 @@ impl Library {
         height: u32,
         logical_height: f32,
     ) -> ClickResult {
-        use super::console_ui::{Hint, HintAction, InputMethod, geometry};
+        use super::console_ui::geometry;
 
         // The rail shares its geometry with the renderer. Slot 2 is Import;
         // the final power glyph is intentionally decorative until a host
@@ -4641,12 +4745,7 @@ impl Library {
         }
 
         let input = self.input_method;
-        let hints = [
-            Hint::new(HintAction::Confirm, "Jogar"),
-            Hint::new(HintAction::Favorite, "Favorito"),
-            Hint::new(HintAction::Options, "Configurações"),
-            Hint::new(HintAction::View, "Visualizar"),
-        ];
+        let hints = self.home_hint_set();
         if let Some(index) = super::console_ui::hint_at(&hints, input, logical_height, x, y) {
             self.home_focus = HomeFocus::Actions;
             self.home_action_selected = index;
@@ -5307,7 +5406,6 @@ impl Library {
                             }
                         }
                     }
-
                 }
                 ClickResult::Ignored
             }
@@ -7259,24 +7357,7 @@ impl Library {
                 .then_some(self.home_navigation_selected),
         };
         let input = self.input_method;
-        let hints = vec![
-            super::console_ui::Hint::new(
-                super::console_ui::HintAction::Confirm,
-                self.ui_text("Jogar", "Play", "Jugar"),
-            ),
-            super::console_ui::Hint::new(
-                super::console_ui::HintAction::Favorite,
-                self.ui_text("Favorito", "Favorite", "Favorito"),
-            ),
-            super::console_ui::Hint::new(
-                super::console_ui::HintAction::Options,
-                self.ui_text("Configurações", "Settings", "Ajustes"),
-            ),
-            super::console_ui::Hint::new(
-                super::console_ui::HintAction::View,
-                self.ui_text("Visualizar", "View", "Vista"),
-            ),
-        ];
+        let hints = self.home_hint_set();
         let status = super::console_ui::SystemStatus {
             clock: None,
             battery: None,
@@ -7800,6 +7881,102 @@ impl Library {
     }
 
     /// Shared console collection view for Games, Favorites, Recent and Homebrew.
+    /// Bottom action hints shared by the Home and the collection pages, so
+    /// rendering and hit-testing always agree on labels (and therefore widths).
+    fn console_action_hints(
+        &self,
+        can_play: bool,
+        recent: bool,
+        favorite: bool,
+    ) -> Vec<super::console_ui::Hint> {
+        use super::console_ui::{Hint, HintAction};
+        vec![
+            Hint::new(
+                HintAction::Confirm,
+                if !can_play {
+                    self.ui_text("Importar", "Import", "Importar")
+                } else if recent {
+                    self.ui_text("Continuar", "Continue", "Continuar")
+                } else {
+                    self.ui_text("Jogar", "Play", "Jugar")
+                },
+            ),
+            Hint::new(
+                HintAction::Favorite,
+                if favorite {
+                    self.ui_text("Desfavoritar", "Unfavorite", "Quitar favorito")
+                } else {
+                    self.ui_text("Favorito", "Favorite", "Favorito")
+                },
+            ),
+            Hint::new(
+                HintAction::Options,
+                self.ui_text("Ajustes", "Settings", "Ajustes"),
+            ),
+            Hint::new(
+                HintAction::View,
+                if self.view_mode == LibraryViewMode::Grid {
+                    self.ui_text("Lista", "List", "Lista")
+                } else {
+                    self.ui_text("Grade", "Grid", "Cuadrícula")
+                },
+            ),
+        ]
+    }
+
+    fn home_hint_set(&self) -> Vec<super::console_ui::Hint> {
+        use super::console_ui::{Hint, HintAction};
+        vec![
+            Hint::new(HintAction::Confirm, self.ui_text("Jogar", "Play", "Jugar")),
+            Hint::new(
+                HintAction::Favorite,
+                self.ui_text("Favorito", "Favorite", "Favorito"),
+            ),
+            Hint::new(
+                HintAction::Options,
+                self.ui_text("Configurações", "Settings", "Ajustes"),
+            ),
+            Hint::new(
+                HintAction::View,
+                self.ui_text("Visualizar", "View", "Vista"),
+            ),
+        ]
+    }
+
+    fn collection_hints(&self) -> Vec<super::console_ui::Hint> {
+        let entries = self.filtered_entries();
+        let selected = entries.get(self.selected).copied();
+        self.console_action_hints(
+            selected.is_some(),
+            selected.is_some_and(|entry| self.is_recent(entry)),
+            selected.is_some_and(|entry| self.is_favorite(entry)),
+        )
+    }
+
+    fn collection_item<'a>(&'a self, entry: &'a Entry) -> super::console_ui::CollectionItem<'a> {
+        use super::console_ui as cui;
+        let extension = entry
+            .path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("3ds")
+            .to_ascii_uppercase();
+        cui::CollectionItem {
+            title: &entry.title,
+            extension,
+            icon: self
+                .cover_images
+                .get(&entry.path)
+                .map(|cover| cui::CardImage {
+                    width: cover.width,
+                    height: cover.height,
+                    pixels_rgba8: &cover.pixels_rgba8,
+                }),
+            favorite: self.is_favorite(entry),
+            recent: self.is_recent(entry),
+        }
+    }
+
     fn render_console_collection(
         &self,
         frame: &mut [u8],
@@ -7809,32 +7986,22 @@ impl Library {
         logical_height: f32,
         background: Option<&[u8]>,
     ) {
-        let title_scale = ui::typography_scale(ui::TypographyRole::Display, scale).min(4);
-        let body_scale = ui::typography_scale(ui::TypographyRole::Body, scale);
-        let label_scale = ui::typography_scale(ui::TypographyRole::Caption, scale);
+        use super::console_ui as cui;
         let entries = self.filtered_entries();
         let selected_entry = entries.get(self.selected).copied();
         let command_top = ui::home::command_bar_top(logical_height);
-        let grid_top = ui::library::GRID_TOP;
-        let visible_rows = ((command_top - grid_top + ui::library::GRID_GAP_Y)
+        let visible_rows = ((command_top - ui::library::GRID_TOP + ui::library::GRID_GAP_Y)
             / ui::library::GRID_STEP_Y)
             .floor()
             .max(1.0) as usize;
         let visible_items = visible_rows * ui::library::GRID_COLUMNS;
+        let grid_mode = self.view_mode == LibraryViewMode::Grid;
 
         self.render_console_background(frame, width, height, scale, logical_height, background);
-        render_console_sidebar(
-            frame,
-            width,
-            height,
-            scale,
-            self.page,
-            (self.home_focus == HomeFocus::Navigation).then_some(self.home_navigation_selected),
-        );
 
         let (page_title, page_subtitle) = match self.page {
             LibraryPage::Games => (
-                self.ui_text("JOGOS", "GAMES", "JUEGOS"),
+                self.ui_text("Jogos", "Games", "Juegos"),
                 self.ui_text(
                     "Sua coleção completa",
                     "Your full collection",
@@ -7842,7 +8009,7 @@ impl Library {
                 ),
             ),
             LibraryPage::Favorites => (
-                self.ui_text("FAVORITOS", "FAVORITES", "FAVORITOS"),
+                self.ui_text("Favoritos", "Favorites", "Favoritos"),
                 self.ui_text(
                     "Seus jogos favoritos",
                     "Your favorite games",
@@ -7850,7 +8017,7 @@ impl Library {
                 ),
             ),
             LibraryPage::Recent => (
-                self.ui_text("RECENTES", "RECENT", "RECIENTES"),
+                self.ui_text("Recentes", "Recent", "Recientes"),
                 self.ui_text(
                     "Continue de onde parou",
                     "Pick up where you left off",
@@ -7858,7 +8025,7 @@ impl Library {
                 ),
             ),
             LibraryPage::Homebrew => (
-                self.ui_text("HOMEBREW", "HOMEBREW", "HOMEBREW"),
+                self.ui_text("Homebrew", "Homebrew", "Homebrew"),
                 self.ui_text(
                     "Aplicativos e criações da comunidade",
                     "Community apps and creations",
@@ -7866,258 +8033,40 @@ impl Library {
                 ),
             ),
             LibraryPage::Home | LibraryPage::Settings => (
-                self.ui_text("BIBLIOTECA", "LIBRARY", "BIBLIOTECA"),
+                self.ui_text("Biblioteca", "Library", "Biblioteca"),
                 self.ui_text("Sua coleção", "Your collection", "Tu colección"),
             ),
         };
-        responsive_text(
-            frame,
-            width,
-            height,
-            ui::home::SIDEBAR_WIDTH + 22.0,
-            29.0,
-            title_scale,
-            page_title,
-            brand::TEXT,
-        );
-        responsive_text(
-            frame,
-            width,
-            height,
-            ui::home::SIDEBAR_WIDTH + 24.0,
-            55.0,
-            label_scale,
-            page_subtitle,
-            brand::TEXT_MUTED,
-        );
-        responsive_text(
-            frame,
-            width,
-            height,
-            840.0,
-            39.0,
-            label_scale,
-            &format!(
-                "{} {}",
-                entries.len(),
-                self.ui_text("TÍTULO(S)", "TITLE(S)", "TÍTULO(S)")
-            ),
-            brand::TEXT_MUTED,
-        );
 
-        // Section shortcuts, search and collection controls share one compact toolbar.
-        let tabs = [
+        let (first_index, window) = if grid_mode {
             (
-                LibraryPage::Games,
-                96.0,
-                84.0,
-                self.ui_text("JOGOS", "GAMES", "JUEGOS"),
-            ),
-            (
-                LibraryPage::Recent,
-                188.0,
-                100.0,
-                self.ui_text("RECENTES", "RECENT", "RECIENTES"),
-            ),
-            (LibraryPage::Homebrew, 296.0, 112.0, "HOMEBREW"),
-        ];
-        for (page, x, button_width, label) in tabs {
-            responsive_panel(
-                frame,
-                width,
-                height,
-                x,
-                78.0,
-                button_width,
-                34.0,
-                scale,
-                if self.page == page {
-                    brand::ACCENT_RED
-                } else {
-                    self.theme_color(brand::SURFACE_CARD)
-                },
-            );
-            responsive_text_centered(
-                frame,
-                width,
-                height,
-                x + button_width * 0.5,
-                90.0,
-                label_scale,
-                label,
-                brand::TEXT,
-            );
-        }
-
-        responsive_panel(
-            frame,
-            width,
-            height,
-            420.0,
-            78.0,
-            230.0,
-            34.0,
-            scale,
-            if self.search_focused {
-                brand::SURFACE_SELECTED
-            } else {
-                self.theme_color(brand::SURFACE_RAISED)
-            },
-        );
-        responsive_circle_outline(
-            frame,
-            width,
-            height,
-            439.0,
-            94.0,
-            5.5,
-            1.6,
-            scale,
-            brand::TEXT_MUTED,
-        );
-        responsive_line(
-            frame,
-            width,
-            height,
-            443.0,
-            98.0,
-            447.0,
-            102.0,
-            1.6,
-            scale,
-            brand::TEXT_MUTED,
-        );
-        let search_label = if self.search_query.is_empty() {
-            self.ui_text("BUSCAR JOGO", "SEARCH GAMES", "BUSCAR JUEGOS")
-                .to_string()
+                self.console_collection_first_visible(visible_items),
+                visible_items,
+            )
         } else {
-            truncate(&self.search_query, 20)
+            let row_step = 54.0;
+            let row_height = 48.0;
+            let rows = ((command_top - ui::library::GRID_TOP - row_height + 8.0) / row_step)
+                .floor()
+                .max(1.0) as usize;
+            (
+                self.first_visible.min(entries.len().saturating_sub(1)),
+                rows,
+            )
         };
-        responsive_text(
-            frame,
-            width,
-            height,
-            456.0,
-            90.0,
-            label_scale,
-            &search_label,
-            if self.search_focused {
-                brand::TEXT
-            } else {
-                brand::TEXT_MUTED
-            },
-        );
-        responsive_panel(
-            frame,
-            width,
-            height,
-            620.0,
-            82.0,
-            26.0,
-            26.0,
-            scale,
-            self.theme_color(brand::SURFACE_CARD),
-        );
-        responsive_text_centered(
-            frame,
-            width,
-            height,
-            633.0,
-            89.0,
-            label_scale,
-            "X",
-            brand::TEXT_MUTED,
-        );
-        responsive_panel(
-            frame,
-            width,
-            height,
-            654.0,
-            78.0,
-            112.0,
-            34.0,
-            scale,
-            self.theme_color(brand::SURFACE_CARD),
-        );
-        responsive_text_centered(
-            frame,
-            width,
-            height,
-            710.0,
-            90.0,
-            label_scale,
-            self.format_filter.label(),
-            brand::TEXT,
-        );
-        responsive_panel(
-            frame,
-            width,
-            height,
-            768.0,
-            78.0,
-            96.0,
-            34.0,
-            scale,
-            if self.view_mode == LibraryViewMode::Grid {
-                brand::SURFACE_SELECTED
-            } else {
-                self.theme_color(brand::SURFACE_CARD)
-            },
-        );
-        responsive_text_centered(
-            frame,
-            width,
-            height,
-            816.0,
-            90.0,
-            label_scale,
-            if self.view_mode == LibraryViewMode::Grid {
-                self.ui_text("GRADE", "GRID", "CUADRÍCULA")
-            } else {
-                self.ui_text("LISTA", "LIST", "LISTA")
-            },
-            brand::TEXT,
-        );
-        responsive_panel(
-            frame,
-            width,
-            height,
-            870.0,
-            78.0,
-            110.0,
-            34.0,
-            scale,
-            self.theme_color(brand::SURFACE_CARD),
-        );
-        responsive_text_centered(
-            frame,
-            width,
-            height,
-            925.0,
-            90.0,
-            label_scale,
-            if self.sort_descending {
-                "Z–A"
-            } else {
-                "A–Z"
-            },
-            brand::TEXT,
-        );
+        let items: Vec<_> = entries
+            .iter()
+            .skip(first_index)
+            .take(window)
+            .map(|entry| self.collection_item(entry))
+            .collect();
+        let selected_slot = self
+            .selected
+            .checked_sub(first_index)
+            .filter(|slot| *slot < items.len() && !entries.is_empty());
 
-        if entries.is_empty() {
-            responsive_panel(
-                frame,
-                width,
-                height,
-                96.0,
-                142.0,
-                550.0,
-                (command_top - 158.0).max(180.0),
-                scale,
-                self.theme_color(brand::SURFACE_PANEL),
-            );
-            responsive_folder_icon(frame, width, height, 174.0, 266.0, scale);
-            let (empty_title, empty_subtitle) = match self.page {
+        let empty = entries.is_empty().then(|| {
+            let (title, subtitle) = match self.page {
                 LibraryPage::Favorites => (
                     self.ui_text(
                         "Ainda não há favoritos",
@@ -8179,344 +8128,119 @@ impl Library {
                     ),
                 ),
             };
-            responsive_text(
-                frame,
-                width,
-                height,
-                246.0,
-                242.0,
-                title_scale,
-                empty_title,
-                brand::TEXT,
-            );
-            responsive_text(
-                frame,
-                width,
-                height,
-                248.0,
-                278.0,
-                body_scale,
-                empty_subtitle,
-                brand::TEXT_MUTED,
-            );
-        } else if self.view_mode == LibraryViewMode::Grid {
-            let first_visible = self.console_collection_first_visible(visible_items);
-            for (slot, entry) in entries
-                .iter()
-                .skip(first_visible)
-                .take(visible_items)
-                .enumerate()
-            {
-                let index = first_visible + slot;
-                let column = slot % ui::library::GRID_COLUMNS;
-                let row = slot / ui::library::GRID_COLUMNS;
-                let x = ui::library::GRID_ORIGIN_X + column as f32 * ui::library::GRID_STEP_X;
-                let y = grid_top + row as f32 * ui::library::GRID_STEP_Y;
-                render_home_game_tile(
-                    frame,
-                    width,
-                    height,
-                    scale,
-                    x,
-                    y,
-                    ui::library::GRID_CARD_WIDTH,
-                    ui::library::GRID_CARD_HEIGHT,
-                    entry,
-                    self.cover_images.get(&entry.path),
-                    index == self.selected,
-                    self.is_favorite(entry),
-                    self.is_recent(entry),
-                    label_scale,
-                    label_scale,
-                );
-            }
-        } else {
-            let list_top = grid_top;
-            let row_step = 54.0;
-            let row_height = 48.0;
-            let visible_list_rows = ((command_top - list_top - row_height + 8.0) / row_step)
-                .floor()
-                .max(1.0) as usize;
-            let first_visible = self.first_visible.min(entries.len().saturating_sub(1));
-            for (index, entry) in entries
-                .iter()
-                .enumerate()
-                .skip(first_visible)
-                .take(visible_list_rows)
-            {
-                let y = list_top + (index - first_visible) as f32 * row_step;
-                responsive_panel(
-                    frame,
-                    width,
-                    height,
-                    96.0,
-                    y,
-                    550.0,
-                    row_height,
-                    scale,
-                    if index == self.selected {
-                        brand::SURFACE_SELECTED
-                    } else {
-                        self.theme_color(brand::SURFACE_CARD)
-                    },
-                );
-                render_cover_art(
-                    frame,
-                    width,
-                    height,
-                    scale,
-                    104.0,
-                    y + 4.0,
-                    40.0,
-                    40.0,
-                    entry,
-                    self.cover_images.get(&entry.path),
-                    label_scale,
-                );
-                responsive_text(
-                    frame,
-                    width,
-                    height,
-                    156.0,
-                    y + 17.0,
-                    body_scale,
-                    &truncate(&entry.title, 44),
-                    brand::TEXT,
-                );
-                let extension = entry
-                    .path
-                    .extension()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("3ds");
-                responsive_text(
-                    frame,
-                    width,
-                    height,
-                    580.0,
-                    y + 17.0,
-                    label_scale,
-                    &extension.to_ascii_uppercase(),
-                    brand::TEXT_MUTED,
-                );
-            }
-        }
+            let action =
+                (self.page == LibraryPage::Games && self.search_query.is_empty()).then(|| {
+                    self.ui_text("Importar pasta", "Add folder", "Importar carpeta")
+                        .to_string()
+                });
+            (title.to_string(), subtitle.to_string(), action)
+        });
 
-        // The details surface mirrors console software information without
-        // turning the collection into a desktop-style administration panel.
-        responsive_panel(
-            frame,
-            width,
-            height,
-            ui::library::DETAILS_PANEL_X,
-            ui::library::DETAILS_PANEL_TOP,
-            ui::library::DETAILS_PANEL_WIDTH,
-            ui::library::details_panel_height(logical_height),
-            scale,
-            self.theme_color(brand::SURFACE_PANEL),
-        );
-        if let Some(entry) = selected_entry {
-            render_cover_art(
-                frame,
-                width,
-                height,
-                scale,
-                ui::library::DETAILS_ART_X,
-                ui::library::details_art_top(logical_height),
-                ui::library::details_art_size(logical_height),
-                ui::library::details_art_size(logical_height),
-                entry,
-                self.cover_images.get(&entry.path),
-                label_scale,
-            );
-            responsive_text_centered(
-                frame,
-                width,
-                height,
-                ui::library::DETAILS_CENTER_X,
-                ui::library::details_title_y(logical_height),
-                body_scale,
-                &truncate(&entry.title, 28),
-                brand::TEXT,
-            );
-            let extension = entry
-                .path
-                .extension()
-                .and_then(|value| value.to_str())
-                .unwrap_or("3ds");
-            responsive_text_centered(
-                frame,
-                width,
-                height,
-                ui::library::DETAILS_CENTER_X,
-                ui::library::details_metadata_y(logical_height),
-                label_scale,
-                &format!(".{}  ·  NINTENDO 3DS", extension.to_ascii_uppercase()),
-                brand::TEXT_MUTED,
-            );
+        let detail = selected_entry.map(|entry| {
+            let item = self.collection_item(entry);
             let status = if self.is_recent(entry) {
                 self.ui_text(
-                    "JOGADO RECENTEMENTE",
-                    "PLAYED RECENTLY",
-                    "JUGADO RECIENTEMENTE",
+                    "Jogado recentemente",
+                    "Played recently",
+                    "Jugado recientemente",
                 )
             } else if self.is_favorite(entry) {
-                self.ui_text("NA LISTA DE FAVORITOS", "IN FAVORITES", "EN FAVORITOS")
+                self.ui_text("Nos favoritos", "In favorites", "En favoritos")
             } else {
-                self.ui_text("NA SUA BIBLIOTECA", "IN YOUR LIBRARY", "EN TU BIBLIOTECA")
+                self.ui_text("Na sua biblioteca", "In your library", "En tu biblioteca")
             };
-            responsive_text_centered(
-                frame,
-                width,
-                height,
-                ui::library::DETAILS_CENTER_X,
-                ui::library::details_metadata_y(logical_height) + 24.0,
-                label_scale,
-                status,
-                if self.is_favorite(entry) {
-                    brand::ACCENT_RED_LIGHT
+            cui::CollectionDetail {
+                meta: format!(".{}  ·  Nintendo 3DS", item.extension),
+                status: status.to_string(),
+                play_label: if self.is_recent(entry) {
+                    self.ui_text("Continuar", "Continue", "Continuar")
                 } else {
-                    brand::TEXT_MUTED
-                },
-            );
-            if logical_height >= 520.0 {
-                responsive_fill(
-                    frame,
-                    width as usize,
-                    height as usize,
-                    ui::library::DETAILS_PANEL_X + 18.0,
-                    ui::library::DETAILS_PANEL_TOP + 232.0,
-                    ui::library::DETAILS_PANEL_WIDTH - 36.0,
-                    1.0,
-                    scale,
-                    self.theme_color(brand::BORDER),
-                );
-                render_console_hint(
-                    frame,
-                    width,
-                    height,
-                    scale,
-                    ui::library::DETAILS_PLAY_HINT_X,
-                    ui::library::DETAILS_PLAY_HINT_TOP,
-                    "A",
-                    if self.is_recent(entry) {
-                        self.ui_text("CONTINUAR", "CONTINUE", "CONTINUAR")
-                    } else {
-                        self.ui_text("INICIAR JOGO", "START GAME", "INICIAR JUEGO")
-                    },
-                    ui::library::DETAILS_HINT_GROUP_WIDTH,
-                    false,
-                    label_scale,
-                );
-                render_console_hint(
-                    frame,
-                    width,
-                    height,
-                    scale,
-                    ui::library::DETAILS_PLAY_HINT_X,
-                    ui::library::DETAILS_FAVORITE_HINT_TOP,
-                    "X",
-                    if self.is_favorite(entry) {
-                        self.ui_text("DESFAVORITAR", "REMOVE FAVORITE", "QUITAR FAVORITO")
-                    } else {
-                        self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
-                    },
-                    ui::library::DETAILS_HINT_GROUP_WIDTH,
-                    false,
-                    label_scale,
-                );
+                    self.ui_text("Iniciar jogo", "Start game", "Iniciar juego")
+                }
+                .to_string(),
+                favorite_label: if self.is_favorite(entry) {
+                    self.ui_text("Remover favorito", "Remove favorite", "Quitar favorito")
+                } else {
+                    self.ui_text(
+                        "Adicionar aos favoritos",
+                        "Add to favorites",
+                        "Añadir a favoritos",
+                    )
+                }
+                .to_string(),
+                item,
             }
-        } else {
-            responsive_folder_icon(
-                frame,
-                width,
-                height,
-                ui::library::DETAILS_CENTER_X - 30.0,
-                ui::library::DETAILS_PANEL_TOP + 110.0,
-                scale,
-            );
-            responsive_text_centered(
-                frame,
-                width,
-                height,
-                ui::library::DETAILS_CENTER_X,
-                ui::library::DETAILS_PANEL_TOP + 210.0,
-                label_scale,
-                self.ui_text("SELECIONE UM JOGO", "SELECT A GAME", "SELECCIONA UN JUEGO"),
-                brand::TEXT_MUTED,
-            );
-        }
+        });
 
-        let command_y = command_top + 13.0;
-        let command_items = [
-            (
-                500.0,
-                "A",
-                if selected_entry.is_some() {
-                    if selected_entry.is_some_and(|entry| self.is_recent(entry)) {
-                        self.ui_text("CONTINUAR", "CONTINUE", "CONTINUAR")
-                    } else {
-                        self.ui_text("JOGAR", "PLAY", "JUGAR")
-                    }
-                } else {
-                    self.ui_text("IMPORTAR", "IMPORT", "IMPORTAR")
-                },
-                120.0,
+        let tab = |page: LibraryPage, label: &str| (label.to_string(), self.page == page);
+        let status = cui::SystemStatus {
+            clock: None,
+            battery: None,
+        };
+        let hints = self.collection_hints();
+        let view = cui::CollectionView {
+            title: page_title.to_string(),
+            subtitle: page_subtitle.to_string(),
+            count_label: format!(
+                "{} {}",
+                entries.len(),
+                self.ui_text("títulos", "titles", "títulos")
             ),
-            (
-                640.0,
-                "X",
-                if selected_entry.is_some_and(|entry| self.is_favorite(entry)) {
-                    self.ui_text("DESFAVORITAR", "REMOVE FAVORITE", "QUITAR FAVORITO")
-                } else {
-                    self.ui_text("FAVORITO", "FAVORITE", "FAVORITO")
-                },
-                126.0,
-            ),
-            (
-                782.0,
-                "+",
-                self.ui_text("AJUSTES", "SETTINGS", "AJUSTES"),
-                110.0,
-            ),
-            (
-                900.0,
-                "−",
-                if self.view_mode == LibraryViewMode::Grid {
-                    self.ui_text("LISTA", "LIST", "LISTA")
-                } else {
-                    self.ui_text("GRADE", "GRID", "CUADRÍCULA")
-                },
-                100.0,
-            ),
-        ];
-        for (slot, (x, key, label, group_width)) in command_items.into_iter().enumerate() {
-            render_console_hint(
-                frame,
-                width,
-                height,
-                scale,
-                x,
-                command_y,
-                key,
-                label,
-                group_width,
-                self.home_focus == HomeFocus::Actions && self.home_action_selected == slot,
-                label_scale,
-            );
-        }
-
-        if let Some(status) = &self.status {
-            responsive_text(
-                frame,
-                width,
-                height,
-                ui::home::SIDEBAR_WIDTH + 22.0,
-                (command_top - 16.0).max(0.0),
-                label_scale,
-                &truncate(status, 92),
-                brand::TEXT_MUTED,
-            );
-        }
+            tabs: vec![
+                tab(LibraryPage::Games, self.ui_text("Jogos", "Games", "Juegos")),
+                tab(
+                    LibraryPage::Recent,
+                    self.ui_text("Recentes", "Recent", "Recientes"),
+                ),
+                tab(LibraryPage::Homebrew, "Homebrew"),
+            ],
+            search_label: if self.search_query.is_empty() {
+                self.ui_text("Buscar jogo", "Search games", "Buscar juegos")
+                    .to_string()
+            } else {
+                self.search_query.clone()
+            },
+            search_focused: self.search_focused,
+            search_has_text: !self.search_query.is_empty(),
+            filter_label: sentence_case(self.format_filter.label()),
+            view_label: if grid_mode {
+                self.ui_text("Grade", "Grid", "Cuadrícula")
+            } else {
+                self.ui_text("Lista", "List", "Lista")
+            }
+            .to_string(),
+            sort_label: if self.sort_descending {
+                "Z–A"
+            } else {
+                "A–Z"
+            }
+            .to_string(),
+            grid_mode,
+            items,
+            first_index,
+            selected: selected_slot,
+            empty,
+            detail,
+            detail_placeholder: self
+                .ui_text("Selecione um jogo", "Select a game", "Selecciona un juego")
+                .to_string(),
+            rail: cui::RailState {
+                active: Some(Self::console_navigation_slot_for_page(self.page)),
+                focused: (self.home_focus == HomeFocus::Navigation)
+                    .then_some(self.home_navigation_selected),
+            },
+            hints,
+            focused_hint: (self.home_focus == HomeFocus::Actions)
+                .then_some(self.home_action_selected.min(3)),
+            input: self.input_method,
+            status: &status,
+            message: self.status.as_deref(),
+            show_status_bar: self.ui_preferences.status_bar_visible,
+            show_hints: self.ui_preferences.hints_visible,
+        };
+        let mut canvas = cui::Canvas::new(frame, width as usize, height as usize, scale);
+        canvas.accent = self.ui_preferences.accent.rgb();
+        cui::render_collection_on_background(&mut canvas, &view);
     }
 
     fn render_console_settings(
@@ -9954,7 +9678,6 @@ impl Library {
                         );
                     }
                 }
-
             }
         } else {
             let page_title = match self.page {
@@ -10986,6 +10709,18 @@ fn cover_palette(title: &str) -> (u32, u32, u32) {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// "TODOS" -> "Todos", but keeps file-format names such as ".CIA" intact.
+fn sentence_case(label: &str) -> String {
+    if label.starts_with('.') || label.chars().any(|c| c.is_ascii_digit()) {
+        return label.to_string();
+    }
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
+        None => String::new(),
+    }
+}
+
 fn render_cover_art(
     frame: &mut [u8],
     width: u32,
@@ -13936,6 +13671,61 @@ mod tests {
     }
 
     #[test]
+    fn motion_speed_persists_cycles_and_scales_the_shelf_easing() {
+        let dir = std::env::temp_dir().join(format!("aceris-motion-speed-{}", std::process::id()));
+        let settings = dir.join(".aceris");
+        fs::create_dir_all(&settings).unwrap();
+        let mut library = Library::from_scan_settings(&settings, &dir);
+        assert_eq!(library.ui_preferences.motion_speed, MotionSpeed::Normal);
+        library.cycle_ui_motion_speed();
+        assert_eq!(library.ui_preferences.motion_speed, MotionSpeed::Quick);
+        library.cycle_ui_motion_speed();
+        assert_eq!(library.ui_preferences.motion_speed, MotionSpeed::Relaxed);
+        let reloaded = load_ui_preferences(&settings);
+        assert_eq!(reloaded.motion_speed, MotionSpeed::Relaxed);
+        assert!(MotionSpeed::Quick.rate_scale() > MotionSpeed::Normal.rate_scale());
+        assert!(MotionSpeed::Normal.rate_scale() > MotionSpeed::Relaxed.rate_scale());
+        // Files written before the option existed still load with the default.
+        fs::write(
+            settings.join(UI_PREFERENCES_FILE),
+            "ACERIS_UI_PREFERENCES_V1\nlanguage=pt-BR\ntheme=aceris\nmotion=true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            load_ui_preferences(&settings).motion_speed,
+            MotionSpeed::Normal
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn shoulder_buttons_switch_sections_on_settings_and_collections() {
+        use crate::launcher_nav::{NAV_SECTION_NEXT, NAV_SECTION_PREV};
+        let dir = std::env::temp_dir().join(format!("aceris-shoulder-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut library = Library::new(Vec::new(), dir.display().to_string());
+        library.select_page(LibraryPage::Games);
+        library.apply_navigation(NAV_SECTION_NEXT, 1000, 600);
+        assert_eq!(library.page(), LibraryPage::Recent);
+        library.apply_navigation(NAV_SECTION_NEXT, 1000, 600);
+        assert_eq!(library.page(), LibraryPage::Homebrew);
+        library.apply_navigation(NAV_SECTION_NEXT, 1000, 600);
+        assert_eq!(
+            library.page(),
+            LibraryPage::Homebrew,
+            "stops at the last tab"
+        );
+        library.apply_navigation(NAV_SECTION_PREV, 1000, 600);
+        assert_eq!(library.page(), LibraryPage::Recent);
+        library.select_page(LibraryPage::Settings);
+        library.apply_navigation(NAV_SECTION_NEXT, 1000, 600);
+        assert_eq!(library.settings_section, SettingsSection::Performance);
+        library.apply_navigation(NAV_SECTION_PREV, 1000, 600);
+        assert_eq!(library.settings_section, SettingsSection::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn home_shelf_glides_between_frames_and_settles_on_the_target() {
         let dir = std::env::temp_dir().join(format!("aceris-shelf-glide-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -14073,15 +13863,15 @@ mod tests {
         assert_eq!(library.view_mode, LibraryViewMode::List);
 
         // Return to the category list, enter Performance and activate the
-        // physical-controller deadzone option.
+        // headphone simulation option.
         assert!(library.return_settings_focus_to_tabs());
         library.move_selection_horizontal_responsive(1, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Performance);
         library.move_selection_responsive(1, 1000, 600);
         library.move_selection_responsive(1, 1000, 600);
-        let previous_deadzone = library.gamepad_deadzone_percent;
+        let previous_headphones = library.simulate_headphones_plugged;
         library.activate_settings_selection(1000, 600);
-        assert_ne!(library.gamepad_deadzone_percent, previous_deadzone);
+        assert_ne!(library.simulate_headphones_plugged, previous_headphones);
 
         // Controls settings expose the main toggle and three more options.
         assert!(library.return_settings_focus_to_tabs());
@@ -14098,6 +13888,14 @@ mod tests {
         let previous_size = library.virtual_controls_size_percent;
         library.activate_settings_selection(1000, 600);
         assert_ne!(library.virtual_controls_size_percent, previous_size);
+
+        // The analog dead zone lives with the controller options.
+        library.move_selection_responsive(1, 1000, 600);
+        library.move_selection_responsive(1, 1000, 600);
+        assert_eq!(library.settings_control_selected, 4);
+        let previous_deadzone = library.gamepad_deadzone_percent;
+        library.activate_settings_selection(1000, 600);
+        assert_ne!(library.gamepad_deadzone_percent, previous_deadzone);
 
         fs::remove_dir_all(&dir).unwrap();
         assert!(scan_games(&dir).is_empty());
@@ -14493,10 +14291,8 @@ mod tests {
 
     #[test]
     fn library_scan_reports_missing_roots_while_preserving_available_games() {
-        let dir = std::env::temp_dir().join(format!(
-            "aceris-lib-scan-report-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("aceris-lib-scan-report-{}", std::process::id()));
         let available = dir.join("available");
         let missing = dir.join("missing");
         fs::create_dir_all(&available).unwrap();

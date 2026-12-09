@@ -1929,8 +1929,6 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
                 0.6,
             );
         }
-
-
     }
     if let Some(message) = view.message {
         draw_toast(canvas, message);
@@ -2018,6 +2016,626 @@ fn draw_toast(canvas: &mut Canvas, message: &str) {
         1.0,
         &text,
     );
+}
+
+// ---------------------------------------------------------------------------
+// Collection pages (Games, Favorites, Recent, Homebrew)
+// ---------------------------------------------------------------------------
+
+/// One game in a collection page.
+pub struct CollectionItem<'a> {
+    pub title: &'a str,
+    pub extension: String,
+    pub icon: Option<CardImage<'a>>,
+    pub favorite: bool,
+    pub recent: bool,
+}
+
+/// Selected-title panel (the Steam-style details rail).
+pub struct CollectionDetail<'a> {
+    pub item: CollectionItem<'a>,
+    pub meta: String,
+    pub status: String,
+    pub play_label: String,
+    pub favorite_label: String,
+}
+
+/// Everything a collection page needs, prepared by the library.
+pub struct CollectionView<'a> {
+    pub title: String,
+    pub subtitle: String,
+    pub count_label: String,
+    /// Games / Recent / Homebrew tabs with the active one flagged.
+    pub tabs: Vec<(String, bool)>,
+    pub search_label: String,
+    pub search_focused: bool,
+    pub search_has_text: bool,
+    pub filter_label: String,
+    pub view_label: String,
+    pub sort_label: String,
+    pub grid_mode: bool,
+    /// Visible window of items, starting at `first_index` in the full list.
+    pub items: Vec<CollectionItem<'a>>,
+    pub first_index: usize,
+    pub selected: Option<usize>,
+    pub empty: Option<(String, String, Option<String>)>,
+    pub detail: Option<CollectionDetail<'a>>,
+    pub detail_placeholder: String,
+    pub rail: RailState,
+    pub hints: Vec<Hint>,
+    pub focused_hint: Option<usize>,
+    pub input: InputMethod,
+    pub status: &'a SystemStatus,
+    pub message: Option<&'a str>,
+    pub show_status_bar: bool,
+    pub show_hints: bool,
+}
+
+/// Pill used by the toolbar: filled when active, ghost otherwise.
+fn draw_pill(canvas: &mut Canvas, x: f32, y: f32, w: f32, h: f32, active: bool, accent: bool) {
+    if accent {
+        canvas.shadow(x, y, w, h, h * 0.5, 10.0, 3.0, 0.45);
+        canvas.rect(x, y, w, h, h * 0.5, canvas.accent, 1.0);
+    } else if active {
+        canvas.rect(x, y, w, h, h * 0.5, brand::SURFACE_SELECTED, 0.95);
+        canvas.ring(x, y, w, h, h * 0.5, 1.0, brand::BORDER, 0.9);
+    } else {
+        canvas.rect(x, y, w, h, h * 0.5, brand::SURFACE_CARD, 0.72);
+        canvas.ring(x, y, w, h, h * 0.5, 1.0, brand::BORDER, 0.45);
+    }
+}
+
+fn draw_pill_label(canvas: &mut Canvas, x: f32, y: f32, w: f32, h: f32, label: &str, bold: bool) {
+    let size = 13.5;
+    let weight = if bold { Weight::Bold } else { Weight::Medium };
+    let label = super::text::ellipsize(label, size, ui_weight(weight), w - 18.0);
+    canvas.text_centered(
+        x + w * 0.5,
+        y + (h - size * 0.7) * 0.5,
+        size,
+        weight,
+        brand::TEXT,
+        1.0,
+        &label,
+    );
+}
+
+/// Action button of the details panel: an accent primary or a ghost secondary.
+#[allow(clippy::too_many_arguments)]
+fn draw_action_button(
+    canvas: &mut Canvas,
+    rect: (f32, f32, f32, f32),
+    label: &str,
+    badge: Option<&str>,
+    primary: bool,
+) {
+    let (x, y, w, h) = rect;
+    draw_pill(canvas, x, y, w, h, false, primary);
+    let size = 13.5;
+    let mut text_x = x + 18.0;
+    if let Some(badge) = badge {
+        let r = h * 0.5 - 4.0;
+        let (cx, cy) = (x + 10.0 + r, y + h * 0.5);
+        canvas.circle(cx, cy, r, brand::TEXT, if primary { 0.95 } else { 0.85 });
+        let key_size = if badge.chars().count() > 1 { 9.5 } else { 12.0 };
+        canvas.text_centered(
+            cx,
+            cy - key_size * 0.35,
+            key_size,
+            Weight::Bold,
+            brand::SURFACE_BASE,
+            1.0,
+            badge,
+        );
+        text_x = cx + r + 10.0;
+    }
+    let label = super::text::ellipsize(
+        label,
+        size,
+        ui_weight(Weight::Semibold),
+        x + w - 12.0 - text_x,
+    );
+    canvas.text(
+        text_x,
+        y + (h - size * 0.7) * 0.5,
+        size,
+        Weight::Semibold,
+        brand::TEXT,
+        1.0,
+        &label,
+    );
+}
+
+fn draw_collection_list_row(
+    canvas: &mut Canvas,
+    item: &CollectionItem,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    selected: bool,
+) {
+    if selected {
+        canvas.shadow(x, y, w, h, 12.0, 14.0, 4.0, 0.5);
+        canvas.rect(x, y, w, h, 12.0, brand::SURFACE_SELECTED, 0.98);
+        canvas.ring(x, y, w, h, 12.0, 2.0, canvas.accent, 1.0);
+    } else {
+        canvas.rect(x, y, w, h, 12.0, brand::SURFACE_CARD, 0.7);
+        canvas.ring(x, y, w, h, 12.0, 1.0, brand::BORDER, 0.35);
+    }
+    let art = h - 10.0;
+    draw_cover_art(
+        canvas,
+        item.title,
+        item.icon,
+        x + 6.0,
+        y + 5.0,
+        art,
+        art,
+        8.0,
+    );
+    let text_x = x + 6.0 + art + 14.0;
+    let title = super::text::ellipsize(
+        item.title,
+        15.5,
+        ui_weight(Weight::Semibold),
+        w - (text_x - x) - 110.0,
+    );
+    canvas.text(
+        text_x,
+        y + h * 0.5 - 11.0,
+        15.5,
+        Weight::Semibold,
+        brand::TEXT,
+        1.0,
+        &title,
+    );
+    let sub = if item.favorite {
+        format!(".{}  ·  ★", item.extension)
+    } else {
+        format!(".{}", item.extension)
+    };
+    canvas.text(
+        text_x,
+        y + h * 0.5 + 3.0,
+        11.5,
+        Weight::Regular,
+        brand::TEXT_MUTED,
+        1.0,
+        &sub,
+    );
+    let tag = item.extension.to_ascii_uppercase();
+    let tw = Canvas::measure(11.0, Weight::Semibold, &tag) + 18.0;
+    let tx = x + w - tw - 14.0;
+    canvas.rect(
+        tx,
+        y + h * 0.5 - 10.0,
+        tw,
+        20.0,
+        10.0,
+        brand::SURFACE_BASE,
+        0.5,
+    );
+    canvas.text_centered(
+        tx + tw * 0.5,
+        y + h * 0.5 - 4.0,
+        11.0,
+        Weight::Semibold,
+        brand::TEXT_MUTED,
+        1.0,
+        &tag,
+    );
+}
+
+pub fn render_collection_on_background(canvas: &mut Canvas, view: &CollectionView) {
+    use aceris_common::ui::library as geo;
+    let lh = canvas.logical_height();
+    let left = geometry::RAIL_WIDTH + 20.0;
+    draw_rail(canvas, view.rail);
+    if view.show_status_bar {
+        draw_status_bar(canvas, view.status, view.input);
+    }
+
+    // Header: large title, quiet subtitle, count chip on the right.
+    canvas.text(
+        left,
+        16.0,
+        30.0,
+        Weight::Bold,
+        brand::TEXT,
+        1.0,
+        &view.title,
+    );
+    canvas.text(
+        left + 1.0,
+        54.0,
+        13.0,
+        Weight::Regular,
+        brand::TEXT_MUTED,
+        1.0,
+        &view.subtitle,
+    );
+    let chip_w = Canvas::measure(12.0, Weight::Semibold, &view.count_label) + 24.0;
+    canvas.rect(
+        980.0 - chip_w - 48.0,
+        28.0,
+        chip_w,
+        24.0,
+        12.0,
+        brand::SURFACE_BASE,
+        0.45,
+    );
+    canvas.text_centered(
+        980.0 - chip_w * 0.5 - 48.0,
+        34.5,
+        12.0,
+        Weight::Semibold,
+        brand::TEXT_MUTED,
+        1.0,
+        &view.count_label,
+    );
+
+    // Toolbar (geometry matches the hit-testing in `click_console_collection`).
+    let tab_boxes = [(96.0, 86.0), (188.0, 100.0), (296.0, 112.0)];
+    for ((label, active), (x, w)) in view.tabs.iter().zip(tab_boxes) {
+        draw_pill(canvas, x, 78.0, w, 34.0, false, *active);
+        draw_pill_label(canvas, x, 78.0, w, 34.0, label, *active);
+    }
+    // Search field with a magnifier and a clear button.
+    let (sx, sw) = (420.0, 196.0);
+    canvas.rect(
+        sx,
+        78.0,
+        sw,
+        34.0,
+        17.0,
+        brand::SURFACE_RAISED,
+        if view.search_focused { 1.0 } else { 0.8 },
+    );
+    canvas.ring(
+        sx,
+        78.0,
+        sw,
+        34.0,
+        17.0,
+        if view.search_focused { 2.0 } else { 1.0 },
+        if view.search_focused {
+            canvas.accent
+        } else {
+            brand::BORDER
+        },
+        if view.search_focused { 1.0 } else { 0.5 },
+    );
+    draw_icon(
+        canvas,
+        Icon::Search,
+        sx + 20.0,
+        95.0,
+        16.0,
+        brand::TEXT_MUTED,
+        1.0,
+    );
+    let label = super::text::ellipsize(
+        &view.search_label,
+        13.5,
+        ui_weight(Weight::Regular),
+        sw - 52.0,
+    );
+    canvas.text(
+        sx + 36.0,
+        88.0,
+        13.5,
+        Weight::Regular,
+        if view.search_focused || view.search_has_text {
+            brand::TEXT
+        } else {
+            brand::TEXT_MUTED
+        },
+        1.0,
+        &label,
+    );
+    canvas.circle(633.0, 95.0, 12.0, brand::SURFACE_CARD, 0.8);
+    canvas.polyline(&[(628.5, 90.5), (637.5, 99.5)], 1.6, brand::TEXT_MUTED, 1.0);
+    canvas.polyline(&[(637.5, 90.5), (628.5, 99.5)], 1.6, brand::TEXT_MUTED, 1.0);
+    for (x, w, text, active) in [
+        (654.0, 112.0, view.filter_label.as_str(), false),
+        (768.0, 96.0, view.view_label.as_str(), view.grid_mode),
+        (870.0, 110.0, view.sort_label.as_str(), false),
+    ] {
+        draw_pill(canvas, x, 78.0, w, 34.0, active, false);
+        draw_pill_label(canvas, x, 78.0, w, 34.0, text, false);
+    }
+
+    let content_height = geo::details_panel_height(lh);
+
+    // Items or empty state.
+    if let Some((title, subtitle, action)) = &view.empty {
+        let (px, py, pw) = (96.0, 142.0, 550.0);
+        canvas.rect(px, py, pw, content_height, 18.0, brand::SURFACE_PANEL, 0.78);
+        canvas.ring(px, py, pw, content_height, 18.0, 1.0, brand::BORDER, 0.55);
+        let (cx, cy) = (px + pw * 0.5, py + content_height * 0.5 - 38.0);
+        canvas.circle(cx, cy, 36.0, brand::SURFACE_BASE, 0.55);
+        canvas.arc(cx, cy, 36.0, 0.0, 360.0, 1.6, canvas.accent, 0.8);
+        draw_icon(canvas, Icon::Folder, cx, cy, 34.0, brand::TEXT, 0.95);
+        canvas.text_centered(cx, cy + 52.0, 21.0, Weight::Bold, brand::TEXT, 1.0, title);
+        let sub = super::text::ellipsize(subtitle, 14.0, ui_weight(Weight::Regular), pw - 48.0);
+        canvas.text_centered(
+            cx,
+            cy + 82.0,
+            14.0,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            1.0,
+            &sub,
+        );
+        if let Some(action) = action {
+            let bw = (Canvas::measure(13.5, Weight::Semibold, action) + 78.0).max(168.0);
+            let badge = match view.input {
+                InputMethod::Gamepad => Some(HintAction::Confirm.gamepad_label()),
+                InputMethod::Keyboard => Some(HintAction::Confirm.keyboard_label()),
+                _ => None,
+            };
+            draw_action_button(
+                canvas,
+                (cx - bw * 0.5, cy + 112.0, bw, 34.0),
+                action,
+                badge,
+                true,
+            );
+        }
+    } else if view.grid_mode {
+        // Unselected tiles first so the focused one is drawn on top.
+        let draw_tile = |canvas: &mut Canvas, slot: usize, item: &CollectionItem, focused: bool| {
+            let column = slot % geo::GRID_COLUMNS;
+            let row = slot / geo::GRID_COLUMNS;
+            let x = geo::GRID_ORIGIN_X + column as f32 * geo::GRID_STEP_X;
+            let y = geo::GRID_TOP + row as f32 * geo::GRID_STEP_Y;
+            let content = CardContent::Game {
+                title: item.title,
+                extension: item.extension.clone(),
+                icon: item.icon,
+                favorite: item.favorite,
+            };
+            if focused {
+                let grow = 5.0;
+                let (fx, fy, fw, fh) = (
+                    x - grow,
+                    y - grow,
+                    geo::GRID_CARD_WIDTH + grow * 2.0,
+                    geo::GRID_CARD_HEIGHT + grow * 2.0,
+                );
+                draw_card(canvas, &content, fx, fy, fw, fh, true);
+                canvas.ring(
+                    fx - 2.0,
+                    fy - 2.0,
+                    fw + 4.0,
+                    fh + 4.0,
+                    11.0,
+                    3.0,
+                    canvas.accent,
+                    1.0,
+                );
+            } else {
+                draw_card(
+                    canvas,
+                    &content,
+                    x,
+                    y,
+                    geo::GRID_CARD_WIDTH,
+                    geo::GRID_CARD_HEIGHT,
+                    false,
+                );
+            }
+        };
+        for (slot, item) in view.items.iter().enumerate() {
+            if view.selected != Some(slot) {
+                draw_tile(canvas, slot, item, false);
+            }
+        }
+        if let Some(slot) = view.selected {
+            if let Some(item) = view.items.get(slot) {
+                draw_tile(canvas, slot, item, true);
+            }
+        }
+    } else {
+        for (slot, item) in view.items.iter().enumerate() {
+            let y = geo::GRID_TOP - 3.0 + slot as f32 * 54.0;
+            draw_collection_list_row(
+                canvas,
+                item,
+                96.0,
+                y,
+                550.0,
+                48.0,
+                view.selected == Some(slot),
+            );
+        }
+    }
+
+    // Details rail.
+    let panel_h = geo::details_panel_height(lh);
+    let (dx, dy, dw) = (
+        geo::DETAILS_PANEL_X,
+        geo::DETAILS_PANEL_TOP,
+        geo::DETAILS_PANEL_WIDTH,
+    );
+    canvas.shadow(dx, dy, dw, panel_h, 18.0, 22.0, 8.0, 0.5);
+    canvas.rect(dx, dy, dw, panel_h, 18.0, brand::SURFACE_PANEL, 0.9);
+    canvas.ring(dx, dy, dw, panel_h, 18.0, 1.0, brand::BORDER, 0.6);
+    if let Some(detail) = &view.detail {
+        let art = geo::details_art_size(lh);
+        let art_x = geo::DETAILS_CENTER_X - art * 0.5;
+        let art_y = geo::details_art_top(lh);
+        canvas.shadow(art_x, art_y, art, art, 14.0, 18.0, 6.0, 0.6);
+        draw_cover_art(
+            canvas,
+            detail.item.title,
+            detail.item.icon,
+            art_x,
+            art_y,
+            art,
+            art,
+            14.0,
+        );
+        let title =
+            super::text::ellipsize(detail.item.title, 19.0, ui_weight(Weight::Bold), dw - 40.0);
+        canvas.text_centered(
+            geo::DETAILS_CENTER_X,
+            geo::details_title_y(lh) - 8.0,
+            19.0,
+            Weight::Bold,
+            brand::TEXT,
+            1.0,
+            &title,
+        );
+        canvas.text_centered(
+            geo::DETAILS_CENTER_X,
+            geo::details_metadata_y(lh) - 2.0,
+            12.5,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            1.0,
+            &detail.meta,
+        );
+        let status_color = if detail.item.favorite {
+            brand::ACCENT_RED_LIGHT
+        } else {
+            brand::TEXT_MUTED
+        };
+        let sw = Canvas::measure(11.5, Weight::Semibold, &detail.status) + 22.0;
+        let sy = geo::details_metadata_y(lh) + 20.0;
+        canvas.rect(
+            geo::DETAILS_CENTER_X - sw * 0.5,
+            sy,
+            sw,
+            22.0,
+            11.0,
+            brand::SURFACE_BASE,
+            0.45,
+        );
+        canvas.text_centered(
+            geo::DETAILS_CENTER_X,
+            sy + 5.5,
+            11.5,
+            Weight::Semibold,
+            status_color,
+            1.0,
+            &detail.status,
+        );
+        if lh >= 520.0 {
+            canvas.rect(
+                dx + 24.0,
+                dy + 232.0,
+                dw - 48.0,
+                1.0,
+                0.0,
+                brand::BORDER,
+                0.6,
+            );
+            let (play_badge, fav_badge) = match view.input {
+                InputMethod::Gamepad => (
+                    Some(HintAction::Confirm.gamepad_label()),
+                    Some(HintAction::Favorite.gamepad_label()),
+                ),
+                InputMethod::Keyboard => (
+                    Some(HintAction::Confirm.keyboard_label()),
+                    Some(HintAction::Favorite.keyboard_label()),
+                ),
+                _ => (None, None),
+            };
+            let bx = geo::DETAILS_HINT_HIT_LEFT;
+            let bw = geo::DETAILS_HINT_HIT_RIGHT - geo::DETAILS_HINT_HIT_LEFT;
+            let play_top = geo::DETAILS_PLAY_HINT_TOP - geo::DETAILS_HINT_HIT_INSET;
+            let fav_top = geo::DETAILS_FAVORITE_HINT_TOP - geo::DETAILS_HINT_HIT_INSET;
+            draw_action_button(
+                canvas,
+                (bx, play_top, bw, 28.0),
+                &detail.play_label,
+                play_badge,
+                true,
+            );
+            draw_action_button(
+                canvas,
+                (bx, fav_top, bw, 28.0),
+                &detail.favorite_label,
+                fav_badge,
+                false,
+            );
+        }
+    } else {
+        let (cx, cy) = (geo::DETAILS_CENTER_X, dy + panel_h * 0.4);
+        canvas.circle(cx, cy, 34.0, brand::SURFACE_BASE, 0.5);
+        draw_icon(canvas, Icon::Games, cx, cy, 30.0, brand::TEXT_MUTED, 0.9);
+        canvas.text_centered(
+            cx,
+            cy + 52.0,
+            13.5,
+            Weight::Medium,
+            brand::TEXT_MUTED,
+            1.0,
+            &view.detail_placeholder,
+        );
+    }
+
+    if let Some(message) = view.message {
+        draw_toast(canvas, message);
+    }
+    if view.show_hints {
+        draw_hints(canvas, &view.hints, view.input, view.focused_hint);
+    }
+}
+
+/// Cover artwork without the title scrim (details panel and list rows).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_cover_art(
+    canvas: &mut Canvas,
+    title: &str,
+    icon: Option<CardImage<'_>>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+) {
+    canvas.set_clip(Some((x, y, w, h)));
+    match icon {
+        Some(icon) => canvas.image(&icon, x, y, w, h, radius, 1.0),
+        None => {
+            let (light, dark) = title_palette(title);
+            canvas.rect_vgradient(x, y, w, h, radius, light, dark, 1.0);
+            let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+            canvas.circle_rgb(
+                x + w * 0.85,
+                y + h * 0.1,
+                w * 0.45,
+                mix(light, [255.0; 3], 0.12),
+                0.35,
+            );
+            canvas.circle_rgb(x + w * 0.12, y + h * 0.9, w * 0.32, dark, 0.35);
+            canvas.circle(cx, cy, w * 0.30, brand::SURFACE_SHADOW, 0.25);
+            canvas.arc(
+                cx,
+                cy,
+                w * 0.30,
+                0.0,
+                360.0,
+                (w * 0.02).max(1.2),
+                brand::TEXT,
+                0.55,
+            );
+            let size = w * 0.40;
+            canvas.text_centered(
+                cx,
+                cy - size * 0.35,
+                size,
+                Weight::Bold,
+                brand::TEXT,
+                0.95,
+                &initial(title),
+            );
+        }
+    }
+    canvas.set_clip(None);
 }
 
 // ---------------------------------------------------------------------------

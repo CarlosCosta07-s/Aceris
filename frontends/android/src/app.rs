@@ -62,6 +62,8 @@ fn launcher_key_bit(pad_bit: u32, library: bool) -> Option<u8> {
         pad::RIGHT => Some(NAV_RIGHT),
         pad::A | pad::START if library => Some(NAV_CONFIRM),
         pad::B if library => Some(NAV_CANCEL),
+        pad::L if library => Some(launcher_nav::NAV_SECTION_PREV),
+        pad::R if library => Some(launcher_nav::NAV_SECTION_NEXT),
         _ => None,
     }
 }

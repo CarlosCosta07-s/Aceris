@@ -417,6 +417,14 @@ fn library_navigation_mask(mut is_pressed: impl FnMut(Button) -> bool) -> u8 {
         (Button::South, LIBRARY_NAV_CONFIRM),
         (Button::Start, LIBRARY_NAV_CONFIRM),
         (Button::East, LIBRARY_NAV_CANCEL),
+        (
+            Button::LeftTrigger,
+            aceris_core::launcher_nav::NAV_SECTION_PREV,
+        ),
+        (
+            Button::RightTrigger,
+            aceris_core::launcher_nav::NAV_SECTION_NEXT,
+        ),
     ];
     controls
         .into_iter()

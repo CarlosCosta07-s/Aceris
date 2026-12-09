@@ -75,6 +75,17 @@ fn main() {
     let _ = lib.render_responsive(1280, 720);
     std::thread::sleep(std::time::Duration::from_millis(45));
     save(&dir, "home_glide_mid.png", 1280, 720, &lib.render_responsive(1280, 720));
+    lib.set_input_method(console_ui::InputMethod::Gamepad);
+    for (name, page) in [
+        ("games", library::LibraryPage::Games),
+        ("favorites", library::LibraryPage::Favorites),
+        ("recent", library::LibraryPage::Recent),
+        ("homebrew", library::LibraryPage::Homebrew),
+    ] {
+        lib.select_page(page);
+        save(&dir, &format!("page_{name}.png"), 1280, 720, &lib.render_responsive(1280, 720));
+    }
+    lib.select_page(library::LibraryPage::Home);
     lib.set_input_method(console_ui::InputMethod::Keyboard);
     lib.select_page(library::LibraryPage::Settings);
     save(
