@@ -1478,7 +1478,13 @@ mod tests {
 
         assert!(!source.gain_ramp_active.iter().any(|active| *active));
         assert_eq!(source.gain_ramp_start, source.gain);
-        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
+        assert!(
+            buses
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|sample| *sample == 0.0)
+        );
     }
 
     #[test]
