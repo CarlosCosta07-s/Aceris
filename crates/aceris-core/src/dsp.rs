@@ -1166,7 +1166,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         let progress = sample as f32 * ramp_scale;
         for (bus, frame) in out.iter_mut().enumerate() {
             let mut gain = source.gain[bus];
-            if source.gain_ramp_active[bus] {
+            if source.gain_ramp_active[bus] && sample + 1 != SAMPLES_PER_FRAME {
                 for channel in 0..4 {
                     let start = source.gain_ramp_start[bus][channel];
                     gain[channel] += (start - gain[channel]) * (1.0 - progress);
@@ -1398,13 +1398,17 @@ mod tests {
 
     /// Configures voice `index` in `region` to play one embedded PCM16 mono buffer.
     fn start_pcm16_voice(
-        dsp: &Dsp,
+        dsp: &mut Dsp,
         region: usize,
         index: usize,
         address: u32,
         length: u32,
         gain: f32,
     ) {
+        let source = &mut dsp.sources[index];
+        source.gain[0] = [gain, gain, 0.0, 0.0];
+        reset_gain_ramps(source);
+
         let base = OFF_SOURCE_CONFIGURATIONS + index * SOURCE_CONFIG_SIZE;
         let dirty: u32 = (1 << 0) | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 30);
         put_u32(dsp, region, base, dirty);
@@ -1418,7 +1422,7 @@ mod tests {
         put_u16(dsp, region, base + 0xBE, 7);
     }
 
-    fn flat_voice(dsp: &Dsp, region: usize, address: u32, extra_dirty: u32) -> usize {
+    fn flat_voice(dsp: &mut Dsp, region: usize, address: u32, extra_dirty: u32) -> usize {
         start_pcm16_voice(dsp, region, 0, address, 160, 1.0);
         let base = OFF_SOURCE_CONFIGURATIONS;
         put_u32(
@@ -1514,7 +1518,7 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(3210));
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
         // The input bank's final-sample buffer is not owned by the DSP.
         put(&dsp, 0, OFF_FINAL_SAMPLES, &[0x34, 0x12]);
 
@@ -1529,9 +1533,10 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(1000));
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        let base = flat_voice(&dsp, 0, address, 0);
+        let base = flat_voice(&mut dsp, 0, address, 0);
         // Left rear gain 0.5 adds to the left output; right channels are 1.0.
         put_f32(&dsp, 0, base + 0x0C, 0.5);
+        dsp.sources[0].gain[0][2] = 0.5;
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
         assert_eq!((out[0], out[1]), (1500, 1000));
@@ -1569,12 +1574,14 @@ mod tests {
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, (1 << 8) | (1 << 24));
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
         put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x28, 1);
-        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
         // Keep the main bus silent and route the voice to AUX 0.
         put_f32(&dsp, 0, voice + 0x04, 0.0);
         put_f32(&dsp, 0, voice + 0x08, 0.0);
         put_f32(&dsp, 0, voice + 0x14, 1.0);
         put_f32(&dsp, 0, voice + 0x18, 1.0);
+        dsp.sources[0].gain[0] = [0.0; 4];
+        dsp.sources[0].gain[1] = [1.0; 4];
         put_u32(
             &dsp,
             0,
@@ -1603,7 +1610,7 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(1000));
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        let base = flat_voice(&dsp, 0, address, 1 << 26);
+        let base = flat_voice(&mut dsp, 0, address, 1 << 26);
         put_f32(&dsp, 0, base + 0x14, 1.0);
         put_f32(&dsp, 0, base + 0x18, 1.0);
         dsp.mix_frame(&physical);
@@ -1612,7 +1619,7 @@ mod tests {
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
-        flat_voice(&dsp, 0, address, 1 << 26);
+        flat_voice(&mut dsp, 0, address, 1 << 26);
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x14, 1.0);
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x18, 1.0);
         dsp.mix_frame(&physical);
@@ -1626,7 +1633,7 @@ mod tests {
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 26);
         put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x16, 0);
-        flat_voice(&dsp, 0, address, 0);
+        flat_voice(&mut dsp, 0, address, 0);
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
         // (1000 + 1000) / 2 on both channels.
@@ -1638,7 +1645,7 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(1000));
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        let base = flat_voice(&dsp, 0, address, (1 << 22) | (1 << 23));
+        let base = flat_voice(&mut dsp, 0, address, (1 << 22) | (1 << 23));
         put_u16(&dsp, 0, base + 0x3A, 1);
         put_u16(&dsp, 0, base + 0x3C, 1 << 14); // b0 = 0.5
         put_u16(&dsp, 0, base + 0x3E, 0); // a1 = 0
@@ -1751,7 +1758,7 @@ mod tests {
         let samples: Vec<u8> = (0..200i16).flat_map(|i| (i * 100).to_le_bytes()).collect();
         let (physical, address) = physical_with(&samples);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 5);
-        start_pcm16_voice(&dsp, 0, 3, address, 200, 0.5);
+        start_pcm16_voice(&mut dsp, 0, 3, address, 200, 0.5);
         let region = dsp.mix_frame(&physical);
         assert_eq!(region, 1);
         let mix = final_samples(&dsp, 1);
@@ -1814,6 +1821,8 @@ mod tests {
         let (physical, address) = physical_with(&data);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
         let base = OFF_SOURCE_CONFIGURATIONS;
+        dsp.sources[0].gain[0] = [1.0, 1.0, 0.0, 0.0];
+        reset_gain_ramps(&mut dsp.sources[0]);
         let dirty: u32 = (1 << 0) | (1 << 1) | (1 << 16) | (1 << 18) | (1 << 25) | (1 << 30);
         put_u32(&dsp, 0, base, dirty);
         put_f32(&dsp, 0, base + 0x04, 1.0);
@@ -1841,6 +1850,8 @@ mod tests {
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
         // Coefficients: c0 = 0, c1 = 0 (pure scaled nibbles).
         let base = OFF_SOURCE_CONFIGURATIONS;
+        dsp.sources[0].gain[0] = [1.0, 1.0, 0.0, 0.0];
+        reset_gain_ramps(&mut dsp.sources[0]);
         let dirty: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 16) | (1 << 25) | (1 << 30);
         put_u32(&dsp, 0, base, dirty);
         put_f32(&dsp, 0, base + 0x04, 1.0);
@@ -1864,7 +1875,7 @@ mod tests {
         let samples: Vec<u8> = (0..50i16).flat_map(|i| (i + 1).to_le_bytes()).collect();
         let (physical, address) = physical_with(&samples);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        start_pcm16_voice(&dsp, 0, 0, address, 50, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 50, 1.0);
         // Looping flag lives in flags2 bit 1 of the embedded buffer.
         put_u16(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0xBC, 2);
         dsp.mix_frame(&physical);
@@ -1883,15 +1894,15 @@ mod tests {
             .collect();
         let (physical, address) = physical_with(&samples);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
-        start_pcm16_voice(&dsp, 0, 1, address, 160, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 1, address, 160, 1.0);
         dsp.mix_frame(&physical);
         assert_eq!(final_samples(&dsp, 1)[0], 32767, "60000 clips");
         // Halve the master volume next frame.
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 16);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 4, 0.5);
-        start_pcm16_voice(&dsp, 0, 0, address, 160, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
         dsp.mix_frame(&physical);
         assert_eq!(final_samples(&dsp, 1)[0], 15000);
     }
@@ -1902,7 +1913,7 @@ mod tests {
         let samples: Vec<u8> = vec![0x10; 2000];
         let (physical, address) = physical_with(&samples);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
-        start_pcm16_voice(&dsp, 0, 0, address, 1000, 1.0);
+        start_pcm16_voice(&mut dsp, 0, 0, address, 1000, 1.0);
         dsp.mix_frame(&physical);
         assert_eq!(get(&dsp, 1, OFF_SOURCE_STATUSES, 1)[0], 1);
         put_u32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 1 << 29);
