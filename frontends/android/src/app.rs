@@ -39,61 +39,42 @@ use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
 };
+use aceris_core::launcher_nav::{
+    self, LauncherNavigator, NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_UP,
+    NavigationOutcome,
+};
 use aceris_core::{System, loaded_image::LoadedImageIdentity};
 
-const GAMEPAD_HOME_NAV_UP: u8 = 1 << 0;
-const GAMEPAD_HOME_NAV_DOWN: u8 = 1 << 1;
-const GAMEPAD_HOME_NAV_LEFT: u8 = 1 << 2;
-const GAMEPAD_HOME_NAV_RIGHT: u8 = 1 << 3;
 const MAX_FOLDER_PICKER_DIRECTORIES: usize = 1024;
 const MAX_FOLDER_PICKER_ENTRIES: usize = 8192;
 
 /// Minimum finger travel, expressed in surface pixels, before a tap becomes a drag.
 /// The logical launcher width is 400 units in portrait and 1000 in landscape.
+/// Width in surface pixels of one shelf card step, so a finger drag moves the
+/// shelf exactly as far as the finger travels.
+/// Launcher navigation bit for a guest-order pad button. Confirm and cancel
+/// only apply to the library; the folder picker keeps its own button actions.
+fn launcher_key_bit(pad_bit: u32, library: bool) -> Option<u8> {
+    match pad_bit {
+        pad::UP => Some(NAV_UP),
+        pad::DOWN => Some(NAV_DOWN),
+        pad::LEFT => Some(NAV_LEFT),
+        pad::RIGHT => Some(NAV_RIGHT),
+        pad::A | pad::START if library => Some(NAV_CONFIRM),
+        pad::B if library => Some(NAV_CANCEL),
+        _ => None,
+    }
+}
+
+fn shelf_card_pixels(width: u32) -> f32 {
+    (width as f32 / 1000.0 * aceris_core::video::console_ui::geometry::CARD_STEP).max(1.0)
+}
+
 fn touch_drag_slop(width: u32, height: u32) -> i32 {
     let logical_width = if height >= width { 400.0 } else { 1000.0 };
     (width as f32 / logical_width * 8.0).round().max(12.0) as i32
 }
 
-/// Converts a physical stick position to one console-style navigation direction.
-fn gamepad_home_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
-    const THRESHOLD: f32 = 0.60;
-
-    let horizontal = if horizontal.is_finite() {
-        horizontal.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let vertical = if vertical.is_finite() {
-        vertical.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let horizontal_magnitude = horizontal.abs();
-    let vertical_magnitude = vertical.abs();
-
-    if horizontal_magnitude < THRESHOLD && vertical_magnitude < THRESHOLD {
-        return 0;
-    }
-
-    if horizontal_magnitude > vertical_magnitude {
-        if horizontal < 0.0 {
-            GAMEPAD_HOME_NAV_LEFT
-        } else {
-            GAMEPAD_HOME_NAV_RIGHT
-        }
-    } else if vertical_magnitude >= THRESHOLD {
-        if vertical > 0.0 {
-            GAMEPAD_HOME_NAV_UP
-        } else {
-            GAMEPAD_HOME_NAV_DOWN
-        }
-    } else if horizontal < 0.0 {
-        GAMEPAD_HOME_NAV_LEFT
-    } else {
-        GAMEPAD_HOME_NAV_RIGHT
-    }
-}
 
 /// Which part of the application is on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1577,9 +1558,12 @@ pub struct App {
     /// L2/R2 state derived from Android's analog trigger axes.
     gamepad_trigger_axis_mask: u16,
     /// Last analog direction used for edge-triggered Home navigation.
-    gamepad_home_navigation: u8,
+    /// Held launcher direction from a physical stick.
+    nav_stick: u8,
+    /// Held launcher buttons from D-pad/confirm/cancel key events.
+    nav_keys: u8,
+    launcher_nav: LauncherNavigator,
     /// Next repeat deadline for held folder-picker analog navigation.
-    folder_picker_navigation_repeat_at: Option<Instant>,
     /// Effective global/per-title physical gamepad mapping.
     gamepad_mapping: GamepadMapping,
     /// Effective global/per-title analog-stick settings.
@@ -1712,8 +1696,9 @@ impl App {
             gamepad_button_mask: 0,
             profiled_gamepad_button_mask: 0,
             gamepad_trigger_axis_mask: 0,
-            gamepad_home_navigation: 0,
-            folder_picker_navigation_repeat_at: None,
+            nav_stick: 0,
+            nav_keys: 0,
+            launcher_nav: LauncherNavigator::default(),
             gamepad_mapping: GamepadMapping::default(),
             gamepad_axis_settings,
             library_tap: None,
@@ -2134,8 +2119,7 @@ impl App {
         self.gamepad_button_mask = 0;
         self.profiled_gamepad_button_mask = 0;
         self.gamepad_trigger_axis_mask = 0;
-        self.gamepad_home_navigation = 0;
-        self.folder_picker_navigation_repeat_at = None;
+        self.reset_navigation();
         if let Some(system) = self.system.as_mut() {
             system.input_mut().set_circle_pad(0, 0);
         }
@@ -2148,12 +2132,53 @@ impl App {
         self.gamepad_button_mask = 0;
         self.profiled_gamepad_button_mask = 0;
         self.gamepad_trigger_axis_mask = 0;
-        self.gamepad_home_navigation = 0;
-        self.folder_picker_navigation_repeat_at = None;
+        self.nav_stick = 0;
         if let Some(system) = self.system.as_mut() {
             system.input_mut().set_circle_pad(0, 0);
         }
         self.apply_game_input();
+    }
+
+    fn reset_navigation(&mut self) {
+        self.nav_stick = 0;
+        self.nav_keys = 0;
+        self.launcher_nav.reset();
+    }
+
+    /// Runs held stick/D-pad state through the shared launcher navigator and
+    /// applies any due presses or repeats. Called on every key event, stick
+    /// event and 60 Hz tick so held directions repeat like on desktop.
+    fn pump_launcher_navigation(&mut self) {
+        if !matches!(self.screen, Screen::Library | Screen::FolderPicker) {
+            self.reset_navigation();
+            return;
+        }
+        let due = self.launcher_nav.update(self.nav_keys | self.nav_stick);
+        if due == 0 {
+            return;
+        }
+        match self.screen {
+            Screen::Library => {
+                if self.library.apply_navigation(due, self.width, self.height)
+                    == NavigationOutcome::Launch
+                {
+                    self.launch_selected();
+                }
+                self.service_library_picker_requests();
+            }
+            Screen::FolderPicker => {
+                if due & NAV_UP != 0 {
+                    self.move_folder_picker_selection(-1);
+                } else if due & NAV_DOWN != 0 {
+                    self.move_folder_picker_selection(1);
+                } else if due & NAV_LEFT != 0 {
+                    self.go_folder_picker_parent();
+                } else if due & NAV_RIGHT != 0 {
+                    self.enter_folder_picker_selection();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Applies the primary physical gamepad stick to the emulated Circle Pad.
@@ -2181,83 +2206,19 @@ impl App {
         axis_settings: GamepadAxisSettings,
     ) -> bool {
         if self.gamepad_mapping_editor || self.controls_editor {
-            self.gamepad_home_navigation = 0;
+            self.nav_stick = 0;
             return false;
         }
 
-        if matches!(self.screen, Screen::FolderPicker) {
-            let navigation = gamepad_home_navigation_mask(x, -y);
-            let newly_pressed = navigation & !self.gamepad_home_navigation;
-            self.gamepad_home_navigation = navigation;
-            let now = Instant::now();
-            let should_move = if navigation == 0 {
-                self.folder_picker_navigation_repeat_at = None;
-                false
-            } else if newly_pressed != 0 {
-                self.folder_picker_navigation_repeat_at =
-                    Some(now + std::time::Duration::from_millis(300));
-                true
-            } else if self
-                .folder_picker_navigation_repeat_at
-                .is_some_and(|deadline| now >= deadline)
-            {
-                self.folder_picker_navigation_repeat_at =
-                    Some(now + std::time::Duration::from_millis(95));
-                true
-            } else {
-                false
-            };
-            if should_move {
-                if navigation & GAMEPAD_HOME_NAV_UP != 0 {
-                    self.move_folder_picker_selection(-1);
-                } else if navigation & GAMEPAD_HOME_NAV_DOWN != 0 {
-                    self.move_folder_picker_selection(1);
-                } else if navigation & GAMEPAD_HOME_NAV_LEFT != 0 {
-                    self.go_folder_picker_parent();
-                } else if navigation & GAMEPAD_HOME_NAV_RIGHT != 0 {
-                    self.enter_folder_picker_selection();
-                }
-            }
+        if matches!(self.screen, Screen::FolderPicker | Screen::Library) {
+            // Launcher screens: the stick is a direction pad with the same
+            // threshold, repeat and dispatch as D-pad keys and desktop.
+            self.nav_stick = launcher_nav::stick_navigation_mask(x, -y);
+            self.pump_launcher_navigation();
             return true;
         }
 
-        if matches!(self.screen, Screen::Library)
-            && matches!(
-                self.library.page(),
-                library::LibraryPage::Home
-                    | library::LibraryPage::Games
-                    | library::LibraryPage::Favorites
-                    | library::LibraryPage::Recent
-                    | library::LibraryPage::Homebrew
-            )
-        {
-            let navigation = gamepad_home_navigation_mask(x, -y);
-            if navigation != 0 {
-                self.library
-                    .set_input_method(aceris_core::video::console_ui::InputMethod::Gamepad);
-            }
-            let newly_pressed = navigation & !self.gamepad_home_navigation;
-            self.gamepad_home_navigation = navigation;
-            if newly_pressed & GAMEPAD_HOME_NAV_UP != 0 {
-                self.library
-                    .move_selection_responsive(-1, self.width, self.height);
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_DOWN != 0 {
-                self.library
-                    .move_selection_responsive(1, self.width, self.height);
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_LEFT != 0 {
-                self.library
-                    .move_selection_horizontal_responsive(-1, self.width, self.height);
-            }
-            if newly_pressed & GAMEPAD_HOME_NAV_RIGHT != 0 {
-                self.library
-                    .move_selection_horizontal_responsive(1, self.width, self.height);
-            }
-            return true;
-        }
-
-        self.gamepad_home_navigation = 0;
+        self.nav_stick = 0;
         let deadzone_percent = self.library.gamepad_deadzone_percent();
         let Some(system) = self.system.as_mut() else {
             return false;
@@ -2511,6 +2472,17 @@ impl App {
         // on-screen overlay. Menu navigation uses the guest's hardware-order
         // bits, so convert before comparing against input::pad constants.
         let pad_bit = pad_from_frontend_buttons(bit);
+        if let Some(nav) = launcher_key_bit(pad_bit, matches!(self.screen, Screen::Library)) {
+            if matches!(self.screen, Screen::Library | Screen::FolderPicker) {
+                if pressed {
+                    self.nav_keys |= nav;
+                } else {
+                    self.nav_keys &= !nav;
+                }
+                self.pump_launcher_navigation();
+                return true;
+            }
+        }
         match self.screen {
             Screen::Game if self.gamepad_mapping_editor && self.gamepad_axis_editor && pressed => {
                 match pad_bit {
@@ -2725,6 +2697,8 @@ impl App {
     /// The buffer keeps its capacity between calls and is cleared when the
     /// surface has no usable dimensions.
     pub fn step_into(&mut self, output: &mut Vec<u8>) {
+        // Held D-pad/stick directions auto-repeat on the same schedule as desktop.
+        self.pump_launcher_navigation();
         self.poll_library_scan();
         self.poll_folder_picker_scan();
         self.poll_wallpaper_load();
@@ -4079,7 +4053,21 @@ impl App {
             }
             return;
         }
+        // The Home shelf follows the finger while it drags sideways.
+        if let (Some((down_x, down_y)), Some((_, &(x, y)))) =
+            (self.library_tap, self.pointers.iter().next())
+        {
+            let (dx, dy) = (x - down_x as f32, y - down_y as f32);
+            if self.library_touch_moved
+                && dx.abs() > dy.abs()
+                && self.width > self.height
+                && self.library.page() == library::LibraryPage::Home
+            {
+                self.library.set_shelf_drag(-dx / shelf_card_pixels(self.width));
+            }
+        }
         if self.pointers.is_empty() {
+            self.library.end_shelf_drag();
             let (_, &(last_x, last_y)) = previous.iter().next().expect("previous not empty");
             let moved_during_gesture = std::mem::replace(&mut self.library_touch_moved, false);
             if let Some((down_x, down_y)) = self.library_tap.take() {
@@ -4091,7 +4079,7 @@ impl App {
                 let horizontal = up_x - down_x;
                 let slop = touch_drag_slop(self.width, self.height);
                 if horizontal.abs() >= slop && horizontal.abs() > dragged.abs() {
-                    let card_step = (self.width as i32 / 5).max(1);
+                    let card_step = (shelf_card_pixels(self.width) as i32).max(1);
                     let mut steps = -((horizontal as f32 / card_step as f32).round() as i32);
                     if steps == 0 {
                         steps = -horizontal.signum();
@@ -4206,7 +4194,7 @@ impl App {
                 self.folder_picker = Some(picker);
                 self.folder_picker_tap = None;
                 self.folder_picker_purpose = purpose;
-                self.gamepad_home_navigation = 0;
+                self.reset_navigation();
                 self.screen = Screen::FolderPicker;
                 self.request_folder_picker_scan(initial_directory);
             }
@@ -4234,7 +4222,7 @@ impl App {
         self.folder_picker_scan_generation = self.folder_picker_scan_generation.wrapping_add(1);
         self.folder_picker_tap = None;
         self.folder_picker_purpose = FolderPickerPurpose::Library;
-        self.gamepad_home_navigation = 0;
+        self.reset_navigation();
         self.screen = Screen::Library;
     }
 
@@ -4744,25 +4732,6 @@ mod screenshot_tests {
         let _ = fs::remove_dir_all(directory);
     }
 
-    #[test]
-    fn home_gamepad_stick_mapping_uses_deadzone_and_dominant_axis() {
-        assert_eq!(gamepad_home_navigation_mask(0.59, 0.0), 0);
-        assert_eq!(
-            gamepad_home_navigation_mask(-0.60, 0.0),
-            GAMEPAD_HOME_NAV_LEFT
-        );
-        assert_eq!(gamepad_home_navigation_mask(0.0, 0.61), GAMEPAD_HOME_NAV_UP);
-        assert_eq!(
-            gamepad_home_navigation_mask(0.0, -0.61),
-            GAMEPAD_HOME_NAV_DOWN
-        );
-        assert_eq!(
-            gamepad_home_navigation_mask(0.8, 0.7),
-            GAMEPAD_HOME_NAV_RIGHT
-        );
-        assert_eq!(gamepad_home_navigation_mask(0.7, 0.8), GAMEPAD_HOME_NAV_UP);
-        assert_eq!(gamepad_home_navigation_mask(f32::NAN, 0.0), 0);
-    }
 
     #[test]
     fn physical_gamepad_capture_moves_selected_destination_to_pressed_button() {
@@ -6285,8 +6254,7 @@ mod tests {
         assert!(app.key(96, true)); // Keyboard A remains held after controller cancellation.
         assert!(app.gamepad_key(97, true));
         app.gamepad_trigger_axis_mask = u16::MAX;
-        app.gamepad_home_navigation = GAMEPAD_HOME_NAV_RIGHT;
-        app.folder_picker_navigation_repeat_at = Some(Instant::now());
+        app.nav_stick = NAV_RIGHT;
         assert!(app.set_gamepad_axes(1.0, 0.0));
         assert!(app.set_profiled_gamepad_button_mask(pad::X));
 
@@ -6299,8 +6267,7 @@ mod tests {
         assert_eq!(app.gamepad_button_mask, 0);
         assert_eq!(app.profiled_gamepad_button_mask, 0);
         assert_eq!(app.gamepad_trigger_axis_mask, 0);
-        assert_eq!(app.gamepad_home_navigation, 0);
-        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        assert_eq!(app.nav_stick, 0);
         let after = app.system.as_mut().unwrap().input_mut().snapshot();
         assert_eq!(after.held, pad::A);
         assert_eq!(after.released & pad::X, pad::X);
@@ -6539,6 +6506,13 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    /// A physical key press followed by its release, as Android delivers it.
+    fn tap_key(app: &mut App, keycode: i32) -> bool {
+        let consumed = app.key(keycode, true);
+        app.key(keycode, false);
+        consumed
+    }
+
     #[test]
     fn home_dpad_navigates_rail_and_activates_favorite_and_import() {
         let (mut app, dir) = app_with_games(1);
@@ -6546,30 +6520,30 @@ mod tests {
         app.screen = Screen::Library;
 
         assert!(
-            app.key(19, true),
+            tap_key(&mut app, 19),
             "D-pad Up moves focus to the navigation rail"
         );
         assert!(
-            app.key(20, true),
+            tap_key(&mut app, 20),
             "D-pad Down selects the Games destination"
         );
-        assert!(app.key(22, true), "D-pad Right enters the game shelf");
-        assert!(app.key(20, true), "D-pad Down moves to the command strip");
-        assert!(app.key(22, true), "D-pad Right focuses Add Favorite");
-        assert!(app.key(96, true), "A activates the focused favorite action");
+        assert!(tap_key(&mut app, 22), "D-pad Right enters the game shelf");
+        assert!(tap_key(&mut app, 20), "D-pad Down moves to the command strip");
+        assert!(tap_key(&mut app, 22), "D-pad Right focuses Add Favorite");
+        assert!(tap_key(&mut app, 96), "A activates the focused favorite action");
         assert_eq!(app.library.favorite_count(), 1);
 
         assert!(
-            app.key(19, true),
+            tap_key(&mut app, 19),
             "D-pad Up returns from the command strip to games"
         );
-        assert!(app.key(19, true), "D-pad Up returns to the navigation rail");
+        assert!(tap_key(&mut app, 19), "D-pad Up returns to the navigation rail");
         assert!(
-            app.key(20, true),
+            tap_key(&mut app, 20),
             "D-pad Down moves to the Games destination"
         );
-        assert!(app.key(20, true), "D-pad Down moves to Import");
-        assert!(app.key(96, true), "A opens the folder path fallback");
+        assert!(tap_key(&mut app, 20), "D-pad Down moves to Import");
+        assert!(tap_key(&mut app, 96), "A opens the folder path fallback");
         assert_eq!(app.library.page(), library::LibraryPage::Settings);
         assert!(app.library.search_is_focused());
 
@@ -6584,19 +6558,19 @@ mod tests {
         app.library.select_page(library::LibraryPage::Homebrew);
 
         assert!(
-            app.key(19, true),
+            tap_key(&mut app, 19),
             "D-pad Up focuses the current rail destination"
         );
-        assert!(app.key(20, true), "D-pad Down moves to Import");
-        assert!(app.key(22, true), "D-pad Right enters the cover grid");
+        assert!(tap_key(&mut app, 20), "D-pad Down moves to Import");
+        assert!(tap_key(&mut app, 22), "D-pad Right enters the cover grid");
 
-        assert!(app.key(22, true), "D-pad Right selects the next cover");
+        assert!(tap_key(&mut app, 22), "D-pad Right selects the next cover");
         assert_eq!(app.library.selected_entry().unwrap().title, "game1");
-        assert!(app.key(20, true), "D-pad Down selects the next grid row");
+        assert!(tap_key(&mut app, 20), "D-pad Down selects the next grid row");
         assert_eq!(app.library.selected_entry().unwrap().title, "game4");
-        assert!(app.key(20, true), "D-pad Down reaches the command strip");
-        assert!(app.key(22, true), "D-pad Right focuses Favorite");
-        assert!(app.key(96, true), "A toggles the focused favorite command");
+        assert!(tap_key(&mut app, 20), "D-pad Down reaches the command strip");
+        assert!(tap_key(&mut app, 22), "D-pad Right focuses Favorite");
+        assert!(tap_key(&mut app, 96), "A toggles the focused favorite command");
         assert_eq!(app.library.favorite_count(), 1);
 
         fs::remove_dir_all(dir).ok();
@@ -7857,13 +7831,15 @@ mod tests {
         assert!(app.set_gamepad_axes(0.0, 1.0));
         assert_eq!(app.folder_picker.as_ref().unwrap().selected, 1);
 
-        app.folder_picker_navigation_repeat_at =
-            Some(Instant::now() - std::time::Duration::from_millis(1));
+        // Held direction repeats only after the shared repeat delay.
+        assert!(app.set_gamepad_axes(0.0, 1.0));
+        assert_eq!(app.folder_picker.as_ref().unwrap().selected, 1);
+        std::thread::sleep(launcher_nav::REPEAT_DELAY + std::time::Duration::from_millis(40));
         assert!(app.set_gamepad_axes(0.0, 1.0));
         assert_eq!(app.folder_picker.as_ref().unwrap().selected, 2);
 
         app.set_gamepad_axes(0.0, 0.0);
-        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        assert_eq!(app.nav_stick, 0);
         fs::remove_dir_all(directory).ok();
     }
 
@@ -7885,8 +7861,8 @@ mod tests {
         app.key_mask = u32::MAX;
         app.gamepad_button_mask = u16::MAX;
         app.gamepad_trigger_axis_mask = u16::MAX;
-        app.gamepad_home_navigation = GAMEPAD_HOME_NAV_UP;
-        app.folder_picker_navigation_repeat_at = Some(Instant::now());
+        app.nav_stick = NAV_UP;
+        app.nav_keys = NAV_DOWN;
         app.pointers.insert(0, (12.0, 34.0));
         app.library_tap = Some((12, 34));
         app.folder_picker_tap = Some((12, 34));
@@ -7902,8 +7878,8 @@ mod tests {
         assert_eq!(app.key_mask, 0);
         assert_eq!(app.gamepad_button_mask, 0);
         assert_eq!(app.gamepad_trigger_axis_mask, 0);
-        assert_eq!(app.gamepad_home_navigation, 0);
-        assert!(app.folder_picker_navigation_repeat_at.is_none());
+        assert_eq!(app.nav_stick, 0);
+        assert_eq!(app.nav_keys, 0);
         assert!(app.pointers.is_empty());
         assert!(app.library_tap.is_none());
         assert!(app.folder_picker_tap.is_none());

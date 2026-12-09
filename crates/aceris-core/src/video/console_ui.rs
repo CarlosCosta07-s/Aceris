@@ -1814,6 +1814,11 @@ pub struct HomeView<'a> {
     pub message: Option<&'a str>,
     pub show_status_bar: bool,
     pub show_hints: bool,
+    /// Fractional scroll position of the shelf in cards, relative to `cards[0]`.
+    /// `None` keeps the classic slot layout driven by `first_visible`.
+    pub scroll: Option<f32>,
+    /// Animated focus position in cards, relative to `cards[0]`.
+    pub focus_position: f32,
 }
 
 pub fn render_home(canvas: &mut Canvas, view: &HomeView) {
@@ -1855,13 +1860,20 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
     };
     let title_size = if lh < 480.0 { 34.0 } else { 46.0 };
     let title = super::text::ellipsize(&title, title_size, ui_weight(Weight::Bold), 700.0);
+    // While focus travels toward the new card, its title fades in.
+    let header_alpha = match (view.scroll, view.header_card) {
+        (Some(_), Some(card)) => {
+            smoothstep(1.35 - (card as f32 - view.focus_position).abs() * 1.35)
+        }
+        _ => 1.0,
+    };
     canvas.text_centered(
         center_x,
         title_y - title_size * 0.42,
         title_size,
         Weight::Bold,
         brand::TEXT,
-        1.0,
+        header_alpha,
         &title,
     );
     if !meta.is_empty() {
@@ -1871,41 +1883,113 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
             15.5,
             Weight::Regular,
             brand::TEXT_MUTED,
-            1.0,
+            header_alpha,
             &meta,
         );
     }
 
-    // Shelf: unfocused cards first so the enlarged focus card sits on top.
-    let focused_slot = view
-        .focused_card
-        .and_then(|index| index.checked_sub(view.first_visible))
-        .filter(|slot| *slot < geometry::VISIBLE_CARDS);
-    for slot in 0..geometry::VISIBLE_CARDS {
-        let index = view.first_visible + slot;
-        let Some(card) = view.cards.get(index) else {
-            break;
-        };
-        if Some(slot) == focused_slot {
+    if let Some(scroll) = view.scroll {
+        draw_animated_shelf(canvas, view, scroll, lh);
+    } else {
+        // Shelf: unfocused cards first so the enlarged focus card sits on top.
+        let focused_slot = view
+            .focused_card
+            .and_then(|index| index.checked_sub(view.first_visible))
+            .filter(|slot| *slot < geometry::VISIBLE_CARDS);
+        for slot in 0..geometry::VISIBLE_CARDS {
+            let index = view.first_visible + slot;
+            let Some(card) = view.cards.get(index) else {
+                break;
+            };
+            if Some(slot) == focused_slot {
+                continue;
+            }
+            let (x, y, w, h) = geometry::card_rect(slot, lh);
+            draw_card(canvas, card, x, y, w, h, false);
+        }
+        if let Some(slot) = focused_slot {
+            let (x, y, w, h) = geometry::focused_card_rect(slot, lh);
+            draw_card(
+                canvas,
+                &view.cards[view.first_visible + slot],
+                x,
+                y,
+                w,
+                h,
+                true,
+            );
+        }
+        // Scroll affordances when more cards exist off-screen.
+        if view.first_visible > 0 {
+            let cy = geometry::shelf_center_y(lh);
+            canvas.polyline(
+                &[(92.0, cy - 10.0), (84.0, cy), (92.0, cy + 10.0)],
+                2.5,
+                brand::TEXT,
+                0.6,
+            );
+        }
+
+
+    }
+    if let Some(message) = view.message {
+        draw_toast(canvas, message);
+    }
+    if view.show_hints {
+        draw_hints(canvas, &view.hints, view.input, view.focused_hint);
+    }
+}
+
+/// Smooth-step easing used by shelf focus growth and header fades.
+fn smoothstep(value: f32) -> f32 {
+    let t = value.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Draws the shelf with a fractional scroll position. Cards grow in
+/// proportion to how close they are to the animated focus, so focus travels
+/// with the camera instead of jumping between slots.
+fn draw_animated_shelf(canvas: &mut Canvas, view: &HomeView, scroll: f32, lh: f32) {
+    let logical_width = canvas.width as f32 / canvas.scale;
+    // Cards slide under the rail edge without painting over it.
+    canvas.set_clip(Some((
+        geometry::RAIL_WIDTH,
+        0.0,
+        (logical_width - geometry::RAIL_WIDTH).max(1.0),
+        lh,
+    )));
+    let shelf_focused = view.focused_card.is_some();
+    let mut order: Vec<usize> = (0..view.cards.len()).collect();
+    order.sort_by(|a, b| {
+        let da = (*a as f32 - view.focus_position).abs();
+        let db = (*b as f32 - view.focus_position).abs();
+        db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for index in order {
+        let (_, y, w, h) = geometry::card_rect(0, lh);
+        let x = geometry::SHELF_X + (index as f32 - scroll) * geometry::CARD_STEP;
+        if x + w * geometry::FOCUS_GROWTH < geometry::RAIL_WIDTH || x > logical_width {
             continue;
         }
-        let (x, y, w, h) = geometry::card_rect(slot, lh);
-        draw_card(canvas, card, x, y, w, h, false);
-    }
-    if let Some(slot) = focused_slot {
-        let (x, y, w, h) = geometry::focused_card_rect(slot, lh);
+        let closeness = if shelf_focused {
+            smoothstep(1.0 - (index as f32 - view.focus_position).abs())
+        } else {
+            0.0
+        };
+        let growth = 1.0 + (geometry::FOCUS_GROWTH - 1.0) * closeness;
+        let (gw, gh) = (w * growth, h * growth);
         draw_card(
             canvas,
-            &view.cards[view.first_visible + slot],
-            x,
-            y,
-            w,
-            h,
-            true,
+            &view.cards[index],
+            x - (gw - w) * 0.5,
+            y - (gh - h) * 0.5,
+            gw,
+            gh,
+            closeness > 0.5 && view.focused_card == Some(index),
         );
     }
-    // Scroll affordances when more cards exist off-screen.
-    if view.first_visible > 0 {
+    canvas.set_clip(None);
+    if scroll > 0.05 {
         let cy = geometry::shelf_center_y(lh);
         canvas.polyline(
             &[(92.0, cy - 10.0), (84.0, cy), (92.0, cy + 10.0)],
@@ -1913,13 +1997,6 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
             brand::TEXT,
             0.6,
         );
-    }
-
-    if let Some(message) = view.message {
-        draw_toast(canvas, message);
-    }
-    if view.show_hints {
-        draw_hints(canvas, &view.hints, view.input, view.focused_hint);
     }
 }
 
@@ -3070,6 +3147,8 @@ mod tests {
             message: None,
             show_status_bar: true,
             show_hints: true,
+            scroll: None,
+            focus_position: 0.0,
         };
         render_home(&mut canvas, &view);
         assert!(frame.chunks(4).all(|p| p[3] == 255));

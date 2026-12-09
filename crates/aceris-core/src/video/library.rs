@@ -12,6 +12,7 @@ use crate::loader::smdh::{SMDH_FILE_SIZE, Smdh, SmdhApplicationTitle, SmdhIcon};
 use crate::loader::threedsx::ThreeDsxImage;
 use aceris_common::{brand, ui};
 use std::cell::Cell;
+use std::time::Instant;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
@@ -215,6 +216,21 @@ struct SettingRow {
     value: super::console_ui::SettingsValue,
     enabled: bool,
 }
+
+/// Frame-rate independent shelf motion: the camera position and the focus
+/// position chase their targets with an exponential ease, so scrolling stays
+/// smooth at 30, 60 or 120 fps and while a finger is dragging.
+#[derive(Clone, Copy, Debug, Default)]
+struct ShelfAnimation {
+    position: f32,
+    focus: f32,
+    last_update: Option<Instant>,
+}
+
+/// Seconds-to-settle tuning for shelf motion (larger is snappier).
+const SHELF_CAMERA_RATE: f32 = 13.0;
+const SHELF_FOCUS_RATE: f32 = 18.0;
+const SHELF_MAX_FRAME_DT: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum UiLanguage {
@@ -691,6 +707,8 @@ pub struct Library {
     settings_section: SettingsSection,
     ui_preferences: UiPreferences,
     animation_frame: Cell<u64>,
+    shelf_animation: Cell<ShelfAnimation>,
+    shelf_drag_cards: Cell<f32>,
     settings_controls_focused: bool,
     settings_control_selected: usize,
     home_focus: HomeFocus,
@@ -1711,6 +1729,8 @@ impl Library {
             settings_section: SettingsSection::Library,
             ui_preferences,
             animation_frame: Cell::new(0),
+            shelf_animation: Cell::new(ShelfAnimation::default()),
+            shelf_drag_cards: Cell::new(0.0),
             settings_controls_focused: false,
             settings_control_selected: 0,
             home_focus: HomeFocus::Games,
@@ -4188,6 +4208,131 @@ impl Library {
         self.home_focus = HomeFocus::Actions;
         self.home_action_selected = selected;
         Some(self.activate_home_selection(width, height))
+    }
+
+    /// Applies one batch of launcher navigation bits (see `launcher_nav`).
+    ///
+    /// Both frontends call this with the same mask semantics, so a gamepad
+    /// behaves identically on desktop and Android.
+    pub fn apply_navigation(
+        &mut self,
+        mask: u8,
+        width: u32,
+        height: u32,
+    ) -> crate::launcher_nav::NavigationOutcome {
+        use crate::launcher_nav::{
+            NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_UP, NavigationOutcome,
+        };
+        if mask == 0 {
+            return NavigationOutcome::Handled;
+        }
+        self.set_input_method(super::console_ui::InputMethod::Gamepad);
+        if mask & NAV_UP != 0 {
+            self.move_selection_responsive(-1, width, height);
+        }
+        if mask & NAV_DOWN != 0 {
+            self.move_selection_responsive(1, width, height);
+        }
+        if mask & NAV_LEFT != 0 {
+            self.move_selection_horizontal_responsive(-1, width, height);
+        }
+        if mask & NAV_RIGHT != 0 {
+            self.move_selection_horizontal_responsive(1, width, height);
+        }
+        if mask & NAV_CANCEL != 0 {
+            if self.page == LibraryPage::Settings && self.return_settings_focus_to_tabs() {
+                // Keep the library open and return focus to the category row.
+            } else if self.page != LibraryPage::Home {
+                self.select_page(LibraryPage::Home);
+            }
+        }
+        if mask & NAV_CONFIRM != 0 {
+            let activated = match self.page {
+                LibraryPage::Home => {
+                    self.activate_home_selection(width, height) == ClickResult::Activated
+                }
+                LibraryPage::Settings => {
+                    self.activate_settings_selection(width, height);
+                    false
+                }
+                LibraryPage::Games
+                | LibraryPage::Favorites
+                | LibraryPage::Recent
+                | LibraryPage::Homebrew => {
+                    self.activate_console_collection_selection() == ClickResult::Activated
+                }
+                _ => true,
+            };
+            if activated && self.selected_entry().is_some() {
+                return NavigationOutcome::Launch;
+            }
+        }
+        NavigationOutcome::Handled
+    }
+
+    /// Live finger-follow for the Home shelf: positive values move the shelf
+    /// toward later cards. Call with 0.0 (or `end_shelf_drag`) when released.
+    pub fn set_shelf_drag(&self, cards: f32) {
+        self.shelf_drag_cards.set(if cards.is_finite() {
+            cards.clamp(-8.0, 8.0)
+        } else {
+            0.0
+        });
+    }
+
+    /// Releases a drag, folding the dragged distance into the animated
+    /// position so the shelf glides from where the finger left it.
+    pub fn end_shelf_drag(&self) {
+        let drag = self.shelf_drag_cards.replace(0.0);
+        let mut animation = self.shelf_animation.get();
+        animation.position += drag;
+        self.shelf_animation.set(animation);
+    }
+
+    /// True while the shelf is still travelling toward its target.
+    pub fn is_animating(&self) -> bool {
+        let animation = self.shelf_animation.get();
+        let entries = self.home_entries().len();
+        let target = self.home_first_visible_for_count(entries, ui::home::VISIBLE_GAME_CARDS);
+        self.shelf_drag_cards.get() != 0.0
+            || (animation.position - target as f32).abs() > 0.005
+            || (animation.focus - self.selected as f32).abs() > 0.005
+    }
+
+    /// Advances the shelf animation toward the given targets and returns the
+    /// camera position (including any live drag) and the focus position.
+    fn step_shelf_animation(&self, target_position: f32, target_focus: f32) -> (f32, f32) {
+        let mut animation = self.shelf_animation.get();
+        let now = Instant::now();
+        let dt = animation
+            .last_update
+            .map(|last| now.duration_since(last).as_secs_f32().min(SHELF_MAX_FRAME_DT));
+        animation.last_update = Some(now);
+        let snap = match dt {
+            None => true,
+            Some(_) if !self.ui_preferences.motion_enabled => true,
+            Some(_) => {
+                (animation.position - target_position).abs() > 8.0
+                    || (animation.focus - target_focus).abs() > 8.0
+            }
+        };
+        if snap {
+            animation.position = target_position;
+            animation.focus = target_focus;
+        } else if let Some(dt) = dt {
+            let camera = 1.0 - (-dt * SHELF_CAMERA_RATE).exp();
+            let focus = 1.0 - (-dt * SHELF_FOCUS_RATE).exp();
+            animation.position += (target_position - animation.position) * camera;
+            animation.focus += (target_focus - animation.focus) * focus;
+            if (animation.position - target_position).abs() < 0.005 {
+                animation.position = target_position;
+            }
+            if (animation.focus - target_focus).abs() < 0.005 {
+                animation.focus = target_focus;
+            }
+        }
+        self.shelf_animation.set(animation);
+        (animation.position + self.shelf_drag_cards.get(), animation.focus)
     }
 
     fn home_first_visible(&self, visible_cards: usize) -> usize {
@@ -7042,14 +7187,16 @@ impl Library {
         self.render_console_background(frame, width, height, scale, logical_height, background);
 
         let entries = self.home_entries();
-        let first_visible = self.home_first_visible_for_count(
-            entries.len(),
-            super::console_ui::geometry::VISIBLE_CARDS,
-        );
-        let visible_entries = entries
-            .iter()
-            .skip(first_visible)
-            .take(super::console_ui::geometry::VISIBLE_CARDS);
+        let visible_cards = super::console_ui::geometry::VISIBLE_CARDS;
+        let target_first = self.home_first_visible_for_count(entries.len(), visible_cards);
+        let max_first = entries.len().saturating_sub(visible_cards) as f32;
+        let (camera, focus_position) =
+            self.step_shelf_animation(target_first as f32, self.selected as f32);
+        // Soft overscroll so a drag past either end resists instead of stopping dead.
+        let camera = camera.clamp(-0.3, max_first + 0.3);
+        let window_start = (camera.floor().max(0.0) as usize).saturating_sub(1);
+        let first_visible = window_start;
+        let visible_entries = entries.iter().skip(window_start).take(visible_cards + 3);
         let mut cards = Vec::with_capacity(visible_entries.len().max(1));
         for entry in visible_entries {
             let extension = entry
@@ -7151,6 +7298,8 @@ impl Library {
             message: self.status.as_deref(),
             show_status_bar: self.ui_preferences.status_bar_visible,
             show_hints: self.ui_preferences.hints_visible,
+            scroll: Some(camera - first_visible as f32),
+            focus_position: focus_position - first_visible as f32,
         };
         let mut canvas =
             super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
@@ -13783,6 +13932,57 @@ mod tests {
             ClickResult::Activated
         );
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn home_shelf_glides_between_frames_and_settles_on_the_target() {
+        let dir = std::env::temp_dir().join(format!("aceris-shelf-glide-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut entries = Vec::new();
+        for index in 0..9 {
+            let path = dir.join(format!("game-{index}.3ds"));
+            fs::write(&path, b"fixture").unwrap();
+            entries.push(Entry {
+                title: format!("Game {index}"),
+                path,
+            });
+        }
+        let mut library = Library::new(entries, dir.display().to_string());
+        let _ = library.render_responsive(1000, 600);
+        assert!(!library.is_animating());
+
+        for _ in 0..7 {
+            library.move_selection_horizontal_responsive(1, 1000, 600);
+        }
+        assert!(library.is_animating(), "a jump must animate, not snap");
+        let target = library.home_first_visible(ui::home::VISIBLE_GAME_CARDS) as f32;
+        let _ = library.render_responsive(1000, 600);
+        let mid = library.shelf_animation.get().position;
+        assert!(mid < target, "first frame stays short of the target");
+        // Finger drag shifts the camera without touching the selection.
+        library.set_shelf_drag(0.5);
+        let _ = library.render_responsive(1000, 600);
+        library.end_shelf_drag();
+        assert_eq!(library.shelf_drag_cards.get(), 0.0);
+        // Settling: simulate frames spaced in real time.
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = library.render_responsive(1000, 600);
+            if !library.is_animating() {
+                break;
+            }
+        }
+        assert!(!library.is_animating());
+        assert_eq!(library.shelf_animation.get().position, target);
+
+        // Reduced motion jumps straight to the target.
+        library.toggle_ui_motion();
+        assert!(!library.ui_preferences.motion_enabled);
+        library.move_selection_horizontal_responsive(-1, 1000, 600);
+        library.move_selection_horizontal_responsive(-1, 1000, 600);
+        let _ = library.render_responsive(1000, 600);
+        assert!(!library.is_animating());
         fs::remove_dir_all(dir).unwrap();
     }
 

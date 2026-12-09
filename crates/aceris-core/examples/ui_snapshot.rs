@@ -67,6 +67,14 @@ fn main() {
         let f = lib.render_responsive(w, h);
         save(&dir, name, w as usize, h as usize, &f);
     }
+    lib.set_input_method(console_ui::InputMethod::Gamepad);
+    let _ = lib.render_responsive(1280, 720);
+    for _ in 0..3 {
+        lib.move_selection_horizontal_responsive(1, 1280, 720);
+    }
+    let _ = lib.render_responsive(1280, 720);
+    std::thread::sleep(std::time::Duration::from_millis(45));
+    save(&dir, "home_glide_mid.png", 1280, 720, &lib.render_responsive(1280, 720));
     lib.set_input_method(console_ui::InputMethod::Keyboard);
     lib.select_page(library::LibraryPage::Settings);
     save(

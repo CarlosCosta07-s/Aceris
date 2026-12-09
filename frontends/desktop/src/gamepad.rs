@@ -62,12 +62,11 @@ pub(crate) struct GamepadManager {
     mapping_capture_active: bool,
 }
 
-pub(crate) const LIBRARY_NAV_UP: u8 = 1 << 0;
-pub(crate) const LIBRARY_NAV_DOWN: u8 = 1 << 1;
-pub(crate) const LIBRARY_NAV_LEFT: u8 = 1 << 2;
-pub(crate) const LIBRARY_NAV_RIGHT: u8 = 1 << 3;
-pub(crate) const LIBRARY_NAV_CONFIRM: u8 = 1 << 4;
-pub(crate) const LIBRARY_NAV_CANCEL: u8 = 1 << 5;
+pub(crate) use aceris_core::launcher_nav::{
+    DirectionRepeat, NAV_CANCEL as LIBRARY_NAV_CANCEL, NAV_CONFIRM as LIBRARY_NAV_CONFIRM,
+    NAV_DOWN as LIBRARY_NAV_DOWN, NAV_LEFT as LIBRARY_NAV_LEFT, NAV_RIGHT as LIBRARY_NAV_RIGHT,
+    NAV_UP as LIBRARY_NAV_UP, stick_navigation_mask as library_stick_navigation_mask,
+};
 
 impl GamepadManager {
     pub(crate) fn new(settings_directory: &Path, game_identity: Option<GameIdentity>) -> Self {
@@ -404,77 +403,9 @@ impl GamepadManager {
     }
 }
 
+#[cfg(test)]
 fn newly_pressed_navigation(current: u8, previous: u8) -> u8 {
     current & !previous
-}
-
-const LIBRARY_NAV_DIRECTIONS: u8 =
-    LIBRARY_NAV_UP | LIBRARY_NAV_DOWN | LIBRARY_NAV_LEFT | LIBRARY_NAV_RIGHT;
-/// Delay before a held direction starts repeating, then the repeat interval.
-const NAV_REPEAT_DELAY: std::time::Duration = std::time::Duration::from_millis(420);
-const NAV_REPEAT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(110);
-
-/// Auto-repeat for held directions so long lists scroll without mashing.
-/// Confirm and cancel stay edge-triggered. `now` is any monotonic clock.
-#[derive(Clone, Copy, Debug, Default)]
-struct DirectionRepeat {
-    next_repeat: Option<std::time::Duration>,
-}
-
-impl DirectionRepeat {
-    fn update(&mut self, current: u8, previous: u8, now: std::time::Duration) -> u8 {
-        let held = current & LIBRARY_NAV_DIRECTIONS;
-        let mut result = newly_pressed_navigation(current, previous);
-        if held == 0 {
-            self.next_repeat = None;
-        } else if held != previous & LIBRARY_NAV_DIRECTIONS || self.next_repeat.is_none() {
-            self.next_repeat = Some(now + NAV_REPEAT_DELAY);
-        } else if self.next_repeat.is_some_and(|due| now >= due) {
-            result |= held;
-            self.next_repeat = Some(now + NAV_REPEAT_INTERVAL);
-        }
-        result
-    }
-}
-
-/// Maps the left stick to one launcher direction. The vertical input is positive up.
-fn library_stick_navigation_mask(horizontal: f32, vertical: f32) -> u8 {
-    const THRESHOLD: f32 = 0.60;
-
-    let horizontal = if horizontal.is_finite() {
-        horizontal.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let vertical = if vertical.is_finite() {
-        vertical.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let horizontal_magnitude = horizontal.abs();
-    let vertical_magnitude = vertical.abs();
-
-    if horizontal_magnitude < THRESHOLD && vertical_magnitude < THRESHOLD {
-        return 0;
-    }
-
-    if horizontal_magnitude > vertical_magnitude {
-        if horizontal < 0.0 {
-            LIBRARY_NAV_LEFT
-        } else {
-            LIBRARY_NAV_RIGHT
-        }
-    } else if vertical_magnitude >= THRESHOLD {
-        if vertical > 0.0 {
-            LIBRARY_NAV_UP
-        } else {
-            LIBRARY_NAV_DOWN
-        }
-    } else if horizontal < 0.0 {
-        LIBRARY_NAV_LEFT
-    } else {
-        LIBRARY_NAV_RIGHT
-    }
 }
 
 fn library_navigation_mask(mut is_pressed: impl FnMut(Button) -> bool) -> u8 {

@@ -17,6 +17,7 @@ pub mod gpu;
 pub mod hid;
 pub mod input;
 pub mod input_mapping;
+pub mod launcher_nav;
 pub mod loaded_image;
 pub mod loader;
 pub mod memory;

@@ -826,79 +826,17 @@ fn browse_library(
         }
 
         let navigation = gamepad.poll_library_navigation();
-        if navigation != 0 {
-            library.set_input_method(aceris_core::video::console_ui::InputMethod::Gamepad);
-        }
-        if navigation & LIBRARY_NAV_UP != 0 {
-            library.move_selection_responsive(
-                -1,
-                window::CANVAS_WIDTH as u32,
-                window::CANVAS_HEIGHT as u32,
-            );
-        }
-        if navigation & LIBRARY_NAV_DOWN != 0 {
-            library.move_selection_responsive(
-                1,
-                window::CANVAS_WIDTH as u32,
-                window::CANVAS_HEIGHT as u32,
-            );
-        }
-        if navigation & LIBRARY_NAV_LEFT != 0 {
-            library.move_selection_horizontal_responsive(
-                -1,
-                window::CANVAS_WIDTH as u32,
-                window::CANVAS_HEIGHT as u32,
-            );
-        }
-        if navigation & LIBRARY_NAV_RIGHT != 0 {
-            library.move_selection_horizontal_responsive(
-                1,
-                window::CANVAS_WIDTH as u32,
-                window::CANVAS_HEIGHT as u32,
-            );
-        }
-        if navigation & LIBRARY_NAV_CANCEL != 0 {
-            if library.page() == aceris_core::video::library::LibraryPage::Settings
-                && library.return_settings_focus_to_tabs()
-            {
-                // Keep the library open and return focus to the category row.
-            } else if library.page() != aceris_core::video::library::LibraryPage::Home {
-                library.select_page(aceris_core::video::library::LibraryPage::Home);
+        let outcome = library.apply_navigation(
+            navigation,
+            window::CANVAS_WIDTH as u32,
+            window::CANVAS_HEIGHT as u32,
+        );
+        service_folder_picker_request(library);
+        service_custom_wallpaper_picker_request(library, background, background_fps);
+        if outcome == aceris_core::launcher_nav::NavigationOutcome::Launch {
+            if let Some(path) = library.selected_entry().map(|entry| entry.path.clone()) {
+                return Ok(Some(path));
             }
-        }
-        if navigation & LIBRARY_NAV_CONFIRM != 0 {
-            let activate = match library.page() {
-                aceris_core::video::library::LibraryPage::Home => {
-                    library.activate_home_selection(
-                        window::CANVAS_WIDTH as u32,
-                        window::CANVAS_HEIGHT as u32,
-                    ) == ClickResult::Activated
-                }
-                aceris_core::video::library::LibraryPage::Settings => {
-                    library.activate_settings_selection(
-                        window::CANVAS_WIDTH as u32,
-                        window::CANVAS_HEIGHT as u32,
-                    );
-                    false
-                }
-                aceris_core::video::library::LibraryPage::Games
-                | aceris_core::video::library::LibraryPage::Favorites
-                | aceris_core::video::library::LibraryPage::Recent
-                | aceris_core::video::library::LibraryPage::Homebrew => {
-                    library.activate_console_collection_selection() == ClickResult::Activated
-                }
-                _ => true,
-            };
-            service_folder_picker_request(library);
-            service_custom_wallpaper_picker_request(library, background, background_fps);
-            if activate {
-                if let Some(path) = library.selected_entry().map(|entry| entry.path.clone()) {
-                    return Ok(Some(path));
-                }
-            }
-        } else {
-            service_folder_picker_request(library);
-            service_custom_wallpaper_picker_request(library, background, background_fps);
         }
 
         let started = Instant::now();
