@@ -192,6 +192,7 @@ enum SettingId {
     RemoveFolder(usize),
     PerformanceMode,
     Deadzone,
+    SpeedLimit,
     SimulateHeadphones,
     VirtualControls,
     VirtualOpacity,
@@ -808,11 +809,17 @@ pub struct Library {
     external_media_detection_available: bool,
     performance_mode: bool,
     simulate_headphones_plugged: bool,
+    speed_limit_percent: u16,
+    speed_limit_supported: bool,
     gamepad_deadzone_percent: u8,
 }
 
 /// File in the settings folder that persists the opt-in performance mode.
 const PERFORMANCE_MODE_FILE: &str = "performance_mode.txt";
+const SPEED_LIMIT_FILE: &str = "speed_limit_v1.txt";
+const SPEED_LIMIT_MAGIC: &str = "ACERIS_SPEED_LIMIT_V1";
+/// Selectable emulation speed limits in percent; 0 removes the limiter.
+const SPEED_LIMIT_STEPS: [u16; 6] = [100, 50, 75, 150, 200, 0];
 const SIMULATE_HEADPHONES_FILE: &str = "simulate_headphones_plugged_v1.txt";
 const SIMULATE_HEADPHONES_MAGIC: &str = "ACERIS_SIMULATE_HEADPHONES_V1";
 const GAMEPAD_SETTINGS_FILE: &str = "gamepad_settings_v1.txt";
@@ -941,6 +948,22 @@ fn load_game_virtual_control_positions(
     ))
     .ok()?;
     VirtualControlPositions::from_config_str(&contents)
+}
+
+fn load_speed_limit(settings_directory: &Path) -> u16 {
+    let Ok(contents) = fs::read_to_string(settings_directory.join(SPEED_LIMIT_FILE)) else {
+        return 100;
+    };
+    let mut lines = contents.lines();
+    if lines.next() != Some(SPEED_LIMIT_MAGIC) {
+        return 100;
+    }
+    lines
+        .next()
+        .and_then(|line| line.strip_prefix("percent="))
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|value| SPEED_LIMIT_STEPS.contains(value))
+        .unwrap_or(100)
 }
 
 fn load_performance_mode(settings_directory: &Path) -> bool {
@@ -1765,6 +1788,7 @@ impl Library {
         apply_smdh_titles(&mut entries, &smdh_titles);
         let performance_mode = load_performance_mode(&settings_directory);
         let simulate_headphones_plugged = load_simulate_headphones_plugged(&settings_directory);
+        let speed_limit_percent = load_speed_limit(&settings_directory);
         let gamepad_deadzone_percent = load_gamepad_deadzone_percent(&settings_directory);
         let virtual_controls_visible = load_virtual_controls_visible(&settings_directory);
         let virtual_controls_opacity = load_virtual_controls_opacity(&settings_directory);
@@ -1832,6 +1856,8 @@ impl Library {
             external_media_detection_available: false,
             performance_mode,
             simulate_headphones_plugged,
+            speed_limit_percent,
+            speed_limit_supported: false,
             gamepad_deadzone_percent,
         }
     }
@@ -1849,6 +1875,7 @@ impl Library {
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
         library.simulate_headphones_plugged = load_simulate_headphones_plugged(settings_directory);
+        library.speed_limit_percent = load_speed_limit(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
         library.virtual_controls_opacity = load_virtual_controls_opacity(settings_directory);
@@ -1973,6 +2000,51 @@ impl Library {
     }
 
     /// Whether games should be told that headphones are connected to the console.
+    /// Emulation speed as a percentage of full speed; 0 means unlimited.
+    pub fn speed_limit_percent(&self) -> u16 {
+        self.speed_limit_percent
+    }
+
+    /// Hosts that pace their own frame loop opt in so the row is only shown
+    /// where the limiter really takes effect.
+    pub fn set_speed_limit_supported(&mut self, supported: bool) {
+        self.speed_limit_supported = supported;
+    }
+
+    /// Wall-clock time one 60 Hz guest frame should take, or `None` when the
+    /// limiter is off.
+    pub fn frame_budget(&self) -> Option<std::time::Duration> {
+        (self.speed_limit_percent != 0).then(|| {
+            std::time::Duration::from_nanos(
+                16_666_667u64 * 100 / u64::from(self.speed_limit_percent),
+            )
+        })
+    }
+
+    pub fn set_speed_limit_percent(&mut self, percent: u16) -> std::io::Result<()> {
+        if !SPEED_LIMIT_STEPS.contains(&percent) {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.scan_settings_directory)?;
+        fs::write(
+            self.scan_settings_directory.join(SPEED_LIMIT_FILE),
+            format!("{SPEED_LIMIT_MAGIC}\npercent={percent}\n"),
+        )?;
+        self.speed_limit_percent = percent;
+        Ok(())
+    }
+
+    fn cycle_speed_limit_from_settings(&mut self) {
+        let index = SPEED_LIMIT_STEPS
+            .iter()
+            .position(|step| *step == self.speed_limit_percent)
+            .unwrap_or(0);
+        let next = SPEED_LIMIT_STEPS[(index + 1) % SPEED_LIMIT_STEPS.len()];
+        if let Err(error) = self.set_speed_limit_percent(next) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
     pub fn simulate_headphones_plugged(&self) -> bool {
         self.simulate_headphones_plugged
     }
@@ -3527,6 +3599,23 @@ impl Library {
                     ),
                     V::Toggle(self.performance_mode),
                 ));
+                if self.speed_limit_supported {
+                    let value = match self.speed_limit_percent {
+                        0 => text("Sem limite", "Unlimited", "Sin límite"),
+                        100 => text("Normal", "Normal", "Normal"),
+                        other => format!("{other}%"),
+                    };
+                    rows.push(row(
+                        SettingId::SpeedLimit,
+                        text("Limite de velocidade", "Speed limit", "Límite de velocidad"),
+                        text(
+                            "Velocidade da emulação em relação ao console real",
+                            "Emulation speed relative to the real console",
+                            "Velocidad de emulación respecto a la consola real",
+                        ),
+                        V::Choice(value),
+                    ));
+                }
                 rows.push(row(
                     SettingId::SimulateHeadphones,
                     text(
@@ -3833,6 +3922,7 @@ impl Library {
             }
             SettingId::PerformanceMode => self.toggle_performance_mode_from_settings(),
             SettingId::Deadzone => self.cycle_gamepad_deadzone_from_settings(),
+            SettingId::SpeedLimit => self.cycle_speed_limit_from_settings(),
             SettingId::SimulateHeadphones => self.toggle_simulate_headphones_from_settings(),
             SettingId::VirtualControls => self.toggle_virtual_controls_from_settings(),
             SettingId::VirtualOpacity => self.cycle_virtual_controls_opacity_from_settings(),
@@ -13895,6 +13985,38 @@ mod tests {
         assert_ne!(performance_summary, controls_summary);
         assert_ne!(library_summary, controls_summary);
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn speed_limit_row_is_host_gated_persisted_and_sets_the_frame_budget() {
+        let dir = std::env::temp_dir().join(format!("aceris-speed-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut library = Library::from_scan_settings(&dir.join(".aceris"), &dir);
+        library.select_settings_section(SettingsSection::Performance);
+        let has_row = |library: &Library| {
+            library
+                .settings_rows()
+                .iter()
+                .any(|row| row.id == SettingId::SpeedLimit)
+        };
+        assert!(!has_row(&library), "hidden on hosts without a limiter");
+        library.set_speed_limit_supported(true);
+        assert!(has_row(&library));
+
+        let nominal = library.frame_budget().unwrap();
+        assert!((16_600_000..16_700_000).contains(&(nominal.as_nanos() as u64)));
+        library.set_speed_limit_percent(50).unwrap();
+        assert_eq!(library.frame_budget().unwrap(), nominal * 2);
+        library.set_speed_limit_percent(0).unwrap();
+        assert_eq!(library.frame_budget(), None);
+        // Unknown steps are ignored rather than stored.
+        library.set_speed_limit_percent(137).unwrap();
+        assert_eq!(library.speed_limit_percent(), 0);
+
+        let reloaded = Library::from_scan_settings(&dir.join(".aceris"), &dir);
+        assert_eq!(reloaded.speed_limit_percent(), 0);
         fs::remove_dir_all(dir).unwrap();
     }
 

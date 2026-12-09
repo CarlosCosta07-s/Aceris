@@ -571,6 +571,7 @@ fn run_windowed(
         return Ok(());
     }
     let mut library = Library::from_scan_settings(&settings_directory, games_dir);
+    library.set_speed_limit_supported(true);
     library.set_custom_wallpaper_picker_available(true);
     let mut background = if let Some(directory) = background_dir {
         // An explicit CLI background is intentional: report invalid input rather
@@ -648,6 +649,7 @@ fn run_windowed(
             &mut layout_preferences,
             &mut performance,
             library.gamepad_deadzone_percent(),
+            library.frame_budget(),
         );
         report_unhandled(system);
         match outcome {
@@ -1413,8 +1415,12 @@ fn emulate(
     layout_preferences: &mut ScreenLayoutPreferences,
     performance: &mut Option<DesktopPerformanceMonitor>,
     gamepad_deadzone_percent: u8,
+    speed_limit: Option<Duration>,
 ) -> Result<Flow, String> {
-    let frame_time = Duration::from_micros(16_667);
+    // `None` runs unthrottled. Audio is only fed at normal speed so the host
+    // sink never drifts while the guest runs faster or slower than real time.
+    let frame_time = speed_limit.unwrap_or(Duration::ZERO);
+    let audio_at_normal_speed = speed_limit == Some(Duration::from_nanos(16_666_667));
     let mut governor = PerformanceGovernor::new();
     governor.set_hints(desktop_host_hints());
     let mut keyboard = window::KeyboardInput::default();
@@ -2175,7 +2181,7 @@ fn emulate(
             };
 
             let audio_started = performance.as_ref().map(|_| Instant::now());
-            if let Some(audio) = audio.as_mut() {
+            if let Some(audio) = audio.as_mut().filter(|_| audio_at_normal_speed) {
                 audio.feed(system);
             }
             audio_elapsed = audio_started
@@ -2351,14 +2357,19 @@ fn run(options: RunOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else if let Some(game) = &options.game {
-        let _loaded_image_identity =
-            match load_game(&mut system, game, &settings_directory, env_fast_memory(), false) {
-                Ok(identity) => identity,
-                Err(message) => {
-                    eprintln!("error: {message}");
-                    return ExitCode::FAILURE;
-                }
-            };
+        let _loaded_image_identity = match load_game(
+            &mut system,
+            game,
+            &settings_directory,
+            env_fast_memory(),
+            false,
+        ) {
+            Ok(identity) => identity,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
         for frame in 0..=options.frames {
             apply_taps(&mut system, &options.taps, frame);
             if let Err(message) = run_frame_with_diagnostics(&mut system) {

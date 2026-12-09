@@ -146,3 +146,7 @@ select=select
 - [PPSSPP — código-fonte público (referência comportamental; não copiar)](https://github.com/hrydgard/ppsspp)
 
 Este documento é uma especificação de adoção de recursos. Uma linha descrita como “adotar” não significa que ela já tenha sido implementada.
+
+## Limite de velocidade (12/2026)
+
+Inspirado apenas no comportamento observado do PPSSPP (limitar ou liberar a velocidade de emulação), o Aceris expõe nos Ajustes → Desempenho uma linha **Limite de velocidade** (Normal, 50%, 75%, 150%, 200%, Sem limite). A escolha é persistida em `.aceris/speed_limit_v1.txt` (`ACERIS_SPEED_LIMIT_V1`) e só aparece em hosts que ritmam o próprio laço de quadros (hoje o desktop); o Android mantém o turbo em jogo e não exibe a linha. Fora da velocidade normal, o desktop não alimenta o sink de áudio para evitar deriva da fila. Nenhum código do PPSSPP foi consultado ou copiado.
