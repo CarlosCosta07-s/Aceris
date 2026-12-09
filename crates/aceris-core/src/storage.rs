@@ -275,17 +275,37 @@ impl Storage {
             .unwrap_or_default())
     }
 
+    // DERIVED FROM AZAHAR
+    // Upstream: https://github.com/azahar-emu/azahar/blob/56bf53da3cc991018243fbb22be0dc356333c708/src/core/file_sys/path_parser.cpp
+    // Upstream commit: 56bf53da3cc991018243fbb22be0dc356333c708
+    // Upstream file license: GPL-2.0-or-later
+    // Ported on: 2026-12-09
+    // Aceris changes: normalize guest path components in Rust and reject root escape.
+    // See docs/AZAHAR_PROVENANCE.md for details.
     fn resolve(&self, kind: ArchiveKind, path: &str) -> Result<PathBuf, StorageError> {
-        let mut resolved = self.archive_directory(kind);
-        // Split on '/' only: the host's own separators ('\\' and drive or stream
-        // markers such as ':') are rejected rather than interpreted.
+        if !path.starts_with('/') {
+            return Err(StorageError::InvalidPath);
+        }
+
+        let mut components = Vec::new();
         for part in path.split('/') {
             match part {
                 "" | "." => {}
-                ".." => return Err(StorageError::InvalidPath),
-                _ if part.contains(['\\', ':', '\0']) => return Err(StorageError::InvalidPath),
-                _ => resolved.push(part),
+                ".." => {
+                    if components.pop().is_none() {
+                        return Err(StorageError::InvalidPath);
+                    }
+                }
+                _ if part.contains(['<', '>', '\\\\', '|', ':', '"', '*', '?', '\0']) => {
+                    return Err(StorageError::InvalidPath);
+                }
+                _ => components.push(part),
             }
+        }
+
+        let mut resolved = self.archive_directory(kind);
+        for component in components {
+            resolved.push(component);
         }
         Ok(resolved)
     }
@@ -496,7 +516,7 @@ mod tests {
         file.write_all(b"data").unwrap();
         drop(file);
         let mut file = storage
-            .open_file(kind, "slot0.bin", true, false, false)
+            .open_file(kind, "/slot0.bin", true, false, false)
             .unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
@@ -533,9 +553,22 @@ mod tests {
     }
 
     #[test]
-    fn path_traversal_is_rejected() {
+    fn path_parser_requires_rooted_paths_and_rejects_invalid_host_characters() {
         let storage = temp_storage("paths");
-        for path in ["/../escape", "a/../../b", "/a\\b", "C:/x", "/a:stream"] {
+        for path in [
+            "relative.bin",
+            "/../escape",
+            "/a/../../b",
+            "/a\\b",
+            "C:/x",
+            "/a:stream",
+            "/a<b",
+            "/a>b",
+            "/a|b",
+            "/a\"b",
+            "/a*b",
+            "/a?b",
+        ] {
             assert!(
                 matches!(
                     storage.open_file(ArchiveKind::SaveData, path, true, true, true),
@@ -544,6 +577,23 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn guest_paths_normalize_dot_and_in_root_parent_components() {
+        let storage = temp_storage("normalize-paths");
+        let kind = ArchiveKind::SaveData;
+        storage.create_file(kind, "/target.bin", 4).unwrap();
+
+        let normalized = storage
+            .open_file(kind, "/folder/../target.bin", true, false, false)
+            .unwrap();
+        assert_eq!(normalized.metadata().unwrap().len(), 4);
+
+        assert!(matches!(
+            storage.open_file(kind, "/../../target.bin", true, false, false),
+            Err(StorageError::InvalidPath)
+        ));
     }
 
     #[test]
