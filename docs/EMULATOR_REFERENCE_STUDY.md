@@ -1,6 +1,6 @@
 # Estudo de referências externas — Aceris
 
-> Revisão em 25/11/2026. Este documento transforma referências externas em perguntas e critérios para uma implementação independente. Não autoriza copiar, adaptar, traduzir ou portar código, shaders, testes, assets ou organização expressiva de terceiros.
+> Revisão em 09/12/2026. Este documento transforma referências externas em perguntas, testes de paridade e critérios de engenharia. A política vigente de Rust e transposição auditada do Azahar está em docs/REGRAS_PARA_IA.md; essa política substitui as restrições históricas deste estudo.
 
 ## Regras que não mudam
 
@@ -15,8 +15,10 @@
 
 | Projeto | O que estudar | Limite de uso |
 |---|---|---|
-| [Azahar](https://github.com/azahar-emu/azahar) | Compatibilidade 3DS, PICA200, GSP, serviços HLE, sincronização, renderizadores e Android | GPL-3.0; estudo técnico e comportamental. Nenhum código, shader, teste ou asset deve ser incorporado |
-| [PPSSPP](https://github.com/hrydgard/ppsspp) | JIT/dynarec ARM64, intérprete rápido, caches de blocos, precisão versus velocidade, renderização e perfis móveis | GPL-2.0-or-later; somente referência. Implementação do Aceris deve ser original em Rust |
+| [Azahar](https://github.com/azahar-emu/azahar) | Compatibilidade 3DS, PICA200, GSP, serviços HLE, sincronização, renderizadores e Android | Referência principal; portar pequenos trechos para Rust somente após auditoria da licença de cada arquivo, atribuição e ledger em AZAHAR_PROVENANCE.md |
+| [Panda3DS](https://github.com/wheremyfoodat/Panda3DS) | Segundo ponto de comparação 3DS: serviços HLE, FS, áudio CSND, CRO, Lua e builds desktop/Android | Projeto C++/GPL-3.0; comparar comportamento e testes publicados. Não incorporar código sem autorização, revisão de licença e registro separados |
+| [AzaharPlus](https://github.com/AzaharPlus/AzaharPlus) | Fork próximo do Azahar; acompanhar formatos de conteúdo, compatibilidade, CPU legado, Android e multiplayer | Fork independente; usar como referência funcional secundária, sem presumir que suas mudanças sejam upstream do Azahar |
+| [PPSSPP](https://github.com/hrydgard/ppsspp) | JIT/dynarec ARM64, intérprete rápido, caches de blocos, precisão versus velocidade, renderização e perfis móveis | GPL-2.0-or-later; estratégias arquiteturais, não uma licença automática para portar cada arquivo |
 | [DraStic](https://drasticemulator.com/frequently-asked-questions-drastic-ds-emulator/) | Experiência Android, duas telas, controles táteis, suspensão/retomada, desempenho e configurações | Projeto fechado; não há código-fonte público para consulta. Apenas comportamento observável e documentação oficial |
 | [Eden](https://github.com/eden-emulator/mirror) | Vulkan móvel, seleção de GPU/driver, perfis por dispositivo e diagnóstico gráfico | GPL-3.0-or-later; Switch é hardware diferente de 3DS. Usar só como referência de backend e operação Android |
 | [PCSX2](https://github.com/PCSX2/pcsx2) | Separação entre CPU e GS, intérpretes/recompiladores, OpenGL/Vulkan, sincronização e testes de renderizador | GPL-3.0; projeto desktop/PS2. Não transportar código ou pressupor semântica PICA200 |
@@ -159,3 +161,27 @@ A matriz CI precisa ser confirmada no HEAD resultante antes de marcar o ciclo co
 7. Só então iniciar uma matriz de jogos comerciais com dumps legalmente obtidos e fornecidos localmente pelo usuário, mantendo imagens, firmware e chaves fora do repositório e da CI.
 
 **Critério de declaração:** “abre”, “chega ao primeiro frame”, “renderiza uma cena”, “jogável” e “compatível” são níveis distintos. Cada título precisa ter versão/região identificada, sequência de teste, resultado de áudio/entrada/gráficos, estabilidade e desempenho registrados antes de receber um status de compatibilidade.
+
+
+## Revisão de referências — 09/12/2026
+
+### Emuladores 3DS de referência
+
+- **Azahar 2127.1 (29/11/2026):** permanece a referência técnica prioritária. A versão 2127.1 corrige regressões de desempenho e estabilidade, incluindo reciclagem de superfícies em OpenGL e Anime4K no Vulkan. A linha 2127.0 também reescreveu o interpretador para ambientes sem JIT. Para o Aceris, isso reforça duas prioridades: caminhos de CPU rápidos que preservem fallback preciso e medição do custo do ciclo de apresentação. Fontes: [releases](https://github.com/azahar-emu/azahar/releases), [anúncio 2127.1](https://github.com/azahar-emu/azahar/discussions/2917).
+- **AzaharPlus 2127.1-A (04/12/2026):** fork baseado na linha 2127.1, com alterações adicionais de compatibilidade, CPU legado, Android e gerenciamento de conteúdo. Tratar como comparador secundário: não confundir suas alterações com a versão upstream do Azahar. Fonte: [release](https://github.com/AzaharPlus/AzaharPlus/releases/tag/AZAHAR_PLUS_2127_1_A).
+- **Panda3DS:** outro emulador HLE de Nintendo 3DS, com builds desktop e Android, interface SDL e frontend Qt experimental, Lua scripting e desenvolvimento de serviços. É útil para uma segunda comparação de compatibilidade e de escolhas de HLE; não substitui Azahar como fonte principal de transposição. Fontes: [repositório](https://github.com/wheremyfoodat/Panda3DS), [site e builds](https://panda3ds.com/download.html).
+
+### Projetos que usam IA — distinção necessária
+
+Não encontrei, nas referências consultadas, um emulador Nintendo 3DS maduro apresentado como desenvolvido principalmente por IA. Há, porém, experimentos relevantes de engenharia assistida por IA:
+
+- **mm_nes:** começou como emulador NES escrito por uma pessoa e passou a receber desenvolvimento intenso com Claude. O repositório relata evolução de 74/131 para 90/131 no AccuracyCoin e 100% dos testes SingleStepTests da CPU. O que interessa ao Aceris é o processo: testes diferenciais, precisão ciclo a ciclo e evidência reproduzível antes de declarar compatibilidade. Não é código 3DS nem deve ser portado para o Aceris. Fonte: [mm_nes](https://github.com/mmzen/mm_nes).
+- **Nintencode 3DS:** é um homebrew para o console real que usa Claude para escrever e executar jogos Lua; não é um emulador 3DS. Serve como exemplo de IA aplicada a ferramentas e homebrew, não como engine de emulação. Fonte: [Nintencode 3DS](https://github.com/samkleespies/nintencode-3ds).
+- **Mesen Agent:** fornece uma interface headless e evidências estruturadas para agentes testarem ROMs, entradas, memória, frames, áudio e traces; é baseado em Mesen, não um emulador 3DS criado por IA. O padrão de automação é interessante para um futuro harness headless do Aceris. Fonte: [mesen-agent](https://github.com/atonamy/mesen-agent).
+
+### Decisões para o Aceris
+
+1. Manter Azahar como referência de transposição autorizada; usar Panda3DS e AzaharPlus como verificações cruzadas de comportamento, não como fontes de código.
+2. Adotar do experimento mm_nes a disciplina de testes por instrução/estado e da ferramenta Mesen Agent a ideia de execução headless com entradas determinísticas, snapshots de memória e evidências por quadro.
+3. Toda mudança de IA precisa vir acompanhada de teste de regressão, explicação do contrato afetado e CI verde. A quantidade de código gerado não é métrica de progresso.
+4. Não iniciar um JIT ou rasterizador PICA host completo apenas por semelhança com outro projeto. Primeiro medir e fechar a equivalência do caminho de referência.
