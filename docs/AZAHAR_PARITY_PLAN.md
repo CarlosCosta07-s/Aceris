@@ -1,6 +1,6 @@
 # Plano de paridade funcional com emuladores 3DS maduros
 
-> Revisão em 02/12/2026, com referência estável Azahar 2127.1. Este documento usa somente comportamento observável, documentação pública, notas de versão e compatibilidade publicada; não usa código ou estrutura interna do Azahar como fonte de implementação. Todo código do Aceris continua original e escrito em Rust.
+> Revisão em 09/12/2026. Azahar 2127.1 é a referência principal. Além de comportamento, documentação e testes próprios, pequenos trechos do Azahar podem ser transpostos para Rust conforme docs/REGRAS_PARA_IA.md, com auditoria de licença por arquivo, cabeçalhos de atribuição, testes diferenciais e registro em docs/AZAHAR_PROVENANCE.md. Todo o produto permanece em Rust.
 
 ## Objetivo
 
@@ -9,14 +9,16 @@ Reduzir o tempo até o primeiro jogo comercial jogável, usando documentação p
 ## Limites de referência
 
 Permitido:
-- Comparar recursos visíveis: formatos aceitos, inicialização, controles, áudio, vídeo, salvamento, configurações e plataformas.
-- Consultar documentação pública independente de hardware, formatos, serviços e APIs.
-- Usar relatos públicos de compatibilidade como seleção de cenários de teste, sem tratá-los como prova do hardware.
+- Comparar recursos visíveis e resultados reproduzíveis em Azahar, AzaharPlus e Panda3DS.
+- Consultar documentação pública independente de ARM/3DS, formatos, serviços, APIs e comportamento de hardware.
+- Transpor pequenos trechos de código do Azahar para Rust somente no escopo definido em docs/REGRAS_PARA_IA.md, com revisão da licença do arquivo, preservação dos avisos, atribuição no código e ledger de proveniência.
+- Usar projetos assistidos por IA como exemplos de processo de testes e validação, sem tratar isso como autorização para incorporar seu código.
 
 Não permitido:
-- Copiar, traduzir, adaptar ou reproduzir código, testes, fixtures, shaders, patches, assets ou arquitetura interna de outro emulador.
+- Copiar subsistemas completos sem mapear dependências, contratos e diferenças de arquitetura.
+- Usar código, shaders, testes, fixtures ou assets de Panda3DS, AzaharPlus, PPSSPP ou outros projetos sem autorização e revisão específica de licença.
 - Incorporar firmware, chaves, jogos ou dados protegidos de terceiros.
-- Marcar compatibilidade com base apenas em semelhança visual ou em um boot isolado.
+- Marcar compatibilidade com base apenas em semelhança visual, boot isolado ou teste sintético.
 
 ## Situação observada no Aceris
 
