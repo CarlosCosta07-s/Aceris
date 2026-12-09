@@ -293,16 +293,17 @@ impl Storage {
             match part {
                 "" | "." => {}
                 ".." => {
-                    if components.pop().is_none() {
+                    if components.is_empty() {
                         return Err(StorageError::InvalidPath);
                     }
-                    let mut parent = archive_root.clone();
+                    let mut current_directory = archive_root.clone();
                     for component in &components {
-                        parent.push(component);
+                        current_directory.push(component);
                     }
-                    if !parent.is_dir() {
+                    if !current_directory.is_dir() {
                         return Err(StorageError::NotFound);
                     }
+                    components.pop();
                 }
                 _ if part.contains(['<', '>', '\\', '|', ':', '"', '*', '?', '\0']) => {
                     return Err(StorageError::InvalidPath);
