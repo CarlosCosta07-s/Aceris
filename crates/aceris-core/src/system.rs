@@ -19037,9 +19037,15 @@ mod tests {
         let mut samples = Vec::new();
         system.take_audio_samples(&mut samples);
         assert_eq!(samples.len(), 3 * 320);
-        assert_eq!(&samples[..2], &[0, 0], "new voice starts at its previous gain");
+        assert_eq!(
+            &samples[..2],
+            &[0, 0],
+            "new voice starts at its previous gain"
+        );
         assert!(
-            samples[2..318].iter().any(|sample| (0..1000).contains(sample)),
+            samples[2..318]
+                .iter()
+                .any(|sample| (0..1000).contains(sample)),
             "the first DSP frame ramps up to the configured gain"
         );
         assert!(
