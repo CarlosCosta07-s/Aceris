@@ -3268,7 +3268,9 @@ impl System {
                             let translation = message
                                 .translation_parameters()
                                 .map(|items| format!("{items:?}"))
-                                .unwrap_or_else(|error| format!("invalid translation section: {error:?}"));
+                                .unwrap_or_else(|error| {
+                                    format!("invalid translation section: {error:?}")
+                                });
                             self.unhandled.insert(format!(
                                 "fs:USER {} could not decode guest path (path_type={path_type}, translation={translation})",
                                 if direct { "OpenFileDirectly" } else { "OpenFile" }
@@ -19348,8 +19350,7 @@ mod tests {
         );
 
         let archive_path_descriptor = (1 << 14) | 2;
-        let file_path_descriptor =
-            (u32::try_from(file_path.len()).unwrap() << 14) | (1 << 10) | 2;
+        let file_path_descriptor = (u32::try_from(file_path.len()).unwrap() << 14) | (1 << 10) | 2;
         let open = [
             0x0803_0204,
             0, // transaction
@@ -19386,7 +19387,7 @@ mod tests {
                 0x0804_0102,
                 0,
                 u32::try_from(firmware.len()).unwrap(),
-                0
+                0,
             ]
         );
 
