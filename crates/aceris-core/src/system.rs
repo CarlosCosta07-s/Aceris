@@ -3265,6 +3265,14 @@ impl System {
                     }
                     Some(Some(kind)) => {
                         let Some(path) = self.fs_guest_path(&message, path_type, true) else {
+                            let translation = message
+                                .translation_parameters()
+                                .map(|items| format!("{items:?}"))
+                                .unwrap_or_else(|error| format!("invalid translation section: {error:?}"));
+                            self.unhandled.insert(format!(
+                                "fs:USER {} could not decode guest path (path_type={path_type}, translation={translation})",
+                                if direct { "OpenFileDirectly" } else { "OpenFile" }
+                            ));
                             return Ok(reply_error(FS_RESULT_INVALID_PATH));
                         };
                         if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
@@ -19360,7 +19368,12 @@ mod tests {
         let reply = write_tls_ipc_request(&mut system, fs, &open);
         run_one_ipc_svc(&mut system);
         let opened = read_tls_ipc_response(&mut system, reply, 4);
-        assert_eq!(&opened[..3], &[0x0803_0042, 0, 0x10]);
+        assert_eq!(
+            &opened[..3],
+            &[0x0803_0042, 0, 0x10],
+            "fs:USER diagnostics: {:?}",
+            system.unhandled_requests()
+        );
         let file = opened[3];
 
         // The Cookie Clicker initialization path queries the firmware size
