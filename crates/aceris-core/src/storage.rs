@@ -287,6 +287,22 @@ impl Storage {
             return Err(StorageError::InvalidPath);
         }
 
+        let mut depth = 0usize;
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    depth = depth.checked_sub(1).ok_or(StorageError::InvalidPath)?;
+                }
+                _ if part.contains(['<', '>', '\\', '|', ':', '"', '*', '?', '\0']) => {
+                    return Err(StorageError::InvalidPath);
+                }
+                _ => {
+                    depth = depth.checked_add(1).ok_or(StorageError::InvalidPath)?;
+                }
+            }
+        }
+
         let archive_root = self.archive_directory(kind);
         let mut components = Vec::new();
         for part in path.split('/') {
