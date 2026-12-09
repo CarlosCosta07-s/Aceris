@@ -80,7 +80,7 @@ pub mod library {
 
     pub fn details_art_size(logical_height: f32) -> f32 {
         if logical_height < 520.0 {
-            64.0
+            84.0
         } else {
             DETAILS_ART_SIZE
         }
@@ -88,18 +88,18 @@ pub mod library {
 
     pub fn details_art_top(logical_height: f32) -> f32 {
         if logical_height < 520.0 {
-            188.0
+            150.0
         } else {
             DETAILS_ART_TOP
         }
     }
 
     pub fn details_title_y(logical_height: f32) -> f32 {
-        if logical_height < 520.0 { 256.0 } else { 292.0 }
+        if logical_height < 520.0 { 252.0 } else { 292.0 }
     }
 
     pub fn details_metadata_y(logical_height: f32) -> f32 {
-        if logical_height < 520.0 { 274.0 } else { 310.0 }
+        if logical_height < 520.0 { 270.0 } else { 310.0 }
     }
 
     pub fn details_button_height(logical_height: f32) -> f32 {
@@ -388,7 +388,7 @@ mod tests {
                 <= compact_height
         );
 
-        assert_eq!(library::details_art_size(compact_height), 64.0);
+        assert_eq!(library::details_art_size(compact_height), 84.0);
         assert_eq!(library::details_button_height(compact_height), 24.0);
         let last_button_bottom = library::details_button_top(3, compact_height)
             + library::details_button_height(compact_height);

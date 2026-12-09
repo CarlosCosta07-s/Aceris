@@ -399,6 +399,8 @@ pub struct Canvas<'a> {
     clip: Option<(f32, f32, f32, f32)>,
     /// Highlight colour for focus rings and selection markers.
     pub accent: u32,
+    /// Global opacity multiplier for page entrance fades (1.0 = untouched).
+    pub alpha_scale: f32,
 }
 
 impl<'a> Canvas<'a> {
@@ -410,6 +412,7 @@ impl<'a> Canvas<'a> {
             scale,
             clip: None,
             accent: brand::ACCENT_RED_LIGHT,
+            alpha_scale: 1.0,
         }
     }
 
@@ -438,7 +441,7 @@ impl<'a> Canvas<'a> {
             return;
         }
         let at = (y * self.width + x) * 4;
-        let a = alpha.min(1.0);
+        let a = (alpha * self.alpha_scale).min(1.0);
         for c in 0..3 {
             let dst = self.frame[at + c] as f32;
             self.frame[at + c] = (dst + (color[c] - dst) * a).round().clamp(0.0, 255.0) as u8;
@@ -689,7 +692,7 @@ impl<'a> Canvas<'a> {
             px,
             weight,
             brand::rgb(color),
-            alpha,
+            alpha * self.alpha_scale,
             self.clip,
         ) / s
     }
@@ -1819,6 +1822,8 @@ pub struct HomeView<'a> {
     pub scroll: Option<f32>,
     /// Animated focus position in cards, relative to `cards[0]`.
     pub focus_position: f32,
+    /// Page entrance progress, 0..1 (1 when settled).
+    pub entrance: f32,
 }
 
 pub fn render_home(canvas: &mut Canvas, view: &HomeView) {
@@ -1843,6 +1848,7 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
         draw_status_bar(canvas, view.status, view.input);
     }
 
+    canvas.alpha_scale = entrance_alpha(view.entrance);
     // Header: the selected title set large where the concept shows a logo.
     let center_x = (geometry::RAIL_WIDTH + 1000.0) * 0.5;
     let title_y = geometry::title_center_y(lh);
@@ -1930,6 +1936,7 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
             );
         }
     }
+    canvas.alpha_scale = 1.0;
     if let Some(message) = view.message {
         draw_toast(canvas, message);
     }
@@ -1942,6 +1949,17 @@ fn render_home_with_background(canvas: &mut Canvas, view: &HomeView, paint_backg
 fn smoothstep(value: f32) -> f32 {
     let t = value.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Entrance progress (0..1) mapped to the opacity of a page's content.
+pub fn entrance_alpha(progress: f32) -> f32 {
+    smoothstep(progress)
+}
+
+/// Staggered progress for the `index`-th item of a list that is entering:
+/// items start slightly later one after another.
+pub fn staggered_progress(progress: f32, index: usize) -> f32 {
+    smoothstep((progress * 1.6 - index as f32 * 0.09).clamp(0.0, 1.0))
 }
 
 /// Draws the shelf with a fractional scroll position. Cards grow in
@@ -2069,6 +2087,8 @@ pub struct CollectionView<'a> {
     pub message: Option<&'a str>,
     pub show_status_bar: bool,
     pub show_hints: bool,
+    /// Page entrance progress, 0..1 (1 when settled).
+    pub entrance: f32,
 }
 
 /// Pill used by the toolbar: filled when active, ghost otherwise.
@@ -2236,6 +2256,7 @@ pub fn render_collection_on_background(canvas: &mut Canvas, view: &CollectionVie
         draw_status_bar(canvas, view.status, view.input);
     }
 
+    canvas.alpha_scale = entrance_alpha(view.entrance);
     // Header: large title, quiet subtitle, count chip on the right.
     canvas.text(
         left,
@@ -2577,6 +2598,7 @@ pub fn render_collection_on_background(canvas: &mut Canvas, view: &CollectionVie
         );
     }
 
+    canvas.alpha_scale = 1.0;
     if let Some(message) = view.message {
         draw_toast(canvas, message);
     }
@@ -3206,7 +3228,7 @@ pub mod settings_geometry {
     pub const ROW_H: f32 = 54.0;
     /// Space above the first row for the section title and description.
     pub const ROWS_OFFSET: f32 = 74.0;
-    const BOTTOM_MARGIN: f32 = 62.0;
+    const BOTTOM_MARGIN: f32 = 74.0;
 
     pub fn tab_rect(index: usize) -> (f32, f32, f32, f32) {
         (
@@ -3311,6 +3333,10 @@ pub struct SettingsView<'a> {
     pub status: &'a SystemStatus,
     pub show_status_bar: bool,
     pub show_hints: bool,
+    /// Page entrance progress, 0..1 (1 when settled).
+    pub entrance: f32,
+    /// Progress of the current section switch, 0..1; rows rise in one by one.
+    pub section_entrance: f32,
 }
 
 fn draw_toggle(canvas: &mut Canvas, right: f32, cy: f32, on: bool, enabled: bool) {
@@ -3343,6 +3369,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         draw_status_bar(canvas, view.status, view.input);
     }
 
+    canvas.alpha_scale = entrance_alpha(view.entrance);
     // Header: round gear badge and page title.
     let (hx, hy) = (RAIL_X_AFTER + 14.0, 50.0);
     canvas.circle(hx, hy, 17.0, canvas.accent, 0.95);
@@ -3462,6 +3489,10 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
     for (slot, row) in view.rows.iter().skip(first).take(visible).enumerate() {
         let index = first + slot;
         let (x, y, w, h) = row_rect(lh, slot);
+        // Rows rise into place one after another when the section changes.
+        let rise = staggered_progress(view.section_entrance, slot);
+        canvas.alpha_scale = entrance_alpha(view.entrance) * rise;
+        let y = y + (1.0 - rise) * 10.0;
         let selected = !view.tabs_focused && index == view.selected_row;
         if selected {
             canvas.rect(x, y, w, h, 13.0, canvas.accent, 0.16);
@@ -3593,6 +3624,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             }
         }
     }
+    canvas.alpha_scale = entrance_alpha(view.entrance);
     if view.rows.len() > visible {
         let track_h = visible as f32 * ROW_H - 8.0;
         let (_, ty, _, _) = row_rect(lh, 0);
@@ -3619,6 +3651,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             &text,
         );
     }
+    canvas.alpha_scale = 1.0;
     if view.show_hints {
         draw_hints(canvas, &view.hints, view.input, None);
     }
@@ -3767,6 +3800,7 @@ mod tests {
             show_hints: true,
             scroll: None,
             focus_position: 0.0,
+            entrance: 1.0,
         };
         render_home(&mut canvas, &view);
         assert!(frame.chunks(4).all(|p| p[3] == 255));

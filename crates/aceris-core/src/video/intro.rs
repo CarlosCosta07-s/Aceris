@@ -238,7 +238,10 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
 
     let fade_in = (f / 12.0).clamp(0.0, 1.0);
     let fade_out = 1.0 - ((f - FADE_START) / (SOURCE_LAST_FRAME - FADE_START)).clamp(0.0, 1.0);
-    let brightness = fade_in * fade_out;
+    // Only the fade-in dims the whole picture; the fade-out dissolves the
+    // foreground into the same purple backdrop the library uses, so the
+    // hand-off never dips to black.
+    let brightness = fade_in;
 
     // Word-mark layout: 6 glyphs of 5 cells with one cell between them.
     let word_left = (w - word_width) / 2.0;
@@ -277,6 +280,7 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
             let vignette =
                 1.0 - 0.35 * (length(((p.0 - cx) / w, (p.1 - h * 0.5) / h)) * 1.6).powi(2);
             px = mix([0.0; 3], px, vignette.clamp(0.0, 1.0));
+            let backdrop = px;
 
             // A restrained circular boot halo gives the mark a console-like
             // presence without borrowing another platform's logo or artwork.
@@ -354,6 +358,18 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
                 }
             }
 
+            // Landing bloom: a brief warm flash as the fruit first hits the ground.
+            if (DROP_END..DROP_END + 14.0).contains(&f) {
+                let progress = (f - DROP_END) / 14.0;
+                let reach = lw * (0.18 + 0.30 * progress);
+                let bloom = (1.0 - length((p.0 - cx, p.1 - (ground - 120.0 * k))) / reach).max(0.0);
+                over(
+                    &mut px,
+                    mix(red_light, text, 0.55),
+                    bloom * bloom * (1.0 - progress) * 0.20,
+                );
+            }
+
             // Glow behind the fruit.
             let glow =
                 (1.0 - length((p.0 - cx, p.1 - (ground - 300.0 * k))) / (lw * 0.55)).max(0.0);
@@ -424,6 +440,7 @@ pub fn render_frame_into(frame: u32, width: usize, height: usize, output: &mut V
                 }
             }
 
+            let px = mix(backdrop, px, fade_out);
             let at = (y * width + x) * 4;
             for (i, channel) in px.iter().enumerate() {
                 out[at + i] = (channel * brightness).round().clamp(0.0, 255.0) as u8;
@@ -529,9 +546,15 @@ mod tests {
     }
 
     #[test]
-    fn sequence_starts_and_ends_dark() {
+    fn sequence_starts_dark_and_ends_on_the_empty_backdrop() {
         assert_eq!(lit(&render_frame(0, W, H)), 0);
-        assert_eq!(lit(&render_frame(FRAME_COUNT - 1, W, H)), 0);
+        // The last frame keeps the purple backdrop (no fade to black) but
+        // none of the foreground: no red fruit, no white wordmark.
+        let last = render_frame(FRAME_COUNT - 1, W, H);
+        assert!(lit(&last) > 0, "the hand-off frame is the library backdrop");
+        let fruit = |p: [u8; 3]| p[0] > 150 && p[1] < 90;
+        let word = |p: [u8; 3]| p[0] > 200 && p[1] > 200;
+        assert!(!(0..H).any(|y| (0..W).any(|x| fruit(at(&last, x, y)) || word(at(&last, x, y)))));
     }
 
     #[test]

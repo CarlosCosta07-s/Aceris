@@ -94,6 +94,16 @@ fn main() {
     lib.set_input_method(console_ui::InputMethod::Gamepad);
     lib.toggle_view_mode();
     save(&dir, "page_games_list.png", 1280, 720, &lib.render_responsive(1280, 720));
+    lib.set_input_method(console_ui::InputMethod::Touch);
+    for (name, page) in [
+        ("home", library::LibraryPage::Home),
+        ("games", library::LibraryPage::Games),
+        ("settings", library::LibraryPage::Settings),
+    ] {
+        lib.select_page(page);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        save(&dir, &format!("phone_{name}.png"), 2400, 1080, &lib.render_responsive(2400, 1080));
+    }
     lib.select_page(library::LibraryPage::Home);
     lib.set_input_method(console_ui::InputMethod::Keyboard);
     lib.select_page(library::LibraryPage::Settings);

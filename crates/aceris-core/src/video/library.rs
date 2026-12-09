@@ -768,6 +768,8 @@ pub struct Library {
     ui_preferences: UiPreferences,
     animation_frame: Cell<u64>,
     shelf_animation: Cell<ShelfAnimation>,
+    page_entered: Cell<Option<Instant>>,
+    section_entered: Cell<Option<Instant>>,
     shelf_drag_cards: Cell<f32>,
     settings_controls_focused: bool,
     settings_control_selected: usize,
@@ -1790,6 +1792,8 @@ impl Library {
             ui_preferences,
             animation_frame: Cell::new(0),
             shelf_animation: Cell::new(ShelfAnimation::default()),
+            page_entered: Cell::new(None),
+            section_entered: Cell::new(None),
             shelf_drag_cards: Cell::new(0.0),
             settings_controls_focused: false,
             settings_control_selected: 0,
@@ -3046,6 +3050,7 @@ impl Library {
         if self.settings_section != section {
             self.settings_section = section;
             self.status = None;
+            self.section_entered.set(Some(Instant::now()));
         }
         self.settings_controls_focused = false;
         self.settings_control_selected = 0;
@@ -3871,6 +3876,8 @@ impl Library {
                 self.cancel_text_entry();
             }
             self.page = page;
+            self.page_entered.set(Some(Instant::now()));
+            self.section_entered.set(Some(Instant::now()));
             self.selected = 0;
             self.first_visible = 0;
             if page == LibraryPage::Settings {
@@ -4392,8 +4399,31 @@ impl Library {
         self.shelf_animation.set(animation);
     }
 
+    /// Progress 0..1 of an entrance that started at `started` (1 when settled
+    /// or when motion is reduced).
+    fn entrance_progress(&self, started: Option<Instant>, seconds: f32) -> f32 {
+        match started {
+            Some(at) if self.ui_preferences.motion_enabled => {
+                let speed = self.ui_preferences.motion_speed.rate_scale();
+                (at.elapsed().as_secs_f32() * speed / seconds).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    }
+
+    fn page_entrance(&self) -> f32 {
+        self.entrance_progress(self.page_entered.get(), 0.26)
+    }
+
+    fn section_entrance(&self) -> f32 {
+        self.entrance_progress(self.section_entered.get(), 0.42)
+    }
+
     /// True while the shelf is still travelling toward its target.
     pub fn is_animating(&self) -> bool {
+        if self.page_entrance() < 1.0 || self.section_entrance() < 1.0 {
+            return true;
+        }
         let animation = self.shelf_animation.get();
         let entries = self.home_entries().len();
         let target = self.home_first_visible_for_count(entries, ui::home::VISIBLE_GAME_CARDS);
@@ -7381,6 +7411,7 @@ impl Library {
             show_hints: self.ui_preferences.hints_visible,
             scroll: Some(camera - first_visible as f32),
             focus_position: focus_position - first_visible as f32,
+            entrance: self.page_entrance(),
         };
         let mut canvas =
             super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
@@ -8237,6 +8268,7 @@ impl Library {
             message: self.status.as_deref(),
             show_status_bar: self.ui_preferences.status_bar_visible,
             show_hints: self.ui_preferences.hints_visible,
+            entrance: self.page_entrance(),
         };
         let mut canvas = cui::Canvas::new(frame, width as usize, height as usize, scale);
         canvas.accent = self.ui_preferences.accent.rgb();
@@ -8337,6 +8369,8 @@ impl Library {
             status: &status,
             show_status_bar: self.ui_preferences.status_bar_visible,
             show_hints: self.ui_preferences.hints_visible,
+            entrance: self.page_entrance(),
+            section_entrance: self.section_entrance(),
         };
         let mut canvas = cu::Canvas::new(frame, width as usize, height as usize, scale);
         canvas.accent = self.ui_preferences.accent.rgb();
@@ -13722,6 +13756,31 @@ mod tests {
         assert_eq!(library.settings_section, SettingsSection::Performance);
         library.apply_navigation(NAV_SECTION_PREV, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Library);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn page_and_section_changes_play_an_entrance_that_reduced_motion_skips() {
+        let dir = std::env::temp_dir().join(format!("aceris-entrance-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut library = Library::new(Vec::new(), dir.display().to_string());
+        let _ = library.render_responsive(1000, 600);
+        assert_eq!(library.page_entrance(), 1.0, "first paint is not animated");
+        library.select_page(LibraryPage::Settings);
+        assert!(library.page_entrance() < 1.0);
+        assert!(library.section_entrance() < 1.0);
+        assert!(library.is_animating());
+        let first = library.render_responsive(1000, 600).to_vec();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert_eq!(library.page_entrance(), 1.0);
+        assert_eq!(library.section_entrance(), 1.0);
+        let settled = library.render_responsive(1000, 600).to_vec();
+        assert_ne!(first, settled, "mid-entrance frames are faded");
+        library.select_settings_section(SettingsSection::Controls);
+        assert!(library.section_entrance() < 1.0);
+        library.toggle_ui_motion();
+        assert_eq!(library.section_entrance(), 1.0);
+        assert_eq!(library.page_entrance(), 1.0);
         fs::remove_dir_all(dir).ok();
     }
 
