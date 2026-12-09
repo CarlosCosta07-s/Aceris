@@ -287,6 +287,7 @@ impl Storage {
             return Err(StorageError::InvalidPath);
         }
 
+        let archive_root = self.archive_directory(kind);
         let mut components = Vec::new();
         for part in path.split('/') {
             match part {
@@ -294,6 +295,13 @@ impl Storage {
                 ".." => {
                     if components.pop().is_none() {
                         return Err(StorageError::InvalidPath);
+                    }
+                    let mut parent = archive_root.clone();
+                    for component in &components {
+                        parent.push(component);
+                    }
+                    if !parent.is_dir() {
+                        return Err(StorageError::NotFound);
                     }
                 }
                 _ if part.contains(['<', '>', '\\', '|', ':', '"', '*', '?', '\0']) => {
@@ -303,7 +311,7 @@ impl Storage {
             }
         }
 
-        let mut resolved = self.archive_directory(kind);
+        let mut resolved = archive_root;
         for component in components {
             resolved.push(component);
         }
@@ -583,6 +591,7 @@ mod tests {
     fn guest_paths_normalize_dot_and_in_root_parent_components() {
         let storage = temp_storage("normalize-paths");
         let kind = ArchiveKind::SaveData;
+        storage.create_directory(kind, "/folder").unwrap();
         storage.create_file(kind, "/target.bin", 4).unwrap();
 
         let normalized = storage
@@ -590,6 +599,10 @@ mod tests {
             .unwrap();
         assert_eq!(normalized.metadata().unwrap().len(), 4);
 
+        assert!(matches!(
+            storage.open_file(kind, "/missing/../target.bin", true, false, false),
+            Err(StorageError::NotFound)
+        ));
         assert!(matches!(
             storage.open_file(kind, "/../../target.bin", true, false, false),
             Err(StorageError::InvalidPath)
