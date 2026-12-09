@@ -296,7 +296,7 @@ impl Storage {
                         return Err(StorageError::InvalidPath);
                     }
                 }
-                _ if part.contains(['<', '>', '\\\\', '|', ':', '"', '*', '?', '\0']) => {
+                _ if part.contains(['<', '>', '\\', '|', ':', '"', '*', '?', '\0']) => {
                     return Err(StorageError::InvalidPath);
                 }
                 _ => components.push(part),
