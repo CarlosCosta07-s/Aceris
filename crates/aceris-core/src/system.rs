@@ -19037,9 +19037,14 @@ mod tests {
         let mut samples = Vec::new();
         system.take_audio_samples(&mut samples);
         assert_eq!(samples.len(), 3 * 320);
+        assert_eq!(&samples[..2], &[0, 0], "new voice starts at its previous gain");
         assert!(
-            samples.iter().take(960).all(|s| *s == 1000),
-            "voice plays 480 samples"
+            samples[2..318].iter().any(|sample| (0..1000).contains(sample)),
+            "the first DSP frame ramps up to the configured gain"
+        );
+        assert!(
+            samples[318..].iter().all(|sample| *sample == 1000),
+            "the final sample of the ramp and the following DSP frames use target gain"
         );
         // The guest reads the published mix back through its (invalidated) cache.
         let session = system.ncsd_session.as_mut().unwrap();
