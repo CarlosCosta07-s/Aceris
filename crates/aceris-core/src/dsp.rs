@@ -1464,6 +1464,28 @@ mod tests {
     }
 
     #[test]
+    fn dirty_gain_config_captures_previous_values_before_updating_targets() {
+        let mut dsp = Dsp::new().unwrap();
+        dsp.sources[0].gain[0] = [0.25; 4];
+
+        let mut bank = vec![0u8; REGION_SIZE];
+        write_u32(&mut bank, 0, 1 << 25);
+        for channel in 0..4 {
+            bank[0x04 + channel * 4..0x08 + channel * 4]
+                .copy_from_slice(&0.75f32.to_bits().to_le_bytes());
+        }
+
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        assert_eq!(dsp.sources[0].gain_ramp_start[0], [0.25; 4]);
+        assert_eq!(dsp.sources[0].gain[0], [0.75; 4]);
+        assert!(dsp.sources[0].gain_ramp_active[0]);
+        assert!(!dsp.sources[0].gain_ramp_active[1]);
+        assert!(!dsp.sources[0].gain_ramp_active[2]);
+        assert_eq!(read_u32(&bank, 0), 0, "the dirty word is consumed");
+    }
+
+    #[test]
     fn disabled_source_discards_pending_gain_ramps() {
         let mut source = Source {
             gain: [[0.5; 4]; 3],
