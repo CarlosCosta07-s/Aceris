@@ -9,16 +9,16 @@
 //! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
 //! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
 //! with linear interpolation, per-voice simple/biquad filters, three mixers
-//! (front/rear gains, aux returns mixed straight into the output, mono/stereo
-//! output), writes voice status and final samples back, and
-//! queues the output for the frontend.
+//! (front/rear gains with per-frame gain ramps, auxiliary returns and delay
+//! feedback, mono/stereo output), writes voice status and final samples back,
+//! and queues the output for the frontend.
 //!
 //! All layouts come from public documentation and open-source emulators
 //! (Azahar's `shared_memory.h`, libctru's `ndsp`). NOTHING here is verified on
 //! hardware or against retail games. Not modelled: polyphase
-//! interpolation (linear is used), aux effects (reverb/delay), surround, the
-//! compressor, stereo ADPCM and the capture path. AAC decoding is handled by
-//! `dsp_aac` over the binary pipe.
+//! interpolation (linear is used), reverb, surround, the compressor, stereo
+//! ADPCM and the capture path. AAC decoding is handled by `dsp_aac` over the
+//! binary pipe.
 
 use std::collections::VecDeque;
 
@@ -336,8 +336,12 @@ struct Source {
     stereo: bool,
     rate: f32,
     nearest: bool,
-    /// Gains per intermediate mixer: front-left, front-right, rear-left, rear-right.
+    /// Target gains per mixer: front-left, front-right, rear-left, rear-right.
     gain: [[f32; 4]; 3],
+    /// Previous gains used as the start of the current frame's linear ramp.
+    gain_ramp_start: [[f32; 4]; 3],
+    /// A gain update ramps from its previous value over one complete DSP frame.
+    gain_ramp_active: [bool; 3],
     filters: SourceFilters,
     coefficients: [i16; 16],
     queue: VecDeque<QueuedBuffer>,
@@ -358,6 +362,8 @@ impl Default for Source {
             rate: 1.0,
             nearest: false,
             gain: [[0.0; 4]; 3],
+            gain_ramp_start: [[0.0; 4]; 3],
+            gain_ramp_active: [false; 3],
             filters: SourceFilters::default(),
             coefficients: [0; 16],
             queue: VecDeque::new(),
@@ -1018,6 +1024,8 @@ impl Dsp {
         }
         for bus in 0..3 {
             if bit(25 + bus as u32) {
+                source.gain_ramp_start[bus] = source.gain[bus];
+                source.gain_ramp_active[bus] = true;
                 for channel in 0..4 {
                     source.gain[bus][channel] =
                         read_f32(bank, offset + 0x04 + bus * 16 + channel * 4);
@@ -1097,19 +1105,37 @@ impl Dsp {
 
 type QuadFrame = [[f32; 4]; SAMPLES_PER_FRAME];
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/56bf53da3cc991018243fbb22be0dc356333c708/src/audio_core/hle/source.cpp
+// Upstream commit: 56bf53da3cc991018243fbb22be0dc356333c708
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-09
+// Aceris changes: re-express per-mixer gain interpolation using Rust-owned voice state.
+// See docs/AZAHAR_PROVENANCE.md for details.
+fn reset_gain_ramps(source: &mut Source) {
+    for bus in 0..3 {
+        source.gain_ramp_start[bus] = source.gain[bus];
+        source.gain_ramp_active[bus] = false;
+    }
+}
+
 fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [QuadFrame; 3]) {
     if !source.enabled {
+        reset_gain_ramps(source);
         return;
     }
+
     let step = f64::from(source.rate);
+    let ramp_scale = 1.0 / (SAMPLES_PER_FRAME - 1) as f32;
     for sample in 0..SAMPLES_PER_FRAME {
         if source.playing.is_none() && !start_next_buffer(source, physical) {
             // Out of buffers: the voice stops, like the real DSP's status shows.
             source.enabled = false;
-            return;
+            break;
         }
         let Some(playing) = source.playing.as_mut() else {
-            return;
+            source.enabled = false;
+            break;
         };
         let length = playing.frames.len();
         let index = (playing.position as usize).min(length - 1);
@@ -1133,8 +1159,19 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         } else {
             value
         };
+
+        // Gain changes are spread from the previous value across this entire
+        // frame; the first sample uses the old gain and the final sample uses
+        // the requested target gain.
+        let progress = sample as f32 * ramp_scale;
         for (bus, frame) in out.iter_mut().enumerate() {
-            let gain = &source.gain[bus];
+            let mut gain = source.gain[bus];
+            if source.gain_ramp_active[bus] {
+                for channel in 0..4 {
+                    let start = source.gain_ramp_start[bus][channel];
+                    gain[channel] += (start - gain[channel]) * (1.0 - progress);
+                }
+            }
             frame[sample][0] += value[0] * gain[0];
             frame[sample][1] += value[1] * gain[1];
             frame[sample][2] += value[0] * gain[2];
@@ -1156,11 +1193,15 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
                 if source.queue.is_empty() {
                     // Nothing left to play: the voice stops in this same frame.
                     source.enabled = false;
-                    return;
+                    break;
                 }
             }
         }
     }
+
+    // A ramp is one DSP-frame operation. The next update starts from the
+    // current target, including when the voice stopped during this frame.
+    reset_gain_ramps(source);
 }
 
 /// Moves the next queued buffer into playback. Returns false when none is left.
@@ -1393,6 +1434,51 @@ mod tests {
         std::iter::repeat_n(value, 160)
             .flat_map(i16::to_le_bytes)
             .collect()
+    }
+
+    #[test]
+    fn source_gain_updates_are_ramped_across_one_frame() {
+        let mut source = Source {
+            enabled: true,
+            gain: [[1.0; 4]; 3],
+            gain_ramp_start: [[0.0; 4]; 3],
+            gain_ramp_active: [true; 3],
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
+                looping: false,
+                position: 0.0,
+            }),
+            ..Source::default()
+        };
+        let physical = GpuPhysicalMemory::new();
+        let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
+
+        mix_source(&mut source, &physical, &mut buses);
+
+        assert_eq!(buses[0][0][0], 0.0);
+        assert!((buses[0][80][0] - 503.14465).abs() < 0.01);
+        assert_eq!(buses[0][SAMPLES_PER_FRAME - 1][0], 1000.0);
+        assert!(!source.gain_ramp_active.iter().any(|active| *active));
+        assert_eq!(source.gain_ramp_start, source.gain);
+    }
+
+    #[test]
+    fn disabled_source_discards_pending_gain_ramps() {
+        let mut source = Source {
+            gain: [[0.5; 4]; 3],
+            gain_ramp_start: [[0.0; 4]; 3],
+            gain_ramp_active: [true; 3],
+            ..Source::default()
+        };
+        let physical = GpuPhysicalMemory::new();
+        let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
+
+        mix_source(&mut source, &physical, &mut buses);
+
+        assert!(!source.gain_ramp_active.iter().any(|active| *active));
+        assert_eq!(source.gain_ramp_start, source.gain);
+        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
     }
 
     #[test]
