@@ -43,9 +43,24 @@ fn main() {
     }
     let mut lib = lib;
     for (name, method, w, h) in [
-        ("home_touch_2400x1080.png", console_ui::InputMethod::Touch, 2400u32, 1080u32),
-        ("home_touch_portrait_1080x2400.png", console_ui::InputMethod::Touch, 1080, 2400),
-        ("home_gamepad_1280x720.png", console_ui::InputMethod::Gamepad, 1280, 720),
+        (
+            "home_touch_2400x1080.png",
+            console_ui::InputMethod::Touch,
+            2400u32,
+            1080u32,
+        ),
+        (
+            "home_touch_portrait_1080x2400.png",
+            console_ui::InputMethod::Touch,
+            1080,
+            2400,
+        ),
+        (
+            "home_gamepad_1280x720.png",
+            console_ui::InputMethod::Gamepad,
+            1280,
+            720,
+        ),
         ("home_keyboard_1280x720.png", console_ui::InputMethod::Keyboard, 1280, 720),
     ] {
         lib.set_input_method(method);
