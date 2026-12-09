@@ -1,8 +1,10 @@
-//! Original PICA200 command processor foundation.
+//! PICA200 register file, command-list interpreter and guest draw-state capture.
 //!
-//! This module models the documented command-list register-write protocol.
-//! Vertex rasterization, shader execution and undocumented register side
-//! effects are deliberately not represented as implemented.
+//! This module models byte-masked register writes, DRAW request snapshots and
+//! selected register side effects such as the Azahar-derived IRQ_REQUEST
+//! compare/autostop path. Shader execution and fragment rendering live in the
+//! sibling PICA modules; neither this module nor the wider renderer claims
+//! complete physical-hardware compatibility.
 
 use std::fmt;
 
