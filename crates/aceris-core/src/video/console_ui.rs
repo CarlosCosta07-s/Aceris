@@ -2183,7 +2183,7 @@ fn draw_collection_list_row(
     );
     canvas.text(
         text_x,
-        y + h * 0.5 - 11.0,
+        y + h * 0.5 - 15.0,
         15.5,
         Weight::Semibold,
         brand::TEXT,
@@ -2197,7 +2197,7 @@ fn draw_collection_list_row(
     };
     canvas.text(
         text_x,
-        y + h * 0.5 + 3.0,
+        y + h * 0.5 + 5.0,
         11.5,
         Weight::Regular,
         brand::TEXT_MUTED,
