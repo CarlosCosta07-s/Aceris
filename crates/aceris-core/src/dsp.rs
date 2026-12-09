@@ -1599,6 +1599,15 @@ mod tests {
 
         // The application post-processes the returned AUX samples and
         // publishes the output bank as the next input bank.
+        // Stop the voice so only the returned AUX path reaches the output.
+        // The voice fed every AUX channel; the application only keeps the
+        // front-left sample so the other channel must be cleared explicitly.
+        put_u32(
+            &dsp,
+            1,
+            OFF_INTERMEDIATE_MIX_SAMPLES + 2 * SAMPLES_PER_FRAME * 4,
+            0,
+        );
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 2000);
         assert_eq!(dsp.mix_frame(&physical), 0);
