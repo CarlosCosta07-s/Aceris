@@ -18,10 +18,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use aceris_core::cheat_store::CheatStore;
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
-use aceris_core::loader::{
-    crypto_config::UserCryptoConfig,
-    source::PathImageSource,
+use aceris_core::launcher_nav::{
+    self, LauncherNavigator, NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_UP,
+    NavigationOutcome,
 };
+use aceris_core::loader::{crypto_config::UserCryptoConfig, source::PathImageSource};
 use aceris_core::video::console_ui::{self, Canvas};
 use aceris_core::video::font;
 use aceris_core::video::frontend::{
@@ -38,10 +39,6 @@ use aceris_core::video::wallpaper;
 use aceris_core::video::{
     DualScreenDisplay, ScreenSurface, intro,
     quick_menu::{self, PixelFormat as MenuPixelFormat},
-};
-use aceris_core::launcher_nav::{
-    self, LauncherNavigator, NAV_CANCEL, NAV_CONFIRM, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_UP,
-    NavigationOutcome,
 };
 use aceris_core::{System, loaded_image::LoadedImageIdentity};
 
@@ -76,7 +73,6 @@ fn touch_drag_slop(width: u32, height: u32) -> i32 {
     let logical_width = if height >= width { 400.0 } else { 1000.0 };
     (width as f32 / logical_width * 8.0).round().max(12.0) as i32
 }
-
 
 /// Which part of the application is on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2232,6 +2228,19 @@ impl App {
         true
     }
 
+    /// Applies the secondary stick (AXIS_Z/AXIS_RZ) to the New 3DS C-stick.
+    /// Only meaningful in game; launcher screens ignore it.
+    pub fn set_c_stick_axes(&mut self, x: f32, y: f32) {
+        if !matches!(self.screen, Screen::Game) {
+            return;
+        }
+        let deadzone_percent = self.library.gamepad_deadzone_percent();
+        let (cx, cy) = aceris_core::input::gamepad_axes_to_circle_pad(x, -y, deadzone_percent);
+        if let Some(system) = self.system.as_mut() {
+            system.input_mut().set_c_stick(i32::from(cx), i32::from(cy));
+        }
+    }
+
     /// Applies analog triggers through the currently selected physical-button mapping.
     pub fn set_gamepad_triggers(&mut self, left: f32, right: f32) -> bool {
         if matches!(self.screen, Screen::Game)
@@ -4003,10 +4012,9 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_source_with_crypto_config(
-            &PathImageSource::new(&path),
-            &crypto,
-        ) {
+        match system
+            .load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto)
+        {
             Ok(_) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
@@ -4065,7 +4073,8 @@ impl App {
                 && self.width > self.height
                 && self.library.page() == library::LibraryPage::Home
             {
-                self.library.set_shelf_drag(-dx / shelf_card_pixels(self.width));
+                self.library
+                    .set_shelf_drag(-dx / shelf_card_pixels(self.width));
             }
         }
         if self.pointers.is_empty() {
@@ -4571,10 +4580,9 @@ impl App {
                 return;
             }
         };
-        match system.load_executable_source_with_crypto_config(
-            &PathImageSource::new(&path),
-            &crypto,
-        ) {
+        match system
+            .load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto)
+        {
             Ok(format) => {
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
@@ -4733,7 +4741,6 @@ mod screenshot_tests {
 
         let _ = fs::remove_dir_all(directory);
     }
-
 
     #[test]
     fn physical_gamepad_capture_moves_selected_destination_to_pressed_button() {
@@ -6530,16 +6537,25 @@ mod tests {
             "D-pad Down selects the Games destination"
         );
         assert!(tap_key(&mut app, 22), "D-pad Right enters the game shelf");
-        assert!(tap_key(&mut app, 20), "D-pad Down moves to the command strip");
+        assert!(
+            tap_key(&mut app, 20),
+            "D-pad Down moves to the command strip"
+        );
         assert!(tap_key(&mut app, 22), "D-pad Right focuses Add Favorite");
-        assert!(tap_key(&mut app, 96), "A activates the focused favorite action");
+        assert!(
+            tap_key(&mut app, 96),
+            "A activates the focused favorite action"
+        );
         assert_eq!(app.library.favorite_count(), 1);
 
         assert!(
             tap_key(&mut app, 19),
             "D-pad Up returns from the command strip to games"
         );
-        assert!(tap_key(&mut app, 19), "D-pad Up returns to the navigation rail");
+        assert!(
+            tap_key(&mut app, 19),
+            "D-pad Up returns to the navigation rail"
+        );
         assert!(
             tap_key(&mut app, 20),
             "D-pad Down moves to the Games destination"
@@ -6568,11 +6584,20 @@ mod tests {
 
         assert!(tap_key(&mut app, 22), "D-pad Right selects the next cover");
         assert_eq!(app.library.selected_entry().unwrap().title, "game1");
-        assert!(tap_key(&mut app, 20), "D-pad Down selects the next grid row");
+        assert!(
+            tap_key(&mut app, 20),
+            "D-pad Down selects the next grid row"
+        );
         assert_eq!(app.library.selected_entry().unwrap().title, "game4");
-        assert!(tap_key(&mut app, 20), "D-pad Down reaches the command strip");
+        assert!(
+            tap_key(&mut app, 20),
+            "D-pad Down reaches the command strip"
+        );
         assert!(tap_key(&mut app, 22), "D-pad Right focuses Favorite");
-        assert!(tap_key(&mut app, 96), "A toggles the focused favorite command");
+        assert!(
+            tap_key(&mut app, 96),
+            "A toggles the focused favorite command"
+        );
         assert_eq!(app.library.favorite_count(), 1);
 
         fs::remove_dir_all(dir).ok();

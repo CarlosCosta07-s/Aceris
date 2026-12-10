@@ -153,7 +153,9 @@ impl GamepadManager {
         deadzone_percent: u8,
     ) {
         let _ = self.poll_mapping_capture();
-        let (gamepad_buttons, gamepad_axes) = self.read_active_gamepad(deadzone_percent);
+        let (gamepad_buttons, gamepad_axes, gamepad_c_stick) =
+            self.read_active_gamepad(deadzone_percent);
+        input.set_c_stick(i32::from(gamepad_c_stick.0), i32::from(gamepad_c_stick.1));
         input.set_buttons(keyboard.button_mask() | gamepad_buttons);
 
         let keyboard_axes = keyboard.circle_pad();
@@ -346,10 +348,10 @@ impl GamepadManager {
         );
     }
 
-    fn read_active_gamepad(&mut self, deadzone_percent: u8) -> (u32, (i16, i16)) {
+    fn read_active_gamepad(&mut self, deadzone_percent: u8) -> (u32, (i16, i16), (i16, i16)) {
         let Some(gilrs) = self.gilrs.as_mut() else {
             self.active_gamepad = None;
-            return (0, (0, 0));
+            return (0, (0, 0), (0, 0));
         };
 
         let active = self
@@ -375,7 +377,7 @@ impl GamepadManager {
                 None,
                 self.game_identity,
             );
-            return (0, (0, 0));
+            return (0, (0, 0), (0, 0));
         };
         let gamepad = gilrs.gamepad(id);
         let reported_uuid = gamepad.uuid();
@@ -399,7 +401,13 @@ impl GamepadManager {
             -gamepad.value(Axis::LeftStickY),
             deadzone_percent,
         );
-        (buttons, axes)
+        // The right stick drives the New 3DS C-stick with the same radial deadzone.
+        let c_stick = aceris_core::input::gamepad_axes_to_circle_pad(
+            gamepad.value(Axis::RightStickX),
+            gamepad.value(Axis::RightStickY),
+            deadzone_percent,
+        );
+        (buttons, axes, c_stick)
     }
 }
 

@@ -129,6 +129,8 @@ pub struct InputSnapshot {
     /// Buttons that went up since the previous snapshot.
     pub released: u32,
     pub circle_pad: (i16, i16),
+    /// New 3DS C-stick, each axis within ±0x9C.
+    pub c_stick: (i16, i16),
     pub touch: Option<(u16, u16)>,
 }
 
@@ -138,6 +140,7 @@ pub struct InputState {
     held: u32,
     last_sampled: u32,
     circle_pad: (i16, i16),
+    c_stick: (i16, i16),
     touch: Option<(u16, u16)>,
 }
 
@@ -161,6 +164,16 @@ impl InputState {
             value.clamp(-i32::from(CIRCLE_PAD_LIMIT), i32::from(CIRCLE_PAD_LIMIT)) as i16
         };
         self.circle_pad = (clamp(x), clamp(y));
+    }
+
+    /// Sets the New 3DS C-stick, clamping each axis to ±0x9C.
+    pub fn set_c_stick(&mut self, x: i32, y: i32) {
+        let clamp = |value: i32| value.clamp(-0x9C, 0x9C) as i16;
+        self.c_stick = (clamp(x), clamp(y));
+    }
+
+    pub fn c_stick(&self) -> (i16, i16) {
+        self.c_stick
     }
 
     /// Starts or moves a touch; coordinates beyond the screen are clamped.
@@ -196,6 +209,7 @@ impl InputState {
             pressed: changed & self.held,
             released: changed & self.last_sampled,
             circle_pad: self.circle_pad,
+            c_stick: self.c_stick,
             touch: self.touch,
         };
         self.last_sampled = self.held;

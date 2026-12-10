@@ -152,6 +152,8 @@ const INPUT_SOURCE_GAMEPAD: u32 = 0x0000_0401;
 const INPUT_SOURCE_DPAD: u32 = 0x0000_0201;
 const MOTION_AXIS_X: i32 = 0;
 const MOTION_AXIS_Y: i32 = 1;
+const MOTION_AXIS_Z: i32 = 11;
+const MOTION_AXIS_RZ: i32 = 14;
 const MOTION_AXIS_LTRIGGER: i32 = 17;
 const MOTION_AXIS_RTRIGGER: i32 = 18;
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
@@ -2639,6 +2641,14 @@ unsafe fn handle_motion(
                         AMotionEvent_getAxisValue(event, MOTION_AXIS_RTRIGGER, 0),
                     )
                 };
+                // SAFETY: same event, secondary stick axes (0 when absent).
+                let (rx, ry) = unsafe {
+                    (
+                        AMotionEvent_getAxisValue(event, MOTION_AXIS_Z, 0),
+                        AMotionEvent_getAxisValue(event, MOTION_AXIS_RZ, 0),
+                    )
+                };
+                app.set_c_stick_axes(rx, ry);
                 let axes = gamepads.motion_event(device_id, [x, y, left_trigger, right_trigger]);
                 apply_gamepad_axes(app, axes, gamepads);
             }

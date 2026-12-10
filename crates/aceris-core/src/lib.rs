@@ -15,6 +15,7 @@ pub mod game_settings;
 pub mod governor;
 pub mod gpu;
 pub mod hid;
+pub mod ir_rst;
 pub mod input;
 pub mod input_mapping;
 pub mod launcher_nav;

@@ -390,6 +390,8 @@ pub struct System {
     boss_optout: u8,
     /// `ir:rst` shared-memory block (C-stick/ZL/ZR pad ring, always idle).
     ir_rst_memory: Option<u32>,
+    /// Pad ring published through the `ir:rst` block once the guest initializes it.
+    ir_rst: Option<IrRstState>,
     ir_user_backing: Option<crate::loader::ncsd::process::SharedMemoryBacking>,
     /// `cam:u` camera-less capture state.
     cam: crate::services::cam::Cam,
@@ -705,6 +707,15 @@ fn gsp_service_result_code(error: GspServiceError) -> u32 {
     }
 }
 
+/// HLE `ir:rst` state: the pad ring, its shared block and update event.
+#[derive(Debug)]
+struct IrRstState {
+    memory: crate::ir_rst::IrRstMemory,
+    backing: crate::loader::ncsd::process::SharedMemoryBacking,
+    event: u32,
+    running: bool,
+}
+
 /// HLE `hid:USER` state: the published shared memory and its events.
 #[derive(Debug)]
 struct HidService {
@@ -938,6 +949,7 @@ impl System {
         self.soc_initialized = false;
         self.boss_optout = 0;
         self.ir_rst_memory = None;
+        self.ir_rst = None;
         self.ir_user_backing = None;
         self.cam = Default::default();
         self.stub_events.clear();
@@ -4127,13 +4139,32 @@ impl System {
                             .create_memory_block(0x1000, 3, 1)
                             .ok()?;
                         self.ir_rst_memory = Some(handle);
+                        let backing = self
+                            .ncsd_session
+                            .as_mut()?
+                            .memory_block_backing(handle)
+                            .ok()?;
+                        self.ir_rst = Some(IrRstState {
+                            memory: crate::ir_rst::IrRstMemory::default(),
+                            backing,
+                            event,
+                            running: false,
+                        });
                         handle
                     }
                 };
                 Some(vec![0x0001_0043, 0, 0x0400_0000, memory, event])
             }
             // Initialize(update period, raw C-stick), Shutdown.
-            0x02 | 0x03 => Some(vec![(command << 16) | 0x40, 0]),
+            0x02 | 0x03 => {
+                if let Some(state) = self.ir_rst.as_mut() {
+                    state.running = command == 0x02;
+                    if state.running {
+                        state.memory.restart();
+                    }
+                }
+                Some(vec![(command << 16) | 0x40, 0])
+            }
             _ => None,
         }
     }
@@ -6506,6 +6537,28 @@ impl System {
         }
     }
 
+    /// Appends one ZL/ZR/C-stick entry to the `ir:rst` ring and signals its
+    /// update event, once the guest has initialized the service.
+    fn update_ir_rst(&mut self) -> Result<()> {
+        let (Some(state), Some(session)) = (self.ir_rst.as_mut(), self.ncsd_session.as_mut())
+        else {
+            return Ok(());
+        };
+        if !state.running {
+            return Ok(());
+        }
+        let held = self.input.snapshot_held();
+        state
+            .memory
+            .update(held, self.input.c_stick(), session.system_tick());
+        if state.backing.write_bytes(0, state.memory.image()) {
+            session.invalidate_shared_backing_cache(&state.backing)?;
+            // A guest that closed its event copy simply stops being notified.
+            let _ = session.signal_event_handle(state.event);
+        }
+        Ok(())
+    }
+
     /// Samples host input into the HID shared memory and optionally signals
     /// the pad events. Does nothing until the guest has requested the handles.
     fn update_hid(&mut self, signal: bool) -> Result<()> {
@@ -8681,6 +8734,7 @@ impl System {
         }
 
         self.update_hid(true)?;
+        self.update_ir_rst()?;
         // While the DSP runs, the frame is cut into slices at DSP-frame
         // boundaries so the guest audio thread can answer each pipe interrupt.
         let dsp_frames = self
@@ -17073,6 +17127,55 @@ mod tests {
             [0x0002_0040, 0]
         );
         assert_eq!(call(&mut system, &[0x0003_0000], 2), [0x0003_0040, 0]);
+    }
+
+    #[test]
+    fn ir_rst_publishes_zl_zr_and_the_c_stick_after_initialize() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(30)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let ir = open_hle_service(&mut system, b"ir:rst");
+        let mut call = |system: &mut System, request: &[u32], words: usize| {
+            let reply = write_tls_ipc_request(system, ir, request);
+            run_one_ipc_svc(system);
+            read_tls_ipc_response(system, reply, words)
+        };
+        call(&mut system, &[0x0001_0000], 5);
+        system.input.press(crate::input::pad::ZL);
+        system.input.set_c_stick(0, 200);
+        // Before Initialize the ring stays untouched.
+        system.update_ir_rst().unwrap();
+        assert!(
+            system
+                .ir_rst
+                .as_ref()
+                .unwrap()
+                .memory
+                .image()
+                .iter()
+                .all(|b| *b == 0)
+        );
+
+        call(&mut system, &[0x0002_0080, 10, 0], 2);
+        system.update_ir_rst().unwrap();
+        let image = system.ir_rst.as_ref().unwrap().memory.image().to_vec();
+        let state = u32::from_le_bytes(image[0x18..0x1C].try_into().unwrap());
+        assert_eq!(state, (1 << 14) | (1 << 26), "ZL and C-stick up");
+        assert_eq!(
+            i16::from_le_bytes(image[0x26..0x28].try_into().unwrap()),
+            0x9C
+        );
+
+        call(&mut system, &[0x0003_0000], 2);
+        system.input.release(crate::input::pad::ZL);
+        system.update_ir_rst().unwrap();
+        let after = system.ir_rst.as_ref().unwrap().memory.image().to_vec();
+        assert_eq!(after, image, "Shutdown stops further updates");
     }
 
     #[test]
