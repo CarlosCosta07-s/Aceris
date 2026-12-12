@@ -4828,7 +4828,6 @@ impl Library {
                 | LibraryPage::Homebrew => {
                     self.activate_console_collection_selection() == ClickResult::Activated
                 }
-                _ => true,
             };
             if activated && self.selected_entry().is_some() {
                 return NavigationOutcome::Launch;

@@ -3823,6 +3823,7 @@ fn settings_layout_reserves_header_bands_and_keeps_the_selection_visible() {
     assert!(layout(lh, &[], 0).is_empty());
 }
 
+#[cfg(test)]
 mod tests {
     use super::*;
 

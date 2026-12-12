@@ -288,7 +288,6 @@ impl BufferQueue {
 
 #[derive(Clone, Debug)]
 struct Playing {
-    id: u16,
     frames: Vec<[i16; 2]>,
     /// Guest-visible logical length; never exceeds the samples decoded at queue time.
     logical_length: usize,
@@ -1554,7 +1553,6 @@ fn start_buffer(
     }
 
     source.playing = Some(Playing {
-        id: buffer.id,
         logical_length: frames.len(),
         frames,
         looping: buffer.looping,
@@ -1847,7 +1845,6 @@ mod tests {
             gain_ramp_start: [[0.0; 4]; 3],
             gain_ramp_active: [true; 3],
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
                 logical_length: SAMPLES_PER_FRAME,
                 looping: false,
@@ -1890,7 +1887,6 @@ mod tests {
         dsp.sources[0].enabled = true;
         dsp.sources[0].current_buffer_id = 7;
         dsp.sources[0].playing = Some(Playing {
-            id: 7,
             frames: vec![[1000, 1000]; 160],
             logical_length: 160,
             looping: false,
@@ -1920,7 +1916,6 @@ mod tests {
             enabled: true,
             current_buffer_id: 7,
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; 160],
                 logical_length: 160,
                 looping: false,
@@ -1945,7 +1940,6 @@ mod tests {
             enabled: true,
             current_buffer_id: 7,
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; 160],
                 logical_length: 160,
                 looping: false,
@@ -1970,7 +1964,6 @@ mod tests {
             enabled: true,
             current_buffer_id: 7,
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; 160],
                 logical_length: 160,
                 looping: false,
@@ -1999,7 +1992,6 @@ mod tests {
             enabled: true,
             current_buffer_id: 7,
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; 16],
                 logical_length: 16,
                 looping: false,
@@ -2043,7 +2035,6 @@ mod tests {
             enabled: true,
             current_buffer_id: 7,
             playing: Some(Playing {
-                id: 7,
                 frames: vec![[1000, 1000]; 16],
                 logical_length: 16,
                 looping: false,
@@ -2083,7 +2074,6 @@ mod tests {
             interpolation_mode: 2,
             gain: [[1.0; 4]; 3],
             playing: Some(Playing {
-                id: 9,
                 frames: vec![[2000, 2000]; 160],
                 logical_length: 160,
                 looping: false,
@@ -2146,7 +2136,6 @@ mod tests {
             interpolation_mode: 2,
             gain: [[1.0; 4]; 3],
             playing: Some(Playing {
-                id: 1,
                 frames: vec![[1200, -1200]; SAMPLES_PER_FRAME],
                 logical_length: SAMPLES_PER_FRAME,
                 looping: true,
@@ -2189,7 +2178,6 @@ mod tests {
             polyphase_table: 2,
             gain: [[1.0; 4]; 3],
             playing: Some(Playing {
-                id: 1,
                 frames: (0..200)
                     .map(|index| match index {
                         0 => [1000, 1000],
@@ -2272,7 +2260,6 @@ mod tests {
         source.current_buffer_id = 12;
         source.sync_count = 7;
         source.playing = Some(Playing {
-            id: 12,
             frames: vec![[1000, 1000]; 512],
             logical_length: 512,
             looping: true,
@@ -2923,7 +2910,6 @@ mod tests {
         source.current_buffer_id = 7;
         source.interpolation_history = [[123; 2]; 3];
         source.playing = Some(Playing {
-            id: 7,
             frames: vec![[1000, 1000]; 160],
             logical_length: 160,
             looping: false,
@@ -2967,7 +2953,6 @@ mod tests {
         source.interpolation_mode = 2;
         source.gain[0] = [1.0; 4];
         source.playing = Some(Playing {
-            id: 99,
             frames: vec![[1000, 1000]; 512],
             logical_length: 512,
             looping: false,
@@ -2995,7 +2980,10 @@ mod tests {
 
         let source = &dsp.sources[0];
         let playing = source.playing.as_ref().unwrap();
-        assert_eq!(playing.id, 55, "embedded buffer replaces the previous buffer");
+        assert_eq!(
+            source.current_buffer_id, 55,
+            "embedded buffer replaces the previous buffer"
+        );
         assert_eq!(playing.position, 170 << 24, "play_position 10 plus 160 output samples");
         assert_eq!(source.current_buffer_id, 55);
         assert!(!source.buffer_id_dirty, "embedded buffer start is not a queue notification");
