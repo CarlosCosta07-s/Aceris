@@ -2082,7 +2082,7 @@ mod tests {
             .sample_with_cache(&memory, 0.1, 0.1, false, &mut cache)
             .unwrap();
         assert_ne!(updated, first);
-        assert_eq!(updated[0], 200.0 / 255.0);
+        assert_eq!(updated[3], 200.0 / 255.0);
         assert_eq!(cache.stats(), (1, 2, 1));
     }
 
