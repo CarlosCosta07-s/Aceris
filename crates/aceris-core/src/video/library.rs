@@ -2208,13 +2208,12 @@ impl Library {
     ) -> std::io::Result<()> {
         fs::create_dir_all(&self.scan_settings_directory)?;
         fs::write(
-            self.scan_settings_directory.join(PRESENTATION_SETTINGS_FILE),
+            self.scan_settings_directory
+                .join(PRESENTATION_SETTINGS_FILE),
             settings.serialize(),
         )?;
         self.presentation_settings = settings;
-        self.status = Some(
-            "APRESENTAÇÃO SALVA (VALE AO ABRIR O PRÓXIMO JOGO)".to_string(),
-        );
+        self.status = Some("APRESENTAÇÃO SALVA (VALE AO ABRIR O PRÓXIMO JOGO)".to_string());
         Ok(())
     }
 
@@ -16138,5 +16137,4 @@ mod virtual_control_profile_tests {
 
         let _ = fs::remove_dir_all(directory);
     }
-
 }
