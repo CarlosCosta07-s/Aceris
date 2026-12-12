@@ -556,9 +556,7 @@ fn validate_request(request: DisplayTransferRequest) -> Result<(), DisplayTransf
     // validated separately below.
     let programmed_output_width = usize::from(request.output_width);
     let programmed_output_height = usize::from(request.output_height);
-    if block32
-        && (programmed_output_width % 32 != 0 || programmed_output_height % 32 != 0)
-    {
+    if block32 && (programmed_output_width % 32 != 0 || programmed_output_height % 32 != 0) {
         return Err(DisplayTransferError::Block32DimensionsNotAligned {
             width: request.output_width,
             height: request.output_height,
@@ -949,8 +947,7 @@ mod tests {
         downscale.output_width = 96;
         downscale.output_height = 64;
 
-        let (source_bytes, destination_bytes) =
-            display_transfer_buffer_sizes(downscale).unwrap();
+        let (source_bytes, destination_bytes) = display_transfer_buffer_sizes(downscale).unwrap();
         assert_eq!(source_bytes, 96 * 64 * 4);
         assert_eq!(destination_bytes, 48 * 64 * 4);
 
