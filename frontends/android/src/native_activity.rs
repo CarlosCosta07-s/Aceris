@@ -2011,6 +2011,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 next_frame = Instant::now() + FRAME_INTERVAL;
             }
             app.set_fps_counter_value(fps_counter.value());
+            app.set_fps_frame_time(fps_counter.frame_time_ms_tenths());
             let frame_presented = render(
                 host,
                 &mut app,

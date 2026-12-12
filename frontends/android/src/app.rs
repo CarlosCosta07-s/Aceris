@@ -1539,6 +1539,7 @@ pub struct App {
     diagnostics_visible: bool,
     performance_summary: Option<String>,
     fps_counter_value: u32,
+    fps_frame_time_ms_tenths: Option<u32>,
     quick_menu_notice: Option<&'static str>,
     control_drag: Option<(i32, u32)>,
     control_resize: Option<(i32, i32, u32, f32, u8, u32)>,
@@ -1683,6 +1684,7 @@ impl App {
             diagnostics_visible: false,
             performance_summary: None,
             fps_counter_value: 0,
+            fps_frame_time_ms_tenths: None,
             quick_menu_notice: None,
             control_drag: None,
             control_resize: None,
@@ -2054,6 +2056,11 @@ impl App {
     /// Updates the latest count of successfully presented host frames per second.
     pub fn set_fps_counter_value(&mut self, fps: u32) {
         self.fps_counter_value = fps;
+    }
+
+    /// Updates the host average presentation interval shown beside FPS.
+    pub fn set_fps_frame_time(&mut self, frame_time_ms_tenths: Option<u32>) {
+        self.fps_frame_time_ms_tenths = frame_time_ms_tenths;
     }
 
     /// Takes the audio the DSP mixed since the previous call (interleaved stereo
@@ -3112,6 +3119,7 @@ impl App {
                 self.height,
                 MenuPixelFormat::Rgba8,
                 self.fps_counter_value,
+                self.fps_frame_time_ms_tenths,
             );
         }
     }

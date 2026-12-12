@@ -428,30 +428,45 @@ pub fn render_control_editor_guides(
 }
 
 
-/// Counts frames that were actually presented by the host display.
+/// Counts frames actually presented by the host display.
 ///
-/// The displayed value is refreshed twice per second. Missed, occluded or
-/// deliberately skipped frames are not counted.
+/// FPS and average presentation interval are refreshed twice per second.
+/// Missed or deliberately skipped frames are not counted. Long gaps (such as
+/// an app being backgrounded) are excluded from the frame-time average.
 #[derive(Debug)]
 pub struct FpsCounter {
     interval_started: Instant,
     presented_frames: u32,
     value: u32,
+    last_presented_at: Option<Instant>,
+    frame_interval_total_ns: u128,
+    frame_interval_samples: u32,
+    frame_time_ms_tenths: Option<u32>,
 }
 
 impl FpsCounter {
     const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+    const MAX_FRAME_INTERVAL: Duration = Duration::from_secs(2);
 
     pub fn new() -> Self {
         Self {
             interval_started: Instant::now(),
             presented_frames: 0,
             value: 0,
+            last_presented_at: None,
+            frame_interval_total_ns: 0,
+            frame_interval_samples: 0,
+            frame_time_ms_tenths: None,
         }
     }
 
     pub const fn value(&self) -> u32 {
         self.value
+    }
+
+    /// Average interval between successful host presentations, in 0.1 ms.
+    pub const fn frame_time_ms_tenths(&self) -> Option<u32> {
+        self.frame_time_ms_tenths
     }
 
     /// Records one host-loop tick and returns the latest presented FPS value.
@@ -462,26 +477,46 @@ impl FpsCounter {
     fn record_frame_at(&mut self, presented: bool, now: Instant) -> u32 {
         if presented {
             self.presented_frames = self.presented_frames.saturating_add(1);
+            if let Some(previous) = self.last_presented_at {
+                let interval = now.saturating_duration_since(previous);
+                if !interval.is_zero() && interval <= Self::MAX_FRAME_INTERVAL {
+                    self.frame_interval_total_ns = self
+                        .frame_interval_total_ns
+                        .saturating_add(interval.as_nanos());
+                    self.frame_interval_samples = self.frame_interval_samples.saturating_add(1);
+                }
+            }
+            self.last_presented_at = Some(now);
         }
+
         let elapsed = now.saturating_duration_since(self.interval_started);
         if elapsed >= Self::UPDATE_INTERVAL {
             self.value = (f64::from(self.presented_frames) / elapsed.as_secs_f64())
                 .round()
                 .clamp(0.0, f64::from(u32::MAX)) as u32;
+            self.frame_time_ms_tenths = (self.frame_interval_samples > 0).then(|| {
+                (self.frame_interval_total_ns / u128::from(self.frame_interval_samples) / 100_000)
+                    .min(u128::from(u32::MAX)) as u32
+            });
             self.presented_frames = 0;
+            self.frame_interval_total_ns = 0;
+            self.frame_interval_samples = 0;
             self.interval_started = now;
         }
         self.value
     }
 }
 
-/// Draws a small FPS badge over an RGBA8 or BGRX8 composed gameplay frame.
+/// Draws the host FPS and average presentation interval over a composed frame.
+///
+/// The interval is a host-side metric, not guest emulation time.
 pub fn render_fps_overlay(
     frame: &mut [u8],
     width: u32,
     height: u32,
     format: PixelFormat,
     fps: u32,
+    frame_time_ms_tenths: Option<u32>,
 ) -> bool {
     if width < 96 || height < 64 || width > 4096 || height > 4096 {
         return false;
@@ -495,10 +530,18 @@ pub fn render_fps_overlay(
 
     let scale = (width.min(height) / 480).clamp(1, 3) as usize;
     let margin = 8 * scale;
-    let label = if fps == 0 {
+    let fps_label = if fps == 0 {
         "FPS --".to_string()
     } else {
         format!("FPS {fps}")
+    };
+    let label = match frame_time_ms_tenths {
+        Some(frame_time) => format!(
+            "{fps_label}  FT {}.{}ms",
+            frame_time / 10,
+            frame_time % 10
+        ),
+        None => format!("{fps_label}  FT --"),
     };
     let text_width = font::measure_text_with_weight(
         &label,
@@ -2782,6 +2825,10 @@ mod tests {
             interval_started: started,
             presented_frames: 0,
             value: 0,
+            last_presented_at: None,
+            frame_interval_total_ns: 0,
+            frame_interval_samples: 0,
+            frame_time_ms_tenths: None,
         };
         for frame in 0..20 {
             counter.record_frame_at(
@@ -2790,15 +2837,35 @@ mod tests {
             );
         }
         assert_eq!(counter.value(), 20);
+        assert_eq!(counter.frame_time_ms_tenths(), Some(500));
     }
 
     #[test]
-    fn fps_overlay_renders_on_rgba_and_bgrx_surfaces_and_rejects_bad_lengths() {
+    fn fps_counter_ignores_long_background_gaps_in_frame_time() {
+        let started = Instant::now();
+        let mut counter = FpsCounter {
+            interval_started: started,
+            presented_frames: 0,
+            value: 0,
+            last_presented_at: None,
+            frame_interval_total_ns: 0,
+            frame_interval_samples: 0,
+            frame_time_ms_tenths: None,
+        };
+        counter.record_frame_at(true, started);
+        counter.record_frame_at(true, started + Duration::from_millis(16));
+        counter.record_frame_at(true, started + Duration::from_secs(3));
+        counter.record_frame_at(false, started + Duration::from_millis(3500));
+        assert_eq!(counter.frame_time_ms_tenths(), Some(160));
+    }
+
+    #[test]
+    fn fps_overlay_renders_fps_and_frame_time_on_rgba_and_bgrx_surfaces() {
         for format in [PixelFormat::Rgba8, PixelFormat::Bgrx8] {
             let mut frame = vec![0u8; 320 * 240 * 4];
-            assert!(render_fps_overlay(&mut frame, 320, 240, format, 60));
+            assert!(render_fps_overlay(&mut frame, 320, 240, format, 60, Some(167)));
             assert!(frame.iter().any(|byte| *byte != 0));
-            assert!(!render_fps_overlay(&mut frame[..16], 320, 240, format, 60));
+            assert!(!render_fps_overlay(&mut frame[..16], 320, 240, format, 60, Some(167)));
         }
     }
 

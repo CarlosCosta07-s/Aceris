@@ -2346,6 +2346,7 @@ fn emulate(
                 frame_height as u32,
                 MenuPixelFormat::Bgrx8,
                 fps_counter.value(),
+                fps_counter.frame_time_ms_tenths(),
             );
         }
         let composition_elapsed = composition_started
