@@ -101,6 +101,115 @@ pub enum GraphicsBackend {
     Software,
 }
 
+/// Host presentation policy, separate from the emulated 3DS LCD resolution.
+///
+/// The latency value is a hint to wgpu's surface implementation, not a
+/// guarantee that the host compositor or driver will queue exactly that many frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationOptions {
+    pub mode: PresentationMode,
+    /// Desired maximum number of presentation frames queued ahead (1..=3).
+    pub max_frame_latency: u32,
+}
+
+/// Controls synchronization and latency when presenting completed LCD frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentationMode {
+    /// Synchronize to the display refresh rate (the safe default).
+    #[default]
+    VSync,
+    /// Prefer a non-tearing mailbox queue where available; otherwise retain VSync.
+    LowLatency,
+    /// Prefer an immediate/non-synchronized present mode; may tear.
+    Immediate,
+}
+
+impl Default for PresentationOptions {
+    fn default() -> Self {
+        Self {
+            mode: PresentationMode::VSync,
+            max_frame_latency: 2,
+        }
+    }
+}
+
+impl PresentationOptions {
+    pub fn new(mode: PresentationMode, max_frame_latency: u32) -> Result<Self, String> {
+        let options = Self {
+            mode,
+            max_frame_latency,
+        };
+        options.validate()?;
+        Ok(options)
+    }
+
+    fn validate(self) -> Result<(), String> {
+        if !(1..=3).contains(&self.max_frame_latency) {
+            return Err(format!(
+                "ACERIS_MAX_FRAME_LATENCY must be between 1 and 3, got {}",
+                self.max_frame_latency
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reads ACERIS_PRESENT_MODE and ACERIS_MAX_FRAME_LATENCY.
+    /// Unset variables keep the safe VSync/two-frame defaults.
+    pub fn from_env() -> Result<Self, String> {
+        let mode = match env::var("ACERIS_PRESENT_MODE") {
+            Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+                "vsync" | "fifo" => PresentationMode::VSync,
+                "low-latency" | "low_latency" | "mailbox" => PresentationMode::LowLatency,
+                "immediate" | "no-vsync" | "no_vsync" => PresentationMode::Immediate,
+                _ => {
+                    return Err(format!(
+                        "unknown ACERIS_PRESENT_MODE value {value:?}; use vsync, low-latency or immediate"
+                    ));
+                }
+            },
+            Err(env::VarError::NotPresent) => PresentationMode::VSync,
+            Err(error) => {
+                return Err(format!("could not read ACERIS_PRESENT_MODE: {error}"));
+            }
+        };
+        let max_frame_latency = match env::var("ACERIS_MAX_FRAME_LATENCY") {
+            Ok(value) => value.parse::<u32>().map_err(|_| {
+                format!("ACERIS_MAX_FRAME_LATENCY must be an integer, got {value:?}")
+            })?,
+            Err(env::VarError::NotPresent) => 2,
+            Err(error) => {
+                return Err(format!("could not read ACERIS_MAX_FRAME_LATENCY: {error}"));
+            }
+        };
+        Self::new(mode, max_frame_latency)
+    }
+}
+
+fn select_present_mode(
+    supported: &[wgpu::PresentMode],
+    preference: PresentationMode,
+) -> Option<wgpu::PresentMode> {
+    let choices: &[wgpu::PresentMode] = match preference {
+        PresentationMode::VSync => &[
+            wgpu::PresentMode::Fifo,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::PresentMode::FifoRelaxed,
+        ],
+        PresentationMode::LowLatency => &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo],
+        PresentationMode::Immediate => &[
+            wgpu::PresentMode::Immediate,
+            wgpu::PresentMode::AutoNoVsync,
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::Fifo,
+        ],
+    };
+    choices
+        .iter()
+        .copied()
+        .find(|choice| supported.contains(choice))
+        .or_else(|| supported.first().copied())
+}
+
 impl GraphicsBackend {
     /// Reads ACERIS_GRAPHICS_BACKEND (auto, opengl, vulkan, software).
     /// An unset variable selects auto.
@@ -286,6 +395,8 @@ pub struct GraphicsPresenter {
     frame_dimensions: (u32, u32),
     frame_upload_format: Option<FrameUploadFormat>,
     adapter_info: GraphicsAdapterInfo,
+    supported_present_modes: Vec<wgpu::PresentMode>,
+    presentation_options: PresentationOptions,
 }
 
 impl GraphicsPresenter {
@@ -304,20 +415,55 @@ impl GraphicsPresenter {
         height: u32,
         backend: GraphicsBackend,
     ) -> Result<Self, String> {
+        // Environment settings are useful for desktop launchers and Android
+        // packaging; callers with a settings UI can use new_with_options.
+        let options = PresentationOptions::from_env()?;
+        // SAFETY: the caller's guarantees for the native handles are forwarded unchanged.
+        unsafe {
+            Self::new_with_options(
+                display_handle,
+                window_handle,
+                width,
+                height,
+                backend,
+                options,
+            )
+        }
+    }
+
+    /// Creates a presenter with an explicit host presentation policy.
+    ///
+    /// # Safety
+    ///
+    /// The caller must keep the native display and window alive until this
+    /// presenter has been dropped. The presenter must be dropped before either
+    /// native object is released or destroyed. On Android, retain an additional
+    /// ANativeWindow reference for the full presenter lifetime.
+    pub unsafe fn new_with_options(
+        display_handle: Option<RawDisplayHandle>,
+        window_handle: RawWindowHandle,
+        width: u32,
+        height: u32,
+        backend: GraphicsBackend,
+        options: PresentationOptions,
+    ) -> Result<Self, String> {
         let cache_directory = env::var_os("ACERIS_GPU_CACHE_DIR").map(PathBuf::from);
         // SAFETY: the caller's guarantees for the native handles are forwarded unchanged.
         unsafe {
-            Self::new_with_cache_directory(
+            Self::new_with_cache_directory_and_options(
                 display_handle,
                 window_handle,
                 width,
                 height,
                 backend,
                 cache_directory.as_deref(),
+                options,
             )
         }
     }
 
+    /// Creates a presenter with the default VSync/two-frame policy while
+    /// optionally persisting the host GPU pipeline cache.
     /// Creates a presenter and optionally persists the selected adapter's wgpu
     /// pipeline cache in the supplied directory.
     ///
@@ -338,6 +484,37 @@ impl GraphicsPresenter {
         backend: GraphicsBackend,
         cache_directory: Option<&Path>,
     ) -> Result<Self, String> {
+        // SAFETY: this wrapper forwards the raw-handle lifetime contract unchanged.
+        unsafe {
+            Self::new_with_cache_directory_and_options(
+                display_handle,
+                window_handle,
+                width,
+                height,
+                backend,
+                cache_directory,
+                PresentationOptions::default(),
+            )
+        }
+    }
+
+    /// Creates a presenter with an explicit cache directory and presentation policy.
+    ///
+    /// # Safety
+    ///
+    /// The caller must keep the native display and window alive until this
+    /// presenter has been dropped. The presenter must be dropped before either
+    /// native object is released or destroyed.
+    pub unsafe fn new_with_cache_directory_and_options(
+        display_handle: Option<RawDisplayHandle>,
+        window_handle: RawWindowHandle,
+        width: u32,
+        height: u32,
+        backend: GraphicsBackend,
+        cache_directory: Option<&Path>,
+        options: PresentationOptions,
+    ) -> Result<Self, String> {
+        options.validate()?;
         if width == 0 || height == 0 {
             return Err("GPU surface dimensions must be non-zero".to_string());
         }
@@ -405,16 +582,11 @@ impl GraphicsPresenter {
         let mut surface_config = surface
             .get_default_config(&adapter, width, height)
             .ok_or_else(|| "the selected GPU cannot present to this surface".to_string())?;
-        surface_config.present_mode = if surface
-            .get_capabilities(&adapter)
-            .present_modes
-            .contains(&wgpu::PresentMode::Fifo)
-        {
-            wgpu::PresentMode::Fifo
-        } else {
-            surface_config.present_mode
-        };
-        surface_config.desired_maximum_frame_latency = 2;
+        let supported_present_modes = surface.get_capabilities(&adapter).present_modes;
+        let selected_mode = select_present_mode(&supported_present_modes, options.mode)
+            .unwrap_or(surface_config.present_mode);
+        surface_config.present_mode = selected_mode;
+        surface_config.desired_maximum_frame_latency = options.max_frame_latency;
         surface.configure(&device, &surface_config);
 
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -482,6 +654,8 @@ impl GraphicsPresenter {
             frame_dimensions: (0, 0),
             frame_upload_format: None,
             adapter_info,
+            supported_present_modes,
+            presentation_options: options,
         })
     }
 
@@ -500,6 +674,29 @@ impl GraphicsPresenter {
         self.surface_config.width = width;
         self.surface_config.height = height;
         self.surface.configure(&self.device, &self.surface_config);
+        Ok(())
+    }
+
+    /// Returns the effective presentation policy selected for this surface.
+    pub fn presentation_options(&self) -> PresentationOptions {
+        self.presentation_options
+    }
+
+    /// Changes VSync/latency at runtime without recreating the GPU device.
+    ///
+    /// Low-latency mode prefers Mailbox (no tearing) and falls back to FIFO.
+    /// Immediate mode may tear and is only selected when the surface advertises it.
+    pub fn set_presentation_options(
+        &mut self,
+        options: PresentationOptions,
+    ) -> Result<(), String> {
+        options.validate()?;
+        let mode = select_present_mode(&self.supported_present_modes, options.mode)
+            .ok_or_else(|| "the selected surface exposes no present modes".to_string())?;
+        self.surface_config.present_mode = mode;
+        self.surface_config.desired_maximum_frame_latency = options.max_frame_latency;
+        self.surface.configure(&self.device, &self.surface_config);
+        self.presentation_options = options;
         Ok(())
     }
 
@@ -829,6 +1026,47 @@ mod tests {
             GraphicsBackend::parse("directx")
                 .unwrap_err()
                 .contains("ACERIS_GRAPHICS_BACKEND")
+        );
+    }
+
+    #[test]
+    fn presentation_options_default_to_vsync_and_two_queued_frames() {
+        assert_eq!(
+            PresentationOptions::default(),
+            PresentationOptions {
+                mode: PresentationMode::VSync,
+                max_frame_latency: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn presentation_options_reject_invalid_latency_values() {
+        assert!(PresentationOptions::new(PresentationMode::VSync, 0).is_err());
+        assert!(PresentationOptions::new(PresentationMode::VSync, 4).is_err());
+        assert!(PresentationOptions::new(PresentationMode::LowLatency, 1).is_ok());
+    }
+
+    #[test]
+    fn present_mode_selection_prefers_vsync_mailbox_and_immediate_correctly() {
+        use wgpu::PresentMode as P;
+
+        assert_eq!(
+            select_present_mode(&[P::Immediate, P::Fifo, P::Mailbox], PresentationMode::VSync),
+            Some(P::Fifo)
+        );
+        assert_eq!(
+            select_present_mode(&[P::Fifo, P::Mailbox], PresentationMode::LowLatency),
+            Some(P::Mailbox)
+        );
+        assert_eq!(
+            select_present_mode(&[P::Fifo], PresentationMode::LowLatency),
+            Some(P::Fifo),
+            "low-latency mode falls back to the safe VSync path"
+        );
+        assert_eq!(
+            select_present_mode(&[P::Fifo, P::Immediate], PresentationMode::Immediate),
+            Some(P::Immediate)
         );
     }
 
