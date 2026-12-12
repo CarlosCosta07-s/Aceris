@@ -8,19 +8,21 @@
 //! Audio is modelled through the shared memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
 //! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
 //! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
-//! with linear interpolation, per-voice simple/biquad filters, three mixers
+//! with selectable polyphase/linear/zero-order interpolation, per-voice simple/biquad filters, three mixers
 //! (front/rear gains with per-frame gain ramps, auxiliary returns and delay
 //! feedback, mono/stereo output), writes voice status and final samples back,
 //! and queues the output for the frontend.
 //!
 //! All layouts come from public documentation and open-source emulators
 //! (Azahar's `shared_memory.h`, libctru's `ndsp`). NOTHING here is verified on
-//! hardware or against retail games. Not modelled: polyphase
-//! interpolation (linear is used), reverb, surround, the compressor, stereo
+//! hardware or against retail games. Not modelled: exact cross-buffer interpolation
+//! carry semantics, reverb, surround, the compressor, stereo
 //! ADPCM and the capture path. AAC decoding is handled by `dsp_aac` over the
 //! binary pipe.
 
 use std::collections::VecDeque;
+
+mod polyphase;
 
 use crate::gpu::GpuPhysicalMemory;
 use crate::loader::ncsd::process::SharedMemoryBacking;
@@ -239,6 +241,8 @@ struct Playing {
     frames: Vec<[i16; 2]>,
     looping: bool,
     position: f64,
+    /// Number of decoded samples already moved into the source's interpolation history.
+    history_cursor: usize,
 }
 
 /// Per-voice IIR filters applied to each interpolated sample, simple filter
@@ -335,7 +339,12 @@ struct Source {
     format: Format,
     stereo: bool,
     rate: f32,
-    nearest: bool,
+    /// DSP interpolation mode: 0 polyphase, 1 linear, 2 zero-order hold.
+    interpolation_mode: u8,
+    /// One of the three DSP firmware polyphase coefficient tables (0..=2).
+    polyphase_table: u8,
+    /// Three historical stereo samples ordered oldest to newest (x[n-3]..x[n-1]).
+    interpolation_history: [[i16; 2]; 3],
     /// Target gains per mixer: front-left, front-right, rear-left, rear-right.
     gain: [[f32; 4]; 3],
     /// Previous gains used as the start of the current frame's linear ramp.
@@ -360,7 +369,9 @@ impl Default for Source {
             format: Format::Pcm8,
             stereo: false,
             rate: 1.0,
-            nearest: false,
+            interpolation_mode: 0,
+            polyphase_table: 0,
+            interpolation_history: [[0; 2]; 3],
             gain: [[0.0; 4]; 3],
             gain_ramp_start: [[0.0; 4]; 3],
             gain_ramp_active: [false; 3],
@@ -1012,6 +1023,7 @@ impl Dsp {
         } else if bit(4) {
             source.queue.clear();
             source.playing = None;
+            source.interpolation_history = [[0; 2]; 3];
         }
         if bit(0) || bit(30) {
             source.format = match (flags1 >> 2) & 3 {
@@ -1034,7 +1046,9 @@ impl Dsp {
             }
         }
         if bit(17) {
-            source.nearest = bank[offset + 0x38] == 2;
+            source.interpolation_mode = bank[offset + 0x38];
+            // The upper bit is ignored by the DSP firmware.
+            source.polyphase_table = bank[offset + 0x39] & 0x7F;
         }
         if bit(18) {
             let rate = read_f32(bank, offset + 0x34);
@@ -1161,17 +1175,52 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         };
         let length = playing.frames.len();
         let index = (playing.position as usize).min(length - 1);
-        let fraction = (playing.position - index as f64) as f32;
+        let fraction24 = (((playing.position - index as f64).clamp(0.0, 1.0)
+            * 16_777_216.0) as u32)
+            .min(0x00FF_FFFF);
         let current = playing.frames[index];
-        let value = if source.nearest || index + 1 >= length {
-            [f32::from(current[0]), f32::from(current[1])]
+        let previous = if index > 0 {
+            playing.frames[index - 1]
+        } else if playing.looping {
+            playing.frames[length - 1]
         } else {
-            let next = playing.frames[index + 1];
-            [
-                f32::from(current[0]) + (f32::from(next[0]) - f32::from(current[0])) * fraction,
-                f32::from(current[1]) + (f32::from(next[1]) - f32::from(current[1])) * fraction,
-            ]
+            source.interpolation_history[2]
         };
+        let next = if index + 1 < length {
+            playing.frames[index + 1]
+        } else if playing.looping {
+            playing.frames[(index + 1) % length]
+        } else {
+            [0; 2]
+        };
+        let next_next = if index + 2 < length {
+            playing.frames[index + 2]
+        } else if playing.looping {
+            playing.frames[(index + 2) % length]
+        } else {
+            [0; 2]
+        };
+        let samples = [previous, current, next, next_next];
+        let value_i16 = match source.interpolation_mode {
+            0 => polyphase::interpolate(source.polyphase_table, fraction24, samples),
+            1 => {
+                // Azahar's DSP linear mode uses the top 16 fraction bits and a
+                // saturated signed delta before the fixed-point multiply.
+                let fraction16 = (fraction24 >> 8) as i32;
+                let mut interpolated = [0; 2];
+                for channel in 0..2 {
+                    let delta = (i32::from(next[channel]) - i32::from(current[channel]))
+                        .clamp(-32768, 32767);
+                    let value = i32::from(current[channel]) + ((fraction16 * delta) >> 16);
+                    interpolated[channel] = value.clamp(-32768, 32767) as i16;
+                }
+                interpolated
+            }
+            // The firmware's "None" mode is a zero-order hold. Unknown modes
+            // follow the same fallback as Azahar.
+            _ => current,
+        };
+        let value = [f32::from(value_i16[0]), f32::from(value_i16[1])];
         let value = if source.filters.active() {
             let filtered = source.filters.process([
                 value[0].round().clamp(-32768.0, 32767.0) as i16,
@@ -1200,13 +1249,25 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             frame[sample][3] += value[1] * gain[3];
         }
 
-        playing.position += step;
+        let next_position = playing.position + step;
+        let consumed_until = (next_position.floor() as usize).min(length);
+        while playing.history_cursor < consumed_until {
+            let consumed = playing.frames[playing.history_cursor];
+            source.interpolation_history[0] = source.interpolation_history[1];
+            source.interpolation_history[1] = source.interpolation_history[2];
+            source.interpolation_history[2] = consumed;
+            playing.history_cursor += 1;
+        }
+        playing.position = next_position;
         if playing.position >= length as f64 {
             if playing.looping {
                 playing.position -= length as f64;
                 if playing.position >= length as f64 {
                     playing.position = 0.0;
                 }
+                // On a loop, the last samples of the previous pass are the
+                // interpolation history for the first samples of the next pass.
+                playing.history_cursor = 0;
             } else {
                 let id = playing.id;
                 source.last_buffer_id = id;
@@ -1244,6 +1305,7 @@ fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool 
             frames,
             looping: buffer.looping,
             position: 0.0,
+            history_cursor: 0,
         });
         return true;
     }
@@ -1519,6 +1581,7 @@ mod tests {
                 frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
                 looping: false,
                 position: 0.0,
+                history_cursor: 0,
             }),
             ..Source::default()
         };
@@ -1532,6 +1595,51 @@ mod tests {
         assert_eq!(buses[0][SAMPLES_PER_FRAME - 1][0], 1000.0);
         assert!(!source.gain_ramp_active.iter().any(|active| *active));
         assert_eq!(source.gain_ramp_start, source.gain);
+    }
+
+    #[test]
+    fn source_config_selects_polyphase_mode_and_filter_table() {
+        let mut dsp = Dsp::new().unwrap();
+        let mut bank = vec![0u8; REGION_SIZE];
+        write_u32(&mut bank, 0, 1 << 17);
+        bank[0x38] = 0;
+        bank[0x39] = 0x82;
+
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        assert_eq!(dsp.sources[0].interpolation_mode, 0);
+        assert_eq!(dsp.sources[0].polyphase_table, 2);
+        assert_eq!(read_u32(&bank, 0), 0, "the dirty word is consumed");
+    }
+
+    #[test]
+    fn polyphase_voice_uses_selected_firmware_filter_table() {
+        let mut source = Source {
+            enabled: true,
+            rate: 0.5,
+            interpolation_mode: 0,
+            polyphase_table: 2,
+            gain: [[1.0; 4]; 3],
+            playing: Some(Playing {
+                id: 1,
+                frames: vec![[1000, 1000], [2000, 2000], [3000, 3000]; 1],
+                looping: true,
+                position: 0.0,
+                history_cursor: 0,
+            }),
+            ..Source::default()
+        };
+        let physical = GpuPhysicalMemory::new();
+        let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
+
+        mix_source(&mut source, &physical, &mut buses);
+
+        let expected = polyphase::interpolate(
+            2,
+            64 << 17,
+            [[0; 2], [1000; 2], [2000; 2], [3000; 2]],
+        );
+        assert_eq!(buses[0][1][0], f32::from(expected[0]));
     }
 
     #[test]
