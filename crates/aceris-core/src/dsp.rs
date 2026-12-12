@@ -1739,6 +1739,36 @@ mod tests {
     }
 
     #[test]
+    fn partial_buffer_dirty_flag_updates_current_voice_from_guest_shared_memory() {
+        let mut dsp = Dsp::new().unwrap();
+        dsp.sources[0].enabled = true;
+        dsp.sources[0].current_buffer_id = 7;
+        dsp.sources[0].playing = Some(Playing {
+            id: 7,
+            frames: vec![[1000, 1000]; 160],
+            logical_length: 160,
+            looping: false,
+            position: 20 << 24,
+            interpolation_history: [[0; 2]; 3],
+            history_cursor: 20,
+        });
+
+        let mut bank = vec![0u8; REGION_SIZE];
+        write_u32(&mut bank, 0, 1 << 3);
+        write_u32(&mut bank, 0xB0, encode_u32_dsp(32));
+        write_u16(&mut bank, 0xBC, 2);
+        write_u16(&mut bank, 0xBE, 7);
+
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        let playing = dsp.sources[0].playing.as_ref().unwrap();
+        assert_eq!(playing.logical_length, 32);
+        assert!(playing.looping);
+        assert_eq!(playing.position, 20 << 24);
+        assert_eq!(read_u32(&bank, 0), 0, "guest dirty flag is consumed");
+    }
+
+    #[test]
     fn partial_buffer_update_changes_length_and_loop_for_matching_id() {
         let mut source = Source {
             enabled: true,
