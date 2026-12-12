@@ -1461,6 +1461,9 @@ compile_error!("select only one Android startup probe feature");
 /// App and renders one CPU frame into memory without touching ANativeWindow.
 #[cfg(any(feature = "startup-probe-no-app", feature = "startup-probe-app-frame"))]
 fn run_startup_probe_thread(host: &Host, games_dir: PathBuf) {
+    #[cfg(feature = "startup-probe-no-app")]
+    let _ = &games_dir;
+
     android_log(ANDROID_LOG_INFO, "STARTUP_PROBE: worker thread entered");
     // SAFETY: this worker prepares and owns its Android looper.
     let looper = unsafe { ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS) };

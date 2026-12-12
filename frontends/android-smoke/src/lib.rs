@@ -28,7 +28,7 @@ mod android {
     }
 
     #[repr(C)]
-    struct NativeActivity {
+    pub struct NativeActivity {
         callbacks: *mut NativeActivityCallbacks,
     }
 
