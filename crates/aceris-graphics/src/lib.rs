@@ -124,6 +124,27 @@ pub enum PresentationMode {
     Immediate,
 }
 
+impl PresentationMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::VSync => "vsync",
+            Self::LowLatency => "low-latency",
+            Self::Immediate => "immediate",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "vsync" | "fifo" => Ok(Self::VSync),
+            "low-latency" | "low_latency" | "mailbox" => Ok(Self::LowLatency),
+            "immediate" | "no-vsync" | "no_vsync" => Ok(Self::Immediate),
+            _ => Err(format!(
+                "unknown presentation mode {value:?}; use vsync, low-latency or immediate"
+            )),
+        }
+    }
+}
+
 impl Default for PresentationOptions {
     fn default() -> Self {
         Self {
@@ -157,16 +178,9 @@ impl PresentationOptions {
     /// Unset variables keep the safe VSync/two-frame defaults.
     pub fn from_env() -> Result<Self, String> {
         let mode = match env::var("ACERIS_PRESENT_MODE") {
-            Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-                "vsync" | "fifo" => PresentationMode::VSync,
-                "low-latency" | "low_latency" | "mailbox" => PresentationMode::LowLatency,
-                "immediate" | "no-vsync" | "no_vsync" => PresentationMode::Immediate,
-                _ => {
-                    return Err(format!(
-                        "unknown ACERIS_PRESENT_MODE value {value:?}; use vsync, low-latency or immediate"
-                    ));
-                }
-            },
+            Ok(value) => PresentationMode::parse(&value).map_err(|error| {
+                format!("invalid ACERIS_PRESENT_MODE: {error}")
+            })?,
             Err(env::VarError::NotPresent) => PresentationMode::VSync,
             Err(error) => {
                 return Err(format!("could not read ACERIS_PRESENT_MODE: {error}"));
@@ -463,9 +477,7 @@ impl GraphicsPresenter {
     }
 
     /// Creates a presenter with the default VSync/two-frame policy while
-    /// optionally persisting the host GPU pipeline cache.
-    /// Creates a presenter and optionally persists the selected adapter's wgpu
-    /// pipeline cache in the supplied directory.
+    /// optionally persisting the selected adapter's wgpu pipeline cache.
     ///
     /// The on-disk cache contains host GPU pipeline data only; it is not a
     /// PICA guest shader cache and is currently available through wgpu on Vulkan.
@@ -677,9 +689,14 @@ impl GraphicsPresenter {
         Ok(())
     }
 
-    /// Returns the effective presentation policy selected for this surface.
+    /// Returns the requested presentation policy currently applied to this surface.
     pub fn presentation_options(&self) -> PresentationOptions {
         self.presentation_options
+    }
+
+    /// Returns the concrete mode chosen from this surface's supported capabilities.
+    pub fn active_present_mode(&self) -> wgpu::PresentMode {
+        self.surface_config.present_mode
     }
 
     /// Changes VSync/latency at runtime without recreating the GPU device.
@@ -1027,6 +1044,18 @@ mod tests {
                 .unwrap_err()
                 .contains("ACERIS_GRAPHICS_BACKEND")
         );
+    }
+
+    #[test]
+    fn presentation_mode_ids_and_parser_are_stable() {
+        assert_eq!(PresentationMode::VSync.id(), "vsync");
+        assert_eq!(PresentationMode::LowLatency.id(), "low-latency");
+        assert_eq!(PresentationMode::Immediate.id(), "immediate");
+        assert_eq!(
+            PresentationMode::parse("MAILBOX").unwrap(),
+            PresentationMode::LowLatency
+        );
+        assert!(PresentationMode::parse("adaptive").is_err());
     }
 
     #[test]
