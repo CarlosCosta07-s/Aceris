@@ -2855,7 +2855,7 @@ mod tests {
         counter.record_frame_at(true, started);
         counter.record_frame_at(true, started + Duration::from_millis(16));
         counter.record_frame_at(true, started + Duration::from_secs(3));
-        counter.record_frame_at(false, started + Duration::from_millis(3500));
+        counter.record_frame_at(false, started + Duration::from_millis(3200));
         assert_eq!(counter.frame_time_ms_tenths(), Some(160));
     }
 
