@@ -989,7 +989,12 @@ impl Dsp {
         }
         for (index, source) in self.sources.iter_mut().enumerate() {
             let status = OFF_SOURCE_STATUSES + index * SOURCE_STATUS_SIZE;
-            let position = source.playing.as_ref().map_or(0, |p| p.position as u32);
+            // SourceStatus::buffer_position is a whole-sample count; the internal
+            // interpolator stores the same position as unsigned 8.24 fixed point.
+            let position = source
+                .playing
+                .as_ref()
+                .map_or(0, |playing| (playing.position >> 24) as u32);
             write_bank[status] = u8::from(source.enabled);
             write_bank[status + 1] = u8::from(source.buffer_finished);
             write_bank[status + 2..status + 4].copy_from_slice(&source.sync_count.to_le_bytes());
@@ -2088,6 +2093,37 @@ mod tests {
                 .flatten()
                 .all(|sample| *sample == 0.0)
         );
+    }
+
+    #[test]
+    fn source_status_position_reports_whole_samples_from_8_24_state() {
+        let mut dsp = Dsp::new().unwrap();
+        let source = &mut dsp.sources[0];
+        source.enabled = true;
+        source.current_buffer_id = 12;
+        source.sync_count = 7;
+        source.playing = Some(Playing {
+            id: 12,
+            frames: vec![[1000, 1000]; 256],
+            logical_length: 256,
+            looping: true,
+            position: (123u64 << 24) | 0x0080_0000,
+            interpolation_history: [[0; 2]; 3],
+            history_cursor: 123,
+        });
+
+        let physical = GpuPhysicalMemory::new();
+        put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        dsp.mix_frame(&physical);
+
+        let status = get(&dsp, 1, OFF_SOURCE_STATUSES, SOURCE_STATUS_SIZE);
+        assert_eq!(
+            decode_u32_dsp(read_u32(&status, 4)),
+            283,
+            "123.5 position advances 160 output samples at the default 1.0 rate"
+        );
+        assert_eq!(read_u16(&status, 8), 12);
+        assert_eq!(read_u16(&status, 2), 7);
     }
 
     #[test]
