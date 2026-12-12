@@ -340,7 +340,8 @@ struct Source {
     enabled: bool,
     format: Format,
     stereo: bool,
-    rate: f32,
+    /// DSP input-samples-per-output-sample step in unsigned 8.24 fixed point.
+    rate_step: u32,
     /// DSP interpolation mode: 0 polyphase, 1 linear, 2 zero-order hold.
     interpolation_mode: u8,
     /// One of the three DSP firmware polyphase coefficient tables (0..=2).
@@ -370,7 +371,7 @@ impl Default for Source {
             enabled: false,
             format: Format::Pcm8,
             stereo: false,
-            rate: 1.0,
+            rate_step: 1 << 24,
             interpolation_mode: 0,
             polyphase_table: 0,
             interpolation_history: [[0; 2]; 3],
@@ -1053,12 +1054,7 @@ impl Dsp {
             source.polyphase_table = bank[offset + 0x39] & 0x7F;
         }
         if bit(18) {
-            let rate = read_f32(bank, offset + 0x34);
-            source.rate = if rate.is_finite() && rate > 0.0 {
-                rate.min(8.0)
-            } else {
-                1.0
-            };
+            source.rate_step = rate_to_step(read_f32(bank, offset + 0x34));
         }
         for bus in 0..3 {
             if bit(25 + bus as u32) {
@@ -1131,7 +1127,7 @@ impl Dsp {
         if bit(21) {
             let position = decode_u32_dsp(read_u32(bank, offset + 0xA4));
             if let Some(playing) = source.playing.as_mut() {
-                playing.position = f64::from(position);
+                playing.position = u64::from(position) << 24;
             }
         }
         if bit(16) {
@@ -1155,6 +1151,34 @@ fn reset_gain_ramps(source: &mut Source) {
         source.gain_ramp_start[bus] = source.gain[bus];
         source.gain_ramp_active[bus] = false;
     }
+}
+
+/// Converts the guest rate multiplier exactly as the DSP firmware does.
+/// The result is an unsigned 8.24 input-sample step per output sample.
+fn rate_to_step(rate: f32) -> u32 {
+    const SCALE_FACTOR: u64 = 1 << 24;
+    const MIN_STEP: u32 = (SCALE_FACTOR / SAMPLES_PER_FRAME as u64) as u32;
+
+    let bits = rate.to_bits();
+    if bits == 0 {
+        // Only positive zero stalls playback; negative zero follows the invalid-rate path.
+        return 0;
+    }
+
+    let exponent = (bits >> 23) & 0xFF;
+    let mut step = 0u64;
+    if bits >> 31 == 0 && exponent != 0 && exponent != 0xFF {
+        let mantissa = u64::from((bits & 0x7F_FFFF) | 0x80_0000);
+        let shift = exponent as i32 - 126;
+        if shift < 0 {
+            if shift > -32 {
+                step = mantissa >> (-shift as u32);
+            }
+        } else if shift < 32 {
+            step = (mantissa << shift as u32) & 0xFFFF_FFFF;
+        }
+    }
+    (step as u32).max(MIN_STEP)
 }
 
 /// Applies one of the three interpolation modes used by the DSP firmware.
@@ -1192,7 +1216,12 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         return;
     }
 
-    let step = f64::from(source.rate);
+    let step = source.rate_step;
+    if step == 0 {
+        // A guest rate of +0.0 holds the playback position and produces silence.
+        reset_gain_ramps(source);
+        return;
+    }
     let ramp_scale = 1.0 / (SAMPLES_PER_FRAME - 1) as f32;
     for sample in 0..SAMPLES_PER_FRAME {
         if source.playing.is_none() && !start_next_buffer(source, physical) {
@@ -1205,10 +1234,9 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             break;
         };
         let length = playing.frames.len();
-        let index = (playing.position as usize).min(length - 1);
-        let fraction24 = (((playing.position - index as f64).clamp(0.0, 1.0)
-            * 16_777_216.0) as u32)
-            .min(0x00FF_FFFF);
+        let source_position = (playing.position >> 24) as usize;
+        let index = source_position.min(length - 1);
+        let fraction24 = (playing.position & 0x00FF_FFFF) as u32;
         // Azahar prepends three historical samples to the current buffer.
         // At source position n, the four filter taps are the combined stream
         // samples n..n+3 (history first, then decoded PCM).
@@ -1264,8 +1292,8 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             frame[sample][3] += value[1] * gain[3];
         }
 
-        let next_position = playing.position + step;
-        let consumed_until = (next_position.floor() as usize).min(length);
+        let next_position = playing.position + u64::from(step);
+        let consumed_until = ((next_position >> 24) as usize).min(length);
         while playing.history_cursor < consumed_until {
             let consumed = playing.frames[playing.history_cursor];
             source.interpolation_history[0] = source.interpolation_history[1];
@@ -1274,12 +1302,10 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             playing.history_cursor += 1;
         }
         playing.position = next_position;
-        if playing.position >= length as f64 {
+        let buffer_end = (length as u64) << 24;
+        if playing.position >= buffer_end {
             if playing.looping {
-                playing.position -= length as f64;
-                if playing.position >= length as f64 {
-                    playing.position = 0.0;
-                }
+                playing.position %= buffer_end;
                 // On a loop, the last samples of the previous pass are the
                 // interpolation history for the first samples of the next pass.
                 playing.interpolation_history = source.interpolation_history;
@@ -1320,7 +1346,7 @@ fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool 
             id: buffer.id,
             frames,
             looping: buffer.looping,
-            position: 0.0,
+            position: 0,
             interpolation_history: source.interpolation_history,
             history_cursor: 0,
         });
@@ -1601,7 +1627,7 @@ mod tests {
                 id: 7,
                 frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
                 looping: false,
-                position: 0.0,
+                position: 0,
                 interpolation_history: [[0; 2]; 3],
                 history_cursor: 0,
             }),
@@ -1635,6 +1661,48 @@ mod tests {
     }
 
     #[test]
+    fn rate_to_step_matches_dsp_8_24_conversion_rules() {
+        let minimum = (1u32 << 24) / SAMPLES_PER_FRAME as u32;
+        assert_eq!(rate_to_step(0.0), 0);
+        assert_eq!(rate_to_step(1.0), 1 << 24);
+        assert_eq!(rate_to_step(0.5), 1 << 23);
+        assert_eq!(rate_to_step(2.0), 2 << 24);
+        assert_eq!(rate_to_step(8.0), 8 << 24);
+        assert_eq!(rate_to_step(-1.0), minimum);
+        assert_eq!(rate_to_step(f32::INFINITY), minimum);
+        assert_eq!(rate_to_step(f32::NAN), minimum);
+        assert_eq!(rate_to_step(256.0), minimum, "large-rate conversion wraps");
+        assert_eq!(rate_to_step(-0.0), minimum, "negative zero is not a stall");
+    }
+
+    #[test]
+    fn zero_rate_keeps_voice_position_and_outputs_silence() {
+        let mut source = Source {
+            enabled: true,
+            rate_step: 0,
+            interpolation_mode: 2,
+            gain: [[1.0; 4]; 3],
+            playing: Some(Playing {
+                id: 1,
+                frames: vec![[1200, -1200]; SAMPLES_PER_FRAME],
+                looping: true,
+                position: 0,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 0,
+            }),
+            ..Source::default()
+        };
+        let physical = GpuPhysicalMemory::new();
+        let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
+
+        mix_source(&mut source, &physical, &mut buses);
+
+        assert!(source.enabled);
+        assert_eq!(source.playing.as_ref().unwrap().position, 0);
+        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
     fn linear_and_zero_order_modes_use_the_two_sample_predelay_taps() {
         let samples = [[100, 200], [300, 400], [500, 600], [700, 800]];
         assert_eq!(interpolate_source_sample(1, 0, 0, samples), [300, 400]);
@@ -1652,7 +1720,7 @@ mod tests {
     fn polyphase_voice_uses_selected_firmware_filter_table() {
         let mut source = Source {
             enabled: true,
-            rate: 0.5,
+            rate_step: 1 << 23,
             interpolation_mode: 0,
             polyphase_table: 2,
             gain: [[1.0; 4]; 3],
@@ -1666,7 +1734,7 @@ mod tests {
                     })
                     .collect(),
                 looping: true,
-                position: 0.0,
+                position: 0,
                 interpolation_history: [[0; 2]; 3],
                 history_cursor: 0,
             }),
