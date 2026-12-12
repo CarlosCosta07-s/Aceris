@@ -403,7 +403,6 @@ pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f3
     Some((face, 0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0)))
 }
 
-
 /// Maximum number of decoded 8x8 tiles retained by one fragment render session.
 /// At 256 bytes per decoded tile this bounds the payload to 256 KiB.
 const MAX_CACHED_TEXTURE_TILES: usize = 1024;
@@ -548,21 +547,17 @@ fn decode_texture_tile(
                     let block = (y / 4) * 2 + x / 4;
                     let block_bytes = tile_bytes / 4;
                     let block_start = block * block_bytes;
-                    let (alpha_start, color_start) =
-                        if format == PicaTextureFormat::Etc1A4 {
-                            (Some(block_start), block_start + 8)
-                        } else {
-                            (None, block_start)
-                        };
+                    let (alpha_start, color_start) = if format == PicaTextureFormat::Etc1A4 {
+                        (Some(block_start), block_start + 8)
+                    } else {
+                        (None, block_start)
+                    };
                     let pixel = (x & 3) * 4 + (y & 3);
-                    let color_word = u64::from_le_bytes(
-                        raw[color_start..color_start + 8].try_into().unwrap(),
-                    );
+                    let color_word =
+                        u64::from_le_bytes(raw[color_start..color_start + 8].try_into().unwrap());
                     let [red, green, blue] = etc1_texel(color_word, pixel);
                     let alpha = alpha_start.map_or(255, |start| {
-                        let word = u64::from_le_bytes(
-                            raw[start..start + 8].try_into().unwrap(),
-                        );
+                        let word = u64::from_le_bytes(raw[start..start + 8].try_into().unwrap());
                         (((word >> (pixel * 4)) & 0xF) as u8) * 17
                     });
                     [red, green, blue, alpha]
@@ -2133,5 +2128,4 @@ mod tests {
         assert_eq!(invalidated_stats.physical_bytes_read, 512);
         assert_eq!(invalidated_stats.resident_tiles, 1);
     }
-
 }
