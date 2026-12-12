@@ -702,15 +702,6 @@ fn glyph_bounds(rows: &[u8; GLYPH_HEIGHT]) -> Option<(usize, usize)> {
     (minimum < GLYPH_WIDTH).then_some((minimum, maximum))
 }
 
-fn character_advance(ch: char) -> usize {
-    if ch == ' ' {
-        return 4;
-    }
-    glyph_bounds(&glyph(ch))
-        .map(|(_, maximum)| maximum + 2)
-        .unwrap_or(ADVANCE)
-}
-
 fn pixel_is_set(rows: &[u8; GLYPH_HEIGHT], column: i32, row: i32) -> bool {
     if column < 0 || row < 0 || column >= GLYPH_WIDTH as i32 || row >= GLYPH_HEIGHT as i32 {
         return false;

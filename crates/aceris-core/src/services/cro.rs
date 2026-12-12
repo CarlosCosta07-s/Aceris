@@ -45,6 +45,7 @@ mod field {
     pub const FIXED_SIZE: u32 = 6;
     pub const ON_UNRESOLVED: u32 = 11;
     pub const CODE_OFFSET: u32 = 12;
+    #[cfg(test)]
     pub const DATA_OFFSET: u32 = 14;
     pub const MODULE_NAME_OFFSET: u32 = 16;
     pub const MODULE_NAME_SIZE: u32 = 17;

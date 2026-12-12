@@ -12864,31 +12864,6 @@ fn render_console_setting_option(
     );
 }
 
-/// Shared five-destination rail used by all console-style collection screens.
-fn render_console_sidebar(
-    frame: &mut [u8],
-    width: u32,
-    height: u32,
-    scale: f32,
-    page: LibraryPage,
-    focused_slot: Option<usize>,
-) {
-    let active = match page {
-        LibraryPage::Home => 0,
-        LibraryPage::Games | LibraryPage::Recent | LibraryPage::Homebrew => 1,
-        LibraryPage::Favorites => 3,
-        LibraryPage::Settings => 4,
-    };
-    let mut canvas = super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
-    super::console_ui::draw_rail(
-        &mut canvas,
-        super::console_ui::RailState {
-            active: Some(active),
-            focused: focused_slot,
-        },
-    );
-}
-
 fn render_console_game_card(
     frame: &mut [u8],
     width: u32,

@@ -141,14 +141,6 @@ impl G {
         self
     }
 
-    fn shifted(mut self, dx: f32, dy: f32) -> Self {
-        for seg in &mut self.segs {
-            seg.a = (seg.a.0 + dx, seg.a.1 + dy);
-            seg.b = (seg.b.0 + dx, seg.b.1 + dy);
-        }
-        self
-    }
-
     fn with(mut self, other: G) -> Self {
         self.segs.extend(other.segs);
         self

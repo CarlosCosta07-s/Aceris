@@ -25,6 +25,7 @@ use crate::loader::cia::{
 };
 use crate::loader::crypto_config::UserCryptoConfig;
 use crate::loader::ncsd::ncch::{self, crypto::AES_BLOCK_SIZE};
+#[cfg(test)]
 use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryStateError};
 use crate::loader::ncsd::session::gsp_service::{
     GSP_SHARED_MEMORY_BASE, GSP_SHARED_MEMORY_SIZE, GspClientUnregistration,
@@ -41,6 +42,7 @@ use crate::loader::ncsd::session::{
 use crate::loader::ncsd::{Arm11ProcessSession, Arm11RunReport, NcsdHeader, NcsdImageReader};
 use crate::loader::threedsx::ThreeDsxImage;
 use crate::loader::{self, ImageFormat};
+#[cfg(test)]
 use crate::save_state::{SaveStateError, SaveStatePayload, SaveStateSection, section_id};
 use crate::video::{
     DualScreenDisplay, LcdController, LcdPanel, PDC_CONTROL, PDC_CONTROL_ENABLED,
@@ -259,6 +261,7 @@ struct ResolvedGspFramebufferInfo {
 }
 
 /// Failures while assembling the currently supported ARM11 save-state sections.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) enum SystemSaveStateError {
     ActiveProcessUnavailable,
@@ -270,6 +273,7 @@ pub(crate) enum SystemSaveStateError {
     GpuPhysicalMemory(String),
 }
 
+#[cfg(test)]
 impl std::fmt::Display for SystemSaveStateError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -292,20 +296,24 @@ impl std::fmt::Display for SystemSaveStateError {
     }
 }
 
+#[cfg(test)]
 impl std::error::Error for SystemSaveStateError {}
 
+#[cfg(test)]
 impl From<SaveStateError> for SystemSaveStateError {
     fn from(error: SaveStateError) -> Self {
         Self::Section(error)
     }
 }
 
+#[cfg(test)]
 impl From<SharedMemoryStateError> for SystemSaveStateError {
     fn from(error: SharedMemoryStateError) -> Self {
         Self::SharedMemory(error)
     }
 }
 
+#[cfg(test)]
 impl From<crate::cpu::CpuStateError> for SystemSaveStateError {
     fn from(error: crate::cpu::CpuStateError) -> Self {
         Self::Cpu(error)
@@ -857,6 +865,7 @@ impl System {
 
     /// Collects every shared-memory root reachable from the active process and
     /// HLE services. The catalog deduplicates views/clones by their shared ID.
+    #[cfg(test)]
     pub(crate) fn collect_shared_backing_catalog(
         &self,
     ) -> std::result::Result<SharedMemoryBackingCatalog, SharedMemoryStateError> {
@@ -874,6 +883,7 @@ impl System {
     }
 
     /// Creates the shared-backing ACRPAYLD section for the active machine.
+    #[cfg(test)]
     pub(crate) fn encode_shared_backings_section(
         &self,
     ) -> std::result::Result<SaveStateSection, SharedMemoryStateError> {
@@ -888,6 +898,7 @@ impl System {
     /// GSP/LCD queues, DSP/CSND state, filesystem state and host-output
     /// reconstruction still require their own sections and a coordinated
     /// safe-point protocol.
+    #[cfg(test)]
     pub(crate) fn encode_arm11_session_sections(
         &self,
     ) -> std::result::Result<SaveStatePayload, SystemSaveStateError> {
