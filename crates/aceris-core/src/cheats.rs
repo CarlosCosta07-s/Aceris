@@ -268,7 +268,7 @@ fn run_cheat(lines: &[Line], memory: &mut dyn CheatMemory) {
             0x2 => {
                 memory.write8(address, b as u8);
             }
-            0x3 | 0x4 | 0x5 | 0x6 => {
+            0x3..=0x6 => {
                 let result = match opcode {
                     0x3 => cond(memory, |imm, v| imm > v),
                     0x4 => cond(memory, |imm, v| imm < v),

@@ -496,7 +496,6 @@ impl Arm11Core {
                 if bit7 || rd == PC || rm == PC || rs == PC {
                     return Err(undefined());
                 }
-                let subtract = subtract;
                 let exchange = exchange_or_round;
                 let first = self.regs[rm];
                 let second = if exchange {
@@ -535,7 +534,6 @@ impl Arm11Core {
                     return Err(undefined());
                 }
                 let exchange = exchange_or_round;
-                let subtract = subtract;
                 let first = self.regs[rm];
                 let second = if exchange {
                     self.regs[rs].rotate_right(16)
@@ -560,7 +558,6 @@ impl Arm11Core {
                 if bit7 != subtract || rd == PC || rm == PC || rs == PC {
                     return Err(undefined());
                 }
-                let subtract = subtract;
                 let round = if exchange_or_round { 1i128 << 31 } else { 0 };
                 if subtract && ra == PC {
                     return Err(undefined());

@@ -12303,8 +12303,6 @@ fn draw_cover_image(
 // These low-level draw primitives intentionally accept a full rectangle and target buffer.
 /// Draws a line using the same responsive logical coordinate system as the UI.
 #[allow(clippy::too_many_arguments)]
-/// Draws a line using the same responsive logical coordinate system as the UI.
-#[allow(clippy::too_many_arguments)]
 fn responsive_line(
     frame: &mut [u8],
     width: u32,
@@ -12781,7 +12779,6 @@ fn render_console_hint(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn render_console_setting_option(
     frame: &mut [u8],

@@ -1056,7 +1056,7 @@ mod tests {
             REG_TEXUNIT3_PROCTEX4,
             (16 << 11) | (2 << 7) | 2 | (0x3C << 19),
         );
-        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x0000_2C28_1400);
         write_color_entry(&mut pica, 27, [20, 40, 60, 80]);
         write_color_entry(&mut pica, 43, [100, 120, 140, 160]);
 
@@ -1079,7 +1079,7 @@ mod tests {
             REG_TEXUNIT3_PROCTEX4,
             (16 << 11) | (2 << 7) | 4 | (0x3C << 19),
         );
-        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x0000_2C28_1400);
         write_color_entry(&mut pica, 27, [20, 40, 60, 80]);
         write_color_entry(&mut pica, 43, [100, 120, 140, 160]);
 
@@ -1098,7 +1098,7 @@ mod tests {
             REG_TEXUNIT3_PROCTEX4,
             (16 << 11) | (2 << 7) | 5 | (0x3C << 19),
         );
-        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x0000_2C28_1400);
         write_color_entry(&mut pica, 23, [20, 40, 60, 80]);
         write_color_entry(&mut pica, 41, [100, 120, 140, 160]);
         write_color_difference_entry(&mut pica, 23, [25, 25, 25, 0]);
@@ -1147,7 +1147,7 @@ mod tests {
             REG_TEXUNIT3_PROCTEX4,
             (16 << 11) | (2 << 7) | 2 | (0x3C << 19),
         );
-        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x002C_2814_00);
+        write(&mut pica, REG_TEXUNIT3_PROCTEX5, 0x0000_2C28_1400);
         write_color_entry(&mut pica, 42, [130, 140, 150, 160]);
         for (stage, base) in TEXENV_STAGE_SOURCE_REGISTERS.iter().copied().enumerate() {
             let source = if stage == 0 {

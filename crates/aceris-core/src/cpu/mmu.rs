@@ -4030,7 +4030,7 @@ pub(super) mod tests {
         let mut bus = ImmutableCodeBus {
             memory,
             code_size: 0x1000,
-            backing_id: 0x5448_554D_42,
+            backing_id: 0x0054_4855_4D42,
         };
 
         // The compiler probes 0x1000 while constructing a block, but that
@@ -4072,7 +4072,7 @@ pub(super) mod tests {
                 ImmutableCodeBus {
                     memory,
                     code_size,
-                    backing_id: 0x5448_554D_42,
+                    backing_id: 0x0054_4855_4D42,
                 },
             )
         }

@@ -60,22 +60,22 @@ fn single(select: u32) -> Option<usize> {
 
 /// Largest transfer unit that evenly divides the frame, per the documented algorithm.
 fn max_bytes(width: u32, height: u32) -> Option<u32> {
-    if (width * height * 2) % 256 != 0 {
+    if !(width * height * 2).is_multiple_of(256) {
         return None;
     }
     let mut bytes = 2560;
-    while (width * height * 2) % bytes != 0 {
+    while !(width * height * 2).is_multiple_of(bytes) {
         bytes -= 256;
     }
     Some(bytes)
 }
 
 fn max_lines(width: u32, height: u32) -> Option<u32> {
-    if width == 0 || height == 0 || (width * height * 2) % 256 != 0 {
+    if width == 0 || height == 0 || !(width * height * 2).is_multiple_of(256) {
         return None;
     }
     let mut lines = (2560 / width).min(height);
-    while lines != 0 && (height % lines != 0 || (lines * width * 2) % 256 != 0) {
+    while lines != 0 && (!height.is_multiple_of(lines) || !(lines * width * 2).is_multiple_of(256)) {
         lines -= 1;
     }
     (lines != 0).then_some(lines)
@@ -91,11 +91,7 @@ impl Cam {
             // YUYV: Y = 16 and neutral chroma.
             for chunk in frame.chunks_mut(4) {
                 for (i, byte) in chunk.iter_mut().enumerate() {
-                    *byte = if i % 2 == 0 {
-                        if i == 0 { 16 } else { 16 }
-                    } else {
-                        128
-                    };
+                    *byte = if i % 2 == 0 { 16 } else { 128 };
                 }
             }
         }
@@ -218,8 +214,8 @@ impl Cam {
             0x10 => match ports_of(word(0)) {
                 Some(ports) => {
                     for port in ports {
-                        for i in 0..4 {
-                            self.ports[port].trim[i] = word(i + 1) as u16;
+                        for (i, trim) in self.ports[port].trim.iter_mut().enumerate() {
+                            *trim = word(i + 1) as u16;
                         }
                     }
                     ok()

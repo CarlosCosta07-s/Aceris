@@ -27,18 +27,10 @@ const MAX_AES_KEYS_FILE_BYTES: usize = 64 * 1024;
 const MAX_SEED_DATABASE_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// User-provided key stores for CIA ticket and NCCH decryption.
+#[derive(Default)]
 pub struct UserCryptoConfig {
     ticket_keys: TicketCommonKeyStore,
     ncch_keys: NcchKeyStore,
-}
-
-impl Default for UserCryptoConfig {
-    fn default() -> Self {
-        Self {
-            ticket_keys: TicketCommonKeyStore::default(),
-            ncch_keys: NcchKeyStore::default(),
-        }
-    }
 }
 
 impl UserCryptoConfig {
