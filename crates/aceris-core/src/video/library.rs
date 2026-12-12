@@ -5140,17 +5140,13 @@ impl Library {
                 }
             }
             if target.is_none() {
-                let total = self.settings_rows().len();
-                let visible = g::visible_rows(logical_height);
-                let first = g::first_visible(total, self.settings_control_selected, visible);
-                let shown = total.saturating_sub(first).min(visible);
                 // Settings rows keep their desktop-sized visuals, but Android
                 // touch hit areas must remain at least 48 surface pixels tall.
                 // Convert the minimum to logical units so the target scales with
                 // the actual Android viewport instead of depending on its density.
                 let row_touch_padding = (24.0 / scale).max(5.0);
-                for slot in 0..shown {
-                    let (rx, ry, rw, rh) = g::row_rect(logical_height, slot);
+                for slot in self.settings_row_slots(logical_height) {
+                    let (rx, ry, rw, rh) = slot.rect;
                     if (rx - 8.0..rx + rw + 8.0).contains(&logical_x)
                         && (ry - row_touch_padding..ry + rh + row_touch_padding)
                             .contains(&logical_y)
@@ -6017,13 +6013,15 @@ impl Library {
                         } else if let Some(index) = g::tab_at(x, y, SettingsSection::ALL.len()) {
                             outline(g::tab_rect(index));
                         } else {
-                            let total = self.settings_rows().len();
-                            let visible = g::visible_rows(logical_height);
-                            let first =
-                                g::first_visible(total, self.settings_control_selected, visible);
-                            let shown = total.saturating_sub(first).min(visible);
-                            if let Some(slot) = g::row_slot_at(logical_height, x, y, shown) {
-                                outline(g::row_rect(logical_height, slot));
+                            let hit =
+                                self.settings_row_slots(logical_height)
+                                    .into_iter()
+                                    .find(|slot| {
+                                        let (rx, ry, rw, rh) = slot.rect;
+                                        x >= rx && x < rx + rw && y >= ry && y < ry + rh
+                                    });
+                            if let Some(slot) = hit {
+                                outline(slot.rect);
                             }
                         }
                     }
@@ -8626,6 +8624,23 @@ impl Library {
         cu::render_settings_on_background(&mut canvas, &view);
     }
 
+    /// Visible settings rows (index plus rectangle) for the current selection.
+    fn settings_row_slots(
+        &self,
+        logical_height: f32,
+    ) -> Vec<super::console_ui::settings_geometry::RowSlot> {
+        let headers: Vec<bool> = self
+            .settings_rows()
+            .iter()
+            .map(|row| Self::setting_group_caption(row.id).is_some())
+            .collect();
+        super::console_ui::settings_geometry::layout(
+            logical_height,
+            &headers,
+            self.settings_control_selected,
+        )
+    }
+
     /// Caption shown above the first row of each settings group, in the
     /// grouped-list manner of classic emulator option pages.
     fn setting_group_caption(id: SettingId) -> Option<(&'static str, &'static str, &'static str)> {
@@ -8668,14 +8683,17 @@ impl Library {
             self.select_settings_section(SettingsSection::ALL[index]);
             return ClickResult::Ignored;
         }
-        let total = self.settings_rows().len();
-        let visible = g::visible_rows(logical_height);
-        let first = g::first_visible(total, self.settings_control_selected, visible);
-        let shown = total.saturating_sub(first).min(visible);
-        if let Some(slot) = g::row_slot_at(logical_height, x, y, shown) {
+        let hit = self
+            .settings_row_slots(logical_height)
+            .into_iter()
+            .find(|slot| {
+                let (rx, ry, rw, rh) = slot.rect;
+                x >= rx && x < rx + rw && y >= ry && y < ry + rh
+            });
+        if let Some(slot) = hit {
             self.settings_controls_focused = true;
-            self.settings_control_selected = first + slot;
-            self.apply_settings_row(first + slot);
+            self.settings_control_selected = slot.index;
+            self.apply_settings_row(slot.index);
         }
         ClickResult::Ignored
     }
@@ -13949,7 +13967,7 @@ mod tests {
 
         // The Library Settings panel exposes a compact refresh action beside its title.
         assert_eq!(
-            library.click_responsive(700, 241, 1000, 600),
+            library.click_responsive(700, 267, 1000, 600),
             ClickResult::Ignored
         );
         assert_eq!(library.entries().len(), 1);
@@ -14755,10 +14773,10 @@ mod tests {
         library.select_page(LibraryPage::Settings);
         assert_eq!(library.entries().len(), 1);
 
-        library.click_responsive(700, 295, 1000, 600);
+        library.click_responsive(700, 321, 1000, 600);
         assert!(library.scan_config().options.recursive);
 
-        library.click_responsive(700, 187, 1000, 600);
+        library.click_responsive(700, 213, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         assert!(library.search_is_focused());
@@ -14852,7 +14870,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut library = Library::new(Vec::new(), dir.display().to_string());
         library.select_page(LibraryPage::Settings);
-        library.click_responsive(700, 187, 1000, 600);
+        library.click_responsive(700, 213, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         for character in "/path/that/does/not/exist".chars() {
@@ -14878,7 +14896,7 @@ mod tests {
         library.set_touch_keyboard_enabled(true);
 
         // The organized Library category exposes its folder picker in this row.
-        library.click_responsive(700, 187, 1000, 600);
+        library.click_responsive(700, 213, 1000, 600);
         assert!(library.take_folder_picker_request());
         library.begin_add_folder_path();
         assert!(library.touch_keyboard_is_open());
@@ -15018,7 +15036,7 @@ mod tests {
         library.set_touch_keyboard_enabled(true);
         library.set_virtual_controls_visible(true).unwrap();
         library.click_responsive(230, 256, 1000, 600);
-        library.click_responsive(700, 187, 1000, 600);
+        library.click_responsive(700, 213, 1000, 600);
         assert!(!library.virtual_controls_visible());
 
         // Opacity, size and preset occupy separate cards in the Controls category.
@@ -15027,16 +15045,16 @@ mod tests {
             library.virtual_controls_preset(),
             VirtualControlPreset::Standard
         );
-        library.click_responsive(700, 241, 1000, 600);
+        library.click_responsive(700, 267, 1000, 600);
         assert_eq!(library.virtual_controls_opacity(), 204);
-        library.click_responsive(700, 295, 1000, 600);
+        library.click_responsive(700, 321, 1000, 600);
         assert_eq!(library.virtual_controls_size_percent(), 120);
-        library.click_responsive(700, 349, 1000, 600);
+        library.click_responsive(700, 375, 1000, 600);
         assert_eq!(
             library.virtual_controls_preset(),
             VirtualControlPreset::Compact
         );
-        library.click_responsive(700, 349, 1000, 600);
+        library.click_responsive(700, 375, 1000, 600);
         assert_eq!(
             library.virtual_controls_preset(),
             VirtualControlPreset::LeftHanded
@@ -15531,10 +15549,11 @@ mod virtual_control_profile_tests {
 
     #[test]
     fn touch_hit_slop_expands_landscape_settings_rows_without_changing_mouse_hits() {
-        use super::super::console_ui::settings_geometry as g;
-
         let viewport = ui::Viewport::from_size(1000, 600).unwrap();
-        let (row_x, row_y, row_width, row_height) = g::row_rect(viewport.logical_height, 0);
+        let mut probe = library(1);
+        probe.select_page(LibraryPage::Settings);
+        let (row_x, row_y, row_width, row_height) =
+            probe.settings_row_slots(viewport.logical_height)[0].rect;
         let x = ((row_x + row_width * 0.5) * viewport.scale).round() as i32;
         // This point is outside the visual row but inside the Android touch
         // padding for the actual scale of a 1000x600 surface.

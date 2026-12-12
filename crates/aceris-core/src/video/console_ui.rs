@@ -3295,6 +3295,53 @@ pub mod settings_geometry {
         )
     }
 
+    /// Height of a group header band drawn above the first row of a group.
+    pub const HEADER_H: f32 = 26.0;
+
+    /// One visible row with its optional group header.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct RowSlot {
+        pub index: usize,
+        pub rect: (f32, f32, f32, f32),
+        /// Top of the header band when this row opens a group.
+        pub header_y: Option<f32>,
+    }
+
+    /// Rows visible for a given selection, with group headers consuming
+    /// their own height. Shared by drawing and hit-testing.
+    pub fn layout(logical_height: f32, headers: &[bool], selected: usize) -> Vec<RowSlot> {
+        let (px, py, pw, ph) = panel_rect(logical_height);
+        let available = ph - ROWS_OFFSET - 10.0;
+        let height_of = |index: usize| ROW_H + if headers[index] { HEADER_H } else { 0.0 };
+        if headers.is_empty() {
+            return Vec::new();
+        }
+        let selected = selected.min(headers.len() - 1);
+        // Scroll just far enough to keep the selection (and its header) in view.
+        let mut first = 0;
+        while first < selected && (first..=selected).map(height_of).sum::<f32>() > available {
+            first += 1;
+        }
+        let mut slots = Vec::new();
+        let mut cursor = py + ROWS_OFFSET;
+        let limit = py + ROWS_OFFSET + available;
+        for index in first..headers.len() {
+            let height = height_of(index);
+            if cursor + height > limit + 0.5 && !slots.is_empty() {
+                break;
+            }
+            let header_y = headers[index].then_some(cursor);
+            let top = cursor + if headers[index] { HEADER_H } else { 0.0 };
+            slots.push(RowSlot {
+                index,
+                rect: (px + 10.0, top, pw - 20.0, ROW_H - 4.0),
+                header_y,
+            });
+            cursor += height;
+        }
+        slots
+    }
+
     /// First visible row such that `selected` stays in view.
     pub fn first_visible(total: usize, selected: usize, visible: usize) -> usize {
         if total <= visible {
@@ -3516,20 +3563,46 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         &description,
     );
 
-    let visible = visible_rows(lh);
-    let first = first_visible(view.rows.len(), view.selected_row, visible);
-    for (slot, row) in view.rows.iter().skip(first).take(visible).enumerate() {
-        let index = first + slot;
-        let (x, y, w, h) = row_rect(lh, slot);
+    let headers: Vec<bool> = view.rows.iter().map(|row| row.group.is_some()).collect();
+    let slots = layout(lh, &headers, view.selected_row);
+    let visible = slots.len();
+    let first = slots.first().map_or(0, |slot| slot.index);
+    for (slot_number, slot) in slots.iter().enumerate() {
+        let index = slot.index;
+        let row = &view.rows[index];
+        let (x, y, w, h) = slot.rect;
         // Rows rise into place one after another when the section changes.
-        let rise = staggered_progress(view.section_entrance, slot);
+        let rise = staggered_progress(view.section_entrance, slot_number);
         canvas.alpha_scale = entrance_alpha(view.entrance) * rise;
         let y = y + (1.0 - rise) * 10.0;
+        if let (Some(header_y), Some(group)) = (slot.header_y, &row.group) {
+            let header_y = header_y + (1.0 - rise) * 10.0;
+            let caption = group.to_uppercase();
+            let caption_w = Canvas::measure(10.0, Weight::Bold, &caption);
+            canvas.text(
+                x + 8.0,
+                header_y + 8.0,
+                10.0,
+                Weight::Bold,
+                canvas.accent,
+                0.95,
+                &caption,
+            );
+            canvas.rect(
+                x + 8.0 + caption_w + 12.0,
+                header_y + 14.0,
+                (w - caption_w - 28.0).max(0.0),
+                1.0,
+                0.5,
+                brand::BORDER,
+                0.45,
+            );
+        }
         let selected = !view.tabs_focused && index == view.selected_row;
         if selected {
             canvas.rect(x, y, w, h, 13.0, canvas.accent, 0.16);
             canvas.ring(x, y, w, h, 13.0, 2.4, canvas.accent, 1.0);
-        } else if slot + 1 < visible && index + 1 < view.rows.len() {
+        } else if slot_number + 1 < visible && index + 1 < view.rows.len() && !headers[index + 1] {
             canvas.rect(
                 x + 14.0,
                 y + h + 1.5,
@@ -3559,20 +3632,9 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             ui_weight(Weight::Regular),
             w - value_room - 36.0,
         );
-        if let Some(group) = &row.group {
-            canvas.text(
-                x + 18.0,
-                y + 1.5,
-                8.5,
-                Weight::Bold,
-                canvas.accent,
-                alpha * 0.9,
-                &group.to_uppercase(),
-            );
-        }
         canvas.text(
             x + 18.0,
-            y + 11.0,
+            y + 9.0,
             15.0,
             Weight::Semibold,
             brand::TEXT,
@@ -3581,7 +3643,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         );
         canvas.text(
             x + 18.0,
-            y + 31.0,
+            y + 30.0,
             11.5,
             Weight::Regular,
             brand::TEXT_MUTED,
@@ -3668,12 +3730,13 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         }
     }
     canvas.alpha_scale = entrance_alpha(view.entrance);
-    if view.rows.len() > visible {
-        let track_h = visible as f32 * ROW_H - 8.0;
-        let (_, ty, _, _) = row_rect(lh, 0);
+    if visible < view.rows.len() {
+        let (_, ty, _, _) = settings_geometry::panel_rect(lh);
+        let top = ty + ROWS_OFFSET;
+        let track_h = (visible as f32 * ROW_H).min(panel_rect(lh).3 - ROWS_OFFSET - 10.0) - 8.0;
         let thumb_h = (track_h * visible as f32 / view.rows.len() as f32).max(24.0);
-        let thumb_y = ty + (track_h - thumb_h) * first as f32 / (view.rows.len() - visible) as f32;
-        canvas.rect(px + pw - 8.0, ty, 3.0, track_h, 1.5, brand::TEXT, 0.08);
+        let thumb_y = top + (track_h - thumb_h) * first as f32 / (view.rows.len() - visible) as f32;
+        canvas.rect(px + pw - 8.0, top, 3.0, track_h, 1.5, brand::TEXT, 0.08);
         canvas.rect(px + pw - 8.0, thumb_y, 3.0, thumb_h, 1.5, brand::TEXT, 0.4);
     }
     if let Some(footer) = &view.footer {
@@ -3731,6 +3794,35 @@ pub trait BackdropLanguage {
 const RAIL_X_AFTER: f32 = geometry::RAIL_WIDTH + 24.0;
 
 #[cfg(test)]
+#[test]
+fn settings_layout_reserves_header_bands_and_keeps_the_selection_visible() {
+    use crate::video::console_ui::settings_geometry::{
+        HEADER_H, ROW_H, ROWS_OFFSET, layout, panel_rect,
+    };
+
+    let lh = 720.0;
+    let headers = [true, false, true, false, false];
+    let slots = layout(lh, &headers, 0);
+    assert_eq!(slots.len(), 5);
+    let (_, py, _, _) = panel_rect(lh);
+    assert_eq!(slots[0].header_y, Some(py + ROWS_OFFSET));
+    assert_eq!(slots[0].rect.1, slots[0].header_y.unwrap() + HEADER_H);
+    assert_eq!(slots[1].rect.1, slots[0].rect.1 + ROW_H);
+    assert_eq!(slots[2].header_y, Some(slots[1].rect.1 + ROW_H));
+    assert!(slots[1].header_y.is_none());
+
+    // Many rows: the selected one is always inside the panel.
+    let many = vec![true; 30];
+    let (_, _, _, ph) = panel_rect(lh);
+    for selected in [0, 7, 29] {
+        let slots = layout(lh, &many, selected);
+        assert!(slots.iter().any(|slot| slot.index == selected));
+        let bottom = slots.last().unwrap().rect.1 + ROW_H;
+        assert!(bottom <= py + ph + 0.5, "rows stay inside the panel");
+    }
+    assert!(layout(lh, &[], 0).is_empty());
+}
+
 mod tests {
     use super::*;
 
