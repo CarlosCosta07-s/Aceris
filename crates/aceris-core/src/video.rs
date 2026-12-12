@@ -6,6 +6,7 @@
 
 pub mod backdrop;
 pub mod console_ui;
+pub mod folder_browser;
 pub mod font;
 pub mod frontend;
 pub mod intro;

@@ -606,6 +606,10 @@ fn run_windowed(
     }
     let mut library = Library::from_scan_settings(&settings_directory, games_dir);
     library.set_speed_limit_supported(true);
+    {
+        let (locations, start) = desktop_folder_browser_locations();
+        library.set_in_app_folder_browser(locations, start);
+    }
     library.set_custom_wallpaper_picker_available(true);
     let mut background = if let Some(directory) = background_dir {
         // An explicit CLI background is intentional: report invalid input rather
@@ -745,7 +749,9 @@ fn browse_library(
                 window::WindowEvent::CloseRequested => return Ok(None),
                 window::WindowEvent::Redraw => {}
                 window::WindowEvent::Key(window::Key::Escape) => {
-                    if library.return_settings_focus_to_tabs() {
+                    if library.cancel_folder_browser() {
+                        // The in-app folder browser handled the key.
+                    } else if library.return_settings_focus_to_tabs() {
                         // Keep the library open and return focus to the category row.
                     } else if library.search_is_focused() {
                         library.cancel_text_entry();
@@ -758,6 +764,7 @@ fn browse_library(
                 window::WindowEvent::Key(window::Key::Backspace) => {
                     library.backspace_search();
                 }
+                window::WindowEvent::Text(_) if library.folder_browser_is_open() => {}
                 window::WindowEvent::Text(character) => {
                     if let Some(result) = library.activate_home_keyboard_shortcut(
                         character,
@@ -926,6 +933,41 @@ fn browse_library(
             thread::sleep(rest);
         }
     }
+}
+
+/// Quick-jump cards and the first folder for the in-app folder browser.
+fn desktop_folder_browser_locations() -> (Vec<aceris_core::video::folder_browser::Location>, PathBuf)
+{
+    use aceris_core::video::folder_browser::Location;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir());
+    let mut locations = Vec::new();
+    if let Some(home) = &home {
+        locations.push(Location {
+            label: "Início".to_string(),
+            path: home.clone(),
+        });
+        let downloads = home.join("Downloads");
+        if downloads.is_dir() {
+            locations.push(Location {
+                label: "Downloads".to_string(),
+                path: downloads,
+            });
+        }
+    }
+    let system_root = if cfg!(windows) {
+        PathBuf::from("C:\\")
+    } else {
+        PathBuf::from("/")
+    };
+    locations.push(Location {
+        label: if cfg!(windows) { "Disco C:" } else { "Raiz" }.to_string(),
+        path: system_root.clone(),
+    });
+    let start = home.unwrap_or(system_root);
+    (locations, start)
 }
 
 /// Resolves a queued library-folder request using the desktop platform's native dialog.

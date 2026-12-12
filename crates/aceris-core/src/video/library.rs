@@ -903,6 +903,9 @@ pub struct Library {
     mouse_position: Option<(i32, i32)>,
     scan_path_input_focused: bool,
     folder_picker_requested: bool,
+    /// In-app folder browser (hosts without a picker of their own).
+    folder_browser: Option<super::folder_browser::FolderBrowser>,
+    folder_browser_hosting: Option<(Vec<super::folder_browser::Location>, PathBuf)>,
     custom_wallpaper_directory: Option<PathBuf>,
     custom_wallpaper_picker_available: bool,
     custom_wallpaper_picker_requested: bool,
@@ -2004,6 +2007,8 @@ impl Library {
             mouse_position: None,
             scan_path_input_focused: false,
             folder_picker_requested: false,
+            folder_browser: None,
+            folder_browser_hosting: None,
             custom_wallpaper_directory,
             custom_wallpaper_picker_available: false,
             custom_wallpaper_picker_requested: false,
@@ -3199,8 +3204,156 @@ impl Library {
         self.scan_path_input_focused = false;
         self.search_query.clear();
         self.touch_keyboard_open = false;
+        if let Some((locations, start)) = self.folder_browser_hosting.clone() {
+            self.folder_browser =
+                Some(super::folder_browser::FolderBrowser::open(start, locations));
+            self.status = None;
+            return;
+        }
         self.folder_picker_requested = true;
         self.status = Some("SELECIONE UMA PASTA PARA ADICIONAR".to_string());
+    }
+
+    /// Makes "Import folder" open the in-app browser instead of a host
+    /// request. `locations` are the quick-jump cards; `start` the first folder.
+    pub fn set_in_app_folder_browser(
+        &mut self,
+        locations: Vec<super::folder_browser::Location>,
+        start: PathBuf,
+    ) {
+        self.folder_browser_hosting = Some((locations, start));
+    }
+
+    pub fn folder_browser_is_open(&self) -> bool {
+        self.folder_browser.is_some()
+    }
+
+    /// Closes the in-app browser without choosing; true if it was open.
+    pub fn cancel_folder_browser(&mut self) -> bool {
+        if self.folder_browser.take().is_some() {
+            self.status = Some("IMPORTAÇÃO DE PASTA CANCELADA".to_string());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finish_folder_browser(&mut self, outcome: super::folder_browser::BrowserOutcome) {
+        use super::folder_browser::BrowserOutcome;
+        match outcome {
+            BrowserOutcome::Open => {}
+            BrowserOutcome::Cancelled => {
+                self.cancel_folder_browser();
+            }
+            BrowserOutcome::Chosen(path) => {
+                self.folder_browser = None;
+                match self.add_scan_directory(path) {
+                    Ok(true) => {}
+                    Ok(false) => self.status = Some("ESSA PASTA JÁ ESTÁ NA BIBLIOTECA".to_string()),
+                    Err(error) => {
+                        self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A PASTA: {error}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn folder_browser_geometry(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Option<super::folder_browser::BrowserGeometry> {
+        let (_, _, lw, lh) = responsive_metrics(width, height)?;
+        super::folder_browser::geometry(lw, lh)
+    }
+
+    /// Keyboard/controller direction while the browser is open: vertical moves
+    /// the selection, horizontal opens (`+`) or goes up (`-`).
+    fn folder_browser_move(&mut self, vertical: bool, delta: i32, width: u32, height: u32) {
+        let rows = self
+            .folder_browser_geometry(width, height)
+            .map_or(1, |geometry| geometry.visible_rows);
+        let Some(browser) = self.folder_browser.as_mut() else {
+            return;
+        };
+        if vertical {
+            browser.move_selection(delta);
+        } else if delta > 0 {
+            browser.enter_selected();
+        } else {
+            browser.go_up();
+        }
+        browser.follow_selection(rows);
+    }
+
+    fn click_folder_browser(&mut self, x: f32, y: f32, width: u32, height: u32) -> ClickResult {
+        let Some(geometry) = self.folder_browser_geometry(width, height) else {
+            return ClickResult::Ignored;
+        };
+        let rows = geometry.visible_rows;
+        let outcome = {
+            let Some(browser) = self.folder_browser.as_mut() else {
+                return ClickResult::Ignored;
+            };
+            let Some(hit) = browser.hit_test(&geometry, x, y) else {
+                return ClickResult::Ignored;
+            };
+            let outcome = browser.click(hit);
+            browser.follow_selection(rows);
+            outcome
+        };
+        self.finish_folder_browser(outcome);
+        ClickResult::Ignored
+    }
+
+    fn draw_folder_browser(&self, frame: &mut [u8], width: u32, height: u32) {
+        use super::console_ui::InputMethod;
+        use super::folder_browser::{BrowserPalette, BrowserText};
+        let (Some(browser), Some((_, scale, lw, lh))) = (
+            self.folder_browser.as_ref(),
+            responsive_metrics(width, height),
+        ) else {
+            return;
+        };
+        let Some(geometry) = super::folder_browser::geometry(lw, lh) else {
+            return;
+        };
+        let t = |pt: &'static str, en: &'static str, es: &'static str| {
+            self.ui_text(pt, en, es).to_string()
+        };
+        let text = BrowserText {
+            title: t("Importar pasta", "Add folder", "Importar carpeta"),
+            use_label: t("Usar esta pasta", "Use this folder", "Usar esta carpeta"),
+            cancel_label: t("Cancelar", "Cancel", "Cancelar"),
+            up_label: t("Subir", "Up", "Subir"),
+            path_label: t("Local", "Location", "Ruta"),
+            empty_label: t(
+                "Nenhuma subpasta neste local",
+                "No subfolders in this location",
+                "No hay subcarpetas en esta ubicación",
+            ),
+            hint: t(
+                "Setas navegar  ·  Direita abrir  ·  Esquerda subir  ·  R usar pasta  ·  Esc cancelar",
+                "Arrows move  ·  Right open  ·  Left up  ·  R use folder  ·  Esc cancel",
+                "Flechas mover  ·  Derecha abrir  ·  Izquierda subir  ·  R usar carpeta  ·  Esc cancelar",
+            ),
+        };
+        let palette = BrowserPalette {
+            panel: self.theme_color(brand::SURFACE_PANEL),
+            card: self.theme_color(brand::SURFACE_CARD),
+            selected: self.theme_color(brand::SURFACE_SELECTED),
+            button: self.theme_color(brand::SURFACE_BUTTON),
+            border: self.theme_color(brand::BORDER),
+            accent: self.ui_accent_color(),
+            show_focus: matches!(
+                self.input_method,
+                InputMethod::Keyboard | InputMethod::Gamepad
+            ),
+        };
+        let mut canvas =
+            super::console_ui::Canvas::new(frame, width as usize, height as usize, scale);
+        canvas.accent = palette.accent;
+        browser.render(&mut canvas, &geometry, palette, &text);
     }
 
     /// Returns and clears a pending native folder-picker request.
@@ -4313,7 +4466,11 @@ impl Library {
     }
 
     /// Activates the focused Settings category or its currently focused option.
-    pub fn activate_settings_selection(&mut self, _width: u32, _height: u32) -> ClickResult {
+    pub fn activate_settings_selection(&mut self, width: u32, height: u32) -> ClickResult {
+        if self.folder_browser.is_some() {
+            self.folder_browser_move(false, 1, width, height);
+            return ClickResult::Ignored;
+        }
         if self.page != LibraryPage::Settings {
             return ClickResult::Ignored;
         }
@@ -4574,6 +4731,10 @@ impl Library {
             self.move_home_focus_vertical(delta, portrait);
             return;
         }
+        if self.folder_browser.is_some() {
+            self.folder_browser_move(true, delta, width, height);
+            return;
+        }
         if self.page == LibraryPage::Settings {
             self.move_settings_control_vertical(delta);
             return;
@@ -4803,8 +4964,21 @@ impl Library {
         }
         let section_step =
             i32::from(mask & NAV_SECTION_NEXT != 0) - i32::from(mask & NAV_SECTION_PREV != 0);
-        if section_step != 0 {
+        if section_step != 0 && self.folder_browser.is_none() {
             self.step_section(section_step);
+        }
+        if self.folder_browser.is_some() {
+            if section_step > 0 {
+                if let Some(browser) = self.folder_browser.as_ref() {
+                    let outcome = browser.use_current();
+                    self.finish_folder_browser(outcome);
+                }
+            } else if mask & NAV_CANCEL != 0 {
+                self.cancel_folder_browser();
+            } else if mask & NAV_CONFIRM != 0 {
+                self.folder_browser_move(false, 1, width, height);
+            }
+            return NavigationOutcome::Handled;
         }
         if mask & NAV_CANCEL != 0 {
             if self.page == LibraryPage::Settings && self.return_settings_focus_to_tabs() {
@@ -5005,6 +5179,10 @@ impl Library {
         let Some((portrait, _, _, logical_height)) = responsive_metrics(width, height) else {
             return;
         };
+        if self.folder_browser.is_some() {
+            self.folder_browser_move(false, delta, width, height);
+            return;
+        }
         if self.page == LibraryPage::Settings {
             self.move_settings_control_horizontal(delta);
             return;
@@ -5279,6 +5457,9 @@ impl Library {
             return ClickResult::Ignored;
         };
         let (logical_x, logical_y) = (x as f32 / scale, y as f32 / scale);
+        if self.folder_browser.is_some() {
+            return self.click_folder_browser(logical_x, logical_y, width, height);
+        }
         let mut target = None;
 
         if portrait {
@@ -5421,6 +5602,9 @@ impl Library {
         };
         let (x, y) = (x as f32 / scale, y as f32 / scale);
 
+        if self.folder_browser.is_some() {
+            return self.click_folder_browser(x, y, width, height);
+        }
         if self.touch_keyboard_open {
             if self.handle_touch_keyboard_tap(x, y, logical_height) {
                 return ClickResult::Ignored;
@@ -6272,6 +6456,9 @@ impl Library {
                     }
                 }
             }
+        }
+        if self.folder_browser.is_some() {
+            self.draw_folder_browser(frame, width, height);
         }
         true
     }
@@ -14454,6 +14641,69 @@ mod tests {
     }
 
     #[test]
+    fn in_app_folder_browser_replaces_the_host_request_and_adds_the_chosen_folder() {
+        use super::super::folder_browser::Location;
+        use crate::launcher_nav::{NAV_CANCEL, NAV_DOWN, NAV_RIGHT, NAV_SECTION_NEXT};
+
+        let root = std::env::temp_dir().join(format!("aceris-browser-flow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("games").join("inner")).unwrap();
+        fs::create_dir_all(root.join("zzz")).unwrap();
+        let mut library = Library::new(Vec::new(), root.join("scan").display().to_string());
+        // Without a hosted browser the request still goes to the host.
+        library.request_folder_picker();
+        assert!(library.take_folder_picker_request());
+
+        library.set_in_app_folder_browser(
+            vec![Location {
+                label: "Raiz".into(),
+                path: root.clone(),
+            }],
+            root.clone(),
+        );
+        library.request_folder_picker();
+        assert!(library.folder_browser_is_open());
+        assert!(!library.take_folder_picker_request());
+        let frame = library.render_responsive(1000, 562);
+        assert_eq!(frame.len(), 1000 * 562 * 4);
+
+        // Down to "zzz", back up, then into "games" and choose it with R.
+        library.apply_navigation(NAV_DOWN, 1000, 562);
+        library.apply_navigation(NAV_DOWN, 1000, 562);
+        assert_eq!(library.folder_browser.as_ref().unwrap().selected(), 1);
+        library.apply_navigation(NAV_CANCEL, 1000, 562);
+        assert!(!library.folder_browser_is_open(), "B cancels");
+
+        library.request_folder_picker();
+        library.apply_navigation(NAV_RIGHT, 1000, 562);
+        assert!(
+            library
+                .folder_browser
+                .as_ref()
+                .unwrap()
+                .current()
+                .ends_with("games")
+        );
+        library.apply_navigation(NAV_SECTION_NEXT, 1000, 562);
+        assert!(!library.folder_browser_is_open());
+        assert!(
+            library
+                .scan_config()
+                .directories
+                .iter()
+                .any(|directory| directory.ends_with("games"))
+        );
+
+        // Clicking Cancel closes it too.
+        library.request_folder_picker();
+        let geometry = library.folder_browser_geometry(1000, 562).unwrap();
+        let (x, y, w, h) = geometry.cancel_button;
+        library.click_responsive((x + w / 2.0) as i32, (y + h / 2.0) as i32, 1000, 562);
+        assert!(!library.folder_browser_is_open());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn speed_limit_row_is_host_gated_persisted_and_sets_the_frame_budget() {
         let dir = std::env::temp_dir().join(format!("aceris-speed-limit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -14518,6 +14768,8 @@ mod tests {
             "Down walks the category list"
         );
         library.move_selection_horizontal_responsive(1, 1000, 600);
+        // Performance rows: profile, FPS counter, then headphones.
+        library.move_selection_responsive(1, 1000, 600);
         library.move_selection_responsive(1, 1000, 600);
         let previous_headphones = library.simulate_headphones_plugged;
         library.activate_settings_selection(1000, 600);

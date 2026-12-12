@@ -174,6 +174,44 @@ fn main() {
         720,
         &lib.render_responsive(1280, 720),
     );
+    // In-app folder browser (PC and phone aspect).
+    {
+        use aceris_core::video::folder_browser::Location;
+        let browse_root = dir.join("games");
+        lib.set_in_app_folder_browser(
+            vec![
+                Location {
+                    label: "Início".into(),
+                    path: browse_root.clone(),
+                },
+                Location {
+                    label: "Downloads".into(),
+                    path: browse_root.clone(),
+                },
+                Location {
+                    label: "Raiz".into(),
+                    path: dir.clone(),
+                },
+            ],
+            dir.clone(),
+        );
+        lib.request_folder_picker();
+        save(
+            &dir,
+            "folder_browser_pc.png",
+            1280,
+            720,
+            &lib.render_responsive(1280, 720),
+        );
+        save(
+            &dir,
+            "folder_browser_phone.png",
+            2400,
+            1080,
+            &lib.render_responsive(2400, 1080),
+        );
+        lib.cancel_folder_browser();
+    }
     for frame in [10u32, 40, 70, 95, 110, 120, 140] {
         let f = intro::render_frame(frame, 1280, 720);
         save(&dir, &format!("intro_{frame:03}.png"), 1280, 720, &f);
