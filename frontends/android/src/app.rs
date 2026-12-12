@@ -540,11 +540,9 @@ struct FolderPickerLayout {
     row_gap: usize,
     visible_rows: usize,
     scale: usize,
-    text_scale: usize,
     title_scale: usize,
     title_y: usize,
     title_band: usize,
-    path_y: usize,
     hint_y: usize,
     hint_height: usize,
 }
@@ -640,11 +638,9 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         row_gap,
         visible_rows,
         scale,
-        text_scale: 2 * scale,
         title_scale,
         title_y,
         title_band,
-        path_y,
         hint_y,
         hint_height,
     })

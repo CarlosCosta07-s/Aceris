@@ -8,7 +8,8 @@ mod aaudio;
 #[cfg(any(target_os = "android", aceris_typecheck_native, test))]
 mod app;
 #[cfg(any(target_os = "android", aceris_typecheck_native))]
-mod native_activity;
+#[doc(hidden)]
+pub mod native_activity;
 #[cfg(any(target_os = "android", aceris_typecheck_native, test))]
 mod performance;
 mod ui;
