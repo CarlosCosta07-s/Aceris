@@ -426,6 +426,29 @@ fn create_gpu_presenter(
     }
 }
 
+/// Reloads the persisted presentation policy when a game session starts.
+/// The desktop presenter is created before the library UI, so without this
+/// refresh changes made in Settings would otherwise wait for an app restart.
+fn refresh_desktop_presentation_options(
+    presenter: &mut Option<GraphicsPresenter>,
+    settings_directory: &Path,
+) {
+    let Some(presenter) = presenter.as_mut() else {
+        return;
+    };
+    let path = settings_directory.join("presentation.cfg");
+    match PresentationOptions::from_env_or_file(&path) {
+        Ok(options) => {
+            if let Err(error) = presenter.set_presentation_options(options) {
+                eprintln!("Could not apply saved presentation settings: {error}");
+            }
+        }
+        Err(error) => {
+            eprintln!("Could not reload presentation settings: {error}");
+        }
+    }
+}
+
 /// Presents through GPU when available; permanently falls back to the native
 /// CPU window path if the surface or device is lost.
 fn present_desktop_frame(
@@ -650,6 +673,7 @@ fn run_windowed(
                 continue;
             }
         };
+        refresh_desktop_presentation_options(&mut presenter, &settings_directory);
         library.mark_launched(&path);
         let outcome = emulate(
             system,
