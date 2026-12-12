@@ -240,6 +240,53 @@ struct QueuedBuffer {
 }
 
 #[derive(Clone, Debug)]
+struct BufferQueue {
+    slots: [Option<QueuedBuffer>; 4],
+    next: usize,
+}
+
+impl Default for BufferQueue {
+    fn default() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| None),
+            next: 0,
+        }
+    }
+}
+
+impl BufferQueue {
+    fn clear(&mut self) {
+        self.slots.fill(None);
+        self.next = 0;
+    }
+
+    /// Clears queued entries without changing the next ring slot.
+    fn clear_slots(&mut self) {
+        self.slots.fill(None);
+    }
+
+    fn set_slot(&mut self, slot: usize, buffer: QueuedBuffer) {
+        if let Some(entry) = self.slots.get_mut(slot) {
+            *entry = Some(buffer);
+        }
+    }
+
+    fn has_next(&self) -> bool {
+        self.slots[self.next].is_some()
+    }
+
+    fn take_next(&mut self) -> Option<QueuedBuffer> {
+        let buffer = self.slots[self.next].take()?;
+        self.next = (self.next + 1) % self.slots.len();
+        Some(buffer)
+    }
+
+    fn len(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.is_some()).count()
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Playing {
     id: u16,
     frames: Vec<[i16; 2]>,
@@ -363,7 +410,7 @@ struct Source {
     gain_ramp_active: [bool; 3],
     filters: SourceFilters,
     coefficients: [i16; 16],
-    queue: VecDeque<QueuedBuffer>,
+    queue: BufferQueue,
     /// Embedded buffers preempt the current buffer and are consumed before queued slots.
     embedded_buffer_pending: Option<QueuedBuffer>,
     playing: Option<Playing>,
@@ -389,7 +436,7 @@ impl Default for Source {
             gain_ramp_active: [false; 3],
             filters: SourceFilters::default(),
             coefficients: [0; 16],
-            queue: VecDeque::new(),
+            queue: BufferQueue::default(),
             embedded_buffer_pending: None,
             playing: None,
             adpcm_yn: [0; 2],
@@ -1123,7 +1170,7 @@ impl Dsp {
             if length & 0x8000_0000 == 0 {
                 // A valid embedded buffer replaces the current buffer and empties
                 // the queue. Queue slots dirtied in this same config are appended below.
-                source.queue.clear();
+                source.queue.clear_slots();
                 let flags2 = read_u16(bank, offset + 0xBC);
                 source.embedded_buffer_pending = Some(QueuedBuffer {
                     physical_address: decode_u32_dsp(read_u32(bank, offset + 0xAC)),
@@ -1166,7 +1213,7 @@ impl Dsp {
                     format: source.format,
                     stereo: source.stereo,
                 };
-                source.queue.push_back(queued);
+                source.queue.set_slot(slot, queued);
             }
             write_u16(bank, offset + 0x4A, 0);
         }
@@ -1452,7 +1499,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
                 // Keep the current ID until the next queue slot starts, or until
                 // the complete stream ends and the ID transitions to zero.
                 source.playing = None;
-                if source.queue.is_empty() {
+                if !source.queue.has_next() {
                     source.last_buffer_id = source.current_buffer_id;
                     source.current_buffer_id = 0;
                     source.buffer_id_dirty = true;
@@ -1515,7 +1562,7 @@ fn start_buffer(
 }
 
 fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool {
-    while let Some(buffer) = source.queue.pop_front() {
+    while let Some(buffer) = source.queue.take_next() {
         if start_buffer(source, buffer, physical, 0) {
             return true;
         }
@@ -2247,7 +2294,7 @@ mod tests {
     #[test]
     fn embedded_buffer_precedes_new_queue_slots_and_replaces_old_queue() {
         let mut dsp = Dsp::new().unwrap();
-        dsp.sources[0].queue.push_back(QueuedBuffer {
+        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
             physical_address: 0,
             length: 1,
             adpcm_yn: [0; 2],
@@ -2277,14 +2324,56 @@ mod tests {
 
         let pending = dsp.sources[0].embedded_buffer_pending.as_ref().unwrap();
         assert_eq!((pending.id, pending.from_queue, pending.length), (1, false, 16));
-        let queued: Vec<(u16, bool, u32)> = dsp.sources[0]
-            .queue
-            .iter()
-            .map(|buffer| (buffer.id, buffer.from_queue, buffer.length))
-            .collect();
-        assert_eq!(queued, vec![(2, true, 32)]);
+        let queued = dsp.sources[0].queue.slots[0].as_ref().unwrap();
+        assert_eq!((queued.id, queued.from_queue, queued.length), (2, true, 32));
         assert_eq!(read_u32(&bank, 0), 0, "guest dirty word is consumed");
         assert_eq!(read_u16(&bank, 0x4A), 0, "queue dirty bitmap is consumed");
+    }
+
+    #[test]
+    fn queued_buffer_ring_does_not_skip_an_empty_next_slot() {
+        let mut source = Source::default();
+        source.queue.set_slot(
+            2,
+            QueuedBuffer {
+                physical_address: 0,
+                length: 16,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 3,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
+        assert!(!source.queue.has_next());
+        assert!(source.queue.take_next().is_none());
+        assert_eq!(source.queue.len(), 1);
+        assert_eq!(source.queue.next, 0);
+
+        source.queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: 0,
+                length: 16,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 1,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
+        assert_eq!(source.queue.take_next().unwrap().id, 1);
+        assert_eq!(source.queue.next, 1);
+        assert!(!source.queue.has_next(), "slot 1 is next; slot 2 is not skipped");
+        source.queue.next = 2; // Intervening ring slots must be consumed in order.
+        assert_eq!(source.queue.take_next().unwrap().id, 3);
+        assert_eq!(source.queue.next, 3);
     }
 
     #[test]
@@ -2295,7 +2384,7 @@ mod tests {
             .collect();
         let (physical, address) = physical_with(&samples);
         dsp.sources[0].enabled = true;
-        dsp.sources[0].queue.push_back(QueuedBuffer {
+        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
             physical_address: address,
             length: 512,
             adpcm_yn: [0; 2],
@@ -2322,7 +2411,7 @@ mod tests {
 
         let mut embedded = Dsp::new().unwrap();
         embedded.sources[0].enabled = true;
-        embedded.sources[0].queue.push_back(QueuedBuffer {
+        embedded.sources[0].queue.set_slot(0, QueuedBuffer {
             physical_address: address,
             length: 512,
             adpcm_yn: [0; 2],
@@ -2774,7 +2863,7 @@ mod tests {
         let before = dsp.sources[0].playing.as_ref().unwrap().position;
         let rate = dsp.sources[0].rate_step;
         let format = dsp.sources[0].format;
-        dsp.sources[0].queue.push_back(QueuedBuffer {
+        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
             physical_address: address,
             length: 100,
             adpcm_yn: [0; 2],
@@ -2799,7 +2888,7 @@ mod tests {
         assert_eq!(source.playing.as_ref().unwrap().position, before);
         assert_eq!(source.rate_step, rate);
         assert_eq!(source.format, format);
-        assert!(source.queue.is_empty());
+        assert_eq!(source.queue.len(), 0);
         assert_eq!(source.current_buffer_id, 0);
         assert_eq!(source.last_buffer_id, 0);
         assert_eq!(source.interpolation_history, [[0; 2]; 3]);
@@ -2822,7 +2911,7 @@ mod tests {
             interpolation_history: [[123; 2]; 3],
             history_cursor: 12,
         });
-        source.queue.push_back(QueuedBuffer {
+        source.queue.set_slot(0, QueuedBuffer {
             physical_address: 0,
             length: 16,
             adpcm_yn: [0; 2],
@@ -2843,7 +2932,7 @@ mod tests {
         assert!(source.enabled);
         assert_eq!(source.playing.as_ref().unwrap().position, 12 << 24);
         assert_eq!(source.interpolation_history, [[123; 2]; 3]);
-        assert!(source.queue.is_empty());
+        assert_eq!(source.queue.len(), 0);
     }
 
     #[test]
