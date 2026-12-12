@@ -1160,8 +1160,7 @@ impl Dsp {
         if bit(28) {
             source.sync_count = read_u16(bank, offset + 0xA2);
         }
-        let play_position = bit(21)
-            .then(|| decode_u32_dsp(read_u32(bank, offset + 0xA4)));
+        let play_position = bit(21).then(|| decode_u32_dsp(read_u32(bank, offset + 0xA4)));
 
         if bit(30) {
             let length = decode_u32_dsp(read_u32(bank, offset + 0xB0));
@@ -1290,8 +1289,7 @@ fn interpolate_source_sample(
             for channel in 0..2 {
                 let x0 = i32::from(samples[1][channel]);
                 let delta = (i32::from(samples[2][channel]) - x0).clamp(-32768, 32767);
-                output[channel] =
-                    (x0 + ((fraction16 * delta) >> 16)).clamp(-32768, 32767) as i16;
+                output[channel] = (x0 + ((fraction16 * delta) >> 16)).clamp(-32768, 32767) as i16;
             }
             output
         }
@@ -1351,8 +1349,8 @@ fn history_tail(frames: &[[i16; 2]], length: usize, looping: bool) -> [[i16; 2];
     if looping {
         // A loop shorter than three samples repeats cyclically into the history.
         for index in 0..3 {
-            let source_index = (length as isize - 3 + index as isize)
-                .rem_euclid(length as isize) as usize;
+            let source_index =
+                (length as isize - 3 + index as isize).rem_euclid(length as isize) as usize;
             history[index] = frames[source_index];
         }
     } else {
@@ -1370,10 +1368,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
     // Advance embedded-buffer updates before generating samples, even when the
     // voice is disabled or its current playback rate is zero.
     if let Some(buffer) = source.embedded_buffer_pending.take() {
-        let previous_position = source
-            .playing
-            .take()
-            .map_or(0, |playing| playing.position);
+        let previous_position = source.playing.take().map_or(0, |playing| playing.position);
         let _ = start_buffer(source, buffer, physical, previous_position);
     }
 
@@ -1392,8 +1387,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
     for sample in 0..SAMPLES_PER_FRAME {
         let current_is_finished = source.playing.as_ref().is_some_and(|playing| {
             playing.logical_length == 0
-                || (!playing.looping
-                    && playing.position >= ((playing.logical_length as u64) << 24))
+                || (!playing.looping && playing.position >= ((playing.logical_length as u64) << 24))
         });
         if current_is_finished {
             source.playing = None;
@@ -2056,10 +2050,7 @@ mod tests {
 
     #[test]
     fn looping_history_repeats_buffers_shorter_than_three_samples() {
-        assert_eq!(
-            history_tail(&[[100, 101]], 1, true),
-            [[100, 101]; 3]
-        );
+        assert_eq!(history_tail(&[[100, 101]], 1, true), [[100, 101]; 3]);
         assert_eq!(
             history_tail(&[[100, 101], [200, 201]], 2, true),
             [[200, 201], [100, 101], [200, 201]]
@@ -2095,7 +2086,13 @@ mod tests {
         assert!(source.playing.is_none());
         assert_eq!(source.last_buffer_id, 9);
         assert!(source.buffer_id_dirty);
-        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
+        assert!(
+            buses
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|sample| *sample == 0.0)
+        );
     }
 
     #[test]
@@ -2129,7 +2126,10 @@ mod tests {
         write_f32(&mut bank, 0x34, 0.0);
         dsp.apply_source_config(0, &mut bank, 0);
 
-        assert_eq!(dsp.sources[0].rate_step, 0, "positive zero pauses the voice");
+        assert_eq!(
+            dsp.sources[0].rate_step, 0,
+            "positive zero pauses the voice"
+        );
     }
 
     #[test]
@@ -2156,7 +2156,13 @@ mod tests {
 
         assert!(source.enabled);
         assert_eq!(source.playing.as_ref().unwrap().position, 0);
-        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
+        assert!(
+            buses
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|sample| *sample == 0.0)
+        );
     }
 
     #[test]
@@ -2202,11 +2208,7 @@ mod tests {
 
         mix_source(&mut source, &physical, &mut buses);
 
-        let expected = polyphase::interpolate(
-            2,
-            64 << 17,
-            [[0; 2], [0; 2], [0; 2], [1000; 2]],
-        );
+        let expected = polyphase::interpolate(2, 64 << 17, [[0; 2], [0; 2], [0; 2], [1000; 2]]);
         assert_eq!(buses[0][1][0], f32::from(expected[0]));
     }
 
@@ -2289,18 +2291,21 @@ mod tests {
     #[test]
     fn embedded_buffer_precedes_new_queue_slots_and_replaces_old_queue() {
         let mut dsp = Dsp::new().unwrap();
-        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
-            physical_address: 0,
-            length: 1,
-            adpcm_yn: [0; 2],
-            adpcm_dirty: false,
-            looping: false,
-            from_queue: true,
-            play_position: None,
-            id: 99,
-            format: Format::Pcm16,
-            stereo: false,
-        });
+        dsp.sources[0].queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: 0,
+                length: 1,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 99,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
 
         let mut bank = vec![0u8; REGION_SIZE];
         write_u32(&mut bank, 0, (1 << 19) | (1 << 30));
@@ -2318,7 +2323,10 @@ mod tests {
         dsp.apply_source_config(0, &mut bank, 0);
 
         let pending = dsp.sources[0].embedded_buffer_pending.as_ref().unwrap();
-        assert_eq!((pending.id, pending.from_queue, pending.length), (1, false, 16));
+        assert_eq!(
+            (pending.id, pending.from_queue, pending.length),
+            (1, false, 16)
+        );
         let queued = dsp.sources[0].queue.slots[0].as_ref().unwrap();
         assert_eq!((queued.id, queued.from_queue, queued.length), (2, true, 32));
         assert_eq!(read_u32(&bank, 0), 0, "guest dirty word is consumed");
@@ -2365,7 +2373,10 @@ mod tests {
         );
         assert_eq!(source.queue.take_next().unwrap().id, 1);
         assert_eq!(source.queue.next, 1);
-        assert!(!source.queue.has_next(), "slot 1 is next; slot 2 is not skipped");
+        assert!(
+            !source.queue.has_next(),
+            "slot 1 is next; slot 2 is not skipped"
+        );
         source.queue.set_slot(
             1,
             QueuedBuffer {
@@ -2395,49 +2406,64 @@ mod tests {
             .collect();
         let (physical, address) = physical_with(&samples);
         dsp.sources[0].enabled = true;
-        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
-            physical_address: address,
-            length: 512,
-            adpcm_yn: [0; 2],
-            adpcm_dirty: false,
-            looping: false,
-            from_queue: true,
-            play_position: None,
-            id: 21,
-            format: Format::Pcm16,
-            stereo: false,
-        });
+        dsp.sources[0].queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: address,
+                length: 512,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 21,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
 
         dsp.mix_frame(&physical);
 
         let status = get(&dsp, 1, OFF_SOURCE_STATUSES, SOURCE_STATUS_SIZE);
-        assert_eq!(status[1], 1, "queued buffer start marks current_buffer_id_dirty");
+        assert_eq!(
+            status[1], 1,
+            "queued buffer start marks current_buffer_id_dirty"
+        );
         assert_eq!(read_u16(&status, 8), 21);
 
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
         dsp.mix_frame(&physical);
         let next_status = get(&dsp, 0, OFF_SOURCE_STATUSES, SOURCE_STATUS_SIZE);
-        assert_eq!(next_status[1], 0, "the dirty notification is consumed once");
+        assert_eq!(
+            next_status[1], 0,
+            "the dirty notification is consumed once"
+        );
 
         let mut embedded = Dsp::new().unwrap();
         embedded.sources[0].enabled = true;
-        embedded.sources[0].queue.set_slot(0, QueuedBuffer {
-            physical_address: address,
-            length: 512,
-            adpcm_yn: [0; 2],
-            adpcm_dirty: false,
-            looping: false,
-            from_queue: false,
-            play_position: None,
-            id: 22,
-            format: Format::Pcm16,
-            stereo: false,
-        });
+        embedded.sources[0].queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: address,
+                length: 512,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: false,
+                play_position: None,
+                id: 22,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
         put_u16(&embedded, 0, OFF_FRAME_COUNTER, 1);
         embedded.mix_frame(&physical);
         let embedded_status = get(&embedded, 1, OFF_SOURCE_STATUSES, SOURCE_STATUS_SIZE);
-        assert_eq!(embedded_status[1], 0, "embedded buffer start is not a queue notification");
+        assert_eq!(
+            embedded_status[1], 0,
+            "embedded buffer start is not a queue notification"
+        );
         assert_eq!(read_u16(&embedded_status, 8), 22);
     }
 
@@ -2735,7 +2761,11 @@ mod tests {
         let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 0, "voice disabled when queue empties");
         assert_eq!(raw[1], 1, "current buffer id changed to zero");
-        assert_eq!(read_u16(&raw, 8), 0, "current buffer id clears after completion");
+        assert_eq!(
+            read_u16(&raw, 8),
+            0,
+            "current buffer id clears after completion"
+        );
         assert_eq!(read_u16(&raw, 10), 7, "last buffer id");
     }
 
@@ -2874,18 +2904,21 @@ mod tests {
         let before = dsp.sources[0].playing.as_ref().unwrap().position;
         let rate = dsp.sources[0].rate_step;
         let format = dsp.sources[0].format;
-        dsp.sources[0].queue.set_slot(0, QueuedBuffer {
-            physical_address: address,
-            length: 100,
-            adpcm_yn: [0; 2],
-            adpcm_dirty: false,
-            looping: false,
-            from_queue: true,
-            play_position: None,
-            id: 8,
-            format,
-            stereo: false,
-        });
+        dsp.sources[0].queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: address,
+                length: 100,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 8,
+                format,
+                stereo: false,
+            },
+        );
         dsp.sources[0].last_buffer_id = 4;
         dsp.sources[0].interpolation_history = [[500; 2]; 3];
 
@@ -2921,18 +2954,21 @@ mod tests {
             interpolation_history: [[123; 2]; 3],
             history_cursor: 12,
         });
-        source.queue.set_slot(0, QueuedBuffer {
-            physical_address: 0,
-            length: 16,
-            adpcm_yn: [0; 2],
-            adpcm_dirty: false,
-            looping: false,
-            from_queue: true,
-            play_position: None,
-            id: 8,
-            format: Format::Pcm16,
-            stereo: false,
-        });
+        source.queue.set_slot(
+            0,
+            QueuedBuffer {
+                physical_address: 0,
+                length: 16,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 8,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
 
         let mut bank = vec![0u8; REGION_SIZE];
         write_u32(&mut bank, 0, 1 << 4);
@@ -2976,7 +3012,11 @@ mod tests {
         dsp.apply_source_config(0, &mut bank, 0);
 
         assert_eq!(
-            dsp.sources[0].embedded_buffer_pending.as_ref().unwrap().play_position,
+            dsp.sources[0]
+                .embedded_buffer_pending
+                .as_ref()
+                .unwrap()
+                .play_position,
             Some(10)
         );
         let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
@@ -2988,9 +3028,16 @@ mod tests {
             source.current_buffer_id, 55,
             "embedded buffer replaces the previous buffer"
         );
-        assert_eq!(playing.position, 170 << 24, "play_position 10 plus 160 output samples");
+        assert_eq!(
+            playing.position,
+            170 << 24,
+            "play_position 10 plus 160 output samples"
+        );
         assert_eq!(source.current_buffer_id, 55);
-        assert!(!source.buffer_id_dirty, "embedded buffer start is not a queue notification");
+        assert!(
+            !source.buffer_id_dirty,
+            "embedded buffer start is not a queue notification"
+        );
         assert_eq!(source.interpolation_history, [[0; 2]; 3]);
     }
 

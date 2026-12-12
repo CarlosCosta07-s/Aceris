@@ -397,18 +397,14 @@ const POLYPHASE_TABLES: [[[i16; 4]; 128]; 3] = [
         [-26, 359, 32613, -328],
         [-15, 212, 32630, -200],
         [-5, 69, 32639, -68],
-    ]
+    ],
 ];
 
 /// Interpolates one stereo frame with the DSP's four-tap, 128-phase filter.
 ///
 /// The fractional source position is unsigned 8.24 fixed point. Samples are
 /// ordered x[n-1], x[n], x[n+1], x[n+2].
-pub(super) fn interpolate(
-    table: u8,
-    fraction: u32,
-    samples: [[i16; 2]; 4],
-) -> [i16; 2] {
+pub(super) fn interpolate(table: u8, fraction: u32, samples: [[i16; 2]; 4]) -> [i16; 2] {
     let Some(filters) = POLYPHASE_TABLES.get(usize::from(table)) else {
         // Azahar models invalid table indices as silence (hardware reads OOB DSP data).
         return [0; 2];
@@ -455,13 +451,7 @@ mod tests {
 
     #[test]
     fn output_saturates_to_signed_pcm16() {
-        assert_eq!(
-            interpolate(0, 64 << 17, [[i16::MAX; 2]; 4]),
-            [i16::MAX; 2]
-        );
-        assert_eq!(
-            interpolate(0, 64 << 17, [[i16::MIN; 2]; 4]),
-            [i16::MIN; 2]
-        );
+        assert_eq!(interpolate(0, 64 << 17, [[i16::MAX; 2]; 4]), [i16::MAX; 2]);
+        assert_eq!(interpolate(0, 64 << 17, [[i16::MIN; 2]; 4]), [i16::MIN; 2]);
     }
 }
