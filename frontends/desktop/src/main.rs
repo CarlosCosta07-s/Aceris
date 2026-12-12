@@ -26,7 +26,7 @@ use aceris_core::{
         quick_menu::{self, PixelFormat as MenuPixelFormat},
     },
 };
-use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
+use aceris_graphics::{GraphicsBackend, GraphicsPresenter, PresentationOptions};
 use gamepad::{
     GamepadAxisProfileScope, GamepadManager, LIBRARY_NAV_CANCEL, LIBRARY_NAV_CONFIRM,
     LIBRARY_NAV_DOWN, LIBRARY_NAV_LEFT, LIBRARY_NAV_RIGHT, LIBRARY_NAV_UP,
@@ -366,6 +366,7 @@ fn create_gpu_presenter(
     width: usize,
     height: usize,
     cache_directory: &Path,
+    settings_directory: &Path,
 ) -> Option<GraphicsPresenter> {
     let backend = match GraphicsBackend::from_env() {
         Ok(backend) => backend,
@@ -377,6 +378,14 @@ fn create_gpu_presenter(
     if backend == GraphicsBackend::Software {
         return None;
     }
+    let presentation_options =
+        match PresentationOptions::from_env_or_file(&settings_directory.join("presentation.cfg")) {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("Presentation settings ignored; using safe defaults: {error}");
+                PresentationOptions::default()
+            }
+        };
     let (display, raw_window) = match window.raw_handles() {
         Ok(handles) => handles,
         Err(error) => {
@@ -392,13 +401,14 @@ fn create_gpu_presenter(
     // SAFETY: Window is declared before the presenter and lives for the whole
     // run_windowed call. Rust drops the presenter before the native Window.
     match unsafe {
-        GraphicsPresenter::new_with_cache_directory(
+        GraphicsPresenter::new_with_cache_directory_and_options(
             display,
             raw_window,
             width,
             height,
             backend,
             Some(cache_directory),
+            presentation_options,
         )
     } {
         Ok(presenter) => {
@@ -566,6 +576,7 @@ fn run_windowed(
         window::CANVAS_WIDTH * scale,
         window::CANVAS_HEIGHT * scale,
         &gpu_pipeline_cache_directory,
+        &settings_directory,
     );
     if !skip_intro && !play_intro(&mut window, &mut presenter, scale, &mut performance)? {
         return Ok(());

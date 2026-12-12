@@ -15,7 +15,7 @@
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const PRESENT_SHADER: &str = r#"
@@ -196,6 +196,87 @@ impl PresentationOptions {
             }
         };
         Self::new(mode, max_frame_latency)
+    }
+
+    /// Loads a global presentation config and applies environment overrides.
+    /// Environment variables take precedence over values stored in the file.
+    pub fn from_env_or_file(path: &Path) -> Result<Self, String> {
+        let mut options = match fs::read_to_string(path) {
+            Ok(contents) => Self::parse_config(&contents),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                return Err(format!(
+                    "could not read presentation settings {}: {error}",
+                    path.display()
+                ));
+            }
+        };
+
+        match env::var("ACERIS_PRESENT_MODE") {
+            Ok(value) => {
+                options.mode = PresentationMode::parse(&value)
+                    .map_err(|error| format!("invalid ACERIS_PRESENT_MODE: {error}"))?;
+            }
+            Err(env::VarError::NotPresent) => {}
+            Err(error) => {
+                return Err(format!("could not read ACERIS_PRESENT_MODE: {error}"));
+            }
+        }
+
+        match env::var("ACERIS_MAX_FRAME_LATENCY") {
+            Ok(value) => {
+                options.max_frame_latency = value.parse::<u32>().map_err(|_| {
+                    format!("ACERIS_MAX_FRAME_LATENCY must be an integer, got {value:?}")
+                })?;
+            }
+            Err(env::VarError::NotPresent) => {}
+            Err(error) => {
+                return Err(format!("could not read ACERIS_MAX_FRAME_LATENCY: {error}"));
+            }
+        }
+
+        options.validate()?;
+        Ok(options)
+    }
+
+    /// Parses the user-editable global `key=value` presentation file.
+    /// Unknown keys and invalid values keep their safe defaults.
+    pub fn parse_config(contents: &str) -> Self {
+        let mut options = Self::default();
+        for line in contents.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "mode" => {
+                    if let Ok(mode) = PresentationMode::parse(value) {
+                        options.mode = mode;
+                    }
+                }
+                "max_frame_latency" => {
+                    if let Ok(value) = value.trim().parse::<u32>() {
+                        if (1..=3).contains(&value) {
+                            options.max_frame_latency = value;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        options
+    }
+
+    /// Serializes this policy as a portable UTF-8 `key=value` config.
+    pub fn serialize_config(self) -> String {
+        format!(
+            "# Aceris global host presentation settings\nmode={}\nmax_frame_latency={}\n",
+            self.mode.id(),
+            self.max_frame_latency
+        )
     }
 }
 
@@ -1067,6 +1148,21 @@ mod tests {
                 max_frame_latency: 2,
             }
         );
+    }
+
+    #[test]
+    fn presentation_options_config_round_trips_and_ignores_invalid_values() {
+        let options = PresentationOptions::new(PresentationMode::LowLatency, 1).unwrap();
+        assert_eq!(
+            PresentationOptions::parse_config(&options.serialize_config()),
+            options
+        );
+
+        let parsed = PresentationOptions::parse_config(
+            "# comment\nmode=immediate\nmax_frame_latency=9\nunknown=value\n",
+        );
+        assert_eq!(parsed.mode, PresentationMode::Immediate);
+        assert_eq!(parsed.max_frame_latency, 2);
     }
 
     #[test]

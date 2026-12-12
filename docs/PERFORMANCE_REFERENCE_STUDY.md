@@ -178,3 +178,18 @@ O padrão continua VSync com latência desejada 2. A seleção consulta os modos
 **Não importar como speedhack genérico:** pular efeitos de framebuffer/leitura GPU, ignorar sincronização, frameskip forçado ou caches sem invalidação. Essas opções dependem do modelo PSP e podem gerar corrupção visual ou quebrar temporização no PICA200. O multiplicador de resolução interna do PSP também não equivale a aumentar a resolução guest do 3DS: as telas LCD do 3DS têm dimensões fixas; escala de apresentação no monitor é outra operação.
 
 **Licença e proveniência:** a documentação oficial do PPSSPP declara GPL-2.0-or-later; o workspace Aceris declara GPL-3.0-or-later. Esta alteração adapta comportamento documentado e foi escrita em Rust, sem copiar arquivos ou trechos C++ do PPSSPP. Qualquer futura transposição de código exigirá checagem do cabeçalho e da licença do arquivo específico, além de registro de origem.
+
+
+### Configuração persistente da apresentação
+
+Os dois frontends leem o mesmo arquivo global, localizado em `.aceris/presentation.cfg` dentro da pasta de jogos selecionada. O arquivo é lido ao inicializar o presenter; uma alteração exige reiniciar o Aceris no desktop ou sair e abrir novamente o jogo no Android para recriar o presenter.
+
+Exemplo:
+
+```ini
+# Aceris global host presentation settings
+mode=low-latency
+max_frame_latency=1
+```
+
+Valores aceitos para `mode`: `vsync`, `low-latency` ou `immediate`. A latência máxima aceita é de 1 a 3. Linhas desconhecidas ou valores inválidos preservam os padrões seguros (VSync e 2). As variáveis `ACERIS_PRESENT_MODE` e `ACERIS_MAX_FRAME_LATENCY`, quando definidas, sobrescrevem os respectivos valores do arquivo. A configuração afeta somente a fila/apresentação do host; não altera resolução nem temporização do LCD guest. Ainda não há controles gráficos para editar essas duas opções dentro das interfaces: nesta etapa a configuração é feita pelo arquivo.

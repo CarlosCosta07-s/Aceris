@@ -15,7 +15,7 @@ use crate::aaudio::AAudioOutput;
 use crate::app::{App, Pointer, Screen};
 use crate::performance::FramePerformanceMonitor;
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadMapping, gamepad_model_uuid};
-use aceris_graphics::{GraphicsBackend, GraphicsPresenter};
+use aceris_graphics::{GraphicsBackend, GraphicsPresenter, PresentationOptions};
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -1390,6 +1390,17 @@ fn create_android_gpu_presenter(
     if backend == GraphicsBackend::Software {
         return None;
     }
+    let presentation_file = recovery_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("presentation.cfg");
+    let presentation_options = match PresentationOptions::from_env_or_file(&presentation_file) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("Android presentation settings ignored; using safe defaults: {error}");
+            PresentationOptions::default()
+        }
+    };
     if let Some(parent) = recovery_file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -1412,13 +1423,14 @@ fn create_android_gpu_presenter(
     // SAFETY: this object owns an extra ANativeWindow reference, released only
     // after its WGPU surface has been destroyed by Drop.
     match unsafe {
-        GraphicsPresenter::new_with_cache_directory(
+        GraphicsPresenter::new_with_cache_directory_and_options(
             Some(display),
             native_window,
             width,
             height,
             backend,
             Some(cache_directory),
+            presentation_options,
         )
     } {
         Ok(presenter) => {
