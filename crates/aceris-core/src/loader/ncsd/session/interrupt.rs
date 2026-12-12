@@ -143,11 +143,13 @@ impl Arm11InterruptController {
     }
 
     /// Copies the small process-local interrupt binding table for save states.
+    #[cfg(test)]
     pub(crate) fn save_state_bindings(&self) -> Vec<InterruptBinding> {
         self.bindings.iter().flatten().copied().collect()
     }
 
     /// Rebuilds the entire binding table in a temporary controller before replacement.
+    #[cfg(test)]
     pub(crate) fn restore_save_state_bindings(
         &mut self,
         bindings: &[InterruptBinding],

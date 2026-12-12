@@ -7,12 +7,13 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+#[cfg(test)]
 pub(crate) mod save_state;
 
 use super::thread::ThreadId;
-use crate::loader::ncsd::process::{
-    SharedMemoryBacking, SharedMemoryBackingCatalog, SharedMemoryStateError,
-};
+use crate::loader::ncsd::process::SharedMemoryBacking;
+#[cfg(test)]
+use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryStateError};
 
 /// Pseudo-handle that always identifies the calling thread.
 pub const CURRENT_THREAD_HANDLE: u32 = 0xFFFF_8000;
@@ -294,6 +295,7 @@ impl Default for Arm11KernelObjectTable {
 
 impl Arm11KernelObjectTable {
     /// Adds every live or retired memory-block backing to the machine catalog.
+    #[cfg(test)]
     pub(crate) fn collect_shared_backings(
         &self,
         catalog: &mut SharedMemoryBackingCatalog,
