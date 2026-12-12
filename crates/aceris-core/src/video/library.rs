@@ -3889,9 +3889,9 @@ impl Library {
                     SettingId::ShowFpsCounter,
                     text("Mostrar FPS", "Show FPS", "Mostrar FPS"),
                     text(
-                        "Exibe a taxa de quadros realmente apresentados na tela",
-                        "Shows the frame rate actually presented to the display",
-                        "Muestra la tasa de fotogramas presentados en pantalla",
+                        "Exibe FPS e intervalo médio entre quadros apresentados",
+                        "Shows FPS and average interval between presented frames",
+                        "Muestra FPS e intervalo medio entre fotogramas presentados",
                     ),
                     V::Toggle(self.show_fps_counter),
                 ));
