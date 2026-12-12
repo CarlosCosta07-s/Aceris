@@ -1134,21 +1134,21 @@ mod tests {
     #[test]
     fn texture_cache_epoch_advances_on_writes_frees_and_save_state_restore() {
         let mut memory = GpuPhysicalMemory::new();
-        let initial = memory.texture_cache_epoch();
+        let initial = memory.texture_cache_revision().1;
         memory.write(VRAM_BASE, &[0x12, 0x34]).unwrap();
-        assert_eq!(memory.texture_cache_epoch(), initial.wrapping_add(1));
+        assert_eq!(memory.texture_cache_revision().1, initial.wrapping_add(1));
 
         let allocation = memory.allocate_linear_fcram(0x1000).unwrap();
         memory.write(allocation, &[0x56]).unwrap();
-        let before_free = memory.texture_cache_epoch();
+        let before_free = memory.texture_cache_revision().1;
         memory.free_linear_fcram(allocation, 0x1000).unwrap();
-        assert_eq!(memory.texture_cache_epoch(), before_free.wrapping_add(1));
+        assert_eq!(memory.texture_cache_revision().1, before_free.wrapping_add(1));
 
         let snapshot = memory.encode_save_state().unwrap();
-        let before_restore = memory.texture_cache_epoch();
+        let before_restore = memory.texture_cache_revision().1;
         memory.restore_save_state(&snapshot).unwrap();
         assert_eq!(
-            memory.texture_cache_epoch(),
+            memory.texture_cache_revision().1,
             before_restore.wrapping_add(1)
         );
     }
