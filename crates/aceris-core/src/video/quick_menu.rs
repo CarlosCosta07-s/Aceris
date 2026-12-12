@@ -427,7 +427,6 @@ pub fn render_control_editor_guides(
     true
 }
 
-
 /// Counts frames actually presented by the host display.
 ///
 /// FPS and average presentation interval are refreshed twice per second.
@@ -536,18 +535,10 @@ pub fn render_fps_overlay(
         format!("FPS {fps}")
     };
     let label = match frame_time_ms_tenths {
-        Some(frame_time) => format!(
-            "{fps_label}  FT {}.{}ms",
-            frame_time / 10,
-            frame_time % 10
-        ),
+        Some(frame_time) => format!("{fps_label}  FT {}.{}ms", frame_time / 10, frame_time % 10),
         None => format!("{fps_label}  FT --"),
     };
-    let text_width = font::measure_text_with_weight(
-        &label,
-        scale,
-        font::TextWeight::Semibold,
-    );
+    let text_width = font::measure_text_with_weight(&label, scale, font::TextWeight::Semibold);
     let padding = 8 * scale;
     let panel = Rect {
         x: (width as usize).saturating_sub(margin + text_width + padding * 2),
@@ -2963,9 +2954,23 @@ mod tests {
     fn fps_overlay_renders_fps_and_frame_time_on_rgba_and_bgrx_surfaces() {
         for format in [PixelFormat::Rgba8, PixelFormat::Bgrx8] {
             let mut frame = vec![0u8; 320 * 240 * 4];
-            assert!(render_fps_overlay(&mut frame, 320, 240, format, 60, Some(167)));
+            assert!(render_fps_overlay(
+                &mut frame,
+                320,
+                240,
+                format,
+                60,
+                Some(167)
+            ));
             assert!(frame.iter().any(|byte| *byte != 0));
-            assert!(!render_fps_overlay(&mut frame[..16], 320, 240, format, 60, Some(167)));
+            assert!(!render_fps_overlay(
+                &mut frame[..16],
+                320,
+                240,
+                format,
+                60,
+                Some(167)
+            ));
         }
     }
 
