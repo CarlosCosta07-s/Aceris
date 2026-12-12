@@ -26,9 +26,11 @@ use aceris_core::loader::{crypto_config::UserCryptoConfig, source::PathImageSour
 use aceris_core::video::console_ui::{self, Canvas};
 use aceris_core::video::font;
 use aceris_core::video::frontend::{
-    self, ORIENTATION_AUTO, ScreenLayout, ScreenLayoutMode, ScreenRect, compute_screen_layout,
+    self, ORIENTATION_AUTO, ScreenLayout, ScreenLayoutMode, ScreenRect,
     compute_screen_layout_for_mode,
 };
+#[cfg(test)]
+use aceris_core::video::frontend::compute_screen_layout;
 use aceris_core::video::layout_preferences::{ScreenLayoutPreferences, ScreenLayoutProfile};
 use aceris_core::video::library::{
     self, ClickResult, Library, LibraryScanConfig, LibraryScanResult, VirtualControlEditScope,
@@ -698,32 +700,6 @@ fn folder_picker_hit_test(
     None
 }
 
-fn folder_picker_fit(text: &str, maximum_width: usize, scale: usize, tail: bool) -> String {
-    if font::measure_text(text, scale) <= maximum_width {
-        return text.to_string();
-    }
-    let mut result = String::new();
-    if tail {
-        for character in text.chars().rev() {
-            let candidate = format!("{character}{result}");
-            if font::measure_text(&format!("...{candidate}"), scale) > maximum_width {
-                break;
-            }
-            result.insert(0, character);
-        }
-        format!("...{result}")
-    } else {
-        for character in text.chars() {
-            let candidate = format!("{result}{character}");
-            if font::measure_text(&format!("{candidate}..."), scale) > maximum_width {
-                break;
-            }
-            result.push(character);
-        }
-        format!("{result}...")
-    }
-}
-
 fn folder_picker_blend(
     frame: &mut [u8],
     width: usize,
@@ -752,148 +728,6 @@ fn folder_picker_blend(
             frame[offset + 3] = 255;
         }
     }
-}
-
-fn folder_picker_fill(
-    frame: &mut [u8],
-    width: usize,
-    height: usize,
-    rect: FolderPickerRect,
-    color: u32,
-) {
-    folder_picker_blend(frame, width, height, rect, brand::rgb(color), 255);
-}
-
-fn folder_picker_outline(
-    frame: &mut [u8],
-    width: usize,
-    height: usize,
-    rect: FolderPickerRect,
-    thickness: usize,
-    color: u32,
-) {
-    let thickness = thickness.max(1).min(rect.width / 2).min(rect.height / 2);
-    let color = brand::rgb(color);
-    for edge in [
-        FolderPickerRect {
-            height: thickness,
-            ..rect
-        },
-        FolderPickerRect {
-            y: rect.y + rect.height.saturating_sub(thickness),
-            height: thickness,
-            ..rect
-        },
-        FolderPickerRect {
-            width: thickness,
-            ..rect
-        },
-        FolderPickerRect {
-            x: rect.x + rect.width.saturating_sub(thickness),
-
-            width: thickness,
-            ..rect
-        },
-    ] {
-        folder_picker_blend(frame, width, height, edge, color, 255);
-    }
-}
-
-/// Largest scale from `base` down to two thirds of it at which `text` fits,
-/// so narrow portrait screens shrink labels before truncating them.
-fn folder_picker_fit_scale(text: &str, maximum_width: usize, base: usize) -> usize {
-    folder_picker_fit_scale_min(text, maximum_width, base, base * 2 / 3)
-}
-
-fn folder_picker_fit_scale_min(
-    text: &str,
-    maximum_width: usize,
-    base: usize,
-    minimum: usize,
-) -> usize {
-    let minimum = minimum.max(2).min(base);
-    (minimum..=base)
-        .rev()
-        .find(|scale| font::measure_text(text, *scale) <= maximum_width)
-        .unwrap_or(minimum)
-}
-
-fn folder_picker_draw_text(
-    frame: &mut [u8],
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-    maximum_width: usize,
-    scale: usize,
-    text: &str,
-    color: u32,
-    tail: bool,
-) {
-    let fitted = folder_picker_fit(text, maximum_width, scale, tail);
-    font::draw_text(
-        frame,
-        width,
-        height,
-        x.min(i32::MAX as usize) as i32,
-        y.min(i32::MAX as usize) as i32,
-        scale,
-        &fitted,
-        brand::rgb(color),
-    );
-}
-
-fn folder_picker_button(
-    frame: &mut [u8],
-    width: usize,
-    height: usize,
-    rect: FolderPickerRect,
-    label: &str,
-    scale: usize,
-    text_scale: usize,
-    highlighted: bool,
-) {
-    folder_picker_fill(
-        frame,
-        width,
-        height,
-        rect,
-        if highlighted {
-            brand::SURFACE_SELECTED
-        } else {
-            brand::SURFACE_CARD
-        },
-    );
-    folder_picker_outline(
-        frame,
-        width,
-        height,
-        rect,
-        scale,
-        if highlighted {
-            brand::ACCENT_RED
-        } else {
-            brand::BORDER
-        },
-    );
-    let available = rect.width.saturating_sub(12 * scale);
-    let text_scale = folder_picker_fit_scale(label, available, text_scale);
-    let text = folder_picker_fit(label, available, text_scale, false);
-    let text_width = font::measure_text(&text, text_scale);
-    let x = rect.x + rect.width.saturating_sub(text_width) / 2;
-    let y = font::centered_text_y(rect.y, rect.height, text_scale);
-    folder_picker_draw_text(
-        frame,
-        width,
-        height,
-        x,
-        y,
-        rect.width.saturating_sub(12 * scale),
-        text_scale,
-        &text,
-        brand::TEXT,
-        false,
-    );
 }
 
 /// Launcher palette resolved through the active theme and accent.
