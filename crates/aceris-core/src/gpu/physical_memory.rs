@@ -234,11 +234,12 @@ impl GpuPhysicalMemory {
     ///
     /// Any byte write, linear-allocation release or save-state restore advances
     /// it, so decoded texture data can never survive a potentially stale write.
-    pub(crate) fn texture_cache_epoch(&self) -> u64 {
-        self.inner
+    pub(crate) fn texture_cache_revision(&self) -> (u64, u64) {
+        let inner = self
+            .inner
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .texture_cache_epoch
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (inner.backing_id, inner.texture_cache_epoch)
     }
 
     /// Number of 4 KiB backing pages currently materialized.

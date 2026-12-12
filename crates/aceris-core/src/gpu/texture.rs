@@ -431,7 +431,7 @@ pub(crate) struct PicaTextureCache {
 
 impl PicaTextureCache {
     fn prepare_for_memory(&mut self, memory: &GpuPhysicalMemory) {
-        let revision = (memory.backing_id(), memory.texture_cache_epoch());
+        let revision = memory.texture_cache_revision();
         if self.memory_revision != Some(revision) {
             self.tiles.clear();
             self.insertion_order.clear();
@@ -1005,7 +1005,6 @@ impl PicaTextureUnit {
             .and_then(|offset| u64::from(level.address).checked_add(offset as u64))
             .filter(|&value| value <= u64::from(u32::MAX))
             .ok_or(PicaTextureError::AddressOverflow)? as u32;
-        let _ = tile_bytes;
         cache.texel(memory, tile_address, format, in_tile_x, in_tile_y)
     }
 }
