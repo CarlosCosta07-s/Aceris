@@ -1142,7 +1142,10 @@ mod tests {
         memory.write(allocation, &[0x56]).unwrap();
         let before_free = memory.texture_cache_revision().1;
         memory.free_linear_fcram(allocation, 0x1000).unwrap();
-        assert_eq!(memory.texture_cache_revision().1, before_free.wrapping_add(1));
+        assert_eq!(
+            memory.texture_cache_revision().1,
+            before_free.wrapping_add(1)
+        );
 
         let snapshot = memory.encode_save_state().unwrap();
         let before_restore = memory.texture_cache_revision().1;
@@ -1152,5 +1155,4 @@ mod tests {
             before_restore.wrapping_add(1)
         );
     }
-
 }
