@@ -1198,22 +1198,26 @@ impl Dsp {
                 let buffer = offset + 0x4C + slot * 20;
                 let flags = bank[buffer + 0xE];
                 let looping = bank[buffer + 0xF] != 0;
-                let queued = QueuedBuffer {
-                    physical_address: decode_u32_dsp(read_u32(bank, buffer)),
-                    length: decode_u32_dsp(read_u32(bank, buffer + 4)),
-                    adpcm_yn: [
-                        read_u16(bank, buffer + 0xA) as i16,
-                        read_u16(bank, buffer + 0xC) as i16,
-                    ],
-                    adpcm_dirty: flags != 0,
-                    looping,
-                    from_queue: true,
-                    play_position: None,
-                    id: read_u16(bank, buffer + 0x10),
-                    format: source.format,
-                    stereo: source.stereo,
-                };
-                source.queue.set_slot(slot, queued);
+                let length = decode_u32_dsp(read_u32(bank, buffer + 4));
+                // Match the firmware parser: negative signed lengths never occupy a queue slot.
+                if length & 0x8000_0000 == 0 {
+                    let queued = QueuedBuffer {
+                        physical_address: decode_u32_dsp(read_u32(bank, buffer)),
+                        length,
+                        adpcm_yn: [
+                            read_u16(bank, buffer + 0xA) as i16,
+                            read_u16(bank, buffer + 0xC) as i16,
+                        ],
+                        adpcm_dirty: flags != 0,
+                        looping,
+                        from_queue: true,
+                        play_position: None,
+                        id: read_u16(bank, buffer + 0x10),
+                        format: source.format,
+                        stereo: source.stereo,
+                    };
+                    source.queue.set_slot(slot, queued);
+                }
             }
             write_u16(bank, offset + 0x4A, 0);
         }
@@ -2371,7 +2375,23 @@ mod tests {
         assert_eq!(source.queue.take_next().unwrap().id, 1);
         assert_eq!(source.queue.next, 1);
         assert!(!source.queue.has_next(), "slot 1 is next; slot 2 is not skipped");
-        source.queue.next = 2; // Intervening ring slots must be consumed in order.
+        source.queue.set_slot(
+            1,
+            QueuedBuffer {
+                physical_address: 0,
+                length: 16,
+                adpcm_yn: [0; 2],
+                adpcm_dirty: false,
+                looping: false,
+                from_queue: true,
+                play_position: None,
+                id: 2,
+                format: Format::Pcm16,
+                stereo: false,
+            },
+        );
+        assert_eq!(source.queue.take_next().unwrap().id, 2);
+        assert_eq!(source.queue.next, 2);
         assert_eq!(source.queue.take_next().unwrap().id, 3);
         assert_eq!(source.queue.next, 3);
     }
