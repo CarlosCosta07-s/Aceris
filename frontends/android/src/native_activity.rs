@@ -2419,10 +2419,12 @@ impl AndroidGamepadInputs {
             .fold(0, |mask, device_mask| mask | device_mask)
     }
 
+    #[cfg(test)]
     fn device_mapping(&self, device_id: i32) -> Option<GamepadMapping> {
         self.mappings.get(&device_id).copied()
     }
 
+    #[cfg(test)]
     fn device_axis_settings(&self, device_id: i32) -> Option<GamepadAxisSettings> {
         self.axis_settings.get(&device_id).copied()
     }

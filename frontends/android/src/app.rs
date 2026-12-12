@@ -209,12 +209,14 @@ impl FolderPickerState {
     }
 
     /// Synchronous constructor retained for deterministic unit tests.
+#[cfg(test)]
     fn open(root: PathBuf) -> io::Result<Self> {
         let mut picker = Self::open_deferred(root)?;
         picker.refresh()?;
         Ok(picker)
     }
 
+#[cfg(test)]
     fn refresh(&mut self) -> io::Result<()> {
         let scan = scan_folder_picker_directory(&self.root, &self.current, None)?;
         self.apply_scan(scan);
@@ -284,6 +286,7 @@ impl FolderPickerState {
                 .is_some_and(|parent| parent.starts_with(&self.root))
     }
 
+#[cfg(test)]
     fn go_parent(&mut self) -> io::Result<bool> {
         let Some(parent) = self.parent_directory() else {
             return Ok(false);
@@ -300,6 +303,7 @@ impl FolderPickerState {
         }
     }
 
+#[cfg(test)]
     fn enter_selected(&mut self) -> io::Result<bool> {
         let Some(next) = self.selected_directory() else {
             self.notice = Some("NENHUMA SUBPASTA DISPONÍVEL".to_string());
@@ -5172,6 +5176,7 @@ fn blit_scaled(
 }
 
 /// Composes both LCDs into an RGBA frame of the surface size.
+#[cfg(test)]
 pub fn compose_game(display: &DualScreenDisplay, width: u32, height: u32) -> Vec<u8> {
     let mut frame = Vec::new();
     let layout = compute_screen_layout(width, height, ORIENTATION_AUTO);
@@ -5206,6 +5211,7 @@ fn compose_game_into(
 }
 
 /// Alpha-blends the virtual gamepad overlay onto an RGBA frame.
+#[cfg(test)]
 fn overlay_virtual_pad(frame: &mut [u8], width: u32, height: u32, pressed_mask: u32) {
     frontend::blend_virtual_pad_overlay_into(frame, width, height, ORIENTATION_AUTO, pressed_mask);
 }
