@@ -1260,7 +1260,7 @@ fn apply_partial_embedded_buffer_update(
 
     if looping && position >= buffer_end {
         if let Some(playing) = source.playing.as_ref() {
-            source.interpolation_history = history_tail(&playing.frames, logical_length);
+            source.interpolation_history = history_tail(&playing.frames, logical_length, true);
         }
     }
     if let Some(playing) = source.playing.as_mut() {
@@ -1274,14 +1274,26 @@ fn apply_partial_embedded_buffer_update(
     }
 }
 
-/// Returns the last three samples in a history-compatible, zero-padded form.
-fn history_tail(frames: &[[i16; 2]], length: usize) -> [[i16; 2]; 3] {
-    let count = length.min(3);
+/// Returns the last three samples in a history-compatible form.
+fn history_tail(frames: &[[i16; 2]], length: usize, looping: bool) -> [[i16; 2]; 3] {
     let mut history = [[0; 2]; 3];
-    let source_start = length - count;
-    let history_start = 3 - count;
-    for index in 0..count {
-        history[history_start + index] = frames[source_start + index];
+    if length == 0 {
+        return history;
+    }
+    if looping {
+        // A loop shorter than three samples repeats cyclically into the history.
+        for index in 0..3 {
+            let source_index = (length as isize - 3 + index as isize)
+                .rem_euclid(length as isize) as usize;
+            history[index] = frames[source_index];
+        }
+    } else {
+        let count = length.min(3);
+        let source_start = length - count;
+        let history_start = 3 - count;
+        for index in 0..count {
+            history[history_start + index] = frames[source_start + index];
+        }
     }
     history
 }
@@ -1309,6 +1321,14 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             source.enabled = false;
             break;
         };
+        if step & 0x8000_0000 != 0 && !playing.looping {
+            // The DSP firmware ends a non-looping buffer immediately when the
+            // 8.24 step has its high bit set.
+            source.last_buffer_id = playing.id;
+            source.buffer_finished = true;
+            source.playing = None;
+            continue;
+        }
         let length = playing.logical_length;
         let source_position = (playing.position >> 24) as usize;
         let index = source_position.min(length - 1);
@@ -1384,6 +1404,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
                 playing.position %= buffer_end;
                 // On a loop, the last samples of the previous pass are the
                 // interpolation history for the first samples of the next pass.
+                source.interpolation_history = history_tail(&playing.frames, length, true);
                 playing.interpolation_history = source.interpolation_history;
                 playing.history_cursor = 0;
             } else {
@@ -1862,6 +1883,51 @@ mod tests {
         apply_partial_embedded_buffer_update(&mut source, 64, true, 7);
 
         assert_eq!(source.playing.as_ref().unwrap().logical_length, 16);
+    }
+
+    #[test]
+    fn looping_history_repeats_buffers_shorter_than_three_samples() {
+        assert_eq!(
+            history_tail(&[[100, 101]], 1, true),
+            [[100, 101]; 3]
+        );
+        assert_eq!(
+            history_tail(&[[100, 101], [200, 201]], 2, true),
+            [[200, 201], [100, 101], [200, 201]]
+        );
+        assert_eq!(
+            history_tail(&[[100, 101]], 1, false),
+            [[0, 0], [0, 0], [100, 101]]
+        );
+    }
+
+    #[test]
+    fn high_bit_rate_ends_non_looping_buffer_without_playing_samples() {
+        let mut source = Source {
+            enabled: true,
+            rate_step: 0x8000_0000,
+            interpolation_mode: 2,
+            gain: [[1.0; 4]; 3],
+            playing: Some(Playing {
+                id: 9,
+                frames: vec![[2000, 2000]; 160],
+                logical_length: 160,
+                looping: false,
+                position: 0,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 0,
+            }),
+            ..Source::default()
+        };
+        let physical = GpuPhysicalMemory::new();
+        let mut buses = [[[0.0; 4]; SAMPLES_PER_FRAME]; 3];
+
+        mix_source(&mut source, &physical, &mut buses);
+
+        assert!(source.playing.is_none());
+        assert_eq!(source.last_buffer_id, 9);
+        assert!(source.buffer_finished);
+        assert!(buses.iter().flatten().flatten().all(|sample| *sample == 0.0));
     }
 
     #[test]
