@@ -11,6 +11,7 @@ pub mod interrupt;
 pub mod ipc;
 pub mod ipc_handles;
 pub mod kernel;
+#[cfg(test)]
 pub(crate) mod save_state;
 pub mod svc;
 /// ARM11 per-thread contexts and cooperative scheduling primitives.
@@ -37,8 +38,9 @@ use crate::loader::ncsd::ncch::crypto::AES_BLOCK_SIZE;
 use crate::loader::ncsd::ncch::extended_header::Arm11MemoryType;
 use crate::loader::ncsd::process::{
     Arm11CodeAddressSpace, Arm11DynamicMemoryError, Arm11ProcessLayoutError, SharedMemoryBacking,
-    SharedMemoryBackingCatalog, SharedMemoryStateError,
 };
+#[cfg(test)]
+use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryStateError};
 use crate::loader::ncsd::{NcsdImageReader, NcsdImageReaderError};
 use crate::loader::threedsx::process::ThreeDsxPreparedProcess;
 use crate::memory::Bus;
@@ -439,6 +441,7 @@ impl Arm11ProcessSession {
 
     /// Adds address-space mappings and live/retired kernel memory blocks to
     /// the machine-wide shared-backing catalog.
+    #[cfg(test)]
     pub(crate) fn collect_shared_backings(
         &self,
         catalog: &mut SharedMemoryBackingCatalog,
@@ -485,6 +488,7 @@ impl Arm11ProcessSession {
     ///
     /// Shared backings are referenced through the machine-wide catalog and are
     /// serialized only once by SHARED_BACKINGS.
+    #[cfg(test)]
     pub(crate) fn encode_process_memory_section(
         &self,
         catalog: &SharedMemoryBackingCatalog,
@@ -494,6 +498,7 @@ impl Arm11ProcessSession {
 
     /// Restores process memory into a staged address space after the backing
     /// catalog and physical GPU memory have been reconstructed.
+    #[cfg(test)]
     pub(crate) fn restore_process_memory_section(
         &mut self,
         section: &SaveStateSection,
@@ -512,6 +517,7 @@ impl Arm11ProcessSession {
     ///
     /// The supplied catalog must already contain every shared-memory backing
     /// reachable from this process, as collected by System before serialization.
+    #[cfg(test)]
     pub(crate) fn encode_kernel_section(
         &self,
         catalog: &SharedMemoryBackingCatalog,
@@ -523,6 +529,7 @@ impl Arm11ProcessSession {
     ///
     /// The kernel table is replaced only after the complete section and all its
     /// cross-references have passed validation.
+    #[cfg(test)]
     pub(crate) fn restore_kernel_section(
         &mut self,
         section: &SaveStateSection,
