@@ -239,6 +239,8 @@ struct QueuedBuffer {
 struct Playing {
     id: u16,
     frames: Vec<[i16; 2]>,
+    /// Guest-visible logical length; never exceeds the samples decoded at queue time.
+    logical_length: usize,
     looping: bool,
     position: f64,
     /// Three samples present before this buffer began, oldest to newest.
@@ -1053,6 +1055,14 @@ impl Dsp {
             // The upper bit is ignored by the DSP firmware.
             source.polyphase_table = bank[offset + 0x39] & 0x7F;
         }
+        if bit(3) {
+            apply_partial_embedded_buffer_update(
+                source,
+                decode_u32_dsp(read_u32(bank, offset + 0xB0)),
+                read_u16(bank, offset + 0xBC) & 2 != 0,
+                read_u16(bank, offset + 0xBE),
+            );
+        }
         if bit(18) {
             source.rate_step = rate_to_step(read_f32(bank, offset + 0x34));
         }
@@ -1210,6 +1220,71 @@ fn interpolate_source_sample(
     }
 }
 
+/// Applies the DSP's partial embedded-buffer update (dirty bit 3). The
+/// current voice must match the guest buffer id. The emulator has already
+/// decoded the original buffer, so an update can shorten it or change its loop
+/// flag but cannot safely extend it beyond the decoded sample data.
+fn apply_partial_embedded_buffer_update(
+    source: &mut Source,
+    requested_length: u32,
+    looping: bool,
+    buffer_id: u16,
+) {
+    if source.playing.as_ref().map(|playing| playing.id) != Some(buffer_id) {
+        return;
+    }
+
+    let logical_length = source
+        .playing
+        .as_ref()
+        .map(|playing| (requested_length as usize).min(playing.frames.len()))
+        .unwrap_or(0);
+    if logical_length == 0 {
+        if let Some(playing) = source.playing.take() {
+            source.last_buffer_id = playing.id;
+            source.buffer_finished = true;
+        }
+        return;
+    }
+
+    let buffer_end = (logical_length as u64) << 24;
+    let position = source.playing.as_ref().map(|playing| playing.position).unwrap_or(0);
+    if !looping && position >= buffer_end {
+        if let Some(playing) = source.playing.take() {
+            source.last_buffer_id = playing.id;
+            source.buffer_finished = true;
+        }
+        return;
+    }
+
+    if looping && position >= buffer_end {
+        if let Some(playing) = source.playing.as_ref() {
+            source.interpolation_history = history_tail(&playing.frames, logical_length);
+        }
+    }
+    if let Some(playing) = source.playing.as_mut() {
+        playing.logical_length = logical_length;
+        playing.looping = looping;
+        if looping && playing.position >= buffer_end {
+            playing.position %= buffer_end;
+            playing.interpolation_history = source.interpolation_history;
+            playing.history_cursor = 0;
+        }
+    }
+}
+
+/// Returns the last three samples in a history-compatible, zero-padded form.
+fn history_tail(frames: &[[i16; 2]], length: usize) -> [[i16; 2]; 3] {
+    let count = length.min(3);
+    let mut history = [[0; 2]; 3];
+    let source_start = length - count;
+    let history_start = 3 - count;
+    for index in 0..count {
+        history[history_start + index] = frames[source_start + index];
+    }
+    history
+}
+
 fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [QuadFrame; 3]) {
     if !source.enabled {
         reset_gain_ramps(source);
@@ -1233,7 +1308,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
             source.enabled = false;
             break;
         };
-        let length = playing.frames.len();
+        let length = playing.logical_length;
         let source_position = (playing.position >> 24) as usize;
         let index = source_position.min(length - 1);
         let fraction24 = (playing.position & 0x00FF_FFFF) as u32;
@@ -1344,6 +1419,7 @@ fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool 
         source.current_buffer_id = buffer.id;
         source.playing = Some(Playing {
             id: buffer.id,
+            logical_length: frames.len(),
             frames,
             looping: buffer.looping,
             position: 0,
@@ -1626,6 +1702,7 @@ mod tests {
             playing: Some(Playing {
                 id: 7,
                 frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
+                logical_length: SAMPLES_PER_FRAME,
                 looping: false,
                 position: 0,
                 interpolation_history: [[0; 2]; 3],
@@ -1661,6 +1738,102 @@ mod tests {
     }
 
     #[test]
+    fn partial_buffer_update_changes_length_and_loop_for_matching_id() {
+        let mut source = Source {
+            enabled: true,
+            current_buffer_id: 7,
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; 160],
+                logical_length: 160,
+                looping: false,
+                position: 20 << 24,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 20,
+            }),
+            ..Source::default()
+        };
+
+        apply_partial_embedded_buffer_update(&mut source, 32, true, 7);
+
+        let playing = source.playing.as_ref().unwrap();
+        assert_eq!(playing.logical_length, 32);
+        assert!(playing.looping);
+        assert_eq!(playing.position, 20 << 24);
+    }
+
+    #[test]
+    fn partial_buffer_update_ignores_non_current_buffer_id() {
+        let mut source = Source {
+            enabled: true,
+            current_buffer_id: 7,
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; 160],
+                logical_length: 160,
+                looping: false,
+                position: 20 << 24,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 20,
+            }),
+            ..Source::default()
+        };
+
+        apply_partial_embedded_buffer_update(&mut source, 32, true, 8);
+
+        let playing = source.playing.as_ref().unwrap();
+        assert_eq!(playing.logical_length, 160);
+        assert!(!playing.looping);
+        assert_eq!(playing.position, 20 << 24);
+    }
+
+    #[test]
+    fn partial_buffer_update_ends_a_voice_shrunk_past_its_position() {
+        let mut source = Source {
+            enabled: true,
+            current_buffer_id: 7,
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; 160],
+                logical_length: 160,
+                looping: false,
+                position: 40 << 24,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 40,
+            }),
+            ..Source::default()
+        };
+
+        apply_partial_embedded_buffer_update(&mut source, 32, false, 7);
+
+        assert!(source.playing.is_none());
+        assert_eq!(source.last_buffer_id, 7);
+        assert!(source.buffer_finished);
+    }
+
+    #[test]
+    fn partial_buffer_update_never_reads_beyond_decoded_samples() {
+        let mut source = Source {
+            enabled: true,
+            current_buffer_id: 7,
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; 16],
+                logical_length: 16,
+                looping: false,
+                position: 4 << 24,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 4,
+            }),
+            ..Source::default()
+        };
+
+        apply_partial_embedded_buffer_update(&mut source, 64, true, 7);
+
+        assert_eq!(source.playing.as_ref().unwrap().logical_length, 16);
+    }
+
+    #[test]
     fn rate_to_step_matches_dsp_8_24_conversion_rules() {
         let minimum = (1u32 << 24) / SAMPLES_PER_FRAME as u32;
         assert_eq!(rate_to_step(0.0), 0);
@@ -1685,6 +1858,7 @@ mod tests {
             playing: Some(Playing {
                 id: 1,
                 frames: vec![[1200, -1200]; SAMPLES_PER_FRAME],
+                logical_length: SAMPLES_PER_FRAME,
                 looping: true,
                 position: 0,
                 interpolation_history: [[0; 2]; 3],
@@ -1733,6 +1907,7 @@ mod tests {
                         _ => [3000, 3000],
                     })
                     .collect(),
+                logical_length: 200,
                 looping: true,
                 position: 0,
                 interpolation_history: [[0; 2]; 3],
