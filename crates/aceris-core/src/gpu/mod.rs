@@ -170,8 +170,9 @@ pub use shader_input::{
     VertexShaderInputBindings, VertexShaderInputError,
 };
 pub use texture::{
-    PICA_TEXTURE_UNIT_COUNT, PicaTextureAxis, PicaTextureCacheStats, PicaTextureError,
-    PicaTextureFilter, PicaTextureFormat, PicaTextureType, PicaTextureUnit, PicaTextureWrap,
+    PICA_TEXTURE_UNIT_COUNT, PicaTextureAxis, PicaTextureCache, PicaTextureCacheStats,
+    PicaTextureError, PicaTextureFilter, PicaTextureFormat, PicaTextureType, PicaTextureUnit,
+    PicaTextureWrap,
     REG_TEXUNIT_CONFIG,
 };
 pub use texture_copy::{
