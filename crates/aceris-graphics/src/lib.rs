@@ -204,12 +204,12 @@ fn select_present_mode(
     preference: PresentationMode,
 ) -> Option<wgpu::PresentMode> {
     let choices: &[wgpu::PresentMode] = match preference {
-        PresentationMode::VSync => &[
+        PresentationMode::VSync => &[wgpu::PresentMode::Fifo, wgpu::PresentMode::AutoVsync],
+        PresentationMode::LowLatency => &[
+            wgpu::PresentMode::Mailbox,
             wgpu::PresentMode::Fifo,
             wgpu::PresentMode::AutoVsync,
-            wgpu::PresentMode::FifoRelaxed,
         ],
-        PresentationMode::LowLatency => &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo],
         PresentationMode::Immediate => &[
             wgpu::PresentMode::Immediate,
             wgpu::PresentMode::AutoNoVsync,
@@ -221,7 +221,6 @@ fn select_present_mode(
         .iter()
         .copied()
         .find(|choice| supported.contains(choice))
-        .or_else(|| supported.first().copied())
 }
 
 impl GraphicsBackend {
