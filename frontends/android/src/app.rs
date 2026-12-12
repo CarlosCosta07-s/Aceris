@@ -25,12 +25,12 @@ use aceris_core::launcher_nav::{
 use aceris_core::loader::{crypto_config::UserCryptoConfig, source::PathImageSource};
 use aceris_core::video::console_ui::{self, Canvas};
 use aceris_core::video::font;
+#[cfg(test)]
+use aceris_core::video::frontend::compute_screen_layout;
 use aceris_core::video::frontend::{
     self, ORIENTATION_AUTO, ScreenLayout, ScreenLayoutMode, ScreenRect,
     compute_screen_layout_for_mode,
 };
-#[cfg(test)]
-use aceris_core::video::frontend::compute_screen_layout;
 use aceris_core::video::layout_preferences::{ScreenLayoutPreferences, ScreenLayoutProfile};
 use aceris_core::video::library::{
     self, ClickResult, Library, LibraryScanConfig, LibraryScanResult, VirtualControlEditScope,
