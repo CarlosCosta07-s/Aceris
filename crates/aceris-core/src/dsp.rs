@@ -886,6 +886,12 @@ impl Dsp {
             mix_source(source, physical, &mut source_buses);
         }
         let mut buses = source_buses;
+        // DERIVED FROM AZAHAR (adapted): AUX returns are volume-scaled in Q15
+        // after effects, while the master volume is applied to the final mix.
+        let aux_volume_q15 = [
+            volume_to_q15(self.aux_return_volume[0]),
+            volume_to_q15(self.aux_return_volume[1]),
+        ];
         // When an AUX bus is enabled, return the application's possibly
         // modified PCM32 buffer from the input bank instead of mixing the
         // newly generated source bus directly. The source bus is sent to the
@@ -903,28 +909,44 @@ impl Dsp {
                 }
             }
             self.delay_effects[mix].process_frame(&mut buses[mix + 1]);
+            for sample in 0..SAMPLES_PER_FRAME {
+                for channel in 0..4 {
+                    let value = buses[mix + 1][sample][channel] as i32;
+                    buses[mix + 1][sample][channel] =
+                        mul_q15(i64::from(value), i64::from(aux_volume_q15[mix])) as i32 as f32;
+                }
+            }
         }
-        let volumes = [
-            self.master_volume,
-            self.aux_return_volume[0],
-            self.aux_return_volume[1],
+        let master_volume_q15 = volume_to_q15(self.master_volume);
+        let aux_active = [
+            self.aux_bus_enable[0] || self.delay_effects[0].enabled,
+            self.aux_bus_enable[1] || self.delay_effects[1].enabled,
         ];
         let mut samples = [0i16; SAMPLES_PER_FRAME * 2];
         for sample in 0..SAMPLES_PER_FRAME {
-            let (mut left, mut right) = (0f32, 0f32);
-            for (bus, frame) in buses.iter().enumerate() {
-                let quad = frame[sample];
-                if self.output_format == 0 {
-                    let mono = (quad[0] + quad[1] + quad[2] + quad[3]) * volumes[bus] / 2.0;
-                    left += mono;
-                    right += mono;
-                } else {
-                    left += (quad[0] + quad[2]) * volumes[bus];
-                    right += (quad[1] + quad[3]) * volumes[bus];
+            // The Azahar mixer accumulates the four channels in wrapping 32-bit
+            // sums before folding rear channels into the front stereo pair.
+            let mut sum = [0u32; 4];
+            for channel in 0..4 {
+                sum[channel] = (buses[0][sample][channel] as i32) as u32;
+                for mix in 0..2 {
+                    if aux_active[mix] && aux_volume_q15[mix] != 0 {
+                        sum[channel] = sum[channel]
+                            .wrapping_add((buses[mix + 1][sample][channel] as i32) as u32);
+                    }
                 }
             }
-            samples[sample * 2] = left.clamp(-32768.0, 32767.0) as i16;
-            samples[sample * 2 + 1] = right.clamp(-32768.0, 32767.0) as i16;
+            let left = sum[0].wrapping_add(sum[2]);
+            let right = sum[1].wrapping_add(sum[3]);
+            if self.output_format == 0 {
+                let mono = left.wrapping_add(right) >> 1;
+                let value = final_mix_sample(mono, master_volume_q15);
+                samples[sample * 2] = value;
+                samples[sample * 2 + 1] = value;
+            } else {
+                samples[sample * 2] = final_mix_sample(left, master_volume_q15);
+                samples[sample * 2 + 1] = final_mix_sample(right, master_volume_q15);
+            }
         }
 
         // Publish DSP-owned data to the output bank. Intermediate mix buses
@@ -1334,6 +1356,51 @@ impl Resampler {
     }
 }
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4d6b45fe2417ea96309802938b732607e2798296/src/audio_core/hle/common.h
+// Upstream commit: 4d6b45fe2417ea96309802938b732607e2798296
+// Upstream file license: GPL-3.0-or-later
+// Ported on: 2026-12-11
+// Aceris changes: Rust adaptation of float-to-fixed conversion, Q15 multiplication,
+// 24-bit wrapping and final sample saturation for the existing three-bus mixer.
+// END DERIVED FROM AZAHAR
+
+fn float_to_fixed(value: f32, fraction_bits: u32) -> u32 {
+    let bits = value.to_bits();
+    let exponent = (bits >> 23) & 0xFF;
+    if bits >> 31 != 0 || exponent == 0 || exponent == 0xFF {
+        return 0;
+    }
+    let mantissa = u64::from((bits & 0x7F_FFFF) | 0x80_0000);
+    let shift = exponent as i32 - 150 + fraction_bits as i32;
+    if !(-32..32).contains(&shift) {
+        return 0;
+    }
+    if shift < 0 {
+        (mantissa >> (-shift as u32)) as u32
+    } else {
+        (mantissa << shift as u32) as u32
+    }
+}
+
+fn volume_to_q15(volume: f32) -> u16 {
+    float_to_fixed(volume, 15).min(0x7FFF) as u16
+}
+
+fn mul_q15(value: i64, q15: i64) -> i64 {
+    value.wrapping_mul(q15) >> 15
+}
+
+fn wrap24(value: i64) -> i32 {
+    ((value as u32).wrapping_shl(8) as i32) >> 8
+}
+
+fn final_mix_sample(sample: u32, master_volume: u16) -> i16 {
+    let signed_sample = i64::from(sample as i32);
+    let scaled = mul_q15(signed_sample, i64::from(master_volume));
+    wrap24(scaled).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+}
+
 fn read_u16(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
@@ -1679,6 +1746,22 @@ mod tests {
         // Disabling resets the history.
         filters.enable(false, false);
         assert_eq!(filters.process([7, 7]), [7, 7]);
+    }
+
+    #[test]
+    fn azahar_fixed_point_mixer_helpers_match_reference_vectors() {
+        assert_eq!(float_to_fixed(0.0, 15), 0);
+        assert_eq!(float_to_fixed(0.5, 15), 16_384);
+        assert_eq!(float_to_fixed(1.0, 15), 32_768);
+        assert_eq!(volume_to_q15(1.0), 0x7FFF);
+        assert_eq!(volume_to_q15(-0.5), 0);
+        assert_eq!(volume_to_q15(f32::NAN), 0);
+        assert_eq!(volume_to_q15(f32::INFINITY), 0);
+        assert_eq!(mul_q15(30_000, 0x4000), 15_000);
+        assert_eq!(wrap24(0x0080_0000), -0x0080_0000);
+        assert_eq!(wrap24(-1), -1);
+        assert_eq!(final_mix_sample(60_000, 0x7FFF), i16::MAX);
+        assert_eq!(final_mix_sample(30_000, 0x4000), 14_999);
     }
 
     #[test]
