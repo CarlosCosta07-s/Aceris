@@ -877,6 +877,7 @@ pub enum Icon {
     Touch,
     Gauge,
     Palette,
+    Speaker,
 }
 
 pub fn draw_icon(
@@ -1061,6 +1062,35 @@ pub fn draw_icon(
             canvas.polyline(&[p(19.0, 14.0), p(20.5, 14.0)], stroke, color, alpha);
             canvas.polyline(&[p(12.0, 14.0), p(16.0, 8.5)], stroke * 1.1, color, alpha);
             canvas.circle(cx0, cy0, 1.7 * k, color, alpha);
+        }
+        Icon::Speaker => {
+            // Cone speaker with two sound waves.
+            canvas.polyline(
+                &[
+                    p(4.0, 9.5),
+                    p(8.0, 9.5),
+                    p(13.0, 5.5),
+                    p(13.0, 18.5),
+                    p(8.0, 14.5),
+                    p(4.0, 14.5),
+                    p(4.0, 9.5),
+                ],
+                stroke,
+                color,
+                alpha,
+            );
+            let (cx0, cy0) = p(13.0, 12.0);
+            canvas.arc(cx0, cy0, 4.5 * k, -45.0, 45.0, stroke * 0.9, color, alpha);
+            canvas.arc(
+                cx0,
+                cy0,
+                8.0 * k,
+                -45.0,
+                45.0,
+                stroke * 0.8,
+                color,
+                alpha * 0.7,
+            );
         }
         Icon::Palette => {
             let (cx0, cy0) = p(12.0, 12.0);
@@ -3310,6 +3340,8 @@ pub enum SettingsValue {
 
 #[derive(Clone, Debug)]
 pub struct SettingsRow {
+    /// Caption drawn above the first row of a group.
+    pub group: Option<String>,
     pub label: String,
     pub detail: String,
     pub value: SettingsValue,
@@ -3527,9 +3559,20 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             ui_weight(Weight::Regular),
             w - value_room - 36.0,
         );
+        if let Some(group) = &row.group {
+            canvas.text(
+                x + 18.0,
+                y + 1.5,
+                8.5,
+                Weight::Bold,
+                canvas.accent,
+                alpha * 0.9,
+                &group.to_uppercase(),
+            );
+        }
         canvas.text(
             x + 18.0,
-            y + 9.0,
+            y + 11.0,
             15.0,
             Weight::Semibold,
             brand::TEXT,
@@ -3538,7 +3581,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         );
         canvas.text(
             x + 18.0,
-            y + 30.0,
+            y + 31.0,
             11.5,
             Weight::Regular,
             brand::TEXT_MUTED,

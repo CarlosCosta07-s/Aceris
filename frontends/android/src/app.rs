@@ -2052,7 +2052,9 @@ impl App {
     /// Takes the audio the DSP mixed since the previous call (interleaved stereo
     /// `i16` at `System::audio_sample_rate()`).
     pub fn take_audio(&mut self) -> Vec<i16> {
-        std::mem::take(&mut self.audio)
+        let mut samples = std::mem::take(&mut self.audio);
+        aceris_core::audio_gain::apply_gain(&mut samples, self.library.audio_gain());
+        samples
     }
 
     /// Reclaims the audio buffer after the host output has consumed its samples.

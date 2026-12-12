@@ -49,9 +49,7 @@ impl Float24 {
                 ieee_exponent -= 1;
                 normalized_mantissa <<= 1;
             }
-            let bits = (sign << 31)
-                | (ieee_exponent << 23)
-                | ((normalized_mantissa & 0xFFFF) << 7);
+            let bits = (sign << 31) | (ieee_exponent << 23) | ((normalized_mantissa & 0xFFFF) << 7);
             return f32::from_bits(bits);
         }
 
@@ -148,14 +146,8 @@ mod tests {
 
     #[test]
     fn decodes_float24_subnormals_without_losing_their_magnitude() {
-        assert_eq!(
-            Float24::from_bits(0x0000_0001).to_f32().to_bits(),
-            49 << 23
-        );
-        assert_eq!(
-            Float24::from_bits(0x0000_8000).to_f32().to_bits(),
-            64 << 23
-        );
+        assert_eq!(Float24::from_bits(0x0000_0001).to_f32().to_bits(), 49 << 23);
+        assert_eq!(Float24::from_bits(0x0000_8000).to_f32().to_bits(), 64 << 23);
         assert_eq!(
             Float24::from_bits(0x0000_FFFF).to_f32().to_bits(),
             (64 << 23) | (0xFFFE << 7)

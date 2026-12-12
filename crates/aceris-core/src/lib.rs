@@ -14,6 +14,7 @@ pub mod game_identity;
 pub mod game_settings;
 pub mod governor;
 pub mod gpu;
+pub mod audio_gain;
 pub mod hid;
 pub mod ir_rst;
 pub mod input;

@@ -142,14 +142,16 @@ enum SettingsSection {
     Library,
     Performance,
     Controls,
+    Audio,
     Personalization,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Library,
         Self::Performance,
         Self::Controls,
+        Self::Audio,
         Self::Personalization,
     ];
 
@@ -158,6 +160,7 @@ impl SettingsSection {
             Self::Library => "BIBLIOTECA",
             Self::Performance => "DESEMPENHO",
             Self::Controls => "CONTROLES",
+            Self::Audio => "ÁUDIO",
             Self::Personalization => "PERSONALIZAÇÃO",
         }
     }
@@ -167,6 +170,7 @@ impl SettingsSection {
             Self::Library => "Pastas monitoradas, importação e organização da coleção",
             Self::Performance => "Ajustes de execução, controle físico e áudio",
             Self::Controls => "Visibilidade e aparência dos controles de toque",
+            Self::Audio => "Volume e saída de som da emulação",
             Self::Personalization => "Idioma, tema e movimento da interface",
         }
     }
@@ -193,6 +197,8 @@ enum SettingId {
     PerformanceMode,
     Deadzone,
     SpeedLimit,
+    Volume,
+    Mute,
     SimulateHeadphones,
     VirtualControls,
     VirtualOpacity,
@@ -811,6 +817,8 @@ pub struct Library {
     simulate_headphones_plugged: bool,
     speed_limit_percent: u16,
     speed_limit_supported: bool,
+    audio_volume_percent: u8,
+    audio_muted: bool,
     gamepad_deadzone_percent: u8,
 }
 
@@ -820,6 +828,10 @@ const SPEED_LIMIT_FILE: &str = "speed_limit_v1.txt";
 const SPEED_LIMIT_MAGIC: &str = "ACERIS_SPEED_LIMIT_V1";
 /// Selectable emulation speed limits in percent; 0 removes the limiter.
 const SPEED_LIMIT_STEPS: [u16; 6] = [100, 50, 75, 150, 200, 0];
+const AUDIO_FILE: &str = "audio_v1.txt";
+const AUDIO_MAGIC: &str = "ACERIS_AUDIO_V1";
+/// Selectable output volumes in percent.
+const AUDIO_VOLUME_STEPS: [u8; 6] = [100, 80, 60, 40, 20, 10];
 const SIMULATE_HEADPHONES_FILE: &str = "simulate_headphones_plugged_v1.txt";
 const SIMULATE_HEADPHONES_MAGIC: &str = "ACERIS_SIMULATE_HEADPHONES_V1";
 const GAMEPAD_SETTINGS_FILE: &str = "gamepad_settings_v1.txt";
@@ -948,6 +960,34 @@ fn load_game_virtual_control_positions(
     ))
     .ok()?;
     VirtualControlPositions::from_config_str(&contents)
+}
+
+fn load_audio_settings(settings_directory: &Path) -> (u8, bool) {
+    let mut volume = 100;
+    let mut muted = false;
+    let Ok(contents) = fs::read_to_string(settings_directory.join(AUDIO_FILE)) else {
+        return (volume, muted);
+    };
+    let mut lines = contents.lines();
+    if lines.next() != Some(AUDIO_MAGIC) {
+        return (volume, muted);
+    }
+    for line in lines {
+        match line.split_once('=') {
+            Some(("volume", value)) => {
+                if let Some(value) = value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|v| AUDIO_VOLUME_STEPS.contains(v))
+                {
+                    volume = value;
+                }
+            }
+            Some(("muted", value)) => muted = value == "true",
+            _ => {}
+        }
+    }
+    (volume, muted)
 }
 
 fn load_speed_limit(settings_directory: &Path) -> u16 {
@@ -1789,6 +1829,7 @@ impl Library {
         let performance_mode = load_performance_mode(&settings_directory);
         let simulate_headphones_plugged = load_simulate_headphones_plugged(&settings_directory);
         let speed_limit_percent = load_speed_limit(&settings_directory);
+        let audio = load_audio_settings(&settings_directory);
         let gamepad_deadzone_percent = load_gamepad_deadzone_percent(&settings_directory);
         let virtual_controls_visible = load_virtual_controls_visible(&settings_directory);
         let virtual_controls_opacity = load_virtual_controls_opacity(&settings_directory);
@@ -1858,6 +1899,8 @@ impl Library {
             simulate_headphones_plugged,
             speed_limit_percent,
             speed_limit_supported: false,
+            audio_volume_percent: audio.0,
+            audio_muted: audio.1,
             gamepad_deadzone_percent,
         }
     }
@@ -1876,6 +1919,8 @@ impl Library {
         library.performance_mode = load_performance_mode(settings_directory);
         library.simulate_headphones_plugged = load_simulate_headphones_plugged(settings_directory);
         library.speed_limit_percent = load_speed_limit(settings_directory);
+        (library.audio_volume_percent, library.audio_muted) =
+            load_audio_settings(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
         library.virtual_controls_opacity = load_virtual_controls_opacity(settings_directory);
@@ -2000,6 +2045,54 @@ impl Library {
     }
 
     /// Whether games should be told that headphones are connected to the console.
+    /// Linear gain applied to emulated audio: 0.0 when muted, else the volume.
+    pub fn audio_gain(&self) -> f32 {
+        if self.audio_muted {
+            0.0
+        } else {
+            f32::from(self.audio_volume_percent) / 100.0
+        }
+    }
+
+    pub fn audio_volume_percent(&self) -> u8 {
+        self.audio_volume_percent
+    }
+
+    pub fn audio_muted(&self) -> bool {
+        self.audio_muted
+    }
+
+    pub fn set_audio(&mut self, volume_percent: u8, muted: bool) -> std::io::Result<()> {
+        if !AUDIO_VOLUME_STEPS.contains(&volume_percent) {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.scan_settings_directory)?;
+        fs::write(
+            self.scan_settings_directory.join(AUDIO_FILE),
+            format!("{AUDIO_MAGIC}\nvolume={volume_percent}\nmuted={muted}\n"),
+        )?;
+        self.audio_volume_percent = volume_percent;
+        self.audio_muted = muted;
+        Ok(())
+    }
+
+    fn cycle_volume_from_settings(&mut self) {
+        let index = AUDIO_VOLUME_STEPS
+            .iter()
+            .position(|step| *step == self.audio_volume_percent)
+            .unwrap_or(0);
+        let next = AUDIO_VOLUME_STEPS[(index + 1) % AUDIO_VOLUME_STEPS.len()];
+        if let Err(error) = self.set_audio(next, self.audio_muted) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
+    fn toggle_mute_from_settings(&mut self) {
+        if let Err(error) = self.set_audio(self.audio_volume_percent, !self.audio_muted) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
     /// Emulation speed as a percentage of full speed; 0 means unlimited.
     pub fn speed_limit_percent(&self) -> u16 {
         self.speed_limit_percent
@@ -3631,6 +3724,28 @@ impl Library {
                     V::Toggle(self.simulate_headphones_plugged),
                 ));
             }
+            SettingsSection::Audio => {
+                rows.push(row(
+                    SettingId::Volume,
+                    text("Volume", "Volume", "Volumen"),
+                    text(
+                        "Nível de saída do som emulado",
+                        "Output level of the emulated sound",
+                        "Nivel de salida del sonido emulado",
+                    ),
+                    V::Choice(format!("{}%", self.audio_volume_percent)),
+                ));
+                rows.push(row(
+                    SettingId::Mute,
+                    text("Silenciar", "Mute", "Silenciar"),
+                    text(
+                        "Desliga o som sem perder o volume escolhido",
+                        "Silences the sound and keeps the chosen volume",
+                        "Silencia el sonido y conserva el volumen elegido",
+                    ),
+                    V::Toggle(self.audio_muted),
+                ));
+            }
             SettingsSection::Controls => {
                 let available = self.touch_keyboard_enabled;
                 let unavailable = text("Indisponível", "Unavailable", "No disponible");
@@ -3923,6 +4038,8 @@ impl Library {
             SettingId::PerformanceMode => self.toggle_performance_mode_from_settings(),
             SettingId::Deadzone => self.cycle_gamepad_deadzone_from_settings(),
             SettingId::SpeedLimit => self.cycle_speed_limit_from_settings(),
+            SettingId::Volume => self.cycle_volume_from_settings(),
+            SettingId::Mute => self.toggle_mute_from_settings(),
             SettingId::SimulateHeadphones => self.toggle_simulate_headphones_from_settings(),
             SettingId::VirtualControls => self.toggle_virtual_controls_from_settings(),
             SettingId::VirtualOpacity => self.cycle_virtual_controls_opacity_from_settings(),
@@ -4920,7 +5037,7 @@ impl Library {
         let mut target = None;
 
         if portrait {
-            // Give the four portrait navigation tabs a minimum 60-unit
+            // Give the portrait navigation tabs a minimum 60-unit
             // vertical touch area while retaining their existing visual bounds.
             if (90.0..160.0).contains(&logical_y) && (0.0..400.0).contains(&logical_x) {
                 let center_x = if logical_x < 99.0 {
@@ -4934,14 +5051,18 @@ impl Library {
                 };
                 target = Some((center_x, 125.0));
             } else if self.page == LibraryPage::Settings && (222.0..286.0).contains(&logical_y) {
-                let center_x = if logical_x < 104.0 {
+                // Five equal 80-unit zones, mapped to the section centres the
+                // shared handler distinguishes.
+                let center_x = if logical_x < 80.0 {
                     55.0
-                } else if logical_x < 200.0 {
+                } else if logical_x < 160.0 {
                     151.0
-                } else if logical_x < 296.0 {
+                } else if logical_x < 240.0 {
                     247.0
-                } else {
+                } else if logical_x < 320.0 {
                     344.0
+                } else {
+                    440.0
                 };
                 target = Some((center_x, 254.0));
             }
@@ -5176,6 +5297,8 @@ impl Library {
                     SettingsSection::Performance
                 } else if x < 296.0 {
                     SettingsSection::Controls
+                } else if x < 392.0 {
+                    SettingsSection::Audio
                 } else {
                     SettingsSection::Personalization
                 };
@@ -5476,6 +5599,15 @@ impl Library {
                                 self.toggle_performance_mode_from_settings();
                             } else if (390.0..696.0).contains(&x) {
                                 self.cycle_gamepad_deadzone_from_settings();
+                            }
+                        }
+                    }
+                    SettingsSection::Audio => {
+                        if (242.0..350.0).contains(&y) {
+                            if (48.0..354.0).contains(&x) {
+                                self.cycle_volume_from_settings();
+                            } else if (390.0..696.0).contains(&x) {
+                                self.toggle_mute_from_settings();
                             }
                         }
                     }
@@ -6330,6 +6462,7 @@ impl Library {
                     SettingsSection::Library => "BIBLIOTECA",
                     SettingsSection::Performance => "DESEMP.",
                     SettingsSection::Controls => "CONTROLES",
+                    SettingsSection::Audio => "ÁUDIO",
                     SettingsSection::Personalization => "PESSOAL",
                 };
                 responsive_text_centered(
@@ -6742,6 +6875,26 @@ impl Library {
                         small_scale,
                         "Informa o estado ao jogo",
                         brand::TEXT_MUTED,
+                    );
+                }
+                SettingsSection::Audio => {
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        48.0,
+                        246.0,
+                        small_scale,
+                        &format!(
+                            "VOLUME {}%{}",
+                            self.audio_volume_percent,
+                            if self.audio_muted {
+                                " (SILENCIADO)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        brand::TEXT,
                     );
                 }
                 SettingsSection::Controls => {
@@ -8401,6 +8554,11 @@ impl Library {
                 detail: t("Entradas e toque", "Input and touch", "Entrada y táctil"),
             },
             Tab {
+                icon: Icon::Speaker,
+                label: t("Áudio", "Audio", "Audio"),
+                detail: t("Volume e som", "Volume and sound", "Volumen y sonido"),
+            },
+            Tab {
                 icon: Icon::Palette,
                 label: t("Personalização", "Personalization", "Personalización"),
                 detail: t(
@@ -8418,6 +8576,7 @@ impl Library {
             .settings_rows()
             .into_iter()
             .map(|row| Row {
+                group: Self::setting_group_caption(row.id).map(|(pt, en, es)| t(pt, en, es)),
                 label: row.label,
                 detail: row.detail,
                 value: row.value,
@@ -8465,6 +8624,27 @@ impl Library {
         let mut canvas = cu::Canvas::new(frame, width as usize, height as usize, scale);
         canvas.accent = self.ui_preferences.accent.rgb();
         cu::render_settings_on_background(&mut canvas, &view);
+    }
+
+    /// Caption shown above the first row of each settings group, in the
+    /// grouped-list manner of classic emulator option pages.
+    fn setting_group_caption(id: SettingId) -> Option<(&'static str, &'static str, &'static str)> {
+        Some(match id {
+            SettingId::AddFolder => ("Pastas", "Folders", "Carpetas"),
+            SettingId::ViewMode => ("Exibição", "Display", "Visualización"),
+            SettingId::PerformanceMode => ("Execução", "Runtime", "Ejecución"),
+            SettingId::SimulateHeadphones => {
+                ("Som do console", "Console sound", "Sonido de la consola")
+            }
+            SettingId::VirtualControls => ("Toque", "Touch", "Táctil"),
+            SettingId::Deadzone => ("Controle físico", "Physical controller", "Mando físico"),
+            SettingId::Volume => ("Saída de som", "Sound output", "Salida de sonido"),
+            SettingId::Language => ("Idioma", "Language", "Idioma"),
+            SettingId::Theme => ("Aparência", "Appearance", "Apariencia"),
+            SettingId::Motion => ("Movimento", "Motion", "Movimiento"),
+            SettingId::StatusBar => ("Interface", "Interface", "Interfaz"),
+            _ => return None,
+        })
     }
 
     fn click_console_settings(&mut self, x: f32, y: f32, logical_height: f32) -> ClickResult {
@@ -9527,6 +9707,26 @@ impl Library {
                         brand::TEXT_MUTED,
                     );
                 }
+                SettingsSection::Audio => {
+                    responsive_text(
+                        frame,
+                        width,
+                        height,
+                        48.0,
+                        246.0,
+                        small_scale,
+                        &format!(
+                            "VOLUME {}%{}",
+                            self.audio_volume_percent,
+                            if self.audio_muted {
+                                " (SILENCIADO)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        brand::TEXT,
+                    );
+                }
                 SettingsSection::Controls => {
                     responsive_text(
                         frame,
@@ -10243,6 +10443,15 @@ impl Library {
                         "CATEGORIA",
                         "CONTROLES".to_string(),
                         "OPÇÕES DE TOQUE NO ANDROID",
+                    ),
+                    SettingsSection::Audio => (
+                        "VOLUME",
+                        format!("{}%", self.audio_volume_percent),
+                        "SILENCIAR",
+                        if self.audio_muted { "SIM" } else { "NÃO" }.to_string(),
+                        "CATEGORIA",
+                        "ÁUDIO".to_string(),
+                        "SAÍDA DE SOM DA EMULAÇÃO",
                     ),
                     SettingsSection::Personalization => (
                         "IDIOMA",
@@ -13985,6 +14194,39 @@ mod tests {
         assert_ne!(performance_summary, controls_summary);
         assert_ne!(library_summary, controls_summary);
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn audio_section_cycles_volume_mutes_and_persists() {
+        let dir = std::env::temp_dir().join(format!("aceris-audio-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut library = Library::from_scan_settings(&dir.join(".aceris"), &dir);
+        library.select_settings_section(SettingsSection::Audio);
+        let ids: Vec<_> = library.settings_rows().iter().map(|row| row.id).collect();
+        assert_eq!(ids, [SettingId::Volume, SettingId::Mute]);
+        assert_eq!(library.audio_gain(), 1.0);
+
+        library.apply_settings_row(0);
+        assert_eq!(library.audio_volume_percent(), 80);
+        assert!((library.audio_gain() - 0.8).abs() < 1e-6);
+        library.apply_settings_row(1);
+        assert_eq!(library.audio_gain(), 0.0);
+        // Muting keeps the chosen volume for when sound returns.
+        assert_eq!(library.audio_volume_percent(), 80);
+        library.set_audio(33, true).unwrap();
+        assert_eq!(
+            library.audio_volume_percent(),
+            80,
+            "unknown steps are ignored"
+        );
+
+        let reloaded = Library::from_scan_settings(&dir.join(".aceris"), &dir);
+        assert_eq!(
+            (reloaded.audio_volume_percent(), reloaded.audio_muted()),
+            (80, true)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

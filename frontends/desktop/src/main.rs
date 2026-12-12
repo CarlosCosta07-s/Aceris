@@ -650,6 +650,7 @@ fn run_windowed(
             &mut performance,
             library.gamepad_deadzone_percent(),
             library.frame_budget(),
+            library.audio_gain(),
         );
         report_unhandled(system);
         match outcome {
@@ -1416,6 +1417,7 @@ fn emulate(
     performance: &mut Option<DesktopPerformanceMonitor>,
     gamepad_deadzone_percent: u8,
     speed_limit: Option<Duration>,
+    audio_gain: f32,
 ) -> Result<Flow, String> {
     // `None` runs unthrottled. Audio is only fed at normal speed so the host
     // sink never drifts while the guest runs faster or slower than real time.
@@ -2182,7 +2184,7 @@ fn emulate(
 
             let audio_started = performance.as_ref().map(|_| Instant::now());
             if let Some(audio) = audio.as_mut().filter(|_| audio_at_normal_speed) {
-                audio.feed(system);
+                audio.feed(system, audio_gain);
             }
             audio_elapsed = audio_started
                 .map(|audio_started| audio_started.elapsed())

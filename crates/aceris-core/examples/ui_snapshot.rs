@@ -61,7 +61,12 @@ fn main() {
             1280,
             720,
         ),
-        ("home_keyboard_1280x720.png", console_ui::InputMethod::Keyboard, 1280, 720),
+        (
+            "home_keyboard_1280x720.png",
+            console_ui::InputMethod::Keyboard,
+            1280,
+            720,
+        ),
     ] {
         lib.set_input_method(method);
         let f = lib.render_responsive(w, h);
@@ -74,7 +79,13 @@ fn main() {
     }
     let _ = lib.render_responsive(1280, 720);
     std::thread::sleep(std::time::Duration::from_millis(45));
-    save(&dir, "home_glide_mid.png", 1280, 720, &lib.render_responsive(1280, 720));
+    save(
+        &dir,
+        "home_glide_mid.png",
+        1280,
+        720,
+        &lib.render_responsive(1280, 720),
+    );
     lib.set_input_method(console_ui::InputMethod::Gamepad);
     for (name, page) in [
         ("games", library::LibraryPage::Games),
@@ -83,17 +94,41 @@ fn main() {
         ("homebrew", library::LibraryPage::Homebrew),
     ] {
         lib.select_page(page);
-        save(&dir, &format!("page_{name}.png"), 1280, 720, &lib.render_responsive(1280, 720));
+        save(
+            &dir,
+            &format!("page_{name}.png"),
+            1280,
+            720,
+            &lib.render_responsive(1280, 720),
+        );
     }
     lib.select_page(library::LibraryPage::Games);
     for (w, h) in [(800u32, 480u32), (1604, 720)] {
-        save(&dir, &format!("page_games_{w}x{h}.png"), w as usize, h as usize, &lib.render_responsive(w, h));
+        save(
+            &dir,
+            &format!("page_games_{w}x{h}.png"),
+            w as usize,
+            h as usize,
+            &lib.render_responsive(w, h),
+        );
     }
     lib.set_input_method(console_ui::InputMethod::Touch);
-    save(&dir, "page_games_touch_1604x720.png", 1604, 720, &lib.render_responsive(1604, 720));
+    save(
+        &dir,
+        "page_games_touch_1604x720.png",
+        1604,
+        720,
+        &lib.render_responsive(1604, 720),
+    );
     lib.set_input_method(console_ui::InputMethod::Gamepad);
     lib.toggle_view_mode();
-    save(&dir, "page_games_list.png", 1280, 720, &lib.render_responsive(1280, 720));
+    save(
+        &dir,
+        "page_games_list.png",
+        1280,
+        720,
+        &lib.render_responsive(1280, 720),
+    );
     lib.set_input_method(console_ui::InputMethod::Touch);
     for (name, page) in [
         ("home", library::LibraryPage::Home),
@@ -102,7 +137,13 @@ fn main() {
     ] {
         lib.select_page(page);
         std::thread::sleep(std::time::Duration::from_millis(500));
-        save(&dir, &format!("phone_{name}.png"), 2400, 1080, &lib.render_responsive(2400, 1080));
+        save(
+            &dir,
+            &format!("phone_{name}.png"),
+            2400,
+            1080,
+            &lib.render_responsive(2400, 1080),
+        );
     }
     lib.select_page(library::LibraryPage::Home);
     lib.set_input_method(console_ui::InputMethod::Keyboard);
@@ -114,8 +155,9 @@ fn main() {
         720,
         &lib.render_responsive(1280, 720),
     );
-    for (name, y) in [("performance", 247), ("controls", 329)] {
+    for (name, y) in [("performance", 247), ("controls", 329), ("audio", 411)] {
         lib.click_responsive(270, y, 1280, 720);
+        std::thread::sleep(std::time::Duration::from_millis(700));
         save(
             &dir,
             &format!("settings_{name}.png"),

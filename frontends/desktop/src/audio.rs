@@ -76,7 +76,7 @@ impl AudioOutput {
     }
 
     /// Moves everything the DSP mixed since the last call to the device.
-    pub fn feed(&mut self, system: &mut System) {
+    pub fn feed(&mut self, system: &mut System, gain: f32) {
         self.mixed.clear();
         system.take_audio_samples(&mut self.mixed);
         if self.mixed.is_empty() {
@@ -84,6 +84,7 @@ impl AudioOutput {
         }
         self.resampled.clear();
         self.resampler.process(&self.mixed, &mut self.resampled);
+        aceris_core::audio_gain::apply_gain(&mut self.resampled, gain);
         self.sink.write(&self.resampled);
     }
 }
