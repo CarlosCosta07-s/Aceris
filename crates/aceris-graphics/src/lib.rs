@@ -495,6 +495,7 @@ impl GraphicsPresenter {
         backend: GraphicsBackend,
         cache_directory: Option<&Path>,
     ) -> Result<Self, String> {
+        let options = PresentationOptions::from_env()?;
         // SAFETY: this wrapper forwards the raw-handle lifetime contract unchanged.
         unsafe {
             Self::new_with_cache_directory_and_options(
@@ -504,7 +505,7 @@ impl GraphicsPresenter {
                 height,
                 backend,
                 cache_directory,
-                PresentationOptions::default(),
+                options,
             )
         }
     }
