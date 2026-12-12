@@ -2163,7 +2163,7 @@ impl Library {
         fs::create_dir_all(&self.scan_settings_directory)?;
         fs::write(
             self.scan_settings_directory.join(SHOW_FPS_COUNTER_FILE),
-            if enabled { "1\\n" } else { "0\\n" },
+            if enabled { "1\n" } else { "0\n" },
         )?;
         self.show_fps_counter = enabled;
         self.status = Some(if enabled {
@@ -16120,6 +16120,23 @@ mod virtual_control_profile_tests {
 
         let invalid = HostPresentationSettings::parse("mode=unsupported\nmax_frame_latency=0\n");
         assert_eq!(invalid, HostPresentationSettings::default());
+    }
+
+    #[test]
+    fn show_fps_counter_setting_persists_across_library_reload() {
+        let directory = test_settings_directory();
+        let mut library = Library::new(Vec::new(), directory.clone());
+        assert!(!library.show_fps_counter());
+
+        library.set_show_fps_counter(true).unwrap();
+        let mut reloaded = Library::new(Vec::new(), directory.clone());
+        assert!(reloaded.show_fps_counter());
+
+        reloaded.set_show_fps_counter(false).unwrap();
+        let reloaded = Library::new(Vec::new(), directory.clone());
+        assert!(!reloaded.show_fps_counter());
+
+        let _ = fs::remove_dir_all(directory);
     }
 
 }
