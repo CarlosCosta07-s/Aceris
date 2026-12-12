@@ -439,7 +439,7 @@ pub struct PicaTextureCacheStats {
 /// the next lookup; this deliberately favors correctness over fine-grained
 /// invalidation until per-page revisions are justified by profiling.
 #[derive(Debug, Default)]
-pub(crate) struct PicaTextureCache {
+pub struct PicaTextureCache {
     memory_revision: Option<(u64, u64)>,
     tiles: HashMap<TextureTileCacheKey, Box<[[u8; 4]; TILE_PIXELS]>>,
     insertion_order: VecDeque<TextureTileCacheKey>,
@@ -754,7 +754,10 @@ impl PicaTextureUnit {
         self.sample_with_cache(memory, s, t, minifying, &mut cache)
     }
 
-    pub(crate) fn sample_with_cache(
+    /// Samples this texture using a caller-owned cache that can be reused
+    /// across many texel requests and draws. Physical-memory writes invalidate
+    /// cached decoded tiles before the next lookup.
+    pub fn sample_with_cache(
         &self,
         memory: &GpuPhysicalMemory,
         s: f32,
