@@ -1271,10 +1271,7 @@ mod tests {
     fn pica_viewport_positions_use_unsigned_sixteenth_pixel_fixed_point() {
         assert_eq!(quantize_pica_viewport_position(1.03125), 1.0625);
         assert_eq!(quantize_pica_viewport_position(1.0), 1.0);
-        assert_eq!(
-            quantize_pica_viewport_position(5000.0),
-            4095.9375
-        );
+        assert_eq!(quantize_pica_viewport_position(5000.0), 4095.9375);
         assert_eq!(quantize_pica_viewport_position(-1.0), 0.0);
     }
 
@@ -1342,10 +1339,8 @@ mod tests {
         let at_negative_bias = PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.0e-5]);
         assert_eq!(at_negative_bias, 0.0);
 
-        let inside_epsilon_band =
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.0005e-5]);
-        let outside_epsilon_band =
-            PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.002e-5]);
+        let inside_epsilon_band = PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.0005e-5]);
+        let outside_epsilon_band = PicaClipPlane::PositiveW.distance([0.0, 0.0, 0.0, -1.002e-5]);
         assert!(inside_epsilon_band >= -PICA_CLIP_PLANE_EPSILON);
         assert!(outside_epsilon_band < -PICA_CLIP_PLANE_EPSILON);
 
