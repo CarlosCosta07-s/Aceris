@@ -734,7 +734,10 @@ fn pica_texture_cache_diagnostic_lines(
             compact_metric_count(stats.evicted_tiles),
             compact_metric_count(stats.invalidations),
         ),
-        format!("PICA SW SRC: {}", compact_source_bytes(stats.physical_bytes_read)),
+        format!(
+            "PICA SW SRC: {}",
+            compact_source_bytes(stats.physical_bytes_read)
+        ),
     ]
 }
 
@@ -2791,17 +2794,15 @@ mod tests {
 
     #[test]
     fn pica_texture_cache_diagnostic_lines_report_software_cache_counters() {
-        let lines = pica_texture_cache_diagnostic_lines(Some(
-            crate::gpu::PicaTextureCacheStats {
-                hits: 100,
-                misses: 25,
-                decoded_tiles: 25,
-                evicted_tiles: 3,
-                invalidations: 2,
-                physical_bytes_read: 2048,
-                resident_tiles: 12,
-            },
-        ));
+        let lines = pica_texture_cache_diagnostic_lines(Some(crate::gpu::PicaTextureCacheStats {
+            hits: 100,
+            misses: 25,
+            decoded_tiles: 25,
+            evicted_tiles: 3,
+            invalidations: 2,
+            physical_bytes_read: 2048,
+            resident_tiles: 12,
+        }));
         assert_eq!(
             lines,
             vec![
