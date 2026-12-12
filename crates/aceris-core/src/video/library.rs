@@ -185,6 +185,111 @@ impl SettingsSection {
     }
 }
 
+/// Host presentation mode. This is separate from guest PICA200 rendering settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HostPresentationMode {
+    /// Synchronized presentation with the safest default behavior.
+    #[default]
+    VSync,
+    /// Prefer a low-latency, non-tearing swapchain mode when available.
+    LowLatency,
+    /// Prefer unsynchronized presentation; some displays may show tearing.
+    Immediate,
+}
+
+impl HostPresentationMode {
+    const fn id(self) -> &'static str {
+        match self {
+            Self::VSync => "vsync",
+            Self::LowLatency => "low-latency",
+            Self::Immediate => "immediate",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "vsync" => Some(Self::VSync),
+            "low-latency" => Some(Self::LowLatency),
+            "immediate" => Some(Self::Immediate),
+            _ => None,
+        }
+    }
+
+    const fn next(self) -> Self {
+        match self {
+            Self::VSync => Self::LowLatency,
+            Self::LowLatency => Self::Immediate,
+            Self::Immediate => Self::VSync,
+        }
+    }
+
+    fn label(self, language: UiLanguage) -> &'static str {
+        match (self, language) {
+            (Self::VSync, _) => "VSync",
+            (Self::LowLatency, UiLanguage::PortugueseBr) => "Baixa latência",
+            (Self::LowLatency, UiLanguage::English) => "Low latency",
+            (Self::LowLatency, UiLanguage::Spanish) => "Baja latencia",
+            (Self::Immediate, UiLanguage::PortugueseBr) => "Imediato",
+            (Self::Immediate, UiLanguage::English) => "Immediate",
+            (Self::Immediate, UiLanguage::Spanish) => "Inmediato",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HostPresentationSettings {
+    mode: HostPresentationMode,
+    max_frame_latency: u8,
+}
+
+impl Default for HostPresentationSettings {
+    fn default() -> Self {
+        Self {
+            mode: HostPresentationMode::VSync,
+            max_frame_latency: 2,
+        }
+    }
+}
+
+impl HostPresentationSettings {
+    fn parse(contents: &str) -> Self {
+        let mut settings = Self::default();
+        for line in contents.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "mode" => {
+                    if let Some(mode) = HostPresentationMode::parse(value) {
+                        settings.mode = mode;
+                    }
+                }
+                "max_frame_latency" => {
+                    if let Ok(value) = value.trim().parse::<u8>() {
+                        if (1..=3).contains(&value) {
+                            settings.max_frame_latency = value;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    fn serialize(self) -> String {
+        format!(
+            "# Aceris global host presentation settings\nmode={}\nmax_frame_latency={}\n",
+            self.mode.id(),
+            self.max_frame_latency
+        )
+    }
+}
+
 /// Identifies a row of the settings page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingId {
@@ -195,6 +300,8 @@ enum SettingId {
     SortOrder,
     RemoveFolder(usize),
     PerformanceMode,
+    PresentationMode,
+    PresentationLatency,
     Deadzone,
     SpeedLimit,
     Volume,
@@ -814,6 +921,7 @@ pub struct Library {
     external_media_playing: bool,
     external_media_detection_available: bool,
     performance_mode: bool,
+    presentation_settings: HostPresentationSettings,
     simulate_headphones_plugged: bool,
     speed_limit_percent: u16,
     speed_limit_supported: bool,
@@ -824,6 +932,7 @@ pub struct Library {
 
 /// File in the settings folder that persists the opt-in performance mode.
 const PERFORMANCE_MODE_FILE: &str = "performance_mode.txt";
+const PRESENTATION_SETTINGS_FILE: &str = "presentation.cfg";
 const SPEED_LIMIT_FILE: &str = "speed_limit_v1.txt";
 const SPEED_LIMIT_MAGIC: &str = "ACERIS_SPEED_LIMIT_V1";
 /// Selectable emulation speed limits in percent; 0 removes the limiter.
@@ -1009,6 +1118,12 @@ fn load_speed_limit(settings_directory: &Path) -> u16 {
 fn load_performance_mode(settings_directory: &Path) -> bool {
     fs::read_to_string(settings_directory.join(PERFORMANCE_MODE_FILE))
         .is_ok_and(|contents| contents.trim() == "1")
+}
+
+fn load_host_presentation_settings(settings_directory: &Path) -> HostPresentationSettings {
+    fs::read_to_string(settings_directory.join(PRESENTATION_SETTINGS_FILE))
+        .map(|contents| HostPresentationSettings::parse(&contents))
+        .unwrap_or_default()
 }
 
 fn load_simulate_headphones_plugged(settings_directory: &Path) -> bool {
@@ -1827,6 +1942,7 @@ impl Library {
         let (cover_images, smdh_titles) = load_game_art_cache(&entries);
         apply_smdh_titles(&mut entries, &smdh_titles);
         let performance_mode = load_performance_mode(&settings_directory);
+        let presentation_settings = load_host_presentation_settings(&settings_directory);
         let simulate_headphones_plugged = load_simulate_headphones_plugged(&settings_directory);
         let speed_limit_percent = load_speed_limit(&settings_directory);
         let audio = load_audio_settings(&settings_directory);
@@ -1896,6 +2012,7 @@ impl Library {
             external_media_playing: false,
             external_media_detection_available: false,
             performance_mode,
+            presentation_settings,
             simulate_headphones_plugged,
             speed_limit_percent,
             speed_limit_supported: false,
@@ -1917,6 +2034,7 @@ impl Library {
         library.scan_settings_directory = settings_directory.to_path_buf();
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
+        library.presentation_settings = load_host_presentation_settings(settings_directory);
         library.simulate_headphones_plugged = load_simulate_headphones_plugged(settings_directory);
         library.speed_limit_percent = load_speed_limit(settings_directory);
         (library.audio_volume_percent, library.audio_muted) =
@@ -1952,6 +2070,7 @@ impl Library {
         library.scan_settings_directory = settings_directory.to_path_buf();
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
+        library.presentation_settings = load_host_presentation_settings(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
         library.virtual_controls_opacity = load_virtual_controls_opacity(settings_directory);
@@ -2040,6 +2159,42 @@ impl Library {
 
     fn toggle_performance_mode_from_settings(&mut self) {
         if let Err(error) = self.set_performance_mode(!self.performance_mode) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
+    fn save_host_presentation_settings(
+        &mut self,
+        settings: HostPresentationSettings,
+    ) -> std::io::Result<()> {
+        fs::create_dir_all(&self.scan_settings_directory)?;
+        fs::write(
+            self.scan_settings_directory.join(PRESENTATION_SETTINGS_FILE),
+            settings.serialize(),
+        )?;
+        self.presentation_settings = settings;
+        self.status = Some(
+            "APRESENTAÇÃO SALVA (VALE AO ABRIR O PRÓXIMO JOGO)".to_string(),
+        );
+        Ok(())
+    }
+
+    fn cycle_presentation_mode_from_settings(&mut self) {
+        let mut next = self.presentation_settings;
+        next.mode = next.mode.next();
+        if let Err(error) = self.save_host_presentation_settings(next) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
+    }
+
+    fn cycle_presentation_latency_from_settings(&mut self) {
+        let mut next = self.presentation_settings;
+        next.max_frame_latency = if next.max_frame_latency >= 3 {
+            1
+        } else {
+            next.max_frame_latency + 1
+        };
+        if let Err(error) = self.save_host_presentation_settings(next) {
             self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
         }
     }
@@ -3723,6 +3878,39 @@ impl Library {
                     ),
                     V::Toggle(self.simulate_headphones_plugged),
                 ));
+                rows.push(row(
+                    SettingId::PresentationMode,
+                    text(
+                        "Modo de apresentação",
+                        "Presentation mode",
+                        "Modo de presentación",
+                    ),
+                    text(
+                        "Define a sincronização dos quadros no monitor",
+                        "Controls frame synchronization to the display",
+                        "Controla la sincronización de fotogramas",
+                    ),
+                    V::Choice(self.presentation_settings.mode.label(language).to_string()),
+                ));
+                let latency = match self.presentation_settings.max_frame_latency {
+                    1 => text("1 quadro", "1 frame", "1 fotograma"),
+                    2 => text("2 quadros", "2 frames", "2 fotogramas"),
+                    _ => text("3 quadros", "3 frames", "3 fotogramas"),
+                };
+                rows.push(row(
+                    SettingId::PresentationLatency,
+                    text(
+                        "Latência de apresentação",
+                        "Presentation queue",
+                        "Cola de presentación",
+                    ),
+                    text(
+                        "Limite de quadros na fila; valores menores podem reduzir o atraso",
+                        "Maximum queued frames; lower values may reduce display latency",
+                        "Máximo de fotogramas en cola; menos puede reducir la latencia",
+                    ),
+                    V::Choice(latency.to_string()),
+                ));
             }
             SettingsSection::Audio => {
                 rows.push(row(
@@ -4047,6 +4235,8 @@ impl Library {
                 self.remove_scan_directory_from_settings(directory)
             }
             SettingId::PerformanceMode => self.toggle_performance_mode_from_settings(),
+            SettingId::PresentationMode => self.cycle_presentation_mode_from_settings(),
+            SettingId::PresentationLatency => self.cycle_presentation_latency_from_settings(),
             SettingId::Deadzone => self.cycle_gamepad_deadzone_from_settings(),
             SettingId::SpeedLimit => self.cycle_speed_limit_from_settings(),
             SettingId::Volume => self.cycle_volume_from_settings(),
@@ -15861,4 +16051,25 @@ mod virtual_control_profile_tests {
         );
         assert_eq!(library.page(), LibraryPage::Settings);
     }
+    #[test]
+    fn host_presentation_settings_round_trip_and_keep_safe_defaults_for_invalid_values() {
+        let settings = HostPresentationSettings {
+            mode: HostPresentationMode::LowLatency,
+            max_frame_latency: 1,
+        };
+        assert_eq!(
+            HostPresentationSettings::parse(&settings.serialize()),
+            settings
+        );
+
+        let parsed = HostPresentationSettings::parse(
+            "# comments are ignored\nmode=immediate\nmax_frame_latency=9\nunknown=value\n",
+        );
+        assert_eq!(parsed.mode, HostPresentationMode::Immediate);
+        assert_eq!(parsed.max_frame_latency, 2);
+
+        let invalid = HostPresentationSettings::parse("mode=unsupported\nmax_frame_latency=0\n");
+        assert_eq!(invalid, HostPresentationSettings::default());
+    }
+
 }
