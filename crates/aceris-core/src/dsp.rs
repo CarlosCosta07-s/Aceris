@@ -1535,6 +1535,9 @@ mod tests {
         gain: f32,
     ) {
         let source = &mut dsp.sources[index];
+        // Most mixer tests exercise PCM/gain behavior, not interpolation.
+        // Select zero-order hold explicitly instead of relying on the hardware default.
+        source.interpolation_mode = 2;
         source.gain[0] = [gain, gain, 0.0, 0.0];
         reset_gain_ramps(source);
 
@@ -1573,6 +1576,7 @@ mod tests {
     fn source_gain_updates_are_ramped_across_one_frame() {
         let mut source = Source {
             enabled: true,
+            interpolation_mode: 2,
             gain: [[1.0; 4]; 3],
             gain_ramp_start: [[0.0; 4]; 3],
             gain_ramp_active: [true; 3],
