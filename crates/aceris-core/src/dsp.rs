@@ -1880,6 +1880,25 @@ mod tests {
     }
 
     #[test]
+    fn guest_rate_multiplier_dirty_flag_updates_fixed_point_step() {
+        let mut dsp = Dsp::new().unwrap();
+        let mut bank = vec![0u8; REGION_SIZE];
+        write_u32(&mut bank, 0, 1 << 18);
+        write_f32(&mut bank, 0x34, 0.5);
+
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        assert_eq!(dsp.sources[0].rate_step, 1 << 23);
+        assert_eq!(read_u32(&bank, 0), 0);
+
+        write_u32(&mut bank, 0, 1 << 18);
+        write_f32(&mut bank, 0x34, 0.0);
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        assert_eq!(dsp.sources[0].rate_step, 0, "positive zero pauses the voice");
+    }
+
+    #[test]
     fn zero_rate_keeps_voice_position_and_outputs_silence() {
         let mut source = Source {
             enabled: true,
