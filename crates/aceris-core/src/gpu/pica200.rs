@@ -2354,9 +2354,7 @@ fn validate_command_list(
 }
 
 fn pica_irq_request_matches(request: u32, compare: u32) -> bool {
-    (0..4).any(|byte| {
-        ((request >> (byte * 8)) & 0xFF) == ((compare >> (byte * 8)) & 0xFF)
-    })
+    (0..4).any(|byte| ((request >> (byte * 8)) & 0xFF) == ((compare >> (byte * 8)) & 0xFF))
 }
 
 fn apply_byte_mask(target: &mut u32, value: u32, mask: u8) {
