@@ -856,7 +856,11 @@ fn profile_pica_texture_cache(samples: usize) -> Result<(), String> {
     let stats = cache.stats();
 
     print_operation_rate("PICA texture sample (per-call cache)", samples as u64, per_call_elapsed);
-    print_operation_rate("PICA texture sample (persistent cache)", samples as u64, persistent_elapsed);
+    print_operation_rate(
+        "PICA texture sample (persistent cache)",
+        samples as u64,
+        persistent_elapsed,
+    );
     let ratio = per_call_elapsed.as_secs_f64()
         / persistent_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     let per_call_source_bytes = (samples as u64).saturating_mul(TILE_BYTES as u64);
