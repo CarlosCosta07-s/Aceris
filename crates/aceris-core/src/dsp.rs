@@ -1269,42 +1269,26 @@ fn apply_partial_embedded_buffer_update(
     if requested_length & 0x8000_0000 != 0 {
         return;
     }
-    let logical_length = source
-        .playing
-        .as_ref()
-        .map(|playing| (requested_length as usize).min(playing.frames.len()))
-        .unwrap_or(0);
+    let Some(playing) = source.playing.as_mut() else {
+        return;
+    };
+    let logical_length = (requested_length as usize).min(playing.frames.len());
+    playing.logical_length = logical_length;
+    playing.looping = looping;
+
     if logical_length == 0 {
-        if let Some(playing) = source.playing.take() {
-            source.last_buffer_id = playing.id;
-            source.buffer_id_dirty = true;
-        }
+        // Generation handles the finished state before sampling, while keeping
+        // the guest-visible ID transition in the normal buffer-advance path.
         return;
     }
 
     let buffer_end = (logical_length as u64) << 24;
-    let position = source.playing.as_ref().map(|playing| playing.position).unwrap_or(0);
-    if !looping && position >= buffer_end {
-        if let Some(playing) = source.playing.take() {
-            source.last_buffer_id = playing.id;
-            source.buffer_id_dirty = true;
-        }
-        return;
-    }
-
-    if looping && position >= buffer_end {
-        if let Some(playing) = source.playing.as_ref() {
-            source.interpolation_history = history_tail(&playing.frames, logical_length, true);
-        }
-    }
-    if let Some(playing) = source.playing.as_mut() {
-        playing.logical_length = logical_length;
-        playing.looping = looping;
-        if looping && playing.position >= buffer_end {
-            playing.position %= buffer_end;
-            playing.interpolation_history = source.interpolation_history;
-            playing.history_cursor = 0;
-        }
+    if looping && playing.position >= buffer_end {
+        let history = history_tail(&playing.frames, logical_length, true);
+        source.interpolation_history = history;
+        playing.position %= buffer_end;
+        playing.interpolation_history = history;
+        playing.history_cursor = 0;
     }
 }
 
@@ -1381,9 +1365,8 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         };
         if step & 0x8000_0000 != 0 && !playing.looping {
             // The DSP firmware ends a non-looping buffer immediately when the
-            // 8.24 step has its high bit set.
-            source.last_buffer_id = playing.id;
-            source.buffer_id_dirty = true;
+            // 8.24 step has its high bit set. Stream-end ID updates are handled
+            // by the normal queue-advance path on the next iteration.
             source.playing = None;
             continue;
         }
