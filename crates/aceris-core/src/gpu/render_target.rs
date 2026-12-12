@@ -660,13 +660,9 @@ mod tests {
         // three-byte RGB8 render target. Its software framebuffer chooses the
         // byte width from the format selector, not from the low pixel-size bits.
         for pixel_size in [0u8, 2u8] {
-            let target = PicaRenderTargetConfig::from_registers(
-                0,
-                u32::from(pixel_size) | (1 << 16),
-                0,
-                8,
-            )
-            .unwrap();
+            let target =
+                PicaRenderTargetConfig::from_registers(0, u32::from(pixel_size) | (1 << 16), 0, 8)
+                    .unwrap();
             assert_eq!(target.format, PicaColorBufferFormat::Rgb8);
             assert_eq!(target.format.bytes_per_pixel(), 3);
         }
