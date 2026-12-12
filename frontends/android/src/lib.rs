@@ -3,14 +3,14 @@
 //! Rust-only C ABI for an Android host shell. Pixel buffers are borrowed from
 //! the owning system handle and remain valid until that handle is destroyed.
 
-#[cfg(any(target_os = "android", aceris_typecheck_native))]
+#[cfg(target_os = "android")]
 mod aaudio;
-#[cfg(any(target_os = "android", aceris_typecheck_native, test))]
+#[cfg(any(target_os = "android", test))]
 mod app;
-#[cfg(any(target_os = "android", aceris_typecheck_native))]
+#[cfg(target_os = "android")]
 #[doc(hidden)]
 pub mod native_activity;
-#[cfg(any(target_os = "android", aceris_typecheck_native, test))]
+#[cfg(any(target_os = "android", test))]
 mod performance;
 mod ui;
 
