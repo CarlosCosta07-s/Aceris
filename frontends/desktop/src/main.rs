@@ -683,6 +683,7 @@ fn run_windowed(
             &settings_directory,
             &mut layout_preferences,
             &mut performance,
+            library.show_fps_counter(),
             library.gamepad_deadzone_percent(),
             library.frame_budget(),
             library.audio_gain(),
@@ -1450,6 +1451,7 @@ fn emulate(
     settings_directory: &Path,
     layout_preferences: &mut ScreenLayoutPreferences,
     performance: &mut Option<DesktopPerformanceMonitor>,
+    show_fps_counter: bool,
     gamepad_deadzone_percent: u8,
     speed_limit: Option<Duration>,
     audio_gain: f32,
@@ -1464,6 +1466,7 @@ fn emulate(
     let mut gamepad = GamepadManager::new(settings_directory, system.game_identity());
     let mut audio = audio::AudioOutput::open();
     let mut frame = Vec::new();
+    let mut fps_counter = quick_menu::FpsCounter::new();
     let mut menu_open = false;
     let mut menu_selected = 0usize;
     let mut diagnostics_visible = false;
@@ -2336,6 +2339,15 @@ fn emulate(
                 return Err("could not render the quick menu overlay".to_string());
             }
         }
+        if show_fps_counter && !menu_open {
+            let _ = quick_menu::render_fps_overlay(
+                &mut frame,
+                frame_width as u32,
+                frame_height as u32,
+                MenuPixelFormat::Bgrx8,
+                fps_counter.value(),
+            );
+        }
         let composition_elapsed = composition_started
             .map(|composition_started| composition_started.elapsed())
             .unwrap_or_default();
@@ -2347,6 +2359,7 @@ fn emulate(
         let presentation_elapsed = presentation_started
             .map(|presentation_started| presentation_started.elapsed())
             .unwrap_or_default();
+        fps_counter.record_frame(frame_presented && !menu_open);
         if !menu_open {
             if let Some(performance) = performance.as_mut() {
                 performance.record(

@@ -1696,6 +1696,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut attempted_gpu_window = Raw::default();
     let mut cpu_geometry_size = (0u32, 0u32);
     let mut next_frame = Instant::now();
+    let mut fps_counter = aceris_core::video::quick_menu::FpsCounter::new();
     let mut first_frame_logged = false;
     // Shared-storage permission is rechecked when the Activity comes back to
     // the foreground (the user answers in a system screen) and periodically
@@ -2009,6 +2010,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 // Fell behind (paused or slow frame): do not run catch-up frames.
                 next_frame = Instant::now() + FRAME_INTERVAL;
             }
+            app.set_fps_counter_value(fps_counter.value());
             let frame_presented = render(
                 host,
                 &mut app,
@@ -2024,6 +2026,7 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 host.sdk_version,
                 &gpu_backend_recovery_file,
             );
+            fps_counter.record_frame(frame_presented && matches!(app.screen(), Screen::Game));
             if frame_presented && !first_frame_logged {
                 first_frame_logged = true;
                 android_log(ANDROID_LOG_INFO, "First application frame presented");

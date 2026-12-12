@@ -3,6 +3,7 @@
 use super::font;
 use crate::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping, PadButton};
 use aceris_common::brand;
+use std::time::{Duration, Instant};
 
 pub const ACTION_COUNT: usize = 13;
 /// Stable index for the Android-only virtual control editor action.
@@ -421,6 +422,135 @@ pub fn render_control_editor_guides(
         },
         brand::rgb(brand::TEXT),
         235,
+        format,
+    );
+    true
+}
+
+
+/// Counts frames that were actually presented by the host display.
+///
+/// The displayed value is refreshed twice per second. Missed, occluded or
+/// deliberately skipped frames are not counted.
+#[derive(Debug)]
+pub struct FpsCounter {
+    interval_started: Instant,
+    presented_frames: u32,
+    value: u32,
+}
+
+impl FpsCounter {
+    const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
+
+    pub fn new() -> Self {
+        Self {
+            interval_started: Instant::now(),
+            presented_frames: 0,
+            value: 0,
+        }
+    }
+
+    pub const fn value(&self) -> u32 {
+        self.value
+    }
+
+    /// Records one host-loop tick and returns the latest presented FPS value.
+    pub fn record_frame(&mut self, presented: bool) -> u32 {
+        self.record_frame_at(presented, Instant::now())
+    }
+
+    fn record_frame_at(&mut self, presented: bool, now: Instant) -> u32 {
+        if presented {
+            self.presented_frames = self.presented_frames.saturating_add(1);
+        }
+        let elapsed = now.saturating_duration_since(self.interval_started);
+        if elapsed >= Self::UPDATE_INTERVAL {
+            self.value = (f64::from(self.presented_frames) / elapsed.as_secs_f64())
+                .round()
+                .clamp(0.0, f64::from(u32::MAX)) as u32;
+            self.presented_frames = 0;
+            self.interval_started = now;
+        }
+        self.value
+    }
+}
+
+/// Draws a small FPS badge over an RGBA8 or BGRX8 composed gameplay frame.
+pub fn render_fps_overlay(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+    fps: u32,
+) -> bool {
+    if width < 96 || height < 64 || width > 4096 || height > 4096 {
+        return false;
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4));
+    if expected != Some(frame.len()) {
+        return false;
+    }
+
+    let scale = (width.min(height) / 480).clamp(1, 3) as usize;
+    let margin = 8 * scale;
+    let label = if fps == 0 {
+        "FPS --".to_string()
+    } else {
+        format!("FPS {fps}")
+    };
+    let text_width = font::measure_text_with_weight(
+        &label,
+        scale,
+        font::TextWeight::Semibold,
+    );
+    let padding = 8 * scale;
+    let panel = Rect {
+        x: (width as usize).saturating_sub(margin + text_width + padding * 2),
+        y: margin,
+        width: text_width + padding * 2,
+        height: 22 * scale,
+    };
+    blend_rounded_rect(
+        frame,
+        width as usize,
+        panel,
+        brand::rgb(brand::SURFACE_BASE),
+        224,
+        5 * scale,
+        format,
+    );
+    draw_colored_border(
+        frame,
+        width as usize,
+        panel,
+        scale,
+        brand::rgb(brand::BORDER),
+        format,
+    );
+    blend_rect(
+        frame,
+        width as usize,
+        Rect {
+            x: panel.x,
+            y: panel.y,
+            width: (3 * scale).min(panel.width),
+            height: panel.height,
+        },
+        brand::rgb(brand::ACCENT_GREEN_LIGHT),
+        255,
+        format,
+    );
+    draw_text_for_format(
+        frame,
+        width as usize,
+        height as usize,
+        panel.x + padding + scale,
+        panel.y + 5 * scale,
+        scale,
+        &label,
+        brand::rgb(brand::TEXT),
         format,
     );
     true
@@ -2645,4 +2775,31 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn fps_counter_uses_only_successfully_presented_frames() {
+        let started = Instant::now();
+        let mut counter = FpsCounter {
+            interval_started: started,
+            presented_frames: 0,
+            value: 0,
+        };
+        for frame in 0..20 {
+            counter.record_frame_at(
+                frame % 2 == 0,
+                started + Duration::from_millis((frame + 1) * 25),
+            );
+        }
+        assert_eq!(counter.value(), 20);
+    }
+
+    #[test]
+    fn fps_overlay_renders_on_rgba_and_bgrx_surfaces_and_rejects_bad_lengths() {
+        for format in [PixelFormat::Rgba8, PixelFormat::Bgrx8] {
+            let mut frame = vec![0u8; 320 * 240 * 4];
+            assert!(render_fps_overlay(&mut frame, 320, 240, format, 60));
+            assert!(frame.iter().any(|byte| *byte != 0));
+            assert!(!render_fps_overlay(&mut frame[..16], 320, 240, format, 60));
+        }
+    }
+
 }

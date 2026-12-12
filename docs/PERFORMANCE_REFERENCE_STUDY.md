@@ -193,3 +193,9 @@ max_frame_latency=1
 ```
 
 Valores aceitos para `mode`: `vsync`, `low-latency` ou `immediate`. A latência máxima aceita é de 1 a 3. Linhas desconhecidas ou valores inválidos preservam os padrões seguros (VSync e 2). As variáveis `ACERIS_PRESENT_MODE` e `ACERIS_MAX_FRAME_LATENCY`, quando definidas, sobrescrevem os respectivos valores do arquivo. A configuração afeta somente a fila/apresentação do host; não altera resolução nem temporização do LCD guest. Os controles gráficos estão na seção Desempenho e salvam no mesmo arquivo.
+
+
+### Contador de FPS visível (12/12/2026)
+
+A opção **Configurações > Desempenho > Mostrar FPS** foi adicionada aos frontends desktop e Android. Ela persiste em `.aceris/show_fps_counter_v1.txt`, fica desligada por padrão e desenha um indicador compacto no canto superior direito da imagem composta. A medição conta somente quadros que o host confirmou como apresentados; quadros omitidos, janelas ocultas e o menu do jogo não entram na contagem. A leitura é atualizada duas vezes por segundo e não ativa o log de diagnóstico nem altera o relógio ou a taxa de execução guest.
+

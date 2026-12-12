@@ -300,6 +300,7 @@ enum SettingId {
     SortOrder,
     RemoveFolder(usize),
     PerformanceMode,
+    ShowFpsCounter,
     PresentationMode,
     PresentationLatency,
     Deadzone,
@@ -921,6 +922,7 @@ pub struct Library {
     external_media_playing: bool,
     external_media_detection_available: bool,
     performance_mode: bool,
+    show_fps_counter: bool,
     presentation_settings: HostPresentationSettings,
     simulate_headphones_plugged: bool,
     speed_limit_percent: u16,
@@ -932,6 +934,7 @@ pub struct Library {
 
 /// File in the settings folder that persists the opt-in performance mode.
 const PERFORMANCE_MODE_FILE: &str = "performance_mode.txt";
+const SHOW_FPS_COUNTER_FILE: &str = "show_fps_counter_v1.txt";
 const PRESENTATION_SETTINGS_FILE: &str = "presentation.cfg";
 const SPEED_LIMIT_FILE: &str = "speed_limit_v1.txt";
 const SPEED_LIMIT_MAGIC: &str = "ACERIS_SPEED_LIMIT_V1";
@@ -1117,6 +1120,11 @@ fn load_speed_limit(settings_directory: &Path) -> u16 {
 
 fn load_performance_mode(settings_directory: &Path) -> bool {
     fs::read_to_string(settings_directory.join(PERFORMANCE_MODE_FILE))
+        .is_ok_and(|contents| contents.trim() == "1")
+}
+
+fn load_show_fps_counter(settings_directory: &Path) -> bool {
+    fs::read_to_string(settings_directory.join(SHOW_FPS_COUNTER_FILE))
         .is_ok_and(|contents| contents.trim() == "1")
 }
 
@@ -1942,6 +1950,7 @@ impl Library {
         let (cover_images, smdh_titles) = load_game_art_cache(&entries);
         apply_smdh_titles(&mut entries, &smdh_titles);
         let performance_mode = load_performance_mode(&settings_directory);
+        let show_fps_counter = load_show_fps_counter(&settings_directory);
         let presentation_settings = load_host_presentation_settings(&settings_directory);
         let simulate_headphones_plugged = load_simulate_headphones_plugged(&settings_directory);
         let speed_limit_percent = load_speed_limit(&settings_directory);
@@ -2012,6 +2021,7 @@ impl Library {
             external_media_playing: false,
             external_media_detection_available: false,
             performance_mode,
+            show_fps_counter,
             presentation_settings,
             simulate_headphones_plugged,
             speed_limit_percent,
@@ -2034,6 +2044,7 @@ impl Library {
         library.scan_settings_directory = settings_directory.to_path_buf();
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
+        library.show_fps_counter = load_show_fps_counter(settings_directory);
         library.presentation_settings = load_host_presentation_settings(settings_directory);
         library.simulate_headphones_plugged = load_simulate_headphones_plugged(settings_directory);
         library.speed_limit_percent = load_speed_limit(settings_directory);
@@ -2070,6 +2081,7 @@ impl Library {
         library.scan_settings_directory = settings_directory.to_path_buf();
         library.custom_wallpaper_directory = load_custom_wallpaper_directory(settings_directory);
         library.performance_mode = load_performance_mode(settings_directory);
+        library.show_fps_counter = load_show_fps_counter(settings_directory);
         library.presentation_settings = load_host_presentation_settings(settings_directory);
         library.gamepad_deadzone_percent = load_gamepad_deadzone_percent(settings_directory);
         library.virtual_controls_visible = load_virtual_controls_visible(settings_directory);
@@ -2139,6 +2151,33 @@ impl Library {
     /// before loading a game. It is never enabled by default.
     pub fn performance_mode(&self) -> bool {
         self.performance_mode
+    }
+
+    /// Whether the compact host-presented FPS badge is enabled.
+    pub fn show_fps_counter(&self) -> bool {
+        self.show_fps_counter
+    }
+
+    /// Selects whether the host-presented FPS badge is visible.
+    pub fn set_show_fps_counter(&mut self, enabled: bool) -> std::io::Result<()> {
+        fs::create_dir_all(&self.scan_settings_directory)?;
+        fs::write(
+            self.scan_settings_directory.join(SHOW_FPS_COUNTER_FILE),
+            if enabled { "1\\n" } else { "0\\n" },
+        )?;
+        self.show_fps_counter = enabled;
+        self.status = Some(if enabled {
+            "CONTADOR DE FPS ATIVADO".to_string()
+        } else {
+            "CONTADOR DE FPS DESATIVADO".to_string()
+        });
+        Ok(())
+    }
+
+    fn toggle_show_fps_counter_from_settings(&mut self) {
+        if let Err(error) = self.set_show_fps_counter(!self.show_fps_counter) {
+            self.status = Some(format!("NÃO FOI POSSÍVEL SALVAR A CONFIGURAÇÃO: {error}"));
+        }
     }
 
     /// Selects the performance mode and persists it in the settings folder.
@@ -3847,6 +3886,16 @@ impl Library {
                     ),
                     V::Toggle(self.performance_mode),
                 ));
+                rows.push(row(
+                    SettingId::ShowFpsCounter,
+                    text("Mostrar FPS", "Show FPS", "Mostrar FPS"),
+                    text(
+                        "Exibe a taxa de quadros realmente apresentados na tela",
+                        "Shows the frame rate actually presented to the display",
+                        "Muestra la tasa de fotogramas presentados en pantalla",
+                    ),
+                    V::Toggle(self.show_fps_counter),
+                ));
                 if self.speed_limit_supported {
                     let value = match self.speed_limit_percent {
                         0 => text("Sem limite", "Unlimited", "Sin límite"),
@@ -4235,6 +4284,7 @@ impl Library {
                 self.remove_scan_directory_from_settings(directory)
             }
             SettingId::PerformanceMode => self.toggle_performance_mode_from_settings(),
+            SettingId::ShowFpsCounter => self.toggle_show_fps_counter_from_settings(),
             SettingId::PresentationMode => self.cycle_presentation_mode_from_settings(),
             SettingId::PresentationLatency => self.cycle_presentation_latency_from_settings(),
             SettingId::Deadzone => self.cycle_gamepad_deadzone_from_settings(),

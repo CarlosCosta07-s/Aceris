@@ -1538,6 +1538,7 @@ pub struct App {
     gamepad_mapping_game_scope: bool,
     diagnostics_visible: bool,
     performance_summary: Option<String>,
+    fps_counter_value: u32,
     quick_menu_notice: Option<&'static str>,
     control_drag: Option<(i32, u32)>,
     control_resize: Option<(i32, i32, u32, f32, u8, u32)>,
@@ -1681,6 +1682,7 @@ impl App {
             gamepad_mapping_game_scope: false,
             diagnostics_visible: false,
             performance_summary: None,
+            fps_counter_value: 0,
             quick_menu_notice: None,
             control_drag: None,
             control_resize: None,
@@ -2047,6 +2049,11 @@ impl App {
     /// This is not guest FPS or emulated-clock time.
     pub fn set_performance_summary(&mut self, summary: String) {
         self.performance_summary = Some(summary);
+    }
+
+    /// Updates the latest count of successfully presented host frames per second.
+    pub fn set_fps_counter_value(&mut self, fps: u32) {
+        self.fps_counter_value = fps;
     }
 
     /// Takes the audio the DSP mixed since the previous call (interleaved stereo
@@ -3098,6 +3105,15 @@ impl App {
         }
         let _ =
             quick_menu::render_menu_button(output, self.width, self.height, MenuPixelFormat::Rgba8);
+        if self.library.show_fps_counter() {
+            let _ = quick_menu::render_fps_overlay(
+                output,
+                self.width,
+                self.height,
+                MenuPixelFormat::Rgba8,
+                self.fps_counter_value,
+            );
+        }
     }
 
     fn render_turbo_indicator(&self, output: &mut [u8]) {
