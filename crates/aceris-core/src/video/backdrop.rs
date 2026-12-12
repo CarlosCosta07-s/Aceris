@@ -141,7 +141,7 @@ fn waves_pixel(palette: &Palette, u: f32, v: f32, t: f32) -> [f32; 3] {
         let l = layer as f32;
         let level = 0.62 + l * 0.12;
         let surface = level
-            + 0.035 * (u * (5.0 - l) * 3.14159 + t * (0.5 + l * 0.2) + l * 1.7).sin()
+            + 0.035 * (u * (5.0 - l) * std::f32::consts::PI + t * (0.5 + l * 0.2) + l * 1.7).sin()
             + 0.015 * (u * 11.0 + t * 0.8 + l).sin();
         if v > surface {
             let depth = ((v - surface) * 6.0).min(1.0);
@@ -201,7 +201,7 @@ fn stars_pixel(palette: &Palette, u: f32, v: f32, t: f32, aspect: f32) -> [f32; 
             let (sx, sy) = (cx + hash(id + 1), cy + hash(id + 2));
             let d = (((gx - sx) / cols * aspect).powi(2) + ((gy - sy) / rows).powi(2)).sqrt();
             let twinkle =
-                0.55 + 0.45 * (t * (0.8 + hash(id + 3) * 1.6) + hash(id + 4) * 6.28).sin();
+                0.55 + 0.45 * (t * (0.8 + hash(id + 3) * 1.6) + hash(id + 4) * std::f32::consts::TAU).sin();
             let size = 0.0035 + hash(id + 5) * 0.004;
             add(
                 &mut c,

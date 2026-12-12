@@ -124,16 +124,17 @@ impl crate::cheats::CheatMemory for ProcessSessionCheatMemory<'_> {
 /// used only as a stable per-title settings key, not as a claim of signature
 /// authenticity. A zero/missing title ID is represented as no identity.
 fn inspect_ncsd_game_identity<R: Read + Seek>(reader: &mut R) -> Result<Option<GameIdentity>> {
-    let ncch = NcsdImageReader::open(&mut *reader)
-        .and_then(|image| image.open_primary_ncch())
-        .map_err(|error| {
-            Error::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("could not inspect NCSD title identity: {error}"),
-            ))
-        })?;
-    let identity = GameIdentity::from_title_id(ncch.header().program_id);
-    drop(ncch);
+    let identity = {
+        let ncch = NcsdImageReader::open(&mut *reader)
+            .and_then(|image| image.open_primary_ncch())
+            .map_err(|error| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("could not inspect NCSD title identity: {error}"),
+                ))
+            })?;
+        GameIdentity::from_title_id(ncch.header().program_id)
+    };
 
     let position = reader.seek(SeekFrom::Start(0))?;
     if position != 0 {

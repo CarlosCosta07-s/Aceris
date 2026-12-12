@@ -945,7 +945,7 @@ mod tests {
             Style::new(36.0, Weight::Semibold, [255, 255, 255]),
         );
         let values: Vec<u8> = frame.chunks(4).map(|p| p[0]).collect();
-        assert!(values.iter().any(|&v| v == 255), "solid stroke interior");
+        assert!(values.contains(&255), "solid stroke interior");
         assert!(
             values.iter().any(|&v| v > 0 && v < 255),
             "partial coverage edges"

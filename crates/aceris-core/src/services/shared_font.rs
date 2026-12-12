@@ -320,7 +320,7 @@ pub(crate) mod tests {
         assert!(
             output
                 .chunks(2)
-                .all(|pair| pair[0] == b'a' && pair.get(1).map_or(true, |b| *b == b'b'))
+                .all(|pair| pair[0] == b'a' && pair.get(1).is_none_or(|b| *b == b'b'))
         );
 
         assert_eq!(

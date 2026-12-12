@@ -1084,12 +1084,12 @@ mod tests {
             TextWeight::Regular,
         );
         // The rounded typeface keeps I's side bearings and softens exposed corners.
-        let softened = (0usize * 8 + 1) * 4;
+        let softened = 4;
         assert!(canvas[softened] > 180 && canvas[softened] < 255);
         assert_eq!(canvas[softened], canvas[softened + 1]);
         assert_eq!(canvas[softened + 1], canvas[softened + 2]);
         assert_eq!(canvas[softened + 3], 255);
-        let solid = (0usize * 8 + 2) * 4;
+        let solid = 8;
         assert_eq!(&canvas[solid..solid + 4], &[255, 255, 255, 255]);
         assert_eq!(&canvas[0..3], &[0, 0, 0]);
         // Far outside and negative origins must not panic.
@@ -1164,7 +1164,7 @@ mod tests {
             [255, 255, 255],
             TextWeight::Regular,
         );
-        let at = (0usize * 8 + 1) * 4;
+        let at = 4;
         assert!(canvas[at] > 180 && canvas[at] < 255);
         assert_eq!(canvas[at + 3], 255);
     }

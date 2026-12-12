@@ -275,7 +275,6 @@ pub enum Key {
 }
 
 /// Composes the requested screen layout into a reusable BGRX output buffer.
-
 pub fn compose_bgrx_layout_into(
     display: &DualScreenDisplay,
     scale: usize,

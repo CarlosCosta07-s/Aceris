@@ -115,10 +115,10 @@ impl LdrState {
         if size < cro::CRO_HEADER_SIZE {
             return Err(cro::ERROR_BUFFER_TOO_SMALL);
         }
-        if buffer % PAGE != 0 || address % PAGE != 0 {
+        if !buffer.is_multiple_of(PAGE) || !address.is_multiple_of(PAGE) {
             return Err(ERROR_MISALIGNED_ADDRESS);
         }
-        if size % PAGE != 0 {
+        if !size.is_multiple_of(PAGE) {
             return Err(ERROR_MISALIGNED_SIZE);
         }
         if !session
