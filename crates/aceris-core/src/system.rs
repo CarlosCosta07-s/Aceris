@@ -5224,14 +5224,11 @@ impl System {
     /// The destination is written before the pipe is consumed or the thread awakened.
     fn wake_pending_dsp_pipe_reads(&mut self, pipe: u32) -> Result<bool> {
         let mut woke_any = false;
-        loop {
-            let Some(index) = self
-                .pending_dsp_pipe_reads
-                .iter()
-                .position(|pending| pending.pipe == pipe)
-            else {
-                break;
-            };
+        while let Some(index) = self
+            .pending_dsp_pipe_reads
+            .iter()
+            .position(|pending| pending.pipe == pipe)
+        {
             let pending = self.pending_dsp_pipe_reads[index];
             let thread_is_alive = self.ncsd_session.as_ref().is_some_and(|session| {
                 session.thread_info(pending.thread_id).is_some_and(|info| {
@@ -15077,15 +15074,16 @@ mod tests {
             crate::loader::cia::archive::tests::encrypted_romfs_fixture_for_system();
         let mut archive = CiaArchiveReader::open(std::io::Cursor::new(cia)).unwrap();
         let location = archive.content_location(0x0311).unwrap();
-        let ncch = archive
-            .open_verified_decrypted_ncch_content_reader(
-                location.content_index,
-                &crate::loader::cia::TitleKey::new(title_key),
-            )
-            .unwrap()
-            .unwrap();
-        let header = ncch.header().clone();
-        drop(ncch);
+        let header = {
+            let ncch = archive
+                .open_verified_decrypted_ncch_content_reader(
+                    location.content_index,
+                    &crate::loader::cia::TitleKey::new(title_key),
+                )
+                .unwrap()
+                .unwrap();
+            ncch.header().clone()
+        };
 
         let mut region = prepare_cia_romfs_region(
             archive.into_reader(),

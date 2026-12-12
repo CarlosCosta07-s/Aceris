@@ -1287,7 +1287,7 @@ pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputM
         canvas.rect(x + 2.5, top + 2.5, fill.max(1.0), bh - 5.0, 1.5, color, 1.0);
         right = x - 7.0;
         let label = format!("{percent}%");
-        let w = canvas.text_right(
+        canvas.text_right(
             right,
             top + 1.0,
             14.0,
@@ -1296,7 +1296,6 @@ pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputM
             0.95,
             &label,
         );
-        let _ = w;
         right -= Canvas::measure(14.0, Weight::Regular, &label) + 14.0;
     }
     // Current input device, so the person sees why the hints look as they do.
@@ -3325,13 +3324,13 @@ pub mod settings_geometry {
         let mut slots = Vec::new();
         let mut cursor = py + ROWS_OFFSET;
         let limit = py + ROWS_OFFSET + available;
-        for index in first..headers.len() {
+        for (index, has_header) in headers.iter().copied().enumerate().skip(first) {
             let height = height_of(index);
             if cursor + height > limit + 0.5 && !slots.is_empty() {
                 break;
             }
-            let header_y = headers[index].then_some(cursor);
-            let top = cursor + if headers[index] { HEADER_H } else { 0.0 };
+            let header_y = has_header.then_some(cursor);
+            let top = cursor + if has_header { HEADER_H } else { 0.0 };
             slots.push(RowSlot {
                 index,
                 rect: (px + 10.0, top, pw - 20.0, ROW_H - 4.0),

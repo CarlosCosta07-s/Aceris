@@ -886,9 +886,9 @@ mod tests {
 
     fn fresh_core(rng: &mut Rng) -> Arm11Core {
         let mut core = Arm11Core::default();
-        for register in 0..15 {
+        for register in &mut core.regs[..15] {
             // Keep base registers inside the 64 KiB test memory most of the time.
-            core.regs[register] = if rng.next() & 1 == 0 {
+            *register = if rng.next() & 1 == 0 {
                 0x800 + (rng.next() & 0xFFC)
             } else {
                 rng.next()

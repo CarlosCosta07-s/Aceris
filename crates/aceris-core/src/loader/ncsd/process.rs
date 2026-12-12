@@ -2108,7 +2108,7 @@ fn address_state_validate_region_range(
     address: u32,
     size: usize,
 ) -> Result<u64, SharedMemoryStateError> {
-    if address as u64 % PAGE_SIZE != 0 || size == 0 || size as u64 % PAGE_SIZE != 0 {
+    if !u64::from(address).is_multiple_of(PAGE_SIZE) || size == 0 || !(size as u64).is_multiple_of(PAGE_SIZE) {
         return Err(SharedMemoryStateError::InvalidAddressSpaceState(
             "region address and size must be non-zero and page-aligned",
         ));
@@ -2732,7 +2732,7 @@ impl Arm11CodeAddressSpace {
             .map(|_| VecDeque::with_capacity(ARM11_DATA_CACHE_WAYS))
             .collect::<Vec<_>>();
         let mut restored_cache_lines = 0usize;
-        for set_index in 0..ARM11_DATA_CACHE_SET_COUNT {
+        for (set_index, lru) in data_cache_lru.iter_mut().enumerate() {
             let count = address_state_read(reader.read_u8())? as usize;
             if count > ARM11_DATA_CACHE_WAYS {
                 return Err(SharedMemoryStateError::TooManyCacheLines(count as u32));
@@ -2754,7 +2754,7 @@ impl Arm11CodeAddressSpace {
                         target,
                     },
                 );
-                data_cache_lru[set_index].push_back(key);
+                lru.push_back(key);
                 restored_cache_lines += 1;
             }
         }

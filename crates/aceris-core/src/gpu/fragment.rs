@@ -853,9 +853,8 @@ mod tests {
             .unwrap();
         pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[2], 13 | (13 << 16))
             .unwrap();
-        for stage in 3..PICA_TEV_STAGE_COUNT {
-            pica.write_register(TEXENV_STAGE_SOURCE_REGISTERS[stage], 15 | (15 << 16))
-                .unwrap();
+        for base in TEXENV_STAGE_SOURCE_REGISTERS.iter().skip(3) {
+            pica.write_register(*base, 15 | (15 << 16)).unwrap();
         }
 
         for base in TEXENV_STAGE_SOURCE_REGISTERS {

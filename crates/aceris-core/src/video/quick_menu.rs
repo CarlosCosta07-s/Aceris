@@ -443,6 +443,12 @@ pub struct FpsCounter {
     frame_time_ms_tenths: Option<u32>,
 }
 
+impl Default for FpsCounter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FpsCounter {
     const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
     const MAX_FRAME_INTERVAL: Duration = Duration::from_secs(2);
@@ -2053,7 +2059,7 @@ fn blend_rounded_rect(
     radius: usize,
     format: PixelFormat,
 ) {
-    if width == 0 || frame.len() % width.saturating_mul(4) != 0 {
+    if width == 0 || !frame.len().is_multiple_of(width.saturating_mul(4)) {
         return;
     }
     let height = frame.len() / 4 / width;
@@ -2500,8 +2506,12 @@ mod tests {
             Some(DESKTOP_ACTION_COUNT - 1)
         );
         let android_geometry = geometry(width, height, ACTION_COUNT).unwrap();
-        for index in DESKTOP_ACTION_COUNT..ACTION_COUNT {
-            let row = android_geometry.rows[index];
+        for (index, row) in android_geometry
+            .rows
+            .iter()
+            .enumerate()
+            .skip(DESKTOP_ACTION_COUNT)
+        {
             assert_eq!(
                 hit_test(
                     width,

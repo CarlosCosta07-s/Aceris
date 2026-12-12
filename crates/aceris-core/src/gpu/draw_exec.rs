@@ -1464,13 +1464,13 @@ mod tests {
                 | (vertex_id << 24)
         };
         let code = [
-            (0x13 << 26) | (0 << 21) | (0 << 12),
+            0x13 << 26,
             set_emit(0, false, false),
             0x2A << 26,
-            (0x13 << 26) | (0 << 21) | (1 << 12),
+            (0x13 << 26) | (1 << 12),
             set_emit(1, false, false),
             0x2A << 26,
-            (0x13 << 26) | (0 << 21) | (2 << 12),
+            (0x13 << 26) | (2 << 12),
             set_emit(2, true, false),
             0x2A << 26,
             0x22 << 26,
@@ -1595,7 +1595,7 @@ mod tests {
         // o0 = v0, o1 = v0 + v0; the latter makes main-vertex packing observable.
         gpu.write_register(crate::gpu::REG_VSH_CODETRANSFER_INDEX, 0)
             .unwrap();
-        for word in [0x13 << 26, (1 << 21) | (0 << 12) | (0 << 7), 0x22 << 26] {
+        for word in [0x13 << 26, 1 << 21, 0x22 << 26] {
             gpu.write_register(crate::gpu::REG_VSH_CODETRANSFER_DATA0, word)
                 .unwrap();
         }

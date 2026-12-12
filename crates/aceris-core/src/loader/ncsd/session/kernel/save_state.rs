@@ -667,7 +667,7 @@ fn validate_table(table: &Arm11KernelObjectTable) -> Result<(), KernelStateError
         }
     }
 
-    for ((thread, object_key), _) in &table.waiter_handles {
+    for (thread, object_key) in table.waiter_handles.keys() {
         validate_thread_id(*thread)?;
         if object_by_key(table, *object_key).is_none() {
             return Err(KernelStateError::InvalidData(
