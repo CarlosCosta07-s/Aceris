@@ -170,7 +170,8 @@ pub use shader_input::{
 };
 pub use texture::{
     PICA_TEXTURE_UNIT_COUNT, PicaTextureAxis, PicaTextureError, PicaTextureFilter,
-    PicaTextureFormat, PicaTextureType, PicaTextureUnit, PicaTextureWrap, REG_TEXUNIT_CONFIG,
+    PicaTextureCacheStats, PicaTextureFormat, PicaTextureType, PicaTextureUnit, PicaTextureWrap,
+    REG_TEXUNIT_CONFIG,
 };
 pub use texture_copy::{
     MAX_TEXTURE_COPY_BYTES, TextureCopyError, TextureCopyReport, TextureCopyRequest,

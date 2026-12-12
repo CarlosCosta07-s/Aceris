@@ -6,7 +6,7 @@
 //! clipping, perspective-correct varyings, texture fetch, TEV, alpha/depth
 //! tests, blending and the existing tiled render-target codec.
 
-use super::texture::PicaTextureCache;
+use super::texture::{PicaTextureCache, PicaTextureCacheStats};
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaCommandListReport,
     PicaCommandListRunError, PicaDepthBufferConfig, PicaDepthBufferError, PicaDepthBufferFormat,
@@ -121,6 +121,11 @@ impl PicaFragmentRenderSession {
 
     pub fn draws_rendered(&self) -> u64 {
         self.draws_rendered
+    }
+
+    /// Cumulative cache metrics for this persistent PICA render session.
+    pub fn texture_cache_stats(&self) -> PicaTextureCacheStats {
+        self.texture_cache.stats()
     }
 
     /// Executes one guest draw using the live PICA register state.

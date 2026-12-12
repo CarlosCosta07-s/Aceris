@@ -414,6 +414,25 @@ struct TextureTileCacheKey {
     format: PicaTextureFormat,
 }
 
+/// Cumulative counters for a PICA software texture-tile cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PicaTextureCacheStats {
+    /// Texel requests served by a resident decoded tile.
+    pub hits: u64,
+    /// Texel requests that required a cache miss.
+    pub misses: u64,
+    /// Successful source-tile decodes.
+    pub decoded_tiles: u64,
+    /// Resident tiles removed to make room for a new entry.
+    pub evicted_tiles: u64,
+    /// Times a memory revision cleared at least one resident tile.
+    pub invalidations: u64,
+    /// Source bytes requested for successful tile decodes.
+    pub physical_bytes_read: u64,
+    /// Number of decoded tiles currently resident.
+    pub resident_tiles: usize,
+}
+
 /// Bounded cache of decoded PICA texture tiles.
 ///
 /// The cache is shared across draws in one fragment render session. Every
@@ -427,12 +446,19 @@ pub(crate) struct PicaTextureCache {
     insertion_order: VecDeque<TextureTileCacheKey>,
     hits: u64,
     misses: u64,
+    decoded_tiles: u64,
+    evicted_tiles: u64,
+    invalidations: u64,
+    physical_bytes_read: u64,
 }
 
 impl PicaTextureCache {
     fn prepare_for_memory(&mut self, memory: &GpuPhysicalMemory) {
         let revision = memory.texture_cache_revision();
         if self.memory_revision != Some(revision) {
+            if self.memory_revision.is_some() && !self.tiles.is_empty() {
+                self.invalidations = self.invalidations.saturating_add(1);
+            }
             self.tiles.clear();
             self.insertion_order.clear();
             self.memory_revision = Some(revision);
@@ -458,10 +484,14 @@ impl PicaTextureCache {
         }
 
         self.misses = self.misses.saturating_add(1);
+        let source_bytes = (TILE_PIXELS * format.bits_per_texel() / 8) as u64;
         let decoded = decode_texture_tile(memory, tile_address, format)?;
+        self.decoded_tiles = self.decoded_tiles.saturating_add(1);
+        self.physical_bytes_read = self.physical_bytes_read.saturating_add(source_bytes);
         if self.tiles.len() >= MAX_CACHED_TEXTURE_TILES {
             if let Some(oldest) = self.insertion_order.pop_front() {
                 self.tiles.remove(&oldest);
+                self.evicted_tiles = self.evicted_tiles.saturating_add(1);
             }
         }
         self.insertion_order.push_back(key);
@@ -470,9 +500,16 @@ impl PicaTextureCache {
         Ok(pixel)
     }
 
-    #[cfg(test)]
-    fn stats(&self) -> (u64, u64, usize) {
-        (self.hits, self.misses, self.tiles.len())
+    pub fn stats(&self) -> PicaTextureCacheStats {
+        PicaTextureCacheStats {
+            hits: self.hits,
+            misses: self.misses,
+            decoded_tiles: self.decoded_tiles,
+            evicted_tiles: self.evicted_tiles,
+            invalidations: self.invalidations,
+            physical_bytes_read: self.physical_bytes_read,
+            resident_tiles: self.tiles.len(),
+        }
     }
 }
 
@@ -2072,7 +2109,12 @@ mod tests {
             .sample_with_cache(&memory, 0.2, 0.2, false, &mut cache)
             .unwrap();
         assert_eq!(first, second);
-        assert_eq!(cache.stats(), (1, 1, 1));
+        let warm_stats = cache.stats();
+        assert_eq!(warm_stats.hits, 1);
+        assert_eq!(warm_stats.misses, 1);
+        assert_eq!(warm_stats.decoded_tiles, 1);
+        assert_eq!(warm_stats.physical_bytes_read, 256);
+        assert_eq!(warm_stats.resident_tiles, 1);
 
         let texel = morton_index(0, 7);
         memory
@@ -2083,7 +2125,13 @@ mod tests {
             .unwrap();
         assert_ne!(updated, first);
         assert_eq!(updated[3], 200.0 / 255.0);
-        assert_eq!(cache.stats(), (1, 2, 1));
+        let invalidated_stats = cache.stats();
+        assert_eq!(invalidated_stats.hits, 1);
+        assert_eq!(invalidated_stats.misses, 2);
+        assert_eq!(invalidated_stats.decoded_tiles, 2);
+        assert_eq!(invalidated_stats.invalidations, 1);
+        assert_eq!(invalidated_stats.physical_bytes_read, 512);
+        assert_eq!(invalidated_stats.resident_tiles, 1);
     }
 
 }

@@ -10,7 +10,8 @@ use crate::gpu::{
     GspDmaRequest, GspFlushCacheRegions, GspGxCommandQueue, GspGxCommandQueueError, GspInterruptId,
     GspInterruptQueuePushResult, GspInterruptRelayQueue, GspMemoryFill, GspMemoryFillBuffer,
     GspProcessCommandList, GspTextureCopy, MAX_GSP_DMA_BYTES, Pica200, PicaFragmentRenderSession,
-    PicaRenderReport, PicaRenderSession, PicaRenderSettings, REG_ATTRIBBUFFERS_LOC,
+    PicaRenderReport, PicaRenderSession, PicaRenderSettings, PicaTextureCacheStats,
+    REG_ATTRIBBUFFERS_LOC,
     TextureCopyError, TextureCopyRequest, VRAM_BASE, VRAM_SIZE, display_transfer_buffer_sizes,
     display_transfer_signals_ppf, execute_display_transfer, execute_texture_copy,
 };
@@ -7404,7 +7405,10 @@ impl System {
                 ))
             })?;
             if std::env::var_os("ACERIS_TRACE_GPU").is_some() {
-                eprintln!("gpu list: {report:?} render: {render:?}");
+                eprintln!(
+                    "gpu list: {report:?} render: {render:?} texture_cache: {:?}",
+                    self.pica_texture_cache_stats()
+                );
             }
             self.last_pica_render_report = Some(render);
             return Ok(report);
@@ -7509,6 +7513,16 @@ impl System {
     /// Totals of the most recent rendered command list, if rendering is enabled.
     pub const fn last_pica_render_report(&self) -> Option<PicaRenderReport> {
         self.last_pica_render_report
+    }
+
+    /// Cumulative texture-cache metrics for the active PICA fragment-render session.
+    ///
+    /// `physical_bytes_read` counts source bytes requested by successful tile
+    /// decodes. It is not total GPU traffic and does not measure elapsed time.
+    pub fn pica_texture_cache_stats(&self) -> Option<PicaTextureCacheStats> {
+        self.pica_fragment_render_session
+            .as_ref()
+            .map(PicaFragmentRenderSession::texture_cache_stats)
     }
 
     /// Resolves a process-linear command-list address through the registered DMA map.

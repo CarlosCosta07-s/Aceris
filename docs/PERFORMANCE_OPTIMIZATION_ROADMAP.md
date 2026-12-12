@@ -115,6 +115,12 @@ A primeira camada de cache de textura PICA200 foi integrada ao `PicaFragmentRend
 
 Isso otimiza decodificação e leituras repetidas do sampler de software; **não transforma o renderer PICA em GPU rendering** e não há ainda ganho de FPS medido. A próxima etapa é instrumentar hits/misses, leituras físicas e tempo de rasterização, executar testes diferenciais de todos os formatos e só então avaliar invalidação por página.
 
+### Estatísticas operacionais da cache de tiles PICA200
+
+`System::pica_texture_cache_stats()` expõe contadores cumulativos da sessão de software: hits, misses, tiles decodificados, remoções por capacidade, invalidações por revisão de memória, bytes-fonte lidos pelo decodificador e tiles residentes. O log `ACERIS_TRACE_GPU=1` inclui esse snapshot em cada command list.
+
+`physical_bytes_read` representa apenas os bytes-fonte solicitados para decodificações bem-sucedidas; não é tráfego total de GPU, nem medida de tempo ou FPS. Para demonstrar ganho, compare a mesma cena determinística com cache fria/quente, correlacione hits/misses e tempo de CPU/rasterização e compare os pixels com a referência. A invalidação continua global ao backing, por segurança. Revisões por página só devem ser introduzidas se os benchmarks mostrarem que escritas não relacionadas reduzem materialmente a taxa de acerto.
+
 ### Próxima etapa: rasterizador PICA acelerado
 
 A migração do rasterizador não consiste em mover apenas a apresentação final para a GPU. Ela exige traduzir os estados e comandos PICA para pipelines, buffers, texturas e shaders do host. O trabalho deverá preservar o renderer de software como referência e fallback.

@@ -170,7 +170,7 @@ O padrão continua VSync com latência desejada 2. A seleção consulta os modos
 
 **Próximas adaptações compatíveis, em ordem:**
 
-1. Medir cache de texturas PICA200 em cenas repetíveis: taxa de acerto, leituras físicas evitadas, tempo de decodificação e custo de invalidação.
+1. Medir a cache de texturas PICA200 em cenas repetíveis usando `System::pica_texture_cache_stats()` e `ACERIS_TRACE_GPU=1`: taxa de acerto, tiles decodificados, bytes-fonte lidos, invalidações e tempo de rasterização.
 2. Substituir a invalidação global por revisões por página somente se os benchmarks mostrarem que as escritas não relacionadas estão reduzindo a taxa de acerto. A primeira versão privilegia coerência.
 3. Medir e, se os resultados justificarem, separar submissão/compilação de recursos de apresentação do trabalho do guest sem quebrar a ordem das command lists PICA200/GSP.
 4. Investigar uma IR própria ARM11/Thumb e só depois backends JIT x86-64/AArch64; o JIT do PPSSPP traduz MIPS de PSP e não pode ser transplantado para ARM11.
