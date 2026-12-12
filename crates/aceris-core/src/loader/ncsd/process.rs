@@ -332,12 +332,8 @@ impl SharedMemoryBacking {
         })
     }
 
-    /// Full logical length of the root allocation, including unmaterialized pages.
-    pub(crate) fn root_length(&self) -> usize {
-        self.root_length
-    }
-
     /// Returns a full-range handle to this view's root allocation.
+    #[cfg(test)]
     pub(crate) fn root_view(&self) -> Self {
         Self {
             bytes: self.bytes.clone(),
@@ -350,6 +346,7 @@ impl SharedMemoryBacking {
     }
 
     /// Creates another view from the root allocation, not from this view's range.
+    #[cfg(test)]
     pub(crate) fn view_from_root(&self, offset: usize, length: usize) -> Option<Self> {
         let end = offset.checked_add(length)?;
         if end > self.root_length {
@@ -1001,12 +998,14 @@ fn decode_shared_memory_root(
 /// Address-space mappings, kernel memory-block objects and HLE services retain
 /// a stable slot plus a root-relative view range. Clones/views of the same root
 /// resolve to the same slot, preserving guest-visible aliasing after restore.
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct SharedMemoryBackingCatalog {
     slots_by_backing_id: BTreeMap<u64, u32>,
     roots: Vec<SharedMemoryBacking>,
 }
 
+#[cfg(test)]
 impl SharedMemoryBackingCatalog {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -1195,12 +1194,18 @@ impl SharedMemoryBackingCatalog {
     }
 }
 
+#[cfg(test)]
 const SHARED_BACKING_CATALOG_MAGIC: &[u8; 8] = b"ACSHCATL";
+#[cfg(test)]
 const SHARED_BACKING_CATALOG_VERSION: u16 = 1;
+#[cfg(test)]
 const SHARED_BACKING_CATALOG_HEADER_SIZE: usize = 16;
+#[cfg(test)]
 const MAX_SHARED_BACKING_CATALOG_ENTRIES: usize = 4096;
+#[cfg(test)]
 const MAX_SHARED_MEMORY_CATALOG_BYTES: usize = 512 * 1024 * 1024;
 
+#[cfg(test)]
 fn read_state_u16(bytes: &[u8], offset: usize) -> Result<u16, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 2)
@@ -1208,6 +1213,7 @@ fn read_state_u16(bytes: &[u8], offset: usize) -> Result<u16, SharedMemoryStateE
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
+#[cfg(test)]
 fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 4)
@@ -1215,6 +1221,7 @@ fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateE
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
+#[cfg(test)]
 fn read_state_u64(bytes: &[u8], offset: usize) -> Result<u64, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 8)
@@ -1988,25 +1995,33 @@ pub struct Arm11MemoryUsageReport {
     pub gpu_physical_allocated_bytes: usize,
 }
 
+#[cfg(test)]
 const ADDRESS_SPACE_STATE_MAGIC: &[u8; 8] = b"ACADDRSP";
+#[cfg(test)]
 const ADDRESS_SPACE_STATE_VERSION: u16 = 3;
+#[cfg(test)]
 const ADDRESS_SPACE_STATE_MAX_BYTES: usize = 512 * 1024 * 1024;
+#[cfg(test)]
 const ADDRESS_SPACE_STATE_MAX_REGIONS: usize = 4096;
+#[cfg(test)]
 const ADDRESS_SPACE_STATE_MAX_TLS_SLOTS: usize =
     THREAD_LOCAL_STORAGE_MAX_PAGES as usize * THREAD_LOCAL_STORAGE_SLOTS_PER_PAGE as usize;
 
+#[cfg(test)]
 fn address_state_write<T>(
     result: std::result::Result<T, crate::cpu::state::CpuStateError>,
 ) -> Result<T, SharedMemoryStateError> {
     result.map_err(|_| SharedMemoryStateError::AllocationFailed)
 }
 
+#[cfg(test)]
 fn address_state_read<T>(
     result: std::result::Result<T, crate::cpu::state::CpuStateError>,
 ) -> Result<T, SharedMemoryStateError> {
     result.map_err(|_| SharedMemoryStateError::Truncated)
 }
 
+#[cfg(test)]
 fn address_state_write_segment_kind(
     writer: &mut crate::cpu::state::StateWriter,
     kind: Arm11SegmentKind,
@@ -2021,6 +2036,7 @@ fn address_state_write_segment_kind(
     address_state_write(writer.write_u8(value))
 }
 
+#[cfg(test)]
 fn address_state_read_segment_kind(
     reader: &mut crate::cpu::state::StateReader<'_>,
 ) -> Result<Arm11SegmentKind, SharedMemoryStateError> {
@@ -2036,6 +2052,7 @@ fn address_state_read_segment_kind(
     }
 }
 
+#[cfg(test)]
 fn address_state_read_count(
     reader: &mut crate::cpu::state::StateReader<'_>,
     maximum: usize,
@@ -2047,6 +2064,7 @@ fn address_state_read_count(
     Ok(count as usize)
 }
 
+#[cfg(test)]
 fn address_state_read_static_bytes(
     reader: &mut crate::cpu::state::StateReader<'_>,
     expected: usize,
@@ -2066,6 +2084,7 @@ fn address_state_read_static_bytes(
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn address_state_validate_region_range(
     address: u32,
     size: usize,
@@ -2084,6 +2103,7 @@ fn address_state_validate_region_range(
     Ok(end)
 }
 
+#[cfg(test)]
 fn address_state_check_non_overlapping(
     layout: &Arm11ProcessLayout,
     dynamic: &[DynamicMemoryRegion],
@@ -2137,6 +2157,7 @@ fn address_state_check_non_overlapping(
     Ok(())
 }
 
+#[cfg(test)]
 impl Arm11CodeAddressSpace {
     /// Adds every shared backing reachable from this address space to a
     /// machine-wide catalog. Repeated aliases resolve to the same root slot.
