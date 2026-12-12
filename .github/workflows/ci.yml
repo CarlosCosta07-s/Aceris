@@ -102,16 +102,12 @@ jobs:
         run: cargo test --locked -p aceris-graphics
       - name: Lint the graphics backend independently
         run: cargo clippy --locked -p aceris-graphics --all-targets -- -D warnings
-      # Run functional tests before workspace Clippy so unrelated existing lints
-      # cannot prevent the regression suite from reporting its results.
-      - run: cargo test --workspace
-      - run: cargo test -p aceris-core --example benchmark
-      # Keep strict Clippy on the graphics backend above. The whole workspace
-      # still receives a Clippy audit, but existing core warnings (including
-      # intentionally staged save-state integration) remain visible without
-      # blocking release builds and benchmark artifacts.
+      # Audit the whole workspace before tests so lint findings remain
+      # visible even if a functional regression makes a later test step fail.
       - name: Audit workspace with Clippy (warnings remain visible)
         run: cargo clippy --locked --workspace --all-targets
+      - run: cargo test --workspace
+      - run: cargo test -p aceris-core --example benchmark
       - run: cargo build --locked --release -p aceris-core --example benchmark
       - name: Run standalone component profiling
         run: cargo run --release -p aceris-core --example benchmark -- --profile-components
