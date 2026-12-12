@@ -241,7 +241,9 @@ struct Playing {
     frames: Vec<[i16; 2]>,
     looping: bool,
     position: f64,
-    /// Number of decoded samples already moved into the source's interpolation history.
+    /// Three samples present before this buffer began, oldest to newest.
+    interpolation_history: [[i16; 2]; 3],
+    /// Number of decoded samples already moved into the source's rolling history.
     history_cursor: usize,
 }
 
@@ -1155,6 +1157,35 @@ fn reset_gain_ramps(source: &mut Source) {
     }
 }
 
+/// Applies one of the three interpolation modes used by the DSP firmware.
+/// The four taps are ordered oldest to newest; linear and zero-order modes
+/// retain the firmware's two-sample predelay.
+fn interpolate_source_sample(
+    mode: u8,
+    table: u8,
+    fraction24: u32,
+    samples: [[i16; 2]; 4],
+) -> [i16; 2] {
+    match mode {
+        0 => polyphase::interpolate(table, fraction24, samples),
+        1 => {
+            // The firmware uses the top 16 fraction bits and saturates the
+            // signed delta before multiplying.
+            let fraction16 = (fraction24 >> 8) as i32;
+            let mut output = [0; 2];
+            for channel in 0..2 {
+                let x0 = i32::from(samples[1][channel]);
+                let delta = (i32::from(samples[2][channel]) - x0).clamp(-32768, 32767);
+                output[channel] =
+                    (x0 + ((fraction16 * delta) >> 16)).clamp(-32768, 32767) as i16;
+            }
+            output
+        }
+        // "None" is a zero-order hold. Unknown values follow Azahar's fallback.
+        _ => samples[1],
+    }
+}
+
 fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [QuadFrame; 3]) {
     if !source.enabled {
         reset_gain_ramps(source);
@@ -1178,48 +1209,32 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
         let fraction24 = (((playing.position - index as f64).clamp(0.0, 1.0)
             * 16_777_216.0) as u32)
             .min(0x00FF_FFFF);
-        let current = playing.frames[index];
-        let previous = if index > 0 {
-            playing.frames[index - 1]
-        } else if playing.looping {
-            playing.frames[length - 1]
-        } else {
-            source.interpolation_history[2]
-        };
-        let next = if index + 1 < length {
-            playing.frames[index + 1]
-        } else if playing.looping {
-            playing.frames[(index + 1) % length]
-        } else {
-            [0; 2]
-        };
-        let next_next = if index + 2 < length {
-            playing.frames[index + 2]
-        } else if playing.looping {
-            playing.frames[(index + 2) % length]
-        } else {
-            [0; 2]
-        };
-        let samples = [previous, current, next, next_next];
-        let value_i16 = match source.interpolation_mode {
-            0 => polyphase::interpolate(source.polyphase_table, fraction24, samples),
-            1 => {
-                // Azahar's DSP linear mode uses the top 16 fraction bits and a
-                // saturated signed delta before the fixed-point multiply.
-                let fraction16 = (fraction24 >> 8) as i32;
-                let mut interpolated = [0; 2];
-                for channel in 0..2 {
-                    let delta = (i32::from(next[channel]) - i32::from(current[channel]))
-                        .clamp(-32768, 32767);
-                    let value = i32::from(current[channel]) + ((fraction16 * delta) >> 16);
-                    interpolated[channel] = value.clamp(-32768, 32767) as i16;
+        // Azahar prepends three historical samples to the current buffer.
+        // At source position n, the four filter taps are the combined stream
+        // samples n..n+3 (history first, then decoded PCM).
+        let sample_at = |position: usize| -> [i16; 2] {
+            if position < 3 {
+                playing.interpolation_history[position]
+            } else {
+                let mut frame_index = position - 3;
+                if playing.looping {
+                    frame_index %= length;
                 }
-                interpolated
+                playing.frames.get(frame_index).copied().unwrap_or([0; 2])
             }
-            // The firmware's "None" mode is a zero-order hold. Unknown modes
-            // follow the same fallback as Azahar.
-            _ => current,
         };
+        let samples = [
+            sample_at(index),
+            sample_at(index + 1),
+            sample_at(index + 2),
+            sample_at(index + 3),
+        ];
+        let value_i16 = interpolate_source_sample(
+            source.interpolation_mode,
+            source.polyphase_table,
+            fraction24,
+            samples,
+        );
         let value = [f32::from(value_i16[0]), f32::from(value_i16[1])];
         let value = if source.filters.active() {
             let filtered = source.filters.process([
@@ -1267,6 +1282,7 @@ fn mix_source(source: &mut Source, physical: &GpuPhysicalMemory, out: &mut [Quad
                 }
                 // On a loop, the last samples of the previous pass are the
                 // interpolation history for the first samples of the next pass.
+                playing.interpolation_history = source.interpolation_history;
                 playing.history_cursor = 0;
             } else {
                 let id = playing.id;
@@ -1305,6 +1321,7 @@ fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool 
             frames,
             looping: buffer.looping,
             position: 0.0,
+            interpolation_history: source.interpolation_history,
             history_cursor: 0,
         });
         return true;
@@ -1585,6 +1602,7 @@ mod tests {
                 frames: vec![[1000, 1000]; SAMPLES_PER_FRAME],
                 looping: false,
                 position: 0.0,
+                interpolation_history: [[0; 2]; 3],
                 history_cursor: 0,
             }),
             ..Source::default()
@@ -1617,6 +1635,20 @@ mod tests {
     }
 
     #[test]
+    fn linear_and_zero_order_modes_use_the_two_sample_predelay_taps() {
+        let samples = [[100, 200], [300, 400], [500, 600], [700, 800]];
+        assert_eq!(interpolate_source_sample(1, 0, 0, samples), [300, 400]);
+        assert_eq!(
+            interpolate_source_sample(1, 0, 0x0080_0000, samples),
+            [400, 500]
+        );
+        assert_eq!(
+            interpolate_source_sample(2, 0, 0x00FF_FFFF, samples),
+            [300, 400]
+        );
+    }
+
+    #[test]
     fn polyphase_voice_uses_selected_firmware_filter_table() {
         let mut source = Source {
             enabled: true,
@@ -1635,6 +1667,7 @@ mod tests {
                     .collect(),
                 looping: true,
                 position: 0.0,
+                interpolation_history: [[0; 2]; 3],
                 history_cursor: 0,
             }),
             ..Source::default()
@@ -1647,7 +1680,7 @@ mod tests {
         let expected = polyphase::interpolate(
             2,
             64 << 17,
-            [[0; 2], [1000; 2], [2000; 2], [3000; 2]],
+            [[0; 2], [0; 2], [0; 2], [1000; 2]],
         );
         assert_eq!(buses[0][1][0], f32::from(expected[0]));
     }
