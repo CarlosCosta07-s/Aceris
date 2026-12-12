@@ -1100,6 +1100,26 @@ impl Dsp {
         if bit(28) {
             source.sync_count = read_u16(bank, offset + 0xA2);
         }
+        if bit(30) {
+            // A new embedded buffer supersedes queued slots from the previous config.
+            // Slots marked dirty in this same config are appended afterwards.
+            source.queue.clear();
+            let flags2 = read_u16(bank, offset + 0xBC);
+            source.queue.push_back(QueuedBuffer {
+                physical_address: decode_u32_dsp(read_u32(bank, offset + 0xAC)),
+                length: decode_u32_dsp(read_u32(bank, offset + 0xB0)),
+                adpcm_yn: [
+                    read_u16(bank, offset + 0xB8) as i16,
+                    read_u16(bank, offset + 0xBA) as i16,
+                ],
+                adpcm_dirty: flags2 & 1 != 0,
+                looping: flags2 & 2 != 0,
+                from_queue: false,
+                id: read_u16(bank, offset + 0xBE),
+                format: source.format,
+                stereo: source.stereo,
+            });
+        }
         if bit(19) {
             let queue_dirty = read_u16(bank, offset + 0x4A);
             for slot in 0..4 {
@@ -1126,23 +1146,6 @@ impl Dsp {
                 source.queue.push_back(queued);
             }
             write_u16(bank, offset + 0x4A, 0);
-        }
-        if bit(30) {
-            let flags2 = read_u16(bank, offset + 0xBC);
-            source.queue.push_back(QueuedBuffer {
-                physical_address: decode_u32_dsp(read_u32(bank, offset + 0xAC)),
-                length: decode_u32_dsp(read_u32(bank, offset + 0xB0)),
-                adpcm_yn: [
-                    read_u16(bank, offset + 0xB8) as i16,
-                    read_u16(bank, offset + 0xBA) as i16,
-                ],
-                adpcm_dirty: flags2 & 1 != 0,
-                looping: flags2 & 2 != 0,
-                from_queue: false,
-                id: read_u16(bank, offset + 0xBE),
-                format: source.format,
-                stereo: source.stereo,
-            });
         }
         if bit(21) {
             let position = decode_u32_dsp(read_u32(bank, offset + 0xA4));
@@ -2189,6 +2192,47 @@ mod tests {
         );
         assert_eq!(read_u16(&status, 8), 12);
         assert_eq!(read_u16(&status, 2), 7);
+    }
+
+    #[test]
+    fn embedded_buffer_precedes_new_queue_slots_and_replaces_old_queue() {
+        let mut dsp = Dsp::new().unwrap();
+        dsp.sources[0].queue.push_back(QueuedBuffer {
+            physical_address: 0,
+            length: 1,
+            adpcm_yn: [0; 2],
+            adpcm_dirty: false,
+            looping: false,
+            from_queue: true,
+            id: 99,
+            format: Format::Pcm16,
+            stereo: false,
+        });
+
+        let mut bank = vec![0u8; REGION_SIZE];
+        write_u32(&mut bank, 0, (1 << 19) | (1 << 30));
+        write_u16(&mut bank, 0x4A, 1);
+        write_u32(&mut bank, 0x4C, encode_u32_dsp(0x1000));
+        write_u32(&mut bank, 0x50, encode_u32_dsp(32));
+        write_u16(&mut bank, 0x5E, 0);
+        write_u16(&mut bank, 0x60, 2);
+
+        write_u32(&mut bank, 0xAC, encode_u32_dsp(0x2000));
+        write_u32(&mut bank, 0xB0, encode_u32_dsp(16));
+        write_u16(&mut bank, 0xB4, 1 | (1 << 2));
+        write_u16(&mut bank, 0xBC, 0);
+        write_u16(&mut bank, 0xBE, 1);
+
+        dsp.apply_source_config(0, &mut bank, 0);
+
+        let queued: Vec<(u16, bool, u32)> = dsp.sources[0]
+            .queue
+            .iter()
+            .map(|buffer| (buffer.id, buffer.from_queue, buffer.length))
+            .collect();
+        assert_eq!(queued, vec![(1, false, 16), (2, true, 32)]);
+        assert_eq!(read_u32(&bank, 0), 0, "guest dirty word is consumed");
+        assert_eq!(read_u16(&bank, 0x4A), 0, "queue dirty bitmap is consumed");
     }
 
     #[test]
