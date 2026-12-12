@@ -15,9 +15,10 @@ use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
     cpu::{Arm11Core, FastRunExit, StepEvent, ThumbBlockCacheStats},
     gpu::{
-        DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, REG_DEPTHMAP_ENABLE,
+        DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, PicaTextureCache,
+        PicaTextureFilter, PicaTextureFormat, PicaTextureUnit, PicaTextureWrap, REG_DEPTHMAP_ENABLE,
         REG_SCISSORTEST_MODE, REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, RasterVertex,
-        SoftwareRasterizer,
+        SoftwareRasterizer, VRAM_BASE,
     },
     loader::{
         ImageFormat, cia::TicketCommonKeyStore, identify_file, ncsd::session::ipc::IpcMessage,
@@ -785,6 +786,98 @@ fn profile_gpu(iterations: usize) -> Result<(), String> {
     Ok(())
 }
 
+
+fn profile_pica_texture_cache(samples: usize) -> Result<(), String> {
+    const TILE_BYTES: usize = 8 * 8 * 4;
+    let mut memory = GpuPhysicalMemory::new();
+    let mut tile = vec![0u8; TILE_BYTES];
+    for texel in tile.chunks_exact_mut(4) {
+        // PICA RGBA8 storage is ABGR byte order; the contents are intentionally
+        // uniform so the benchmark isolates cache/decode cost from texel layout.
+        texel.copy_from_slice(&[255, 64, 128, 192]);
+    }
+    memory
+        .write(VRAM_BASE, &tile)
+        .map_err(|error| format!("PICA texture cache benchmark setup failed: {error}"))?;
+
+    let unit = PicaTextureUnit {
+        unit: 0,
+        enabled: true,
+        address: VRAM_BASE,
+        width: 8,
+        height: 8,
+        format: PicaTextureFormat::Rgba8,
+        wrap_s: PicaTextureWrap::ClampToEdge,
+        wrap_t: PicaTextureWrap::ClampToEdge,
+        magnification_filter: PicaTextureFilter::Nearest,
+        minification_filter: PicaTextureFilter::Nearest,
+        mipmap_filter_linear: false,
+        max_level: 0,
+        min_level: 0,
+        lod_bias_fixed: 0,
+        border_color: [0; 4],
+    };
+
+    let sample_at = |index: usize| {
+        let x = (index & 7) as f32;
+        let y = ((index >> 3) & 7) as f32;
+        ((x + 0.5) / 8.0, (y + 0.5) / 8.0)
+    };
+
+    // Baseline: the public convenience API creates a short-lived tile cache
+    // for each independent sample, so repeated requests cannot reuse a tile.
+    let started = Instant::now();
+    for index in 0..samples {
+        let (s, t) = sample_at(index);
+        let color = unit
+            .sample(&memory, black_box(s), black_box(t), false)
+            .map_err(|error| format!("PICA uncached texture sample failed: {error}"))?;
+        black_box(color);
+    }
+    let per_call_elapsed = started.elapsed();
+
+    // Warm the persistent cache once outside the timed interval.
+    let mut cache = PicaTextureCache::default();
+    let (s, t) = sample_at(0);
+    let warm_color = unit
+        .sample_with_cache(&memory, s, t, false, &mut cache)
+        .map_err(|error| format!("PICA texture cache warm-up failed: {error}"))?;
+    black_box(warm_color);
+
+    let started = Instant::now();
+    for index in 0..samples {
+        let (s, t) = sample_at(index);
+        let color = unit
+            .sample_with_cache(&memory, black_box(s), black_box(t), false, &mut cache)
+            .map_err(|error| format!("PICA cached texture sample failed: {error}"))?;
+        black_box(color);
+    }
+    let persistent_elapsed = started.elapsed();
+    let stats = cache.stats();
+
+    print_operation_rate("PICA texture sample (per-call cache)", samples as u64, per_call_elapsed);
+    print_operation_rate("PICA texture sample (persistent cache)", samples as u64, persistent_elapsed);
+    let ratio = per_call_elapsed.as_secs_f64()
+        / persistent_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
+    let per_call_source_bytes = (samples as u64).saturating_mul(TILE_BYTES as u64);
+    let avoided_source_bytes = per_call_source_bytes.saturating_sub(stats.physical_bytes_read);
+    println!("PICA tile-cache throughput ratio: {ratio:.2}x");
+    println!(
+        "PICA tile cache: {} hits / {} misses, {} decoded, {} invalidations, {} evictions, {} resident",
+        stats.hits,
+        stats.misses,
+        stats.decoded_tiles,
+        stats.invalidations,
+        stats.evicted_tiles,
+        stats.resident_tiles
+    );
+    println!(
+        "PICA texture source reads: {} B persistent vs {} B per-call estimate ({} B avoided)",
+        stats.physical_bytes_read, per_call_source_bytes, avoided_source_bytes
+    );
+    Ok(())
+}
+
 fn profile_ipc(iterations: usize) -> Result<(), String> {
     // Two normal parameters plus one mapped-buffer descriptor and its address.
     const MESSAGE: [u32; 5] = [
@@ -820,6 +913,7 @@ fn profile_ipc(iterations: usize) -> Result<(), String> {
 fn run_component_profile_once() -> Result<(), String> {
     const ITERATIONS: usize = 1_000_000;
     const GPU_TRIANGLES: usize = 64;
+    const PICA_TEXTURE_SAMPLES: usize = 100_000;
     const PICA_COMMAND_LISTS: usize = 250_000;
 
     println!();
@@ -829,6 +923,7 @@ fn run_component_profile_once() -> Result<(), String> {
     println!("PICA command lists: {PICA_COMMAND_LISTS} (four register writes/list)");
     println!("Memory operations per path: {ITERATIONS}");
     println!("GPU triangles: {GPU_TRIANGLES} at 400x240");
+    println!("PICA texture samples: {PICA_TEXTURE_SAMPLES} in one 8x8 RGBA tile");
     println!("IPC messages: {ITERATIONS}");
     println!();
     profile_cpu(ITERATIONS)?;
@@ -867,6 +962,7 @@ fn run_component_profile_once() -> Result<(), String> {
     );
     profile_memory(ITERATIONS)?;
     profile_gpu(GPU_TRIANGLES)?;
+    profile_pica_texture_cache(PICA_TEXTURE_SAMPLES)?;
     profile_ipc(ITERATIONS)?;
     println!();
     println!("Scope and interpretation:");
@@ -880,7 +976,7 @@ fn run_component_profile_once() -> Result<(), String> {
         "- Memory compares FlatMemory with the sparse GPU physical backing; it does not measure the full ARM11 D-cache/session path."
     );
     println!(
-        "- GPU measures the software reference rasterizer only; it is not the complete PICA200 shader/texture/TEV pipeline."
+        "- GPU includes the reference rasterizer and an isolated PICA texture sampler/cache microbenchmark; it is not full PICA200 game rendering or a gameplay FPS measurement."
     );
     println!(
         "- IPC measures message and translation-descriptor decoding; it excludes SRV lookup, handle transfer, scheduling and service execution."
