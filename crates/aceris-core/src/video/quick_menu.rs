@@ -613,6 +613,7 @@ pub fn render_diagnostics_overlay(
     unhandled_requests: usize,
     first_unhandled: Option<&str>,
     host_performance: Option<&str>,
+    pica_texture_cache: Option<crate::gpu::PicaTextureCacheStats>,
 ) -> bool {
     if width < 160 || height < 100 || width > 4096 || height > 4096 {
         return false;
@@ -632,7 +633,7 @@ pub fn render_diagnostics_overlay(
         .checked_div(6 * scale)
         .unwrap_or(1)
         .max(1);
-    let mut lines = Vec::with_capacity(4);
+    let mut lines = Vec::with_capacity(7);
     lines.push(format!("ARM11 PC: 0x{guest_pc:08X}"));
     lines.push(format!("IPC PENDENTE: {unhandled_requests}"));
     if let Some(request) = first_unhandled {
@@ -644,6 +645,11 @@ pub fn render_diagnostics_overlay(
             .map(|summary| truncate_text(summary, max_chars.saturating_sub(6)))
             .unwrap_or_else(|| "METRICAS DESLIGADAS".to_owned())
     ));
+    lines.extend(
+        pica_texture_cache_diagnostic_lines(pica_texture_cache)
+            .into_iter()
+            .map(|line| truncate_text(&line, max_chars)),
+    );
 
     let panel_height = (24 + lines.len() * 11) * scale;
     let panel = Rect {
@@ -706,6 +712,63 @@ pub fn render_diagnostics_overlay(
         );
     }
     true
+}
+
+/// Formats cumulative counters for the CPU-side PICA software texture cache.
+fn pica_texture_cache_diagnostic_lines(
+    stats: Option<crate::gpu::PicaTextureCacheStats>,
+) -> Vec<String> {
+    let Some(stats) = stats else {
+        return vec!["PICA SW CACHE: INATIVA".to_owned()];
+    };
+
+    let requests = stats.hits.saturating_add(stats.misses);
+    let hit_rate = if requests == 0 {
+        0
+    } else {
+        ((stats.hits as f64 / requests as f64) * 100.0).round() as u64
+    };
+
+    vec![
+        format!(
+            "PICA SW H:{} M:{} HIT:{}%",
+            compact_metric_count(stats.hits),
+            compact_metric_count(stats.misses),
+            hit_rate,
+        ),
+        format!(
+            "PICA SW TILE:{}/1024 D:{} E:{} I:{}",
+            stats.resident_tiles,
+            compact_metric_count(stats.decoded_tiles),
+            compact_metric_count(stats.evicted_tiles),
+            compact_metric_count(stats.invalidations),
+        ),
+        format!("PICA SW SRC: {}", compact_source_bytes(stats.physical_bytes_read)),
+    ]
+}
+
+fn compact_metric_count(value: u64) -> String {
+    if value >= 1_000_000_000 {
+        format!("{:.1}G", value as f64 / 1_000_000_000.0)
+    } else if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1}k", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}
+
+fn compact_source_bytes(value: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = KIB * 1024;
+    if value >= MIB {
+        format!("{:.1} MiB", value as f64 / MIB as f64)
+    } else if value >= KIB {
+        format!("{:.1} KiB", value as f64 / KIB as f64)
+    } else {
+        format!("{value} B")
+    }
 }
 
 /// Portuguese names for physical controller inputs.
@@ -2701,6 +2764,15 @@ mod tests {
                 2,
                 Some("srv:GetServiceHandle(dsp::DSP)"),
                 Some("presented_fps=58.5, frame_ms_p95=19.3"),
+                Some(crate::gpu::PicaTextureCacheStats {
+                    hits: 100,
+                    misses: 25,
+                    decoded_tiles: 25,
+                    evicted_tiles: 3,
+                    invalidations: 2,
+                    physical_bytes_read: 2048,
+                    resident_tiles: 12,
+                }),
             ));
             assert_ne!(frame, original);
             let outside = ((height as usize - 4) * width as usize + width as usize - 4) * 4;
@@ -2721,8 +2793,36 @@ mod tests {
             0,
             None,
             None,
+            None,
         ));
         assert_eq!(invalid, before);
+    }
+
+    #[test]
+    fn pica_texture_cache_diagnostic_lines_report_software_cache_counters() {
+        let lines = pica_texture_cache_diagnostic_lines(Some(
+            crate::gpu::PicaTextureCacheStats {
+                hits: 100,
+                misses: 25,
+                decoded_tiles: 25,
+                evicted_tiles: 3,
+                invalidations: 2,
+                physical_bytes_read: 2048,
+                resident_tiles: 12,
+            },
+        ));
+        assert_eq!(
+            lines,
+            vec![
+                "PICA SW H:100 M:25 HIT:80%".to_owned(),
+                "PICA SW TILE:12/1024 D:25 E:3 I:2".to_owned(),
+                "PICA SW SRC: 2.0 KiB".to_owned(),
+            ],
+        );
+        assert_eq!(
+            pica_texture_cache_diagnostic_lines(None),
+            vec!["PICA SW CACHE: INATIVA".to_owned()],
+        );
     }
 
     #[test]

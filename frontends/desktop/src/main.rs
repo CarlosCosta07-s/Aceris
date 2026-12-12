@@ -2273,6 +2273,7 @@ fn emulate(
                 unhandled.len(),
                 unhandled.first().map(String::as_str),
                 host_performance,
+                system.pica_texture_cache_stats(),
             ) {
                 return Err("could not render the diagnostics overlay".to_string());
             }

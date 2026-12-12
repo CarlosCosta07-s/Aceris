@@ -117,7 +117,7 @@ Isso otimiza decodificação e leituras repetidas do sampler de software; **não
 
 ### Estatísticas operacionais da cache de tiles PICA200
 
-`System::pica_texture_cache_stats()` expõe contadores cumulativos da sessão de software: hits, misses, tiles decodificados, remoções por capacidade, invalidações por revisão de memória, bytes-fonte lidos pelo decodificador e tiles residentes. O log `ACERIS_TRACE_GPU=1` inclui esse snapshot em cada command list.
+`System::pica_texture_cache_stats()` expõe contadores cumulativos da sessão de software: hits, misses, tiles decodificados, remoções por capacidade, invalidações por revisão de memória, bytes-fonte lidos pelo decodificador e tiles residentes. O painel Diagnóstico agora exibe um resumo desses contadores em desktop e Android quando a sessão está ativa; o log `ACERIS_TRACE_GPU=1` também inclui o snapshot em cada command list.
 
 `physical_bytes_read` representa apenas os bytes-fonte solicitados para decodificações bem-sucedidas; não é tráfego total de GPU, nem medida de tempo ou FPS. Para demonstrar ganho, compare a mesma cena determinística com cache fria/quente, correlacione hits/misses e tempo de CPU/rasterização e compare os pixels com a referência. A invalidação continua global ao backing, por segurança. Revisões por página só devem ser introduzidas se os benchmarks mostrarem que escritas não relacionadas reduzem materialmente a taxa de acerto.
 

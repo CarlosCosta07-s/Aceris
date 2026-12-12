@@ -3104,6 +3104,7 @@ impl App {
                     unhandled.len(),
                     unhandled.first().map(String::as_str),
                     self.performance_summary.as_deref(),
+                    system.pica_texture_cache_stats(),
                 );
             }
         }
