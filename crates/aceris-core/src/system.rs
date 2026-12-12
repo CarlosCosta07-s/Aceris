@@ -10063,7 +10063,7 @@ mod tests {
     #[test]
     fn srv_notifications_deliver_published_ids_to_subscribers() {
         let (mut system, srv, thread) = srv_test_system();
-        let mut call = |system: &mut System, words: &[u32]| {
+        let call = |system: &mut System, words: &[u32]| {
             system
                 .dispatch_service_manager_request(thread, srv, IpcMessage::decode(words).unwrap())
                 .unwrap()
@@ -16885,7 +16885,7 @@ mod tests {
             )
             .unwrap();
         let nfc = open_hle_service(&mut system, b"nfc:u");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, nfc, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -16923,7 +16923,7 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, cam, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -16966,7 +16966,7 @@ mod tests {
             )
             .unwrap();
         let soc = open_hle_service(&mut system, b"soc:U");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, soc, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -16997,7 +16997,7 @@ mod tests {
             )
             .unwrap();
         let boss = open_hle_service(&mut system, b"boss:U");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, boss, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17018,7 +17018,7 @@ mod tests {
             )
             .unwrap();
         let act = open_hle_service(&mut system, b"act:u");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, act, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17042,7 +17042,7 @@ mod tests {
             )
             .unwrap();
         let nim = open_hle_service(&mut system, b"nim:u");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, nim, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17080,7 +17080,7 @@ mod tests {
             .memory_block_backing(memory)
             .unwrap();
         let ir = open_hle_service(&mut system, b"ir:USER");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, ir, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17137,7 +17137,7 @@ mod tests {
             )
             .unwrap();
         let ir = open_hle_service(&mut system, b"ir:rst");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, ir, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17166,7 +17166,7 @@ mod tests {
             )
             .unwrap();
         let ir = open_hle_service(&mut system, b"ir:rst");
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, ir, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17231,7 +17231,7 @@ mod tests {
             .write_memory_bytes(scratch, &packed)
             .unwrap();
         let output = scratch + 0x40;
-        let mut call = |system: &mut System, request: &[u32], words: usize| {
+        let call = |system: &mut System, request: &[u32], words: usize| {
             let reply = write_tls_ipc_request(system, y2r, request);
             run_one_ipc_svc(system);
             read_tls_ipc_response(system, reply, words)
@@ -17308,7 +17308,7 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
-        let mut ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
+        let ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
             let handle = open_hle_service(system, service);
             let reply = write_tls_ipc_request(system, handle, request);
             run_one_ipc_svc(system);
@@ -17440,7 +17440,7 @@ mod tests {
                 [0; AES_BLOCK_SIZE],
             )
             .unwrap();
-        let mut ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
+        let ask = |system: &mut System, service: &[u8], request: &[u32], words: usize| {
             let handle = open_hle_service(system, service);
             let reply = write_tls_ipc_request(system, handle, request);
             run_one_ipc_svc(system);

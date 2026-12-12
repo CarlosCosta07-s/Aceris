@@ -6,7 +6,8 @@
 #[cfg(target_os = "android")]
 mod aaudio;
 #[cfg(any(target_os = "android", test))]
-mod app;
+#[doc(hidden)]
+pub mod app;
 #[cfg(target_os = "android")]
 #[doc(hidden)]
 pub mod native_activity;

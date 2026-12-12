@@ -1753,6 +1753,10 @@ mod tests {
 
     const REGION_BASE: [usize; 2] = REGION_OFFSETS;
 
+    fn write_f32(bytes: &mut [u8], offset: usize, value: f32) {
+        write_u32(bytes, offset, value.to_bits());
+    }
+
     fn put(dsp: &Dsp, region: usize, offset: usize, bytes: &[u8]) {
         assert!(dsp.ram.write_bytes(REGION_BASE[region] + offset, bytes));
     }

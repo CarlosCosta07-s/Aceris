@@ -22,7 +22,6 @@ path = "src/bin/benchmark.rs"
 [dependencies]
 aceris-common.workspace = true
 aceris-core.workspace = true
-raw-window-handle.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 aceris-graphics.workspace = true

@@ -293,6 +293,16 @@ pub struct PicaTevStage {
 }
 
 impl PicaTevStage {
+    #[cfg(test)]
+    fn evaluate(
+        self,
+        stage_index: usize,
+        previous: [f32; 4],
+        inputs: &PicaFragmentInputs,
+    ) -> Result<[f32; 4], PicaTevError> {
+        self.evaluate_with_buffer(stage_index, previous, [0.0; 4], inputs)
+    }
+
     fn from_registers(pica: &Pica200, index: usize) -> Result<Self, PicaTevError> {
         let base = TEXENV_STAGE_SOURCE_REGISTERS[index];
         let source = pica.register(base).unwrap_or(0);

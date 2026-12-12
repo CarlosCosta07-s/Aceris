@@ -548,6 +548,7 @@ mod tests {
             crate::save_state_identity::identity_from_image_path(&first_path, None).unwrap();
         let second_identity =
             crate::save_state_identity::identity_from_image_path(&second_path, None).unwrap();
+        assert_ne!(first_identity, second_identity);
         let store = SaveStateStore::new(root.join("states"));
         let state = state(first_identity, 1);
 

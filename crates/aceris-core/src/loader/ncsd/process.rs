@@ -332,6 +332,12 @@ impl SharedMemoryBacking {
         })
     }
 
+    /// Logical length of the root allocation, including unmaterialized pages.
+    #[cfg(test)]
+    pub(crate) fn root_length(&self) -> usize {
+        self.root_length
+    }
+
     /// Returns a full-range handle to this view's root allocation.
     #[cfg(test)]
     pub(crate) fn root_view(&self) -> Self {
@@ -6712,7 +6718,7 @@ mod tests {
             .allocate_application_heap_region(heap, 0x2000)
             .unwrap();
         original.protect_memory_region(heap, 0x2000, 1).unwrap();
-        let mut heap_view = original
+        let heap_view = original
             .shared_memory_backing_for_heap_range(heap, 0x2000)
             .unwrap();
         heap_view.write_bytes(0x20, &[1, 2, 3, 4]);
