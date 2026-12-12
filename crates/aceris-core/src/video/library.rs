@@ -3987,15 +3987,15 @@ impl Library {
         self.settings_rows().len().saturating_sub(1)
     }
 
+    /// Up/Down: moves through the vertical category list, or through the
+    /// options once focus has entered them (Up from the first option returns
+    /// to the list).
     fn move_settings_control_vertical(&mut self, delta: i32) {
         if delta == 0 {
             return;
         }
         if !self.settings_controls_focused {
-            if delta > 0 {
-                self.settings_controls_focused = true;
-                self.settings_control_selected = 0;
-            }
+            self.select_settings_section(self.settings_section.move_by(delta));
             return;
         }
         if delta < 0 {
@@ -4010,10 +4010,21 @@ impl Library {
         }
     }
 
-    /// Left/right on a focused row cycles its value.
+    /// Right enters the options (or changes the focused one); Left walks back
+    /// to the category list.
     fn move_settings_control_horizontal(&mut self, delta: i32) {
-        if delta != 0 {
+        if delta == 0 {
+            return;
+        }
+        if !self.settings_controls_focused {
+            if delta > 0 {
+                self.settings_controls_focused = true;
+                self.settings_control_selected = 0;
+            }
+        } else if delta > 0 {
             self.apply_settings_row(self.settings_control_selected);
+        } else {
+            self.settings_controls_focused = false;
         }
     }
 
@@ -4757,11 +4768,7 @@ impl Library {
             return;
         };
         if self.page == LibraryPage::Settings {
-            if self.settings_controls_focused {
-                self.move_settings_control_horizontal(delta);
-            } else {
-                self.select_settings_section(self.settings_section.move_by(delta));
-            }
+            self.move_settings_control_horizontal(delta);
             return;
         }
         if self.is_console_collection_page() && !portrait {
@@ -14290,7 +14297,7 @@ mod tests {
         library.select_page(LibraryPage::Settings);
 
         // Enter Library settings and walk down to the recursive toggle.
-        library.move_selection_responsive(1, 1000, 600);
+        library.move_selection_horizontal_responsive(1, 1000, 600);
         assert!(library.settings_controls_focused);
         library.move_selection_responsive(1, 1000, 600);
         library.move_selection_responsive(1, 1000, 600);
@@ -14306,9 +14313,13 @@ mod tests {
         // Return to the category list, enter Performance and activate the
         // headphone simulation option.
         assert!(library.return_settings_focus_to_tabs());
-        library.move_selection_horizontal_responsive(1, 1000, 600);
-        assert_eq!(library.settings_section, SettingsSection::Performance);
         library.move_selection_responsive(1, 1000, 600);
+        assert_eq!(library.settings_section, SettingsSection::Performance);
+        assert!(
+            !library.settings_controls_focused,
+            "Down walks the category list"
+        );
+        library.move_selection_horizontal_responsive(1, 1000, 600);
         library.move_selection_responsive(1, 1000, 600);
         let previous_headphones = library.simulate_headphones_plugged;
         library.activate_settings_selection(1000, 600);
@@ -14316,10 +14327,14 @@ mod tests {
 
         // Controls settings expose the main toggle and three more options.
         assert!(library.return_settings_focus_to_tabs());
-        library.move_selection_horizontal_responsive(1, 1000, 600);
+        library.move_selection_responsive(1, 1000, 600);
         assert_eq!(library.settings_section, SettingsSection::Controls);
         library.touch_keyboard_enabled = true;
-        library.move_selection_responsive(1, 1000, 600);
+        library.move_selection_horizontal_responsive(1, 1000, 600);
+        // Left walks back to the list without changing anything.
+        library.move_selection_horizontal_responsive(-1, 1000, 600);
+        assert!(!library.settings_controls_focused);
+        library.move_selection_horizontal_responsive(1, 1000, 600);
         let previous_visible = library.virtual_controls_visible;
         library.activate_settings_selection(1000, 600);
         assert_ne!(library.virtual_controls_visible, previous_visible);
@@ -15637,7 +15652,7 @@ mod virtual_control_profile_tests {
         library.select_page(LibraryPage::Settings);
         library.set_mouse_position(Some((340, 180)));
 
-        library.move_settings_control_vertical(1);
+        library.move_settings_control_horizontal(1);
         assert!(library.settings_controls_focused);
         assert_eq!(library.settings_control_selected, 0);
 
