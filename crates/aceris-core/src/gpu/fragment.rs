@@ -345,15 +345,6 @@ impl PicaTevStage {
         })
     }
 
-    fn evaluate(
-        self,
-        stage_index: usize,
-        previous: [f32; 4],
-        inputs: &PicaFragmentInputs,
-    ) -> Result<[f32; 4], PicaTevError> {
-        self.evaluate_with_buffer(stage_index, previous, [0.0; 4], inputs)
-    }
-
     fn evaluate_with_buffer(
         self,
         stage_index: usize,
