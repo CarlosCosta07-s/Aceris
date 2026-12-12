@@ -2155,10 +2155,10 @@ fn address_state_check_non_overlapping(
     Ok(())
 }
 
-#[cfg(test)]
 impl Arm11CodeAddressSpace {
     /// Adds every shared backing reachable from this address space to a
     /// machine-wide catalog. Repeated aliases resolve to the same root slot.
+    #[cfg(test)]
     pub(crate) fn collect_shared_backings(
         &self,
         catalog: &mut SharedMemoryBackingCatalog,
@@ -2184,6 +2184,7 @@ impl Arm11CodeAddressSpace {
         Ok(())
     }
 
+    #[cfg(test)]
     fn save_state_write_cache_target(
         &self,
         target: &DataCacheTarget,
@@ -2211,6 +2212,7 @@ impl Arm11CodeAddressSpace {
         Ok(())
     }
 
+    #[cfg(test)]
     fn save_state_read_cache_target(
         &self,
         catalog: &SharedMemoryBackingCatalog,
@@ -2290,6 +2292,7 @@ impl Arm11CodeAddressSpace {
     /// Encodes all mutable guest-visible process memory state. Immutable layout
     /// metadata comes from the already validated boot image; host identity IDs
     /// and lookup hints are rebuilt when the state is restored.
+    #[cfg(test)]
     pub(crate) fn encode_memory_state(
         &self,
         catalog: &SharedMemoryBackingCatalog,
@@ -2504,6 +2507,7 @@ impl Arm11CodeAddressSpace {
 
     /// Restores mutable process-memory state only after every region, backing,
     /// cache line and pending writeback has been decoded and validated.
+    #[cfg(test)]
     pub(crate) fn restore_memory_state(
         &mut self,
         encoded: &[u8],
@@ -2861,6 +2865,7 @@ impl Arm11CodeAddressSpace {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_save_state_section(
         &self,
         catalog: &SharedMemoryBackingCatalog,
@@ -2877,6 +2882,7 @@ impl Arm11CodeAddressSpace {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn restore_save_state_section(
         &mut self,
         section: &crate::save_state::SaveStateSection,
@@ -2893,6 +2899,7 @@ impl Arm11CodeAddressSpace {
         self.restore_memory_state(section.payload(), catalog)
     }
 
+    #[cfg(test)]
     fn cache_key_for_snapshot_target(
         &self,
         target: &DataCacheTarget,
