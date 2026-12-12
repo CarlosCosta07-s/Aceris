@@ -9,7 +9,6 @@ dependencies = [
  "aceris-common",
  "aceris-core",
  "aceris-graphics",
- "raw-window-handle",
 ]
 
 [[package]]
