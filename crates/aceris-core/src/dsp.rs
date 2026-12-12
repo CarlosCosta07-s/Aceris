@@ -2435,10 +2435,7 @@ mod tests {
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
         dsp.mix_frame(&physical);
         let next_status = get(&dsp, 0, OFF_SOURCE_STATUSES, SOURCE_STATUS_SIZE);
-        assert_eq!(
-            next_status[1], 0,
-            "the dirty notification is consumed once"
-        );
+        assert_eq!(next_status[1], 0, "the dirty notification is consumed once");
 
         let mut embedded = Dsp::new().unwrap();
         embedded.sources[0].enabled = true;
