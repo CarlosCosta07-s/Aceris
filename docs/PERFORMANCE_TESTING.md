@@ -149,6 +149,12 @@ Cada chave deve ter exatamente 32 caracteres hexadecimais (16 bytes); o prefixo 
 
 O suporte criptográfico continua sujeito às limitações documentadas no roadmap: a disponibilidade do caminho de descriptografia não implica validação completa das assinaturas RSA/ECDSA nem compatibilidade com todos os arranjos de conteúdo.
 
+## Snapshot da cache PICA em uma sessão de jogo
+
+Depois de executar um título com o exemplo `benchmark`, o relatório imprime os contadores acumulados da cache de textura PICA de software, quando uma sessão do renderer de fragmentos foi criada. O snapshot inclui aquecimento e quadros medidos: requisições, hits/misses, taxa de acerto, tiles residentes/decodificados, evictions, invalidações e bytes-fonte solicitados por decodificações concluídas. Se a sessão não foi criada, o relatório informa isso explicitamente.
+
+Esses contadores descrevem a cache de CPU do sampler PICA. Os bytes-fonte não representam todo o tráfego de memória/GPU, e o hit-rate isolado não prova ganho de desempenho. Compare execuções com a mesma imagem, sequência determinística, orçamento, build release e condições do host; examine também o tempo por quadro e confirme que as saídas gráficas permanecem equivalentes.
+
 ## Como interpretar os resultados
 
 1. Confirme que o programa realmente avançou: instruções por frame não podem ser zero continuamente; examine PC/CPSR e motivo de parada.

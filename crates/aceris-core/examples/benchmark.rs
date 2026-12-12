@@ -484,6 +484,34 @@ fn print_summary(options: &Options, summary: BenchmarkSummary<'_>) {
     );
 }
 
+fn print_pica_texture_cache_summary(system: &System) {
+    println!();
+    println!("PICA software texture cache (session totals; warm-up included):");
+    let Some(stats) = system.pica_texture_cache_stats() else {
+        println!("  No PICA software fragment-render session was created.");
+        return;
+    };
+
+    let requests = stats.hits.saturating_add(stats.misses);
+    let hit_rate = if requests == 0 {
+        0.0
+    } else {
+        stats.hits as f64 * 100.0 / requests as f64
+    };
+    println!(
+        "  Texture requests: {} ({} hits, {} misses; {:.1}% hit rate)",
+        requests, stats.hits, stats.misses, hit_rate
+    );
+    println!(
+        "  Tiles: {} / 1024 resident, {} decoded, {} evicted, {} invalidations",
+        stats.resident_tiles, stats.decoded_tiles, stats.evicted_tiles, stats.invalidations
+    );
+    println!(
+        "  Source bytes requested by successful decodes: {} B",
+        stats.physical_bytes_read
+    );
+}
+
 fn print_operation_rate(label: &str, operations: u64, elapsed: std::time::Duration) {
     let seconds = elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     let operations_per_second = operations as f64 / seconds;
@@ -1239,6 +1267,7 @@ fn run(options: Options) -> Result<(), String> {
             final_cpsr: system.cpu().cpsr.0,
         },
     );
+    print_pica_texture_cache_summary(&system);
     if let Some(session) = system.ncsd_session() {
         let memory = session.address_space().memory_usage_report();
         println!();
