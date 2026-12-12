@@ -240,7 +240,7 @@ impl KeyboardInput {
 }
 
 /// Converts a point in the legacy side-by-side game window into bottom-screen touch.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(test)]
 pub fn touch_from_window_point(x: i32, y: i32, scale: usize) -> Option<(u16, u16)> {
     touch_from_window_point_with_layout(x, y, scale, ScreenLayoutMode::SideBySide, false)
 }
