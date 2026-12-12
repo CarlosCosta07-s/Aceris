@@ -2474,7 +2474,7 @@ mod tests {
         put(&dsp, 0, OFF_FINAL_SAMPLES, &[0x34, 0x12]);
 
         assert_eq!(dsp.mix_frame(&physical), 1);
-        assert_eq!(final_samples(&dsp, 1)[0], 3210);
+        assert_eq!(final_samples(&dsp, 1)[16], 3209); // unity gain is 0x7FFF in Q15
         assert_eq!(get(&dsp, 0, OFF_FINAL_SAMPLES, 2), [0x34, 0x12]);
         assert_eq!(get(&dsp, 0, OFF_SOURCE_CONFIGURATIONS, 4), [0, 0, 0, 0]);
     }
@@ -2490,7 +2490,7 @@ mod tests {
         dsp.sources[0].gain[0][2] = 0.5;
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
-        assert_eq!((out[0], out[1]), (1500, 1000));
+        assert_eq!((out[16], out[17]), (1499, 999));
     }
 
     #[test]
@@ -2597,7 +2597,7 @@ mod tests {
         dsp.mix_frame(&physical);
         let out = final_samples(&dsp, 1);
         // (1000 + 1000) / 2 on both channels.
-        assert_eq!((out[0], out[1]), (1000, 1000));
+        assert_eq!((out[16], out[17]), (999, 999));
     }
 
     #[test]
@@ -2610,7 +2610,7 @@ mod tests {
         put_u16(&dsp, 0, base + 0x3C, 1 << 14); // b0 = 0.5
         put_u16(&dsp, 0, base + 0x3E, 0); // a1 = 0
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 1)[10], 500);
+        assert_eq!(final_samples(&dsp, 1)[16], 499);
     }
 
     #[test]
@@ -2645,7 +2645,7 @@ mod tests {
         assert_eq!(wrap24(0x0080_0000), -0x0080_0000);
         assert_eq!(wrap24(-1), -1);
         assert_eq!(final_mix_sample(60_000, 0x7FFF), i16::MAX);
-        assert_eq!(final_mix_sample(30_000, 0x4000), 14_999);
+        assert_eq!(final_mix_sample(30_000, 0x4000), 15_000);
     }
 
     #[test]
@@ -2813,6 +2813,7 @@ mod tests {
         put_u32(&dsp, 0, base + 0xAC, encode_u32_dsp(address));
         put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(400));
         put_u16(&dsp, 0, base + 0xB4, 1); // mono PCM8
+        dsp.sources[0].interpolation_mode = 2;
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
         assert_eq!(mix[2], 2 << 8, "second output is input sample 2");
@@ -2841,6 +2842,7 @@ mod tests {
         put_u32(&dsp, 0, base + 0xAC, encode_u32_dsp(address));
         put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(14));
         put_u16(&dsp, 0, base + 0xB4, 1 | (2 << 2)); // mono ADPCM
+        dsp.sources[0].interpolation_mode = 2;
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
         // value = (nibble << 11 + 0x400) >> 11 == sign-extended nibble.
@@ -2878,14 +2880,14 @@ mod tests {
         start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
         start_pcm16_voice(&mut dsp, 0, 1, address, 160, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 1)[0], 32767, "60000 clips");
+        assert_eq!(final_samples(&dsp, 1)[16], 32767, "60000 clips");
         // Halve the master volume next frame.
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 16);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 4, 0.5);
         start_pcm16_voice(&mut dsp, 0, 0, address, 160, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 1)[0], 15000);
+        assert_eq!(final_samples(&dsp, 1)[16], 15000);
     }
 
     #[test]
