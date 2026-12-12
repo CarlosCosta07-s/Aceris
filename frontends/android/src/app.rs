@@ -209,14 +209,14 @@ impl FolderPickerState {
     }
 
     /// Synchronous constructor retained for deterministic unit tests.
-#[cfg(test)]
+    #[cfg(test)]
     fn open(root: PathBuf) -> io::Result<Self> {
         let mut picker = Self::open_deferred(root)?;
         picker.refresh()?;
         Ok(picker)
     }
 
-#[cfg(test)]
+    #[cfg(test)]
     fn refresh(&mut self) -> io::Result<()> {
         let scan = scan_folder_picker_directory(&self.root, &self.current, None)?;
         self.apply_scan(scan);
@@ -286,7 +286,7 @@ impl FolderPickerState {
                 .is_some_and(|parent| parent.starts_with(&self.root))
     }
 
-#[cfg(test)]
+    #[cfg(test)]
     fn go_parent(&mut self) -> io::Result<bool> {
         let Some(parent) = self.parent_directory() else {
             return Ok(false);
@@ -303,7 +303,7 @@ impl FolderPickerState {
         }
     }
 
-#[cfg(test)]
+    #[cfg(test)]
     fn enter_selected(&mut self) -> io::Result<bool> {
         let Some(next) = self.selected_directory() else {
             self.notice = Some("NENHUMA SUBPASTA DISPONÍVEL".to_string());

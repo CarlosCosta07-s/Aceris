@@ -320,6 +320,7 @@ impl From<crate::cpu::CpuStateError> for SystemSaveStateError {
     }
 }
 
+#[cfg(test)]
 impl From<crate::loader::ncsd::session::kernel::save_state::KernelStateError>
     for SystemSaveStateError
 {

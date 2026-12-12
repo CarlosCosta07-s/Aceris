@@ -364,6 +364,7 @@ impl SharedMemoryBacking {
 
     /// Encodes the complete sparse backing root. Views must be deduplicated by
     /// backing ID by the outer memory catalog and are never serialized alone.
+    #[cfg(test)]
     pub fn encode_root_save_state(&self) -> Result<Vec<u8>, SharedMemoryStateError> {
         if self.offset != 0 || self.length != self.root_length {
             return Err(SharedMemoryStateError::NotRootView);
@@ -372,6 +373,7 @@ impl SharedMemoryBacking {
     }
 
     /// Creates a new root backing from a previously validated root snapshot.
+    #[cfg(test)]
     pub fn from_root_save_state(encoded: &[u8]) -> Result<Self, SharedMemoryStateError> {
         let (root_length, store, versions) = decode_shared_memory_root(encoded)?;
         Ok(Self {
@@ -385,6 +387,7 @@ impl SharedMemoryBacking {
     }
 
     /// Restores this complete root in place, keeping every existing alias alive.
+    #[cfg(test)]
     pub fn restore_root_save_state(
         &mut self,
         encoded: &[u8],
@@ -638,6 +641,7 @@ impl SharedMemoryBacking {
 }
 
 /// Errors while encoding or restoring a sparse shared-memory backing.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SharedMemoryStateError {
     AllocationFailed,
@@ -668,6 +672,7 @@ pub enum SharedMemoryStateError {
     TrailingData,
 }
 
+#[cfg(test)]
 impl fmt::Display for SharedMemoryStateError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -798,13 +803,19 @@ impl fmt::Display for SharedMemoryStateError {
     }
 }
 
+#[cfg(test)]
 impl std::error::Error for SharedMemoryStateError {}
 
+#[cfg(test)]
 const SHARED_MEMORY_STATE_MAGIC: &[u8; 8] = b"ACSHARED";
+#[cfg(test)]
 const SHARED_MEMORY_STATE_VERSION: u16 = 1;
+#[cfg(test)]
 const SHARED_MEMORY_STATE_HEADER_SIZE: usize = 28;
+#[cfg(test)]
 const MAX_SHARED_MEMORY_ROOT_BYTES: usize = 512 * 1024 * 1024;
 
+#[cfg(test)]
 fn encode_shared_memory_root(
     backing: &SharedMemoryBacking,
 ) -> Result<Vec<u8>, SharedMemoryStateError> {
@@ -889,6 +900,7 @@ fn encode_shared_memory_root(
     Ok(encoded)
 }
 
+#[cfg(test)]
 fn decode_shared_memory_root(
     encoded: &[u8],
 ) -> Result<(usize, SparseSharedMemoryStore, BTreeMap<u32, u64>), SharedMemoryStateError> {
@@ -1206,6 +1218,7 @@ const MAX_SHARED_BACKING_CATALOG_ENTRIES: usize = 4096;
 const MAX_SHARED_MEMORY_CATALOG_BYTES: usize = 512 * 1024 * 1024;
 
 #[cfg(test)]
+#[cfg(test)]
 fn read_state_u16(bytes: &[u8], offset: usize) -> Result<u16, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 2)
@@ -1213,6 +1226,7 @@ fn read_state_u16(bytes: &[u8], offset: usize) -> Result<u16, SharedMemoryStateE
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
+#[cfg(test)]
 fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 4)
@@ -1220,6 +1234,7 @@ fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateE
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
+#[cfg(test)]
 fn read_state_u64(bytes: &[u8], offset: usize) -> Result<u64, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 8)
