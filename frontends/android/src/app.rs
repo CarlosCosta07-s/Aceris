@@ -551,9 +551,113 @@ struct FolderPickerLayout {
     title_band: usize,
     hint_y: usize,
     hint_height: usize,
+    /// Wide surfaces use a two-column console layout: locations on the left,
+    /// the current path and folder list on the right, actions on the title row.
+    landscape: bool,
+    list_x: usize,
+    list_width: usize,
+    /// Location bar (landscape only; stacked layouts reuse `parent`'s row).
+    path_x: usize,
+    path_width: usize,
 }
 
 fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
+    if width as f32 >= height as f32 * 1.25 {
+        if let Some(layout) = folder_picker_landscape_layout(width, height) {
+            return Some(layout);
+        }
+    }
+    folder_picker_stacked_layout(width, height)
+}
+
+fn folder_picker_landscape_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
+    if width < 480 || height < 300 || width > 4096 || height > 4096 {
+        return None;
+    }
+    let (width, height) = (width as usize, height as usize);
+    let scale = (height / 300).clamp(1, 4);
+    let margin = 10 * scale;
+    let panel = FolderPickerRect {
+        x: margin,
+        y: margin,
+        width: width.saturating_sub(margin * 2),
+        height: height.saturating_sub(margin * 2),
+    };
+    let inset = 16 * scale;
+    let control = 44 * scale;
+    let title_band = 52 * scale;
+    let title_y = panel.y + 4 * scale;
+    let content_top = panel.y + title_band + 8 * scale;
+    // Left column: locations as stacked cards, "Up" last.
+    let column_width = (panel.width * 28 / 100).clamp(150 * scale, 260 * scale);
+    let left_x = panel.x + inset;
+    let gap = 6 * scale;
+    let card = |index: usize| FolderPickerRect {
+        x: left_x,
+        y: content_top + index * (control + gap),
+        width: column_width,
+        height: control,
+    };
+    let (shortcut_root, shortcut_downloads, shortcut_primary, parent) =
+        (card(0), card(1), card(2), card(3));
+    // Actions live on the title row, right-aligned.
+    let action_height = 40 * scale;
+    let action_y = panel.y + (title_band + 4 * scale).saturating_sub(action_height) / 2;
+    let cancel_width = 112 * scale;
+    let use_width = 188 * scale;
+    let cancel = FolderPickerRect {
+        x: panel.x + panel.width - inset - cancel_width,
+        y: action_y,
+        width: cancel_width,
+        height: action_height,
+    };
+    let use_current = FolderPickerRect {
+        x: cancel.x - 10 * scale - use_width,
+        y: action_y,
+        width: use_width,
+        height: action_height,
+    };
+    // Right column: location bar, then the folder list down to the hint line.
+    let list_x = left_x + column_width + 14 * scale;
+    let list_width = (panel.x + panel.width).saturating_sub(inset + list_x);
+    let path_y = content_top;
+    let path_height = 36 * scale;
+    let list_top = path_y + path_height + 8 * scale;
+    let hint_height = 16 * scale;
+    let hint_y = panel.y + panel.height - 8 * scale - hint_height;
+    let row_height = 40 * scale;
+    let row_gap = 4 * scale;
+    let visible_rows =
+        ((hint_y.saturating_sub(8 * scale + list_top) + row_gap) / (row_height + row_gap)).max(1);
+    Some(FolderPickerLayout {
+        panel,
+        parent,
+        shortcut_root,
+        shortcut_downloads,
+        shortcut_primary,
+        use_current,
+        cancel,
+        list_top,
+        row_height,
+        row_gap,
+        visible_rows,
+        scale,
+        text_scale: 2 * scale,
+        title_scale: 3 * scale,
+        title_y,
+        title_band,
+        path_y,
+        hint_y,
+        hint_height,
+        landscape: true,
+        list_x,
+        list_width,
+        path_x: list_x,
+        path_width: list_width,
+    })
+}
+
+fn folder_picker_stacked_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
     if width < 220 || height < 150 || width > 4096 || height > 4096 {
         return None;
     }
@@ -649,6 +753,11 @@ fn folder_picker_layout(width: u32, height: u32) -> Option<FolderPickerLayout> {
         title_band,
         hint_y,
         hint_height,
+        landscape: false,
+        list_x: panel.x + 16 * scale,
+        list_width: panel.width.saturating_sub(32 * scale),
+        path_x: panel.x + 18 * scale,
+        path_width: panel.width.saturating_sub(36 * scale),
     })
 }
 
@@ -688,9 +797,9 @@ fn folder_picker_hit_test(
             break;
         }
         let row = FolderPickerRect {
-            x: layout.panel.x + 16 * layout.scale,
+            x: layout.list_x,
             y: layout.list_top + visible * (layout.row_height + layout.row_gap),
-            width: layout.panel.width.saturating_sub(32 * layout.scale),
+            width: layout.list_width,
             height: layout.row_height,
         };
         if row.contains(x, y) {
@@ -1063,7 +1172,11 @@ fn render_folder_picker_overlay(
         &mut canvas,
         title_rect,
         content_x + chip + 10.0,
-        content_width - chip - 10.0,
+        if layout.landscape {
+            logical(layout.use_current.x) - (content_x + chip + 10.0) - 12.0
+        } else {
+            content_width - chip - 10.0
+        },
         if layout.title_scale > 2 * layout.scale {
             22.0
         } else {
@@ -1077,32 +1190,100 @@ fn render_folder_picker_overlay(
 
     // Location row.
     let path = format!("{local_label}  {}", picker.current_path().display());
-    let path_rect = layout.parent;
-    let path_width = if picker.can_go_parent() {
-        logical(layout.parent.x) - content_x - 8.0
-    } else {
-        content_width
-    };
-    folder_picker_text_in(
-        &mut canvas,
-        path_rect,
-        content_x,
-        path_width,
-        14.0,
-        Weight::Regular,
-        brand::TEXT_MUTED,
-        &path,
-        true,
-    );
-    if picker.can_go_parent() {
-        folder_picker_pill(
+    if layout.landscape {
+        // Location bar spanning the list column, with the folder glyph.
+        let (bx, by, bw, bh) = (
+            logical(layout.path_x),
+            logical(layout.path_y),
+            logical(layout.path_width),
+            36.0,
+        );
+        canvas.rect(bx, by, bw, bh, 12.0, palette.card, 0.7);
+        canvas.ring(bx, by, bw, bh, 12.0, 1.0, palette.border, 0.55);
+        console_ui::draw_icon(
+            &mut canvas,
+            console_ui::Icon::Folder,
+            bx + 20.0,
+            by + bh / 2.0,
+            17.0,
+            palette.accent,
+            1.0,
+        );
+        let bar = FolderPickerRect {
+            x: layout.path_x,
+            y: layout.path_y,
+            width: layout.path_width,
+            height: (bh * scale) as usize,
+        };
+        folder_picker_text_in(
+            &mut canvas,
+            bar,
+            bx + 38.0,
+            bw - 52.0,
+            14.0,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            &path,
+            true,
+        );
+        // "Up" is the fourth location card; dimmed at the storage root.
+        let up_alpha = if picker.can_go_parent() { 0.92 } else { 0.4 };
+        let (ux, uy, uw, uh) = (
+            logical(layout.parent.x),
+            logical(layout.parent.y),
+            logical(layout.parent.width),
+            logical(layout.parent.height),
+        );
+        canvas.rect(ux, uy, uw, uh, 14.0, palette.card, up_alpha);
+        canvas.ring(ux, uy, uw, uh, 14.0, 1.0, palette.border, 0.7 * up_alpha);
+        console_ui::draw_icon(
+            &mut canvas,
+            console_ui::Icon::Up,
+            ux + 24.0,
+            uy + uh / 2.0,
+            18.0,
+            brand::TEXT,
+            up_alpha,
+        );
+        folder_picker_text_in(
             &mut canvas,
             layout.parent,
-            palette,
+            ux + 46.0,
+            uw - 56.0,
+            15.0,
+            Weight::Semibold,
+            brand::TEXT,
             parent_label,
             false,
-            0.9,
         );
+    } else {
+        let path_rect = layout.parent;
+        let path_width = if picker.can_go_parent() {
+            logical(layout.parent.x) - content_x - 8.0
+        } else {
+            content_width
+        };
+        folder_picker_text_in(
+            &mut canvas,
+            path_rect,
+            content_x,
+            path_width,
+            14.0,
+            Weight::Regular,
+            brand::TEXT_MUTED,
+            &path,
+            true,
+        );
+        if picker.can_go_parent() {
+            folder_picker_pill(
+                &mut canvas,
+                layout.parent,
+                palette,
+                parent_label,
+                false,
+                0.9,
+            );
+        }
     }
 
     // Shortcut chips with a key badge.
@@ -1165,9 +1346,9 @@ fn render_folder_picker_overlay(
             break;
         };
         let row = FolderPickerRect {
-            x: layout.panel.x + 16 * layout.scale,
+            x: layout.list_x,
             y: layout.list_top + visible * (layout.row_height + layout.row_gap),
-            width: layout.panel.width.saturating_sub(32 * layout.scale),
+            width: layout.list_width,
             height: layout.row_height,
         };
         // Touch has no cursor: only controller/keyboard show the focus ring.
@@ -1246,18 +1427,34 @@ fn render_folder_picker_overlay(
         );
     }
 
+    let total_rows = picker.directories().len();
+    if total_rows > layout.visible_rows {
+        let track_y = logical(layout.list_top);
+        let track_h = logical(
+            layout.visible_rows * layout.row_height
+                + layout.visible_rows.saturating_sub(1) * layout.row_gap,
+        );
+        let thumb_h = (track_h * layout.visible_rows as f32 / total_rows as f32).max(24.0);
+        let max_first = (total_rows - layout.visible_rows) as f32;
+        let thumb_y = track_y
+            + (track_h - thumb_h) * (picker.first_visible() as f32 / max_first).clamp(0.0, 1.0);
+        let track_x = logical(layout.list_x + layout.list_width) - 4.0;
+        canvas.rect(track_x, track_y, 3.0, track_h, 1.5, brand::TEXT, 0.08);
+        canvas.rect(track_x, thumb_y, 3.0, thumb_h, 1.5, brand::TEXT, 0.4);
+    }
+
     if picker.directories().is_empty() {
         let rect = FolderPickerRect {
-            x: panel.x,
+            x: layout.list_x,
             y: layout.list_top,
-            width: panel.width,
+            width: layout.list_width,
             height: layout.row_height,
         };
         folder_picker_text_in(
             &mut canvas,
             rect,
-            content_x,
-            content_width,
+            logical(layout.list_x) + 8.0,
+            logical(layout.list_width) - 16.0,
             15.0,
             Weight::Regular,
             brand::TEXT_MUTED,
@@ -7527,6 +7724,66 @@ mod tests {
         assert_eq!(panic_message(payload.as_ref()), "causa desconhecida");
     }
 
+    fn right_edge(layout: FolderPickerLayout) -> usize {
+        layout.list_x + layout.list_width
+    }
+
+    /// Development aid: `ACERIS_PICKER_SNAPSHOT_DIR=<dir> cargo test -- --ignored picker_snapshots`.
+    #[test]
+    #[ignore]
+    fn picker_snapshots() {
+        let Some(out) = std::env::var_os("ACERIS_PICKER_SNAPSHOT_DIR").map(PathBuf::from) else {
+            return;
+        };
+        fs::create_dir_all(&out).unwrap();
+        let root = unique_temp_dir("picker-snapshot");
+        for name in [
+            "Android",
+            "Download",
+            "DCIM",
+            "Documents",
+            "Music",
+            "Pictures",
+            "Aceris",
+            "Movies",
+            "Podcasts",
+        ] {
+            fs::create_dir_all(root.join("emulated").join("0").join(name)).unwrap();
+        }
+        let mut picker = FolderPickerState::open(root.join("emulated").join("0")).unwrap();
+        picker.selected = 1;
+        for (width, height, touch, name) in [
+            (2400u32, 1080u32, true, "picker_phone_touch.png"),
+            (2400, 1080, false, "picker_phone_pad.png"),
+            (1280, 720, false, "picker_pc.png"),
+        ] {
+            let mut frame = vec![30u8; (width * height * 4) as usize];
+            let ok = render_folder_picker_overlay(
+                &mut frame,
+                width,
+                height,
+                &picker,
+                FolderPickerPurpose::Library,
+                "pt",
+                FolderPickerPalette {
+                    panel: brand::SURFACE_PANEL,
+                    card: brand::SURFACE_CARD,
+                    selected: brand::SURFACE_SELECTED,
+                    button: brand::SURFACE_BUTTON,
+                    border: brand::BORDER,
+                    accent: 0xE8_44_6A,
+                    touch,
+                },
+            );
+            assert!(ok);
+            let png =
+                aceris_core::video::png::encode_rgba8(width as usize, height as usize, &frame)
+                    .unwrap();
+            fs::write(out.join(name), png).unwrap();
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn folder_picker_controls_never_overlap_and_stay_inside_the_panel() {
         // Short landscape phones, tall phones and a tablet.
@@ -7540,6 +7797,46 @@ mod tests {
             let layout = folder_picker_layout(width, height).unwrap();
             let bottom = |rect: FolderPickerRect| rect.y + rect.height;
             let panel_bottom = layout.panel.y + layout.panel.height;
+            if layout.landscape {
+                let right = |rect: FolderPickerRect| rect.x + rect.width;
+                let panel_right = layout.panel.x + layout.panel.width;
+                // Location cards stack in the left column above the hint line.
+                let cards = [
+                    layout.shortcut_root,
+                    layout.shortcut_downloads,
+                    layout.shortcut_primary,
+                    layout.parent,
+                ];
+                for pair in cards.windows(2) {
+                    assert!(bottom(pair[0]) <= pair[1].y, "{width}x{height}");
+                }
+                assert!(bottom(cards[3]) <= layout.hint_y, "{width}x{height}");
+                assert!(right(cards[0]) <= layout.list_x, "{width}x{height}");
+                // Actions sit on the title row without touching each other.
+                assert!(
+                    right(layout.use_current) <= layout.cancel.x,
+                    "{width}x{height}"
+                );
+                assert!(right(layout.cancel) <= panel_right, "{width}x{height}");
+                assert!(
+                    bottom(layout.use_current) <= layout.path_y,
+                    "{width}x{height}"
+                );
+                // The list ends above the hint and stays inside the panel.
+                let rows_bottom = layout.list_top
+                    + layout.visible_rows * layout.row_height
+                    + (layout.visible_rows - 1) * layout.row_gap;
+                assert!(rows_bottom <= layout.hint_y, "{width}x{height}");
+                assert!(
+                    layout.hint_y + layout.hint_height <= panel_bottom,
+                    "{width}x{height}"
+                );
+                assert!(right_edge(layout) <= panel_right, "{width}x{height}");
+                assert!(layout.visible_rows >= 3, "{width}x{height}");
+                // Touch targets stay comfortable.
+                assert!(layout.row_height >= 40 * layout.scale, "{width}x{height}");
+                continue;
+            }
             let rows_bottom = layout.list_top
                 + layout.visible_rows * layout.row_height
                 + (layout.visible_rows - 1) * layout.row_gap;
