@@ -1240,6 +1240,11 @@ fn apply_partial_embedded_buffer_update(
         return;
     }
 
+    // The guest ABI treats the length as a signed 32-bit value. Negative
+    // lengths are malformed and must not become a huge positive request.
+    if requested_length & 0x8000_0000 != 0 {
+        return;
+    }
     let logical_length = source
         .playing
         .as_ref()
@@ -1463,6 +1468,10 @@ fn decode_buffer(
     buffer: &QueuedBuffer,
     physical: &GpuPhysicalMemory,
 ) -> Option<Vec<[i16; 2]>> {
+    // Azahar ignores buffers whose signed guest length is negative.
+    if buffer.length & 0x8000_0000 != 0 {
+        return None;
+    }
     let length = buffer.length.min(MAX_BUFFER_SAMPLES) as usize;
     if length == 0 {
         return None;
@@ -1866,6 +1875,48 @@ mod tests {
         assert!(source.playing.is_none());
         assert_eq!(source.last_buffer_id, 7);
         assert!(source.buffer_finished);
+    }
+
+    #[test]
+    fn partial_buffer_update_ignores_negative_signed_length() {
+        let mut source = Source {
+            enabled: true,
+            current_buffer_id: 7,
+            playing: Some(Playing {
+                id: 7,
+                frames: vec![[1000, 1000]; 16],
+                logical_length: 16,
+                looping: false,
+                position: 4 << 24,
+                interpolation_history: [[0; 2]; 3],
+                history_cursor: 4,
+            }),
+            ..Source::default()
+        };
+
+        apply_partial_embedded_buffer_update(&mut source, u32::MAX, true, 7);
+
+        let playing = source.playing.as_ref().unwrap();
+        assert_eq!(playing.logical_length, 16);
+        assert!(!playing.looping);
+        assert_eq!(playing.position, 4 << 24);
+    }
+
+    #[test]
+    fn decoder_rejects_negative_guest_buffer_length() {
+        let mut source = Source::default();
+        let buffer = QueuedBuffer {
+            physical_address: 0,
+            length: u32::MAX,
+            adpcm_yn: [0; 2],
+            adpcm_dirty: false,
+            looping: false,
+            id: 1,
+            format: Format::Pcm16,
+            stereo: false,
+        };
+
+        assert!(decode_buffer(&mut source, &buffer, &GpuPhysicalMemory::new()).is_none());
     }
 
     #[test]
