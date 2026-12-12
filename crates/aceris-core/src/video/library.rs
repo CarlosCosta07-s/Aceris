@@ -236,7 +236,7 @@ impl HostPresentationMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HostPresentationSettings {
     mode: HostPresentationMode,
     max_frame_latency: u8,
