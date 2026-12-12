@@ -1461,7 +1461,7 @@ fn start_next_buffer(source: &mut Source, physical: &GpuPhysicalMemory) -> bool 
             continue;
         }
         source.current_buffer_id = buffer.id;
-        source.buffer_id_dirty = from_queue;
+        source.buffer_id_dirty |= from_queue;
         source.playing = Some(Playing {
             id: buffer.id,
             logical_length: frames.len(),
@@ -2194,7 +2194,10 @@ mod tests {
     #[test]
     fn queued_buffer_id_dirty_is_published_once_and_embedded_buffer_is_not_dirty() {
         let mut dsp = Dsp::new().unwrap();
-        let (physical, address) = physical_with(&constant_samples(1200));
+        let samples: Vec<u8> = std::iter::repeat_n(1200i16, 512)
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let (physical, address) = physical_with(&samples);
         dsp.sources[0].enabled = true;
         dsp.sources[0].queue.push_back(QueuedBuffer {
             physical_address: address,
