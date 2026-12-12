@@ -11,9 +11,9 @@ use crate::gpu::{
     GspInterruptQueuePushResult, GspInterruptRelayQueue, GspMemoryFill, GspMemoryFillBuffer,
     GspProcessCommandList, GspTextureCopy, MAX_GSP_DMA_BYTES, Pica200, PicaFragmentRenderSession,
     PicaRenderReport, PicaRenderSession, PicaRenderSettings, PicaTextureCacheStats,
-    REG_ATTRIBBUFFERS_LOC,
-    TextureCopyError, TextureCopyRequest, VRAM_BASE, VRAM_SIZE, display_transfer_buffer_sizes,
-    display_transfer_signals_ppf, execute_display_transfer, execute_texture_copy,
+    REG_ATTRIBBUFFERS_LOC, TextureCopyError, TextureCopyRequest, VRAM_BASE, VRAM_SIZE,
+    display_transfer_buffer_sizes, display_transfer_signals_ppf, execute_display_transfer,
+    execute_texture_copy,
 };
 use crate::hid::{
     HID_EVENT_COUNT, HID_SHARED_MEMORY_BLOCK_SIZE, HidSharedMemory, event as hid_event,
