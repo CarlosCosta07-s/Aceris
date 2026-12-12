@@ -102,6 +102,19 @@ O presenter agora tenta usar o pipeline cache de `wgpu` quando o adaptador forne
 
 Este arquivo contém dados de pipeline do host, não bytecode de shaders PICA nem um cache de programas gerados a partir dos comandos do jogo. A documentação do PPSSPP descreve uma cache por jogo que persiste identificadores de shaders, chaves de pipeline e SPIR-V; o Azahar documenta a cache de shaders em disco, JIT de shader e fator de resolução interno. No Aceris, uma cache PICA equivalente só fará sentido quando houver shaders/pipelines guest traduzidos para o backend GPU e uma identidade versionada que inclua estado de shader, versão do tradutor e perfil do driver. A criação de pipeline pode aproveitar resultados anteriores do driver, mas o efeito real precisa ser medido em cada dispositivo.
 
+
+### Cache de tiles de textura PICA200 no caminho de software
+
+A primeira camada de cache de textura PICA200 foi integrada ao `PicaFragmentRenderSession`:
+
+- Decodifica um tile Morton 8×8 para RGBA8 uma única vez e reutiliza os texels entre fragments e draws.
+- Abrange os formatos implementados pelo sampler, incluindo I4/A4 e ETC1/ETC1A4.
+- Mantém no máximo 1024 tiles decodificados (até 256 KiB de pixels RGBA8, sem contar estruturas auxiliares).
+- Cada escrita na memória física compartilhada avança uma revisão runtime; a cache compara identidade/revisão e descarta os tiles após escritas de CPU/DMA, liberação de FCRAM ou restauração de save state.
+- A invalidação da primeira versão é global ao backing: é conservadora e coerente, mas pode descartar tiles por escritas sem relação com a textura.
+
+Isso otimiza decodificação e leituras repetidas do sampler de software; **não transforma o renderer PICA em GPU rendering** e não há ainda ganho de FPS medido. A próxima etapa é instrumentar hits/misses, leituras físicas e tempo de rasterização, executar testes diferenciais de todos os formatos e só então avaliar invalidação por página.
+
 ### Próxima etapa: rasterizador PICA acelerado
 
 A migração do rasterizador não consiste em mover apenas a apresentação final para a GPU. Ela exige traduzir os estados e comandos PICA para pipelines, buffers, texturas e shaders do host. O trabalho deverá preservar o renderer de software como referência e fallback.
@@ -166,7 +179,7 @@ Esta revisão corrige descrições históricas que ficaram atrás do código:
 - Thumb: thumb_block_cache.rs tem 4096 slots e blocos de até 32 operações Thumb atualmente decodificadas. Operações de memória, branches e encodings genéricos continuam no caminho de compatibilidade.
 - IR: IrInstruction / IrOperation já são a representação executada pelos blocos A32; não é apenas uma fase planejada. O IR e o interpretador preciso devem continuar sob testes diferenciais.
 - MMU: existe caminho de execução em lote com tradução (run_fast_translated), preservando a validação de permissões/faults e fallback preciso.
-- GPU: o wgpu apresenta frames LCD já compostos; isso ainda não é renderização PICA200 acelerada por shader host.
+- GPU: o wgpu apresenta frames LCD já compostos; isso ainda não é renderização PICA200 acelerada por shader host. O sampler de software possui agora cache limitado de tiles 8×8 com invalidação por revisão da memória física; ele reduz decodificações repetidas, mas continua no caminho de CPU e ainda precisa de benchmark.
 
 ### Próxima sequência técnica
 

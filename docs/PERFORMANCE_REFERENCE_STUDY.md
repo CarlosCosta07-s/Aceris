@@ -166,12 +166,12 @@ A primeira integração funcional não importa o renderizador PSP nem copia sua 
 
 O padrão continua VSync com latência desejada 2. A seleção consulta os modos anunciados pela superfície; Mailbox e Immediate nunca são enviados ao wgpu quando não aparecem como suportados. O valor de latência é uma dica do backend, não uma promessa de latência exata. A revisão da implementação ainda depende de CI e validação em dispositivos reais.
 
-**Recursos do Aceris que já existem e não devem ser duplicados:** seleção de Vulkan/OpenGL/GLES/software, cache persistente de pipelines de host (Vulkan quando suportado), governor de orçamento de instruções com pistas térmicas/bateria, monitoramento de CPU/apresentação e estrutura de configurações por jogo com limite de quadros, turbo, filtro de textura e escala. Nem todos esses campos já estão conectados a uma tela de configurações do usuário.
+**Recursos do Aceris que já existem e não devem ser duplicados:** seleção de Vulkan/OpenGL/GLES/software, cache persistente de pipelines de host (Vulkan quando suportado), governor de orçamento de instruções com pistas térmicas/bateria, monitoramento de CPU/apresentação e estrutura de configurações por jogo com limite de quadros, turbo, filtro de textura e escala. As opções globais de apresentação já aparecem em Configurações > Desempenho; outros campos de jogo ainda precisam de integração completa com a interface.
 
 **Próximas adaptações compatíveis, em ordem:**
 
-1. Expor modo de apresentação e latência na tela de configurações global e persistir a escolha nos frontends PC/Android.
-2. Criar cache de texturas PICA200 com invalidação explícita por escritas na memória física, DMA e alterações de registradores. Não usar uma política "lazy" que ignore alterações do guest.
+1. Medir cache de texturas PICA200 em cenas repetíveis: taxa de acerto, leituras físicas evitadas, tempo de decodificação e custo de invalidação.
+2. Substituir a invalidação global por revisões por página somente se os benchmarks mostrarem que as escritas não relacionadas estão reduzindo a taxa de acerto. A primeira versão privilegia coerência.
 3. Medir e, se os resultados justificarem, separar submissão/compilação de recursos de apresentação do trabalho do guest sem quebrar a ordem das command lists PICA200/GSP.
 4. Investigar uma IR própria ARM11/Thumb e só depois backends JIT x86-64/AArch64; o JIT do PPSSPP traduz MIPS de PSP e não pode ser transplantado para ARM11.
 
@@ -182,7 +182,7 @@ O padrão continua VSync com latência desejada 2. A seleção consulta os modos
 
 ### Configuração persistente da apresentação
 
-Os dois frontends leem o mesmo arquivo global, localizado em `.aceris/presentation.cfg` dentro da pasta de jogos selecionada. O arquivo é lido ao inicializar o presenter; uma alteração exige reiniciar o Aceris no desktop ou sair e abrir novamente o jogo no Android para recriar o presenter.
+Os dois frontends leem o arquivo global `.aceris/presentation.cfg` no diretório de dados do Aceris. As opções também são editáveis em Configurações > Desempenho. No desktop, a configuração é recarregada antes de cada sessão de jogo; no Android, o presenter é recriado ao sair do launcher e iniciar um jogo, relendo o arquivo. Assim, a alteração passa a valer na próxima sessão, sem reiniciar todo o aplicativo.
 
 Exemplo:
 
@@ -192,4 +192,4 @@ mode=low-latency
 max_frame_latency=1
 ```
 
-Valores aceitos para `mode`: `vsync`, `low-latency` ou `immediate`. A latência máxima aceita é de 1 a 3. Linhas desconhecidas ou valores inválidos preservam os padrões seguros (VSync e 2). As variáveis `ACERIS_PRESENT_MODE` e `ACERIS_MAX_FRAME_LATENCY`, quando definidas, sobrescrevem os respectivos valores do arquivo. A configuração afeta somente a fila/apresentação do host; não altera resolução nem temporização do LCD guest. Ainda não há controles gráficos para editar essas duas opções dentro das interfaces: nesta etapa a configuração é feita pelo arquivo.
+Valores aceitos para `mode`: `vsync`, `low-latency` ou `immediate`. A latência máxima aceita é de 1 a 3. Linhas desconhecidas ou valores inválidos preservam os padrões seguros (VSync e 2). As variáveis `ACERIS_PRESENT_MODE` e `ACERIS_MAX_FRAME_LATENCY`, quando definidas, sobrescrevem os respectivos valores do arquivo. A configuração afeta somente a fila/apresentação do host; não altera resolução nem temporização do LCD guest. Os controles gráficos estão na seção Desempenho e salvam no mesmo arquivo.
