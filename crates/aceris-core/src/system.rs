@@ -883,14 +883,6 @@ impl System {
         Ok(catalog)
     }
 
-    /// Creates the shared-backing ACRPAYLD section for the active machine.
-    #[cfg(test)]
-    pub(crate) fn encode_shared_backings_section(
-        &self,
-    ) -> std::result::Result<SaveStateSection, SharedMemoryStateError> {
-        self.collect_shared_backing_catalog()?.encode_section()
-    }
-
     /// Builds the currently supported ARM11/process-memory portion of an ACRPAYLD payload.
     ///
     /// The insertion order is intentional: shared roots and physical memory are

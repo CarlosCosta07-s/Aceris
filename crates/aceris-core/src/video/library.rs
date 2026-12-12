@@ -13629,18 +13629,6 @@ mod tests {
         directory.display().to_string()
     }
 
-    fn library(count: usize) -> Library {
-        let entries = (0..count)
-            .map(|i| Entry {
-                title: format!("Game {i}"),
-                path: PathBuf::from(format!("g{i}.3ds")),
-            })
-            .collect();
-        let mut library = Library::new(entries, test_settings_directory());
-        library.select_page(LibraryPage::Games);
-        library
-    }
-
     fn tiny_bmp_cover() -> Vec<u8> {
         let mut bytes = vec![0u8; 70];
         bytes[..2].copy_from_slice(b"BM");

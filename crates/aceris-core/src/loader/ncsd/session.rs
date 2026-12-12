@@ -498,18 +498,6 @@ impl Arm11ProcessSession {
         self.address_space.encode_save_state_section(catalog)
     }
 
-    /// Restores process memory into a staged address space after the backing
-    /// catalog and physical GPU memory have been reconstructed.
-    #[cfg(test)]
-    pub(crate) fn restore_process_memory_section(
-        &mut self,
-        section: &SaveStateSection,
-        catalog: &SharedMemoryBackingCatalog,
-    ) -> std::result::Result<(), SharedMemoryStateError> {
-        self.address_space
-            .restore_save_state_section(section, catalog)
-    }
-
     /// Current deterministic process virtual time, in nanoseconds.
     pub fn virtual_time_ns(&self) -> u64 {
         self.scheduler.virtual_time_ns()
@@ -525,20 +513,6 @@ impl Arm11ProcessSession {
         catalog: &SharedMemoryBackingCatalog,
     ) -> std::result::Result<SaveStateSection, kernel::save_state::KernelStateError> {
         self.kernel_objects.encode_save_state_section(catalog)
-    }
-
-    /// Restores the kernel section after its shared-backing catalog has been decoded.
-    ///
-    /// The kernel table is replaced only after the complete section and all its
-    /// cross-references have passed validation.
-    #[cfg(test)]
-    pub(crate) fn restore_kernel_section(
-        &mut self,
-        section: &SaveStateSection,
-        catalog: &SharedMemoryBackingCatalog,
-    ) -> std::result::Result<(), kernel::save_state::KernelStateError> {
-        self.kernel_objects
-            .restore_save_state_section(section, catalog)
     }
 
     /// Returns the current core context when a thread is runnable.

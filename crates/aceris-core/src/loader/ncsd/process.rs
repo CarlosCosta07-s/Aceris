@@ -1311,7 +1311,7 @@ mod shared_memory_state_tests {
     #[test]
     fn shared_backing_snapshot_restores_sparse_bytes_and_view_aliases() {
         let root = SharedMemoryBacking::zeroed(0x8000).unwrap();
-        let mut view = root.view_from_root(0x2000, 0x1000).unwrap();
+        let view = root.view_from_root(0x2000, 0x1000).unwrap();
         root.write_bytes(0x2010, &[1, 2, 3, 4]);
         view.write_bytes(0x11, &[0xAA]);
 
@@ -2901,23 +2901,6 @@ impl Arm11CodeAddressSpace {
                 "could not wrap process memory section",
             )
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn restore_save_state_section(
-        &mut self,
-        section: &crate::save_state::SaveStateSection,
-        catalog: &SharedMemoryBackingCatalog,
-    ) -> Result<(), SharedMemoryStateError> {
-        if section.id() != crate::save_state::section_id::PROCESS_MEMORY
-            || section.version() == 0
-            || section.version() > ADDRESS_SPACE_STATE_VERSION
-        {
-            return Err(SharedMemoryStateError::InvalidAddressSpaceState(
-                "process-memory section ID or version is unsupported",
-            ));
-        }
-        self.restore_memory_state(section.payload(), catalog)
     }
 
     #[cfg(test)]
