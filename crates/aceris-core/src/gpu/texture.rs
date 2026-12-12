@@ -14,6 +14,7 @@
 
 use super::physical_memory::{GpuPhysicalMemory, GpuPhysicalMemoryError};
 use super::pica200::Pica200;
+use std::collections::{HashMap, VecDeque};
 
 /// PICA register selecting enabled texture units and shared texture routing.
 pub const REG_TEXUNIT_CONFIG: u16 = 0x080;
@@ -35,7 +36,7 @@ const UNIT_REGISTERS: [[u16; 5]; PICA_TEXTURE_UNIT_COUNT] = [
 const LOD_REGISTERS: [u16; PICA_TEXTURE_UNIT_COUNT] = [0x084, 0x094, 0x09C];
 
 /// Texture formats implemented by the software sampler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTextureFormat {
     Rgba8,
     Rgb8,
@@ -402,6 +403,144 @@ pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f3
     Some((face, 0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0)))
 }
 
+
+/// Maximum number of decoded 8x8 tiles retained by one fragment render session.
+/// At 256 bytes per decoded tile this bounds the payload to 256 KiB.
+const MAX_CACHED_TEXTURE_TILES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TextureTileCacheKey {
+    address: u32,
+    format: PicaTextureFormat,
+}
+
+/// Bounded cache of decoded PICA texture tiles.
+///
+/// The cache is shared across draws in one fragment render session. Every
+/// physical write advances the backing revision and clears cached tiles on
+/// the next lookup; this deliberately favors correctness over fine-grained
+/// invalidation until per-page revisions are justified by profiling.
+#[derive(Debug, Default)]
+pub(crate) struct PicaTextureCache {
+    memory_revision: Option<(u64, u64)>,
+    tiles: HashMap<TextureTileCacheKey, Box<[[u8; 4]; TILE_PIXELS]>>,
+    insertion_order: VecDeque<TextureTileCacheKey>,
+    hits: u64,
+    misses: u64,
+}
+
+impl PicaTextureCache {
+    fn prepare_for_memory(&mut self, memory: &GpuPhysicalMemory) {
+        let revision = (memory.backing_id(), memory.texture_cache_epoch());
+        if self.memory_revision != Some(revision) {
+            self.tiles.clear();
+            self.insertion_order.clear();
+            self.memory_revision = Some(revision);
+        }
+    }
+
+    fn texel(
+        &mut self,
+        memory: &GpuPhysicalMemory,
+        tile_address: u32,
+        format: PicaTextureFormat,
+        x: usize,
+        y: usize,
+    ) -> Result<[u8; 4], PicaTextureError> {
+        self.prepare_for_memory(memory);
+        let key = TextureTileCacheKey {
+            address: tile_address,
+            format,
+        };
+        if let Some(tile) = self.tiles.get(&key) {
+            self.hits = self.hits.saturating_add(1);
+            return Ok(tile[morton_index(x, y)]);
+        }
+
+        self.misses = self.misses.saturating_add(1);
+        let decoded = decode_texture_tile(memory, tile_address, format)?;
+        if self.tiles.len() >= MAX_CACHED_TEXTURE_TILES {
+            if let Some(oldest) = self.insertion_order.pop_front() {
+                self.tiles.remove(&oldest);
+            }
+        }
+        self.insertion_order.push_back(key);
+        let pixel = decoded[morton_index(x, y)];
+        self.tiles.insert(key, decoded);
+        Ok(pixel)
+    }
+
+    #[cfg(test)]
+    fn stats(&self) -> (u64, u64, usize) {
+        (self.hits, self.misses, self.tiles.len())
+    }
+}
+
+/// Reads one Morton-ordered 8x8 source tile and converts it to RGBA8 once.
+fn decode_texture_tile(
+    memory: &GpuPhysicalMemory,
+    tile_address: u32,
+    format: PicaTextureFormat,
+) -> Result<Box<[[u8; 4]; TILE_PIXELS]>, PicaTextureError> {
+    let tile_bytes = TILE_PIXELS * format.bits_per_texel() / 8;
+    let mut raw = [0u8; 256];
+    memory
+        .read(tile_address, &mut raw[..tile_bytes])
+        .map_err(PicaTextureError::Memory)?;
+    let mut decoded = Box::new([[0u8; 4]; TILE_PIXELS]);
+
+    for y in 0..TILE_EDGE {
+        for x in 0..TILE_EDGE {
+            let texel = morton_index(x, y);
+            decoded[texel] = match format {
+                PicaTextureFormat::Intensity4 | PicaTextureFormat::Alpha4 => {
+                    let byte = raw[texel / 2];
+                    let nibble = if texel.is_multiple_of(2) {
+                        byte & 0xF
+                    } else {
+                        byte >> 4
+                    };
+                    let value = nibble * 17;
+                    if format == PicaTextureFormat::Intensity4 {
+                        [value, value, value, 255]
+                    } else {
+                        [255, 255, 255, value]
+                    }
+                }
+                PicaTextureFormat::Etc1 | PicaTextureFormat::Etc1A4 => {
+                    let block = (y / 4) * 2 + x / 4;
+                    let block_bytes = tile_bytes / 4;
+                    let block_start = block * block_bytes;
+                    let (alpha_start, color_start) =
+                        if format == PicaTextureFormat::Etc1A4 {
+                            (Some(block_start), block_start + 8)
+                        } else {
+                            (None, block_start)
+                        };
+                    let pixel = (x & 3) * 4 + (y & 3);
+                    let color_word = u64::from_le_bytes(
+                        raw[color_start..color_start + 8].try_into().unwrap(),
+                    );
+                    let [red, green, blue] = etc1_texel(color_word, pixel);
+                    let alpha = alpha_start.map_or(255, |start| {
+                        let word = u64::from_le_bytes(
+                            raw[start..start + 8].try_into().unwrap(),
+                        );
+                        (((word >> (pixel * 4)) & 0xF) as u8) * 17
+                    });
+                    [red, green, blue, alpha]
+                }
+                _ => {
+                    let bytes_per_texel = format.bytes_per_texel();
+                    let start = texel * bytes_per_texel;
+                    format.decode_texel(&raw[start..start + bytes_per_texel])
+                }
+            };
+        }
+    }
+    Ok(decoded)
+}
+
 /// Decoded PICA200 texture-unit state for a 2D texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PicaTextureUnit {
@@ -537,6 +676,18 @@ impl PicaTextureUnit {
         direction: [f32; 3],
         lod: f32,
     ) -> Result<[f32; 4], PicaTextureError> {
+        let mut cache = PicaTextureCache::default();
+        self.sample_cube_with_cache(memory, faces, direction, lod, &mut cache)
+    }
+
+    pub(crate) fn sample_cube_with_cache(
+        &self,
+        memory: &GpuPhysicalMemory,
+        faces: &[u32; 6],
+        direction: [f32; 3],
+        lod: f32,
+        cache: &mut PicaTextureCache,
+    ) -> Result<[f32; 4], PicaTextureError> {
         let [x, y, z] = direction;
         let Some((face, s, t)) = cube_face_coordinates(x, y, z) else {
             return Err(PicaTextureError::InvalidCoordinates { s: x, t: y });
@@ -552,6 +703,7 @@ impl PicaTextureUnit {
             t.clamp(0.0, 1.0),
             lod,
             face_unit.highest_cube_level(),
+            cache,
         )
     }
 
@@ -566,13 +718,25 @@ impl PicaTextureUnit {
         t: f32,
         minifying: bool,
     ) -> Result<[f32; 4], PicaTextureError> {
+        let mut cache = PicaTextureCache::default();
+        self.sample_with_cache(memory, s, t, minifying, &mut cache)
+    }
+
+    pub(crate) fn sample_with_cache(
+        &self,
+        memory: &GpuPhysicalMemory,
+        s: f32,
+        t: f32,
+        minifying: bool,
+        cache: &mut PicaTextureCache,
+    ) -> Result<[f32; 4], PicaTextureError> {
         self.check_sample_input(s, t)?;
         let filter = if minifying {
             self.minification_filter
         } else {
             self.magnification_filter
         };
-        self.sample_level(memory, 0, filter, s, t)
+        self.sample_level(memory, cache, 0, filter, s, t)
     }
 
     /// Samples with an explicit level of detail (log2 of texels per pixel).
@@ -590,7 +754,19 @@ impl PicaTextureUnit {
         t: f32,
         lod: f32,
     ) -> Result<[f32; 4], PicaTextureError> {
-        self.sample_lod_with_limit(memory, s, t, lod, self.highest_level())
+        let mut cache = PicaTextureCache::default();
+        self.sample_lod_with_cache(memory, s, t, lod, &mut cache)
+    }
+
+    pub(crate) fn sample_lod_with_cache(
+        &self,
+        memory: &GpuPhysicalMemory,
+        s: f32,
+        t: f32,
+        lod: f32,
+        cache: &mut PicaTextureCache,
+    ) -> Result<[f32; 4], PicaTextureError> {
+        self.sample_lod_with_limit(memory, s, t, lod, self.highest_level(), cache)
     }
 
     fn sample_lod_with_limit(
@@ -600,6 +776,7 @@ impl PicaTextureUnit {
         t: f32,
         lod: f32,
         highest_valid_level: u8,
+        cache: &mut PicaTextureCache,
     ) -> Result<[f32; 4], PicaTextureError> {
         self.check_sample_input(s, t)?;
         if !lod.is_finite() {
@@ -607,7 +784,7 @@ impl PicaTextureUnit {
         }
         let lod = lod + f32::from(self.lod_bias_fixed) / 256.0;
         if lod <= 0.0 {
-            return self.sample_level(memory, 0, self.magnification_filter, s, t);
+            return self.sample_level(memory, cache, 0, self.magnification_filter, s, t);
         }
         let top = f32::from(highest_valid_level.min(self.max_level));
         let bottom = f32::from(self.min_level).min(top);
@@ -616,17 +793,17 @@ impl PicaTextureUnit {
         if self.mipmap_filter_linear {
             let lower = lod.floor();
             let upper = lod.ceil();
-            let first = self.sample_level(memory, lower as usize, filter, s, t)?;
+            let first = self.sample_level(memory, cache, lower as usize, filter, s, t)?;
             if lower == upper {
                 return Ok(first);
             }
-            let second = self.sample_level(memory, upper as usize, filter, s, t)?;
+            let second = self.sample_level(memory, cache, upper as usize, filter, s, t)?;
             let amount = lod - lower;
             Ok(std::array::from_fn(|channel| {
                 first[channel] + (second[channel] - first[channel]) * amount
             }))
         } else {
-            self.sample_level(memory, lod.round() as usize, filter, s, t)
+            self.sample_level(memory, cache, lod.round() as usize, filter, s, t)
         }
     }
 
@@ -670,6 +847,7 @@ impl PicaTextureUnit {
     fn sample_level(
         &self,
         memory: &GpuPhysicalMemory,
+        cache: &mut PicaTextureCache,
         level: usize,
         filter: PicaTextureFilter,
         s: f32,
@@ -677,8 +855,8 @@ impl PicaTextureUnit {
     ) -> Result<[f32; 4], PicaTextureError> {
         let geometry = self.level_geometry(level)?;
         let rgba = match filter {
-            PicaTextureFilter::Nearest => self.sample_nearest(memory, geometry, s, t)?,
-            PicaTextureFilter::Linear => self.sample_linear(memory, geometry, s, t)?,
+            PicaTextureFilter::Nearest => self.sample_nearest(memory, cache, geometry, s, t)?,
+            PicaTextureFilter::Linear => self.sample_linear(memory, cache, geometry, s, t)?,
         };
         Ok(rgba.map(|channel| f32::from(channel) / 255.0))
     }
@@ -715,6 +893,7 @@ impl PicaTextureUnit {
     fn sample_nearest(
         &self,
         memory: &GpuPhysicalMemory,
+        cache: &mut PicaTextureCache,
         level: LevelGeometry,
         s: f32,
         t: f32,
@@ -747,12 +926,13 @@ impl PicaTextureUnit {
         // Texture rows are stored bottom to top: t = 0 selects the last row
         // of the stored data.
         y = level.height as i64 - 1 - y;
-        self.read_wrapped_texel(memory, level, x, y)
+        self.read_wrapped_texel(memory, cache, level, x, y)
     }
 
     fn sample_linear(
         &self,
         memory: &GpuPhysicalMemory,
+        cache: &mut PicaTextureCache,
         level: LevelGeometry,
         s: f32,
         t: f32,
@@ -780,10 +960,10 @@ impl PicaTextureUnit {
         let amount_x = (x - x_floor) as f32;
         let amount_y = (y - y_floor) as f32;
 
-        let c00 = self.read_wrapped_texel(memory, level, x0, y0)?;
-        let c10 = self.read_wrapped_texel(memory, level, x1, y0)?;
-        let c01 = self.read_wrapped_texel(memory, level, x0, y1)?;
-        let c11 = self.read_wrapped_texel(memory, level, x1, y1)?;
+        let c00 = self.read_wrapped_texel(memory, cache, level, x0, y0)?;
+        let c10 = self.read_wrapped_texel(memory, cache, level, x1, y0)?;
+        let c01 = self.read_wrapped_texel(memory, cache, level, x0, y1)?;
+        let c11 = self.read_wrapped_texel(memory, cache, level, x1, y1)?;
 
         let mut result = [0; 4];
         for channel in 0..4 {
@@ -799,6 +979,7 @@ impl PicaTextureUnit {
     fn read_wrapped_texel(
         &self,
         memory: &GpuPhysicalMemory,
+        cache: &mut PicaTextureCache,
         level: LevelGeometry,
         x: i64,
         y: i64,
@@ -824,58 +1005,8 @@ impl PicaTextureUnit {
             .and_then(|offset| u64::from(level.address).checked_add(offset as u64))
             .filter(|&value| value <= u64::from(u32::MAX))
             .ok_or(PicaTextureError::AddressOverflow)? as u32;
-        let read = |offset: usize, bytes: &mut [u8]| {
-            let address = tile_address
-                .checked_add(offset as u32)
-                .ok_or(PicaTextureError::AddressOverflow)?;
-            memory
-                .read(address, bytes)
-                .map_err(PicaTextureError::Memory)
-        };
-
-        match format {
-            PicaTextureFormat::Intensity4 | PicaTextureFormat::Alpha4 => {
-                let texel = morton_index(in_tile_x, in_tile_y);
-                let mut byte = [0u8; 1];
-                read(texel / 2, &mut byte)?;
-                let nibble = if texel.is_multiple_of(2) {
-                    byte[0] & 0xF
-                } else {
-                    byte[0] >> 4
-                };
-                let value = nibble * 17;
-                Ok(if format == PicaTextureFormat::Intensity4 {
-                    [value, value, value, 255]
-                } else {
-                    [255, 255, 255, value]
-                })
-            }
-            PicaTextureFormat::Etc1 | PicaTextureFormat::Etc1A4 => {
-                let block = (in_tile_y / 4) * 2 + in_tile_x / 4;
-                let block_bytes = tile_bytes / 4;
-                let mut raw = [0u8; 16];
-                read(block * block_bytes, &mut raw[..block_bytes])?;
-                let (alpha, color) = if format == PicaTextureFormat::Etc1A4 {
-                    (Some(&raw[0..8]), &raw[8..16])
-                } else {
-                    (None, &raw[0..8])
-                };
-                let pixel = (in_tile_x & 3) * 4 + (in_tile_y & 3);
-                let [r, g, b] = etc1_texel(u64::from_le_bytes(color.try_into().unwrap()), pixel);
-                let a = alpha.map_or(255, |bytes| {
-                    let word = u64::from_le_bytes(bytes.try_into().unwrap());
-                    (((word >> (pixel * 4)) & 0xF) as u8) * 17
-                });
-                Ok([r, g, b, a])
-            }
-            _ => {
-                let texel_bytes = format.bytes_per_texel();
-                let texel = morton_index(in_tile_x, in_tile_y);
-                let mut bytes = [0u8; 4];
-                read(texel * texel_bytes, &mut bytes[..texel_bytes])?;
-                Ok(format.decode_texel(&bytes[..texel_bytes]))
-            }
-        }
+        let _ = tile_bytes;
+        cache.texel(memory, tile_address, format, in_tile_x, in_tile_y)
     }
 }
 
@@ -1921,4 +2052,39 @@ mod tests {
             0.0
         );
     }
+    #[test]
+    fn decoded_texture_tiles_are_reused_and_invalidated_by_shared_memory_writes() {
+        let mut memory = GpuPhysicalMemory::new();
+        let mut tile = vec![0u8; TILE_PIXELS * 4];
+        for y in 0..8 {
+            for x in 0..8 {
+                let offset = morton_index(x, y) * 4;
+                tile[offset..offset + 4].copy_from_slice(&[255, 0, 0, 20]);
+            }
+        }
+        memory.write(VRAM_BASE, &tile).unwrap();
+
+        let unit = sample_unit(PicaTextureFormat::Rgba8);
+        let mut cache = PicaTextureCache::default();
+        let first = unit
+            .sample_with_cache(&memory, 0.1, 0.1, false, &mut cache)
+            .unwrap();
+        let second = unit
+            .sample_with_cache(&memory, 0.2, 0.2, false, &mut cache)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(cache.stats(), (1, 1, 1));
+
+        let texel = morton_index(0, 7);
+        memory
+            .write(VRAM_BASE + (texel * 4) as u32, &[255, 0, 0, 200])
+            .unwrap();
+        let updated = unit
+            .sample_with_cache(&memory, 0.1, 0.1, false, &mut cache)
+            .unwrap();
+        assert_ne!(updated, first);
+        assert_eq!(updated[0], 200.0 / 255.0);
+        assert_eq!(cache.stats(), (1, 2, 1));
+    }
+
 }

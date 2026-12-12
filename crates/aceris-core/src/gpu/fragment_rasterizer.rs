@@ -11,6 +11,7 @@
 //! Multisample coverage, exact hardware fixed-point/rounding behavior and
 //! independent validation against a physical PICA200 remain outstanding.
 
+use super::texture::PicaTextureCache;
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, PicaColorBufferFormat, PicaCullMode,
     PicaDepthBufferConfig, PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthMap,
@@ -382,6 +383,18 @@ impl PicaFragmentRasterizer {
         memory: &GpuPhysicalMemory,
         state: PicaFragmentRasterState,
     ) -> Result<PicaFragmentRasterReport, PicaFragmentRasterError> {
+        let mut texture_cache = PicaTextureCache::default();
+        self.draw_with_texture_cache(draw, pipeline, memory, state, &mut texture_cache)
+    }
+
+    pub(crate) fn draw_with_texture_cache(
+        &mut self,
+        draw: &PicaFragmentDraw,
+        pipeline: &PicaFragmentPipeline,
+        memory: &GpuPhysicalMemory,
+        state: PicaFragmentRasterState,
+        texture_cache: &mut PicaTextureCache,
+    ) -> Result<PicaFragmentRasterReport, PicaFragmentRasterError> {
         validate_state(state)?;
         let mut report = PicaFragmentRasterReport::default();
 
@@ -457,6 +470,7 @@ impl PicaFragmentRasterizer {
                     [screen[0], screen[1], screen[2]],
                     pipeline,
                     memory,
+                    texture_cache,
                     state,
                     &mut report,
                 )?;
@@ -479,6 +493,28 @@ impl PicaFragmentRasterizer {
         memory: &GpuPhysicalMemory,
         state: PicaFragmentRasterState,
     ) -> Result<PicaFragmentRasterReport, PicaFragmentRasterError> {
+        let mut texture_cache = PicaTextureCache::default();
+        self.draw_shaded_with_texture_cache(
+            shaded,
+            output_map,
+            defaults,
+            pipeline,
+            memory,
+            state,
+            &mut texture_cache,
+        )
+    }
+
+    pub(crate) fn draw_shaded_with_texture_cache(
+        &mut self,
+        shaded: &PicaShadedDraw,
+        output_map: &PicaVertexOutputMap,
+        defaults: PicaFragmentVertexDefaults,
+        pipeline: &PicaFragmentPipeline,
+        memory: &GpuPhysicalMemory,
+        state: PicaFragmentRasterState,
+        texture_cache: &mut PicaTextureCache,
+    ) -> Result<PicaFragmentRasterReport, PicaFragmentRasterError> {
         let draw = PicaFragmentDraw::from_shaded_draw(
             shaded,
             output_map,
@@ -486,7 +522,8 @@ impl PicaFragmentRasterizer {
             defaults.texture_coordinates,
         )
         .map_err(PicaFragmentRasterError::Draw)?;
-        let mut report = self.draw(&draw, pipeline, memory, state)?;
+        let mut report =
+            self.draw_with_texture_cache(&draw, pipeline, memory, state, texture_cache)?;
         report.executed_instructions = shaded.executed_instructions;
         Ok(report)
     }
@@ -518,6 +555,7 @@ impl PicaFragmentRasterizer {
         mut vertices: [ScreenVertex; 3],
         pipeline: &PicaFragmentPipeline,
         memory: &GpuPhysicalMemory,
+        texture_cache: &mut PicaTextureCache,
         state: PicaFragmentRasterState,
         report: &mut PicaFragmentRasterReport,
     ) -> Result<(), PicaFragmentRasterError> {
@@ -670,15 +708,16 @@ impl PicaFragmentRasterizer {
                     ]
                     .map(|weight| weight as f32)
                 };
-                let shade_fragment = || {
+                let mut shade_fragment = || {
                     pipeline
-                        .shade_triangle_sample_with_derivatives(
+                        .shade_triangle_sample_with_derivatives_and_cache(
                             memory,
                             varyings,
                             weights.map(|weight| weight as f32),
                             step_weights(1.0, 0.0),
                             step_weights(0.0, 1.0),
                             state.minifying,
+                            texture_cache,
                         )
                         .map(|color| pipeline.apply_fog(color, fog_depth))
                         .map_err(PicaFragmentRasterError::Fragment)

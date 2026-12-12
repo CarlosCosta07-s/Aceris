@@ -195,6 +195,9 @@ struct GpuPhysicalMemoryInner {
     /// Write generation per exclusive-reservation granule, bumped by every
     /// physical write so CPU exclusive monitors observe DMA/GPU/LCD stores.
     exclusive_versions: BTreeMap<u32, u64>,
+    /// Shared physical-memory revision used to invalidate decoded PICA texture tiles.
+    /// This is runtime-only and deliberately is not part of save-state encoding.
+    texture_cache_epoch: u64,
 }
 
 impl Default for GpuPhysicalMemoryInner {
@@ -204,6 +207,7 @@ impl Default for GpuPhysicalMemoryInner {
             pages: BTreeMap::new(),
             linear_allocations: BTreeMap::new(),
             exclusive_versions: BTreeMap::new(),
+            texture_cache_epoch: 0,
         }
     }
 }
@@ -224,6 +228,17 @@ impl GpuPhysicalMemory {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .backing_id
+    }
+
+    /// Runtime revision shared by all aliases of this physical backing.
+    ///
+    /// Any byte write, linear-allocation release or save-state restore advances
+    /// it, so decoded texture data can never survive a potentially stale write.
+    pub(crate) fn texture_cache_epoch(&self) -> u64 {
+        self.inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .texture_cache_epoch
     }
 
     /// Number of 4 KiB backing pages currently materialized.
@@ -384,6 +399,7 @@ impl GpuPhysicalMemory {
             granule = granule.saturating_add(granule_size);
         }
         inner.linear_allocations.remove(&address);
+        inner.texture_cache_epoch = inner.texture_cache_epoch.wrapping_add(1);
         Ok(())
     }
 
@@ -469,6 +485,7 @@ impl GpuPhysicalMemory {
                 }
                 current += u64::from(granule);
             }
+            inner.texture_cache_epoch = inner.texture_cache_epoch.wrapping_add(1);
         }
         Ok(())
     }
@@ -584,6 +601,8 @@ impl GpuPhysicalMemory {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Retain this identity because address-space and DMA cache tags may hold it.
         restored.backing_id = inner.backing_id;
+        // Any cache built from the pre-restore bytes must be discarded.
+        restored.texture_cache_epoch = inner.texture_cache_epoch.wrapping_add(1);
         *inner = restored;
         Ok(())
     }
@@ -857,6 +876,7 @@ fn decode_snapshot(
         pages,
         linear_allocations,
         exclusive_versions,
+        texture_cache_epoch: 0,
     })
 }
 
@@ -1110,4 +1130,26 @@ mod tests {
         assert!(memory.write(address, &[1, 2, 3, 4]).is_err());
         assert_eq!(memory.allocated_page_count(), 0);
     }
+    #[test]
+    fn texture_cache_epoch_advances_on_writes_frees_and_save_state_restore() {
+        let mut memory = GpuPhysicalMemory::new();
+        let initial = memory.texture_cache_epoch();
+        memory.write(VRAM_BASE, &[0x12, 0x34]).unwrap();
+        assert_eq!(memory.texture_cache_epoch(), initial.wrapping_add(1));
+
+        let allocation = memory.allocate_linear_fcram(0x1000).unwrap();
+        memory.write(allocation, &[0x56]).unwrap();
+        let before_free = memory.texture_cache_epoch();
+        memory.free_linear_fcram(allocation, 0x1000).unwrap();
+        assert_eq!(memory.texture_cache_epoch(), before_free.wrapping_add(1));
+
+        let snapshot = memory.encode_save_state().unwrap();
+        let before_restore = memory.texture_cache_epoch();
+        memory.restore_save_state(&snapshot).unwrap();
+        assert_eq!(
+            memory.texture_cache_epoch(),
+            before_restore.wrapping_add(1)
+        );
+    }
+
 }

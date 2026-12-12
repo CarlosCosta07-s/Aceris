@@ -8,6 +8,7 @@
 //! the intended fragment-stage order.
 
 use super::lighting::{PicaLightingError, PicaLightingInput, PicaLightingState};
+use super::texture::PicaTextureCache;
 use super::{
     FOG_LUT_ENTRY_COUNT, GpuPhysicalMemory, Pica200, PicaFragmentInputs, PicaFragmentOutputError,
     PicaFragmentOutputState, PicaOutputMapError, PicaProceduralTextureError,
@@ -479,6 +480,16 @@ impl PicaFragmentPipeline {
         memory: &GpuPhysicalMemory,
         varyings: &PicaFragmentVaryings,
     ) -> Result<[f32; 4], PicaFragmentPipelineError> {
+        let mut texture_cache = PicaTextureCache::default();
+        self.shade_fragment_with_texture_cache(memory, varyings, &mut texture_cache)
+    }
+
+    pub(crate) fn shade_fragment_with_texture_cache(
+        &self,
+        memory: &GpuPhysicalMemory,
+        varyings: &PicaFragmentVaryings,
+        texture_cache: &mut PicaTextureCache,
+    ) -> Result<[f32; 4], PicaFragmentPipelineError> {
         validate_color("primary color", varyings.primary_color)?;
         validate_color("fragment primary color", varyings.fragment_primary_color)?;
         validate_color(
@@ -523,7 +534,7 @@ impl PicaFragmentPipeline {
                         .ok_or(PicaFragmentPipelineError::MissingCubeFaceAddresses)?;
                     let direction = [s, t, varyings.texcoord0_w];
                     let texel = nearest
-                        .sample_cube(memory, faces, direction, 0.0)
+                        .sample_cube_with_cache(memory, faces, direction, 0.0, texture_cache)
                         .map_err(PicaFragmentPipelineError::Texture)?;
                     let depth = direction[0]
                         .abs()
@@ -537,7 +548,7 @@ impl PicaFragmentPipeline {
                             .ok_or(PicaFragmentPipelineError::InvalidTexture0W)?;
                     }
                     let texel = nearest
-                        .sample_lod(memory, s, t, 0.0)
+                        .sample_lod_with_cache(memory, s, t, 0.0, texture_cache)
                         .map_err(PicaFragmentPipelineError::Texture)?;
                     (texel, varyings.texcoord0_w.abs().min(1.0))
                 };
@@ -550,15 +561,22 @@ impl PicaFragmentPipeline {
                 continue;
             }
             inputs.textures[index] = match (index, self.cube_faces) {
-                (0, Some(faces)) => unit.sample_cube(
+                (0, Some(faces)) => unit.sample_cube_with_cache(
                     memory,
                     &faces,
                     [s, t, varyings.texcoord0_w],
                     varyings.texture_lod[0].unwrap_or(0.0),
+                    texture_cache,
                 ),
                 _ => match varyings.texture_lod[index] {
-                    Some(lod) => unit.sample_lod(memory, s, t, lod),
-                    None => unit.sample(memory, s, t, varyings.minifying[index]),
+                    Some(lod) => unit.sample_lod_with_cache(memory, s, t, lod, texture_cache),
+                    None => unit.sample_with_cache(
+                        memory,
+                        s,
+                        t,
+                        varyings.minifying[index],
+                        texture_cache,
+                    ),
                 },
             }
             .map_err(PicaFragmentPipelineError::Texture)?;
@@ -629,6 +647,28 @@ impl PicaFragmentPipeline {
         barycentric_dy: [f32; 3],
         minifying: [bool; 3],
     ) -> Result<[f32; 4], PicaFragmentSampleError> {
+        let mut texture_cache = PicaTextureCache::default();
+        self.shade_triangle_sample_with_derivatives_and_cache(
+            memory,
+            vertices,
+            barycentric,
+            barycentric_dx,
+            barycentric_dy,
+            minifying,
+            &mut texture_cache,
+        )
+    }
+
+    pub(crate) fn shade_triangle_sample_with_derivatives_and_cache(
+        &self,
+        memory: &GpuPhysicalMemory,
+        vertices: [PicaFragmentVertex; 3],
+        barycentric: [f32; 3],
+        barycentric_dx: [f32; 3],
+        barycentric_dy: [f32; 3],
+        minifying: [bool; 3],
+        texture_cache: &mut PicaTextureCache,
+    ) -> Result<[f32; 4], PicaFragmentSampleError> {
         let mut varyings = interpolate_triangle_varyings(vertices, barycentric, minifying)?;
         let neighbours = (
             interpolate_triangle_varyings(vertices, barycentric_dx, minifying),
@@ -676,7 +716,7 @@ impl PicaFragmentPipeline {
                 );
             }
         }
-        self.shade_fragment(memory, &varyings)
+        self.shade_fragment_with_texture_cache(memory, &varyings, texture_cache)
             .map_err(PicaFragmentSampleError::Pipeline)
     }
 

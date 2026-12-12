@@ -6,6 +6,7 @@
 //! clipping, perspective-correct varyings, texture fetch, TEV, alpha/depth
 //! tests, blending and the existing tiled render-target codec.
 
+use super::texture::PicaTextureCache;
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaCommandListReport,
     PicaCommandListRunError, PicaDepthBufferConfig, PicaDepthBufferError, PicaDepthBufferFormat,
@@ -59,6 +60,8 @@ impl std::error::Error for PicaFragmentRenderSessionError {}
 #[derive(Debug)]
 pub struct PicaFragmentRenderSession {
     settings: PicaRenderSettings,
+    /// Decoded texture tiles reused across draws until shared physical memory changes.
+    texture_cache: PicaTextureCache,
     active: Option<(
         PicaRenderTargetConfig,
         Option<PicaDepthBufferConfig>,
@@ -83,6 +86,7 @@ impl PicaFragmentRenderSession {
     pub fn new(settings: PicaRenderSettings) -> Self {
         Self {
             settings,
+            texture_cache: PicaTextureCache::default(),
             active: None,
             dirty: false,
             reload_on_next_draw: true,
@@ -249,13 +253,14 @@ impl PicaFragmentRenderSession {
         // A partial draw that later fails is still committed on flush.
         self.dirty = true;
         let fragment_report = rasterizer
-            .draw_shaded(
+            .draw_shaded_with_texture_cache(
                 &shaded,
                 &output_map,
                 defaults,
                 &fragment_pipeline,
                 memory,
                 raster_state,
+                &mut self.texture_cache,
             )
             .map_err(PicaFragmentRenderSessionError::Rasterizer)?;
 
