@@ -2104,8 +2104,8 @@ mod tests {
         source.sync_count = 7;
         source.playing = Some(Playing {
             id: 12,
-            frames: vec![[1000, 1000]; 256],
-            logical_length: 256,
+            frames: vec![[1000, 1000]; 512],
+            logical_length: 512,
             looping: true,
             position: (123u64 << 24) | 0x0080_0000,
             interpolation_history: [[0; 2]; 3],
