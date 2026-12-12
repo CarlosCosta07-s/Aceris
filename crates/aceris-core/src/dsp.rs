@@ -1622,7 +1622,13 @@ mod tests {
             gain: [[1.0; 4]; 3],
             playing: Some(Playing {
                 id: 1,
-                frames: vec![[1000, 1000], [2000, 2000], [3000, 3000]; 1],
+                frames: (0..200)
+                    .map(|index| match index {
+                        0 => [1000, 1000],
+                        1 => [2000, 2000],
+                        _ => [3000, 3000],
+                    })
+                    .collect(),
                 looping: true,
                 position: 0.0,
                 history_cursor: 0,
