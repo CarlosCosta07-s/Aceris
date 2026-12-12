@@ -127,7 +127,9 @@ const MEMOP_PROTECT: u32 = 6;
 const MEMOP_LINEAR: u32 = 0x0001_0000;
 const OLD_LINEAR_VIRTUAL_TO_PHYSICAL_OFFSET: u32 = 0x0C00_0000;
 const MEMPERM_NONE: u32 = 0;
+#[cfg(test)]
 const MEMPERM_READ_ONLY: u32 = 1;
+#[cfg(test)]
 const MEMPERM_WRITE_ONLY: u32 = 2;
 const MEMPERM_READ_WRITE: u32 = 3;
 

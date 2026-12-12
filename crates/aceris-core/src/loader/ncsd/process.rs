@@ -1213,7 +1213,6 @@ fn read_state_u16(bytes: &[u8], offset: usize) -> Result<u16, SharedMemoryStateE
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
-#[cfg(test)]
 fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 4)
@@ -1221,7 +1220,6 @@ fn read_state_u32(bytes: &[u8], offset: usize) -> Result<u32, SharedMemoryStateE
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
-#[cfg(test)]
 fn read_state_u64(bytes: &[u8], offset: usize) -> Result<u64, SharedMemoryStateError> {
     let value = bytes
         .get(offset..offset + 8)
