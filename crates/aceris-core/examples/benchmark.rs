@@ -15,8 +15,8 @@ use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
     cpu::{Arm11Core, FastRunExit, StepEvent, ThumbBlockCacheStats},
     gpu::{
-        DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, PicaTextureCache,
-        PicaTextureFilter, PicaTextureFormat, PicaTextureUnit, PicaTextureWrap, REG_DEPTHMAP_ENABLE,
+        DepthFunction, FCRAM_BASE, GpuPhysicalMemory, Pica200, PicaTextureCache, PicaTextureFilter,
+        PicaTextureFormat, PicaTextureUnit, PicaTextureWrap, REG_DEPTHMAP_ENABLE,
         REG_SCISSORTEST_MODE, REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, RasterVertex,
         SoftwareRasterizer, VRAM_BASE,
     },
@@ -786,7 +786,6 @@ fn profile_gpu(iterations: usize) -> Result<(), String> {
     Ok(())
 }
 
-
 fn profile_pica_texture_cache(samples: usize) -> Result<(), String> {
     const TILE_BYTES: usize = 8 * 8 * 4;
     let mut memory = GpuPhysicalMemory::new();
@@ -855,14 +854,18 @@ fn profile_pica_texture_cache(samples: usize) -> Result<(), String> {
     let persistent_elapsed = started.elapsed();
     let stats = cache.stats();
 
-    print_operation_rate("PICA texture sample (per-call cache)", samples as u64, per_call_elapsed);
+    print_operation_rate(
+        "PICA texture sample (per-call cache)",
+        samples as u64,
+        per_call_elapsed,
+    );
     print_operation_rate(
         "PICA texture sample (persistent cache)",
         samples as u64,
         persistent_elapsed,
     );
-    let ratio = per_call_elapsed.as_secs_f64()
-        / persistent_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
+    let ratio =
+        per_call_elapsed.as_secs_f64() / persistent_elapsed.as_secs_f64().max(f64::MIN_POSITIVE);
     let per_call_source_bytes = (samples as u64).saturating_mul(TILE_BYTES as u64);
     let avoided_source_bytes = per_call_source_bytes.saturating_sub(stats.physical_bytes_read);
     println!("PICA tile-cache throughput ratio: {ratio:.2}x");
