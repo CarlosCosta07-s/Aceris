@@ -84,14 +84,15 @@ jobs:
             base_sha="$PUSH_BASE_SHA"
           fi
 
+          head_sha="$(git rev-parse HEAD)"
           if [[ -n "$base_sha" && ! "$base_sha" =~ ^0+$ ]]; then
             git fetch --no-tags --depth=1 origin "$base_sha"
-            git diff --name-only -z "$base_sha" "$GITHUB_SHA" -- '*.rs' |
+            git diff --name-only -z "$base_sha" "$head_sha" -- '*.rs' |
               while IFS= read -r -d '' source; do
                 rustfmt --edition 2024 --check "$source"
               done
           else
-            git diff-tree --no-commit-id --name-only -r -z "$GITHUB_SHA" -- '*.rs' |
+            git diff-tree --no-commit-id --name-only -r -z "$head_sha" -- '*.rs' |
               while IFS= read -r -d '' source; do
                 rustfmt --edition 2024 --check "$source"
               done
