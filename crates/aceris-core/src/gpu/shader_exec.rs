@@ -503,8 +503,8 @@ impl PicaVertexShaderProgram {
             // contents at that address. Real PICA snapshots always carry the
             // full transfer space; short synthetic programs retain strict
             // uploaded-word validation.
-            let implicit_end = self.code.len() == VSH_CODE_TRANSFER_WORDS
-                && index >= VSH_CODE_TRANSFER_WORDS - 1;
+            let implicit_end =
+                self.code.len() == VSH_CODE_TRANSFER_WORDS && index >= VSH_CODE_TRANSFER_WORDS - 1;
             let (word, decoded) = if implicit_end {
                 (
                     0x22 << 26,
@@ -2593,9 +2593,9 @@ mod tests {
     fn break_inside_a_call_is_deferred_until_call_and_loop_stacks_resolve() {
         let program = PicaVertexShaderProgram::from_words(
             &[
-                format3(0x29, 0, 5, 0), // LOOP body 1..=5
+                format3(0x29, 0, 5, 0),               // LOOP body 1..=5
                 format2(0x24, 1, 4, 0, false, false), // CALL pc 4..5
-                format1_unary(0x13, O0, V0), // skipped by BREAK
+                format1_unary(0x13, O0, V0),          // skipped by BREAK
                 NOP,
                 0x20 << 26, // BREAK at the end of the called subroutine
                 NOP,
@@ -2683,9 +2683,7 @@ mod tests {
         let mut descriptors = vec![None; VSH_OPDESC_TRANSFER_WORDS];
         descriptors[0] = Some(plain_descriptor(0b1111));
         let program = PicaVertexShaderProgram::new(code, descriptors, vec![]);
-        let result = program
-            .run(0, &inputs([3.0; 4], [7.0; 4]))
-            .unwrap();
+        let result = program.run(0, &inputs([3.0; 4], [7.0; 4])).unwrap();
 
         assert_eq!(result.outputs[0], [3.0; 4]);
         assert_eq!(result.outputs[1], [7.0; 4]);
@@ -2694,12 +2692,8 @@ mod tests {
 
     #[test]
     fn end_resolves_the_active_loop_boundary_before_terminating() {
-        let program = PicaVertexShaderProgram::from_words(
-            &[format3(0x29, 0, 1, 0), END],
-            &[],
-            &[],
-        )
-        .with_special_registers(0, [[1, 5, 2, 0], [0; 4], [0; 4], [0; 4]]);
+        let program = PicaVertexShaderProgram::from_words(&[format3(0x29, 0, 1, 0), END], &[], &[])
+            .with_special_registers(0, [[1, 5, 2, 0], [0; 4], [0; 4], [0; 4]]);
         let result = program.run(0, &inputs([0.0; 4], [0.0; 4])).unwrap();
 
         // The loop's end is the END instruction. Azahar applies the loop step
@@ -2806,7 +2800,10 @@ mod tests {
     fn pica_multiply_keeps_f32_subnormal_intermediates() {
         let small_normalized_f32 = f32::from_bits(64 << 23);
         assert_eq!(pica_mul(small_normalized_f32, 1.0), small_normalized_f32);
-        assert_eq!(pica_mul(small_normalized_f32, 2.0), f32::from_bits(65 << 23));
+        assert_eq!(
+            pica_mul(small_normalized_f32, 2.0),
+            f32::from_bits(65 << 23)
+        );
     }
 
     #[test]
