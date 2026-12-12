@@ -242,7 +242,8 @@ struct Playing {
     /// Guest-visible logical length; never exceeds the samples decoded at queue time.
     logical_length: usize,
     looping: bool,
-    position: f64,
+    /// Source position in unsigned 8.24 fixed point, as in the DSP interpolator.
+    position: u64,
     /// Three samples present before this buffer began, oldest to newest.
     interpolation_history: [[i16; 2]; 3],
     /// Number of decoded samples already moved into the source's rolling history.
