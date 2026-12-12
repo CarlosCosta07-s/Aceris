@@ -150,3 +150,31 @@ As referências mudam a ordem de trabalho, mas não a identidade do Aceris:
 ## Estado inicial do trabalho
 
 Em 25/11/2026, o Aceris já possui fetch de instruções direto para a região de texto estática, consultas de intervalo no cache D e publicação do modo SMP apenas quando o estado muda. Foi publicada também uma primeira alteração para substituir alocações de `Vec` no caminho das operações vetoriais VFP por armazenamento fixo na pilha. A CI deve validar essa alteração; nenhum ganho numérico de FPS ou tempo foi ainda medido para ela.
+
+## Atualização — 11/12/2026: opções de apresentação inspiradas no PPSSPP
+
+A primeira integração funcional não importa o renderizador PSP nem copia sua implementação C++. Ela adapta, em Rust, a separação entre sincronização de tela, baixa latência e profundidade da fila de apresentação documentada pelo PPSSPP.
+
+**Já implementado em crates/aceris-graphics/src/lib.rs:**
+
+- PresentationMode::VSync: padrão seguro, prioriza FIFO.
+- PresentationMode::LowLatency: prioriza Mailbox (fila de uma imagem, sem tearing) e recua para FIFO quando não há suporte.
+- PresentationMode::Immediate: prioriza apresentação imediata quando o driver anuncia suporte; pode causar tearing.
+- PresentationOptions::max_frame_latency: aceita 1 a 3 como dica para o número máximo desejado de atualizações de tela entre aquisição e apresentação.
+- GraphicsPresenter::new_with_options e set_presentation_options permitem configuração inicial e troca em tempo de execução sem recriar o dispositivo.
+- Variáveis de ambiente: ACERIS_PRESENT_MODE=vsync|low-latency|immediate e ACERIS_MAX_FRAME_LATENCY=1|2|3.
+
+O padrão continua VSync com latência desejada 2. A seleção consulta os modos anunciados pela superfície; Mailbox e Immediate nunca são enviados ao wgpu quando não aparecem como suportados. O valor de latência é uma dica do backend, não uma promessa de latência exata. A revisão da implementação ainda depende de CI e validação em dispositivos reais.
+
+**Recursos do Aceris que já existem e não devem ser duplicados:** seleção de Vulkan/OpenGL/GLES/software, cache persistente de pipelines de host (Vulkan quando suportado), governor de orçamento de instruções com pistas térmicas/bateria, monitoramento de CPU/apresentação e estrutura de configurações por jogo com limite de quadros, turbo, filtro de textura e escala. Nem todos esses campos já estão conectados a uma tela de configurações do usuário.
+
+**Próximas adaptações compatíveis, em ordem:**
+
+1. Expor modo de apresentação e latência na tela de configurações global e persistir a escolha nos frontends PC/Android.
+2. Criar cache de texturas PICA200 com invalidação explícita por escritas na memória física, DMA e alterações de registradores. Não usar uma política "lazy" que ignore alterações do guest.
+3. Medir e, se os resultados justificarem, separar submissão/compilação de recursos de apresentação do trabalho do guest sem quebrar a ordem das command lists PICA200/GSP.
+4. Investigar uma IR própria ARM11/Thumb e só depois backends JIT x86-64/AArch64; o JIT do PPSSPP traduz MIPS de PSP e não pode ser transplantado para ARM11.
+
+**Não importar como speedhack genérico:** pular efeitos de framebuffer/leitura GPU, ignorar sincronização, frameskip forçado ou caches sem invalidação. Essas opções dependem do modelo PSP e podem gerar corrupção visual ou quebrar temporização no PICA200. O multiplicador de resolução interna do PSP também não equivale a aumentar a resolução guest do 3DS: as telas LCD do 3DS têm dimensões fixas; escala de apresentação no monitor é outra operação.
+
+**Licença e proveniência:** a documentação oficial do PPSSPP declara GPL-2.0-or-later; o workspace Aceris declara GPL-3.0-or-later. Esta alteração adapta comportamento documentado e foi escrita em Rust, sem copiar arquivos ou trechos C++ do PPSSPP. Qualquer futura transposição de código exigirá checagem do cabeçalho e da licença do arquivo específico, além de registro de origem.
