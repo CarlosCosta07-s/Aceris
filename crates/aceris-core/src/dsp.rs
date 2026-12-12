@@ -2214,8 +2214,7 @@ mod tests {
         write_u16(&mut bank, 0x4A, 1);
         write_u32(&mut bank, 0x4C, encode_u32_dsp(0x1000));
         write_u32(&mut bank, 0x50, encode_u32_dsp(32));
-        write_u16(&mut bank, 0x5E, 0);
-        write_u16(&mut bank, 0x60, 2);
+        write_u16(&mut bank, 0x5C, 2);
 
         write_u32(&mut bank, 0xAC, encode_u32_dsp(0x2000));
         write_u32(&mut bank, 0xB0, encode_u32_dsp(16));
