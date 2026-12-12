@@ -1373,7 +1373,7 @@ fn float_to_fixed(value: f32, fraction_bits: u32) -> u32 {
     }
     let mantissa = u64::from((bits & 0x7F_FFFF) | 0x80_0000);
     let shift = exponent as i32 - 150 + fraction_bits as i32;
-    if !(-32..32).contains(&shift) {
+    if shift <= -32 || shift >= 32 {
         return 0;
     }
     if shift < 0 {
