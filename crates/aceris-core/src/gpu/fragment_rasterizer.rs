@@ -1169,6 +1169,14 @@ fn quantize_pica_viewport_position(value: f32) -> f32 {
 /// Horizontal wrapping is accepted only when the wrapped triangle keeps its
 /// winding. Vertically, a triangle crossing the 1024 boundary is discarded if
 /// the top/bottom ordering changes after the wrap.
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_rasterizer.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-3.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: preserve integer 12.4 wrap/vertical-reordering semantics in the existing Rust ScreenVertex representation.
+// See docs/AZAHAR_PROVENANCE.md for details.
+// DERIVED FROM AZAHAR START
 fn wrap_pica_viewport_triangle(
     vertices: &mut [ScreenVertex; 3],
     viewport_height: f32,
@@ -1216,6 +1224,7 @@ fn wrap_pica_viewport_triangle(
     let area = pica_triangle_signed_area(*vertices);
     (area > 0).then_some(area)
 }
+// DERIVED FROM AZAHAR END
 
 /// Maps one viewport-local pixel to the physical framebuffer after the
 /// unsigned 10-bit viewport-corner addition.
@@ -1330,7 +1339,16 @@ fn pica_subpixel_position(vertex: ScreenVertex) -> [i64; 2] {
         (f64::from(vertex.y) * 16.0).round() as i64,
     ]
 }
+// DERIVED FROM AZAHAR END
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_rasterizer.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-3.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: saturate local viewport coordinates to unsigned 12.4 and express vertical wrap ordering as integer row math.
+// See docs/AZAHAR_PROVENANCE.md for details.
+// DERIVED FROM AZAHAR START
 /// Converts a viewport coordinate to the unsigned 12.4 value used by PICA.
 fn pica_unsigned_subpixel(value: f32) -> i64 {
     (f64::from(value) * 16.0).round().clamp(0.0, 65_535.0) as i64
@@ -1687,6 +1705,18 @@ mod tests {
         // A highest point rounded to the first row after 1024 wraps to zero;
         // the lowest point remains near row 1024, so the primitive is rejected.
         assert!(pica_vertical_wrap_reorders(16_368, 16_384));
+        // Quantizing fractional coordinates before shifting by four bits
+        // must catch a value that rounds up across the 1024-row boundary.
+        let below_wrap = pica_unsigned_subpixel(1023.9);
+        let rounded_to_wrap = pica_unsigned_subpixel(1023.99);
+        assert_eq!(below_wrap, 16_382);
+        assert_eq!(rounded_to_wrap, 16_384);
+        assert!(pica_vertical_wrap_reorders(
+            below_wrap.div_euclid(16),
+            rounded_to_wrap.div_euclid(16)
+        ));
+        assert_eq!(pica_unsigned_subpixel(-0.5), 0);
+        assert_eq!(pica_unsigned_subpixel(4095.99), 65_535);
         // Values within the same window retain their vertical ordering.
         assert!(!pica_vertical_wrap_reorders(16_368, 16_383));
         assert!(!pica_vertical_wrap_reorders(1_600, 12_800));
