@@ -40,7 +40,10 @@ const VIEW: [u8; 3] = [0x12, 0x13, 0x14];
 const TEXCOORD1: [u8; 2] = [0x0E, 0x0F];
 const TEXCOORD2: [u8; 2] = [0x16, 0x17];
 
-/// A group of output semantics that must be mapped completely or not at all.
+/// Semantic group identifier for the reserved strict-validation error.
+///
+/// The hardware-oriented resolver accepts partial groups and keeps 1.0 in
+/// their unmapped lanes. This type remains available for a future strict mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PicaOutputGroup {
     Position,
@@ -56,7 +59,7 @@ pub enum PicaOutputGroup {
 pub enum PicaOutputMapError {
     /// Two lanes carry the same semantic; which one wins is undocumented.
     DuplicateSemantic { semantic: u8 },
-    /// Some, but not all, lanes of a group are mapped.
+    /// Reserved for a future strict-validation mode; `resolve` does not emit it.
     IncompleteGroup { group: PicaOutputGroup },
     /// No position is mapped, so the vertex cannot be placed.
     MissingPosition,
