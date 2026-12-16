@@ -1535,6 +1535,21 @@ mod tests {
         assert!((base.1 - 0.45).abs() < 1.0e-6);
         assert!((neighbour.0 - 0.7).abs() < 1.0e-6);
         assert!((neighbour.1 - 0.4).abs() < 1.0e-6);
+
+        // Crossing the +X/+Z major-axis boundary changes the dynamically
+        // selected face. Derivatives must stay in the current +X face chart,
+        // where the projected coordinate remains continuous.
+        let (before_face, before_s, _) = cube_face_coordinates(1.0, 0.0, 0.99).unwrap();
+        let (after_face, after_s, _) = cube_face_coordinates(1.0, 0.0, 1.01).unwrap();
+        assert_eq!(before_face, PicaCubeFace::PositiveX);
+        assert_eq!(after_face, PicaCubeFace::PositiveZ);
+        assert!((before_s - after_s).abs() > 0.9);
+
+        let fixed_before =
+            cube_face_coordinates_on_face(PicaCubeFace::PositiveX, 1.0, 0.0, 0.99).unwrap();
+        let fixed_after =
+            cube_face_coordinates_on_face(PicaCubeFace::PositiveX, 1.0, 0.0, 1.01).unwrap();
+        assert!((fixed_before.0 - fixed_after.0).abs() < 0.02);
     }
 
     #[test]
