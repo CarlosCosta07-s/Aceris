@@ -28,6 +28,9 @@ const PICA_CLIP_PLANE_EPSILON: f32 = 1.0e-8;
 // Aceris keeps a separate defensive guard before the perspective divide.
 const PERSPECTIVE_DIVIDE_W_EPSILON: f32 = 1.0e-6;
 const MAX_CLIPPED_VERTICES: usize = 11;
+/// PICA window coordinates use unsigned 10-bit arithmetic after viewport conversion.
+const PICA_WINDOW_WRAP: f32 = 1024.0;
+const PICA_WINDOW_WRAP_INTEGER: i64 = 1024;
 
 /// PICA200 homogeneous clip planes.
 ///
@@ -583,6 +586,18 @@ impl PicaFragmentRasterizer {
             area = -area;
         }
 
+        // The PICA vertex-to-viewport stage first saturates to unsigned 12.4,
+        // then wraps the local viewport coordinates at 1024. The 10-bit corner
+        // is deliberately not added here: hardware applies it to each fragment.
+        let Some(wrapped_area) = wrap_pica_viewport_triangle(
+            &mut vertices,
+            state.viewport.height,
+            state.flip_viewport,
+        ) else {
+            return Ok(());
+        };
+        area = wrapped_area;
+
         let min_x = vertices
             .iter()
             .map(|vertex| f64::from(vertex.x))
@@ -600,25 +615,26 @@ impl PicaFragmentRasterizer {
             .map(|vertex| f64::from(vertex.y))
             .fold(f64::NEG_INFINITY, f64::max);
 
-        let first_x = (min_x - 0.5).ceil();
-        let final_x = (max_x - 0.5).floor();
-        let first_y = (min_y - 0.5).ceil();
-        let final_y = (max_y - 0.5).floor();
-        if final_x < 0.0
-            || final_y < 0.0
-            || first_x > self.width as f64 - 1.0
-            || first_y > self.height as f64 - 1.0
-        {
+        let first_x = (min_x - 0.5).ceil().max(0.0);
+        let final_x = (max_x - 0.5).floor().min(PICA_WINDOW_WRAP as f64 - 1.0);
+        let (minimum_y, maximum_y) = if state.flip_viewport {
+            (0.0, PICA_WINDOW_WRAP as f64)
+        } else {
+            (
+                f64::from(state.viewport.height) - PICA_WINDOW_WRAP as f64,
+                f64::from(state.viewport.height),
+            )
+        };
+        let first_y = (min_y - 0.5).ceil().max(minimum_y);
+        let final_y = (max_y - 0.5).floor().min(maximum_y - 1.0);
+        if final_x < first_x || final_y < first_y {
             return Ok(());
         }
 
-        let x_start = first_x.max(0.0) as usize;
-        let x_end = final_x.min(self.width as f64 - 1.0) as usize;
-        let y_start = first_y.max(0.0) as usize;
-        let y_end = final_y.min(self.height as f64 - 1.0) as usize;
-        if x_start > x_end || y_start > y_end {
-            return Ok(());
-        }
+        let x_start = first_x as i64;
+        let x_end = final_x as i64;
+        let y_start = first_y as i64;
+        let y_end = final_y as i64;
 
         let edge_top_left = [
             is_top_left(vertices[1], vertices[2]),
@@ -652,7 +668,26 @@ impl PicaFragmentRasterizer {
                 if (0..3).any(|index| !inside_edge(edges[index], edge_top_left[index])) {
                     continue;
                 }
-                if scissor_rejects(state.scissor, x, y, self.height, state.flip_viewport) {
+
+                // Add the unsigned 10-bit viewport corner after triangle coverage,
+                // then apply the framebuffer bounds and scissor to the wrapped pixel.
+                let Some((framebuffer_x, framebuffer_y)) = pica_framebuffer_pixel(
+                    x,
+                    y,
+                    state.viewport,
+                    self.width,
+                    self.height,
+                    state.flip_viewport,
+                ) else {
+                    continue;
+                };
+                if scissor_rejects(
+                    state.scissor,
+                    framebuffer_x,
+                    framebuffer_y,
+                    self.height,
+                    state.flip_viewport,
+                ) {
                     continue;
                 }
 
@@ -687,7 +722,7 @@ impl PicaFragmentRasterizer {
                     .map(|format| format.quantize_depth(fog_depth))
                     .unwrap_or(fog_depth);
 
-                let pixel_index = y * self.width + x;
+                let pixel_index = framebuffer_y * self.width + framebuffer_x;
                 let varyings = [
                     vertices[0].varying,
                     vertices[1].varying,
@@ -1064,13 +1099,16 @@ fn to_screen(
     // 12.4 fixed point before the window corner is applied. This matches the
     // reference rasterizer's round(value * 16) and 16-bit saturation.
     let local_x = quantize_pica_viewport_position((ndc_x + 1.0) * (viewport.width * 0.5));
-    let local_y = if flip_viewport {
-        quantize_pica_viewport_position((ndc_y + 1.0) * (viewport.height * 0.5))
+    let pica_local_y =
+        quantize_pica_viewport_position((ndc_y + 1.0) * (viewport.height * 0.5));
+    // Keep triangle coverage viewport-local. The framebuffer corner is a
+    // separate 10-bit addition performed for each covered fragment.
+    let x = local_x;
+    let y = if flip_viewport {
+        pica_local_y
     } else {
-        quantize_pica_viewport_position((1.0 - ndc_y) * (viewport.height * 0.5))
+        viewport.height - pica_local_y
     };
-    let x = viewport.x + local_x;
-    let y = viewport.y + local_y;
     if !reciprocal_w.is_finite() || !ndc_x.is_finite() || !ndc_y.is_finite() || !ndc_z.is_finite() {
         return Err(PicaFragmentRasterError::InvalidPerspectiveDivide);
     }
@@ -1100,6 +1138,99 @@ fn to_screen(
 /// sixteenth and saturates them to the 16-bit unsigned fixed-point range.
 fn quantize_pica_viewport_position(value: f32) -> f32 {
     (value * 16.0).round().clamp(0.0, 65_535.0) / 16.0
+}
+
+/// Applies the PICA software-rasterizer's viewport-local 10-bit wrap rules.
+///
+/// Horizontal wrapping is accepted only when the wrapped triangle keeps its
+/// winding. Vertically, a triangle crossing the 1024 boundary is discarded if
+/// the top/bottom ordering changes after the wrap.
+fn wrap_pica_viewport_triangle(
+    vertices: &mut [ScreenVertex; 3],
+    viewport_height: f32,
+    flip_viewport: bool,
+) -> Option<f64> {
+    let pica_y = vertices.map(|vertex| {
+        if flip_viewport {
+            vertex.y
+        } else {
+            viewport_height - vertex.y
+        }
+    });
+    if pica_y.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+
+    let lowest_y = pica_y.iter().copied().fold(f32::INFINITY, f32::min).floor() as i64;
+    let highest_y = pica_y
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max)
+        .floor() as i64;
+    if highest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
+        < lowest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
+    {
+        return None;
+    }
+
+    for vertex in vertices.iter_mut() {
+        vertex.x = vertex.x.rem_euclid(PICA_WINDOW_WRAP);
+        let local_y = if flip_viewport {
+            vertex.y
+        } else {
+            viewport_height - vertex.y
+        };
+        let wrapped_y = local_y.rem_euclid(PICA_WINDOW_WRAP);
+        vertex.y = if flip_viewport {
+            wrapped_y
+        } else {
+            viewport_height - wrapped_y
+        };
+    }
+
+    let area = orient(vertices[0], vertices[1], vertices[2]);
+    (area.is_finite() && area > 0.0).then_some(area)
+}
+
+/// Maps one viewport-local pixel to the physical framebuffer after the
+/// unsigned 10-bit viewport-corner addition.
+fn pica_framebuffer_pixel(
+    local_x: i64,
+    local_y: i64,
+    viewport: Viewport,
+    framebuffer_width: usize,
+    framebuffer_height: usize,
+    flip_viewport: bool,
+) -> Option<(usize, usize)> {
+    if framebuffer_width == 0 || framebuffer_height == 0 {
+        return None;
+    }
+
+    let corner_x = viewport.x.round() as i64;
+    let corner_y = if flip_viewport {
+        viewport.y.round() as i64
+    } else {
+        (framebuffer_height as f32 - viewport.y - viewport.height).round() as i64
+    };
+
+    let window_x = (corner_x + local_x).rem_euclid(PICA_WINDOW_WRAP_INTEGER);
+    let local_window_y = if flip_viewport {
+        local_y
+    } else {
+        viewport.height.round() as i64 - 1 - local_y
+    };
+    let window_y = (corner_y + local_window_y).rem_euclid(PICA_WINDOW_WRAP_INTEGER);
+
+    if window_x >= framebuffer_width as i64 || window_y >= framebuffer_height as i64 {
+        return None;
+    }
+
+    let framebuffer_y = if flip_viewport {
+        window_y
+    } else {
+        framebuffer_height as i64 - 1 - window_y
+    };
+    Some((window_x as usize, framebuffer_y as usize))
 }
 
 /// Whether the scissor discards the pixel at top-left coordinates (`x`, `y`).
@@ -1273,6 +1404,46 @@ mod tests {
         assert_eq!(quantize_pica_viewport_position(1.0), 1.0);
         assert_eq!(quantize_pica_viewport_position(5000.0), 4095.9375);
         assert_eq!(quantize_pica_viewport_position(-1.0), 0.0);
+    }
+
+    fn screen_vertex_for_wrap(x: f32, y: f32) -> ScreenVertex {
+        ScreenVertex {
+            varying: fragment_vertex([0.0, 0.0, -0.5, 1.0], [1.0; 4]),
+            x,
+            y,
+            depth: 0.5,
+            reciprocal_w: 1.0,
+        }
+    }
+
+    #[test]
+    fn pica_horizontal_viewport_wrap_discards_winding_flip() {
+        let mut vertices = [
+            screen_vertex_for_wrap(1000.0, 100.0),
+            screen_vertex_for_wrap(1040.0, 100.0),
+            screen_vertex_for_wrap(1000.0, 140.0),
+        ];
+        assert!(orient(vertices[0], vertices[1], vertices[2]) > 0.0);
+        assert!(wrap_pica_viewport_triangle(&mut vertices, 400.0, true).is_none());
+    }
+
+    #[test]
+    fn pica_vertical_viewport_wrap_discards_lowest_vertex_reordering() {
+        let mut vertices = [
+            screen_vertex_for_wrap(100.0, 1000.0),
+            screen_vertex_for_wrap(140.0, 1040.0),
+            screen_vertex_for_wrap(60.0, 1040.0),
+        ];
+        assert!(wrap_pica_viewport_triangle(&mut vertices, 1200.0, true).is_none());
+    }
+
+    #[test]
+    fn pica_viewport_corner_wraps_the_final_framebuffer_pixel() {
+        let viewport = Viewport::new(1020.0, 1018.0, 240.0, 200.0).unwrap();
+        assert_eq!(
+            pica_framebuffer_pixel(10, 10, viewport, 400, 240, true),
+            Some((6, 4))
+        );
     }
 
     fn fragment_vertex(position: [f32; 4], color: [f32; 4]) -> PicaFragmentVertex {
