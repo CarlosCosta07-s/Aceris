@@ -614,43 +614,37 @@ impl PicaFragmentRasterizer {
         }
         let area_f64 = area as f64;
 
-        let min_x = vertices
-            .iter()
-            .map(|vertex| f64::from(vertex.x))
-            .fold(f64::INFINITY, f64::min);
-        let max_x = vertices
-            .iter()
-            .map(|vertex| f64::from(vertex.x))
-            .fold(f64::NEG_INFINITY, f64::max);
-        let min_y = vertices
-            .iter()
-            .map(|vertex| f64::from(vertex.y))
-            .fold(f64::INFINITY, f64::min);
-        let max_y = vertices
-            .iter()
-            .map(|vertex| f64::from(vertex.y))
-            .fold(f64::NEG_INFINITY, f64::max);
+        // Bounding boxes must use the same rounded 12.4 coordinates as
+        // coverage. Using the pre-quantized f32 extents can skip a pixel whose
+        // center became an edge after PICA's sixteenth-pixel rounding.
+        let min_subpixel_x = subpixel_vertices.iter().map(|position| position[0]).min().unwrap();
+        let max_subpixel_x = subpixel_vertices.iter().map(|position| position[0]).max().unwrap();
+        let min_subpixel_y = subpixel_vertices.iter().map(|position| position[1]).min().unwrap();
+        let max_subpixel_y = subpixel_vertices.iter().map(|position| position[1]).max().unwrap();
 
-        let first_x = (min_x - 0.5).ceil().max(0.0);
-        let final_x = (max_x - 0.5).floor().min(PICA_WINDOW_WRAP as f64 - 1.0);
-        let (minimum_y, maximum_y) = if state.flip_viewport {
-            (0.0, PICA_WINDOW_WRAP as f64)
+        let minimum_y = if state.flip_viewport {
+            0
         } else {
-            (
-                f64::from(state.viewport.height) - PICA_WINDOW_WRAP as f64,
-                f64::from(state.viewport.height),
-            )
+            (f64::from(state.viewport.height) - PICA_WINDOW_WRAP as f64).ceil() as i64
         };
-        let first_y = (min_y - 0.5).ceil().max(minimum_y);
-        let final_y = (max_y - 0.5).floor().min(maximum_y - 1.0);
-        if final_x < first_x || final_y < first_y {
+        let maximum_y = if state.flip_viewport {
+            PICA_WINDOW_WRAP_INTEGER - 1
+        } else {
+            (f64::from(state.viewport.height) - 1.0).floor() as i64
+        };
+        let Some((x_start, x_end)) = pica_pixel_center_bounds(
+            min_subpixel_x,
+            max_subpixel_x,
+            0,
+            PICA_WINDOW_WRAP_INTEGER - 1,
+        ) else {
             return Ok(());
-        }
-
-        let x_start = first_x as i64;
-        let x_end = final_x as i64;
-        let y_start = first_y as i64;
-        let y_end = final_y as i64;
+        };
+        let Some((y_start, y_end)) =
+            pica_pixel_center_bounds(min_subpixel_y, max_subpixel_y, minimum_y, maximum_y)
+        else {
+            return Ok(());
+        };
 
         // Aceris retains its existing top-left fill convention. The Azahar
         // software source documents a PSP-style edge bias but explicitly says
@@ -1309,7 +1303,35 @@ fn pica_subpixel_position(vertex: ScreenVertex) -> [i64; 2] {
         (f64::from(vertex.y) * 16.0).round() as i64,
     ]
 }
+// DERIVED FROM AZAHAR END
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_rasterizer.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-3.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: return pixel indices from 12.4 extents and clamp them to the viewport-local window.
+// See docs/AZAHAR_PROVENANCE.md for details.
+// DERIVED FROM AZAHAR START
+fn pica_pixel_center_bounds(
+    minimum_subpixel: i64,
+    maximum_subpixel: i64,
+    minimum_pixel: i64,
+    maximum_pixel: i64,
+) -> Option<(i64, i64)> {
+    if minimum_subpixel > maximum_subpixel || minimum_pixel > maximum_pixel {
+        return None;
+    }
+
+    // Pixel centers are at 8 + 16*n. The first center must not precede
+    // the minimum edge, and the last center must not exceed the maximum edge.
+    let first = minimum_subpixel.saturating_sub(8).div_ceil(16).max(minimum_pixel);
+    let last = maximum_subpixel.saturating_sub(8).div_euclid(16).min(maximum_pixel);
+    (first <= last).then_some((first, last))
+}
+// DERIVED FROM AZAHAR END
+
+// DERIVED FROM AZAHAR START
 fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
 }
@@ -1472,6 +1494,21 @@ mod tests {
             pica_subpixel_edge_area([0, 0], [16_384, 0], [0, 16_384]),
             268_435_456
         );
+    }
+
+    #[test]
+    fn pica_pixel_center_bounds_follow_quantized_12_4_extents() {
+        // A 2.51-pixel floating edge rounds to 2.5 in 12.4. Its center
+        // sample belongs in the integer bounds even though the original f32
+        // extent would have excluded pixel 2.
+        assert_eq!(pica_pixel_center_bounds(40, 80, 0, 1023), Some((2, 4)));
+        assert_eq!(pica_pixel_center_bounds(41, 80, 0, 1023), Some((3, 4)));
+        assert_eq!(pica_pixel_center_bounds(39, 80, 0, 1023), Some((2, 4)));
+
+        // Euclidean division keeps negative viewport-local rows correct.
+        assert_eq!(pica_pixel_center_bounds(-8, 8, -5, 5), Some((-1, 0)));
+        assert_eq!(pica_pixel_center_bounds(-8, 8, 0, 1023), Some((0, 0)));
+        assert_eq!(pica_pixel_center_bounds(9, 23, 0, 1023), None);
     }
 
     #[test]
