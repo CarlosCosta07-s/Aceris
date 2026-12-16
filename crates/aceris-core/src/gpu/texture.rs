@@ -107,13 +107,21 @@ impl PicaTextureFormat {
         }
     }
 
+    // DERIVED FROM AZAHAR
+    // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/texture/texture_decode.cpp
+    // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/common/color.h
+    // Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+    // Upstream file license: texture_decode.cpp GPL-2.0-or-later; color.h GPL-3.0-or-later
+    // Ported on: 2026-12-16
+    // Aceris changes: re-express the RGB8, HILO8, IA8 and A8 channel layouts in Rust.
+    // See docs/AZAHAR_PROVENANCE.md for details.
     fn decode_texel(self, data: &[u8]) -> [u8; 4] {
         match self {
             // PICA RGBA8 is stored in little-endian ABGR byte order.
             Self::Rgba8 => [data[3], data[2], data[1], data[0]],
-            Self::Rgb8 => [data[0], data[1], data[2], 255],
-            // PICA HILO8 is an RG8 pair: HI maps to red and LO to green.
-            Self::HiLo8 => [data[0], data[1], 0, 255],
+            Self::Rgb8 => [data[2], data[1], data[0], 255],
+            // PICA HILO8 stores LO first and HI second; HI maps to red.
+            Self::HiLo8 => [data[1], data[0], 0, 255],
             Self::Rgba5551 => {
                 let packed = u16::from_le_bytes([data[0], data[1]]);
                 [
@@ -141,9 +149,9 @@ impl PicaTextureFormat {
                     expand_4(packed & 0xF),
                 ]
             }
-            Self::IntensityAlpha8 => [data[0], data[0], data[0], data[1]],
+            Self::IntensityAlpha8 => [data[1], data[1], data[1], data[0]],
             Self::Intensity8 => [data[0], data[0], data[0], 255],
-            Self::Alpha8 => [255, 255, 255, data[0]],
+            Self::Alpha8 => [0, 0, 0, data[0]],
             Self::IntensityAlpha44 => {
                 let intensity = (data[0] >> 4) * 17;
                 let alpha = (data[0] & 0xF) * 17;
@@ -1672,11 +1680,11 @@ mod tests {
     fn decodes_rgb_and_packed_color_formats() {
         assert_eq!(
             PicaTextureFormat::Rgb8.decode_texel(&[1, 2, 3]),
-            [1, 2, 3, 255]
+            [3, 2, 1, 255]
         );
         assert_eq!(
             PicaTextureFormat::HiLo8.decode_texel(&[0x12, 0x34]),
-            [0x12, 0x34, 0, 255]
+            [0x34, 0x12, 0, 255]
         );
         assert_eq!(
             PicaTextureFormat::Rgba5551.decode_texel(&0xFFFFu16.to_le_bytes()),
@@ -1704,7 +1712,7 @@ mod tests {
     #[test]
     fn decodes_intensity_alpha_and_alpha_only_formats() {
         assert_eq!(
-            PicaTextureFormat::IntensityAlpha8.decode_texel(&[64, 192]),
+            PicaTextureFormat::IntensityAlpha8.decode_texel(&[192, 64]),
             [64, 64, 64, 192]
         );
         assert_eq!(
@@ -1713,7 +1721,7 @@ mod tests {
         );
         assert_eq!(
             PicaTextureFormat::Alpha8.decode_texel(&[70]),
-            [255, 255, 255, 70]
+            [0, 0, 0, 70]
         );
         assert_eq!(
             PicaTextureFormat::IntensityAlpha44.decode_texel(&[0xA3]),
