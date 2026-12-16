@@ -522,6 +522,13 @@ impl PicaTextureCache {
     }
 }
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/texture/texture_decode.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: A4 alpha-only texels keep RGB at zero while expanding the alpha nibble.
+// See docs/AZAHAR_PROVENANCE.md for details.
 /// Reads one Morton-ordered 8x8 source tile and converts it to RGBA8 once.
 fn decode_texture_tile(
     memory: &GpuPhysicalMemory,
@@ -550,7 +557,7 @@ fn decode_texture_tile(
                     if format == PicaTextureFormat::Intensity4 {
                         [value, value, value, 255]
                     } else {
-                        [255, 255, 255, value]
+                        [0, 0, 0, value]
                     }
                 }
                 PicaTextureFormat::Etc1 | PicaTextureFormat::Etc1A4 => {
@@ -2055,8 +2062,8 @@ mod tests {
                 assert_eq!(low, [51.0 / 255.0, 51.0 / 255.0, 51.0 / 255.0, 1.0]);
                 assert_eq!(high[0], 204.0 / 255.0);
             } else {
-                assert_eq!(low, [1.0, 1.0, 1.0, 51.0 / 255.0]);
-                assert_eq!(high[3], 204.0 / 255.0);
+                assert_eq!(low, [0.0, 0.0, 0.0, 51.0 / 255.0]);
+                assert_eq!(high, [0.0, 0.0, 0.0, 204.0 / 255.0]);
             }
         }
     }
