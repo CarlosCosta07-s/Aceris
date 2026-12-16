@@ -179,20 +179,25 @@ impl PicaVertexOutputMap {
         self.slots.get(usize::from(semantic)).copied().flatten()
     }
 
-    /// Resolves semantic lanes. The PICA output register file starts at 1.0,
-    /// so every semantic lane not written by the shader retains that value.
+    /// Resolves a semantic group when at least one of its lanes is mapped.
+    ///
+    /// PICA output registers start at 1.0, so unmapped lanes inside a
+    /// partially mapped group retain that value. A wholly absent group stays
+    /// absent, allowing the caller to apply the correct semantic default.
     fn group<const N: usize>(
         &self,
         outputs: &[[f32; 4]; SHADER_OUTPUT_REGISTERS],
         semantics: [u8; N],
-    ) -> [f32; N] {
+    ) -> Option<[f32; N]> {
         let mut values = [1.0f32; N];
+        let mut mapped = false;
         for (value, semantic) in values.iter_mut().zip(semantics) {
             if let Some((output, lane)) = self.lane_for_semantic(semantic) {
                 *value = outputs[usize::from(output)][usize::from(lane)];
+                mapped = true;
             }
         }
-        values
+        mapped.then_some(values)
     }
 
     /// Routes raw shader outputs into position, color and texture coordinates.
@@ -201,16 +206,20 @@ impl PicaVertexOutputMap {
         outputs: &[[f32; 4]; SHADER_OUTPUT_REGISTERS],
     ) -> Result<PicaResolvedVertex, PicaOutputMapError> {
         Ok(PicaResolvedVertex {
-            position: self.group(outputs, POSITION),
-            color: Some(self.group(outputs, COLOR)),
+            position: self
+                .group(outputs, POSITION)
+                .ok_or(PicaOutputMapError::MissingPosition)?,
+            color: self.group(outputs, COLOR),
             texcoords: [
-                Some(self.group(outputs, TEXCOORD0)),
-                Some(self.group(outputs, TEXCOORD1)),
-                Some(self.group(outputs, TEXCOORD2)),
+                self.group(outputs, TEXCOORD0),
+                self.group(outputs, TEXCOORD1),
+                self.group(outputs, TEXCOORD2),
             ],
-            texcoord0_w: self.group(outputs, TEXCOORD0_W)[0],
-            quaternion: Some(self.group(outputs, QUATERNION)),
-            view: Some(self.group(outputs, VIEW)),
+            texcoord0_w: self
+                .group(outputs, TEXCOORD0_W)
+                .map_or(1.0, |value| value[0]),
+            quaternion: self.group(outputs, QUATERNION),
+            view: self.group(outputs, VIEW),
         })
     }
 }
@@ -354,8 +363,8 @@ mod tests {
         let vertex = map
             .resolve(&outputs_with(&[(0, [1.0, 2.0, 3.0, 1.0])]))
             .unwrap();
-        assert_eq!(vertex.color, Some([1.0; 4]));
-        assert_eq!(vertex.texcoords, [Some([1.0; 2]); 3]);
+        assert_eq!(vertex.color, None);
+        assert_eq!(vertex.texcoords, [None; 3]);
         // Mapped lanes read the guest outputs; unmapped lanes retain 1.0.
         assert_eq!(vertex.quaternion, Some([0.0, 1.0, 1.0, 0.0]));
         assert_eq!(vertex.view, Some([0.0, 1.0, 1.0]));
@@ -389,15 +398,25 @@ mod tests {
             .unwrap();
         assert_eq!(vertex.color, Some([0.25, 1.0, 1.0, 1.0]));
 
-        // With no semantic map, every hardware output semantic starts at 1.0.
+        // A draw with no mapped position has no usable placement.
         let map = PicaVertexOutputMap::from_registers(registers(&[])).unwrap();
-        let vertex = map.resolve(&outputs_with(&[])).unwrap();
-        assert_eq!(vertex.position, [1.0; 4]);
-        assert_eq!(vertex.color, Some([1.0; 4]));
-        assert_eq!(vertex.texcoords, [Some([1.0; 2]); 3]);
+        assert_eq!(
+            map.resolve(&outputs_with(&[])),
+            Err(PicaOutputMapError::MissingPosition)
+        );
+
+        // Wholly absent optional groups keep their semantic defaults.
+        let map =
+            PicaVertexOutputMap::from_registers(registers(&[0x0302_0100])).unwrap();
+        let vertex = map
+            .resolve(&outputs_with(&[(0, [3.0, 2.0, 1.0, 1.0])]))
+            .unwrap();
+        assert_eq!(vertex.position, [3.0, 2.0, 1.0, 1.0]);
+        assert_eq!(vertex.color, None);
+        assert_eq!(vertex.texcoords, [None; 3]);
         assert_eq!(vertex.texcoord0_w, 1.0);
-        assert_eq!(vertex.quaternion, Some([1.0; 4]));
-        assert_eq!(vertex.view, Some([1.0; 3]));
+        assert_eq!(vertex.quaternion, None);
+        assert_eq!(vertex.view, None);
     }
 
     #[test]
