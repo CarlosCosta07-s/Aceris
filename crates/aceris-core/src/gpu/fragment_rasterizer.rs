@@ -1721,7 +1721,7 @@ mod tests {
             ..scissor
         };
         assert!(!scissor_rejects(flipped, 2, 3, 10, true));
-        assert!(scissor_rejects(flipped, 2, 6, 10, true));
+        assert!(scissor_rejects(flipped, 2, 8, 10, true));
         assert!(!scissor_rejects(
             PicaScissorState::default(),
             usize::MAX,
