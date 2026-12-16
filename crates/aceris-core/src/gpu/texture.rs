@@ -421,6 +421,8 @@ const MAX_CACHED_TEXTURE_TILES: usize = 1024;
 struct TextureTileCacheKey {
     address: u32,
     format: PicaTextureFormat,
+    tile_width: u8,
+    tile_height: u8,
 }
 
 #[derive(Debug)]
@@ -473,12 +475,16 @@ impl PicaTextureCache {
         format: PicaTextureFormat,
         x: usize,
         y: usize,
+        tile_width: usize,
+        tile_height: usize,
     ) -> Result<[u8; 4], PicaTextureError> {
         let key = TextureTileCacheKey {
             address: tile_address,
             format,
+            tile_width: tile_width as u8,
+            tile_height: tile_height as u8,
         };
-        let source_bytes = TILE_PIXELS * format.bits_per_texel() / 8;
+        let source_bytes = texture_tile_storage_bytes(format, tile_width, tile_height);
         let revision = memory.texture_cache_revision_for_range(tile_address, source_bytes);
         if let Some(tile) = self.tiles.get(&key) {
             if tile.revision == revision {
@@ -494,7 +500,7 @@ impl PicaTextureCache {
         }
 
         self.misses = self.misses.saturating_add(1);
-        let decoded = decode_texture_tile(memory, tile_address, format)?;
+        let decoded = decode_texture_tile(memory, tile_address, format, tile_width, tile_height)?;
         self.decoded_tiles = self.decoded_tiles.saturating_add(1);
         self.physical_bytes_read = self.physical_bytes_read.saturating_add(source_bytes as u64);
         let pixel = decoded[morton_index(x, y)];
@@ -532,20 +538,37 @@ impl PicaTextureCache {
 // Aceris changes: A4 alpha-only texels keep RGB at zero while expanding the alpha nibble.
 // See docs/AZAHAR_PROVENANCE.md for details.
 /// Reads one Morton-ordered 8x8 source tile and converts it to RGBA8 once.
+fn texture_tile_storage_bytes(
+    format: PicaTextureFormat,
+    width: usize,
+    height: usize,
+) -> usize {
+    match format {
+        PicaTextureFormat::Etc1 => width.div_ceil(4) * height.div_ceil(4) * 8,
+        PicaTextureFormat::Etc1A4 => width.div_ceil(4) * height.div_ceil(4) * 16,
+        _ => width * height * format.bits_per_texel() / 8,
+    }
+}
+
+/// Reads a Morton-ordered tile (up to 8x8) and converts its valid texels to RGBA8.
 fn decode_texture_tile(
     memory: &GpuPhysicalMemory,
     tile_address: u32,
     format: PicaTextureFormat,
+    tile_width: usize,
+    tile_height: usize,
 ) -> Result<Box<[[u8; 4]; TILE_PIXELS]>, PicaTextureError> {
-    let tile_bytes = TILE_PIXELS * format.bits_per_texel() / 8;
+    debug_assert!((1..=TILE_EDGE).contains(&tile_width));
+    debug_assert!((1..=TILE_EDGE).contains(&tile_height));
+    let tile_bytes = texture_tile_storage_bytes(format, tile_width, tile_height);
     let mut raw = [0u8; 256];
     memory
         .read(tile_address, &mut raw[..tile_bytes])
         .map_err(PicaTextureError::Memory)?;
     let mut decoded = Box::new([[0u8; 4]; TILE_PIXELS]);
 
-    for y in 0..TILE_EDGE {
-        for x in 0..TILE_EDGE {
+    for y in 0..tile_height {
+        for x in 0..tile_width {
             let texel = morton_index(x, y);
             decoded[texel] = match format {
                 PicaTextureFormat::Intensity4 | PicaTextureFormat::Alpha4 => {
@@ -563,8 +586,9 @@ fn decode_texture_tile(
                     }
                 }
                 PicaTextureFormat::Etc1 | PicaTextureFormat::Etc1A4 => {
-                    let block = (y / 4) * 2 + x / 4;
-                    let block_bytes = tile_bytes / 4;
+                    let blocks_per_row = tile_width.div_ceil(4);
+                    let block = (y / 4) * blocks_per_row + x / 4;
+                    let block_bytes = if format == PicaTextureFormat::Etc1A4 { 16 } else { 8 };
                     let block_start = block * block_bytes;
                     let (alpha_start, color_start) = if format == PicaTextureFormat::Etc1A4 {
                         (Some(block_start), block_start + 8)
@@ -589,6 +613,7 @@ fn decode_texture_tile(
             };
         }
     }
+
     Ok(decoded)
 }
 
@@ -1070,15 +1095,27 @@ impl PicaTextureUnit {
         let in_tile_x = x & 7;
         let in_tile_y = y & 7;
         let format = self.format;
-        let tile_bytes = TILE_PIXELS * format.bits_per_texel() / 8;
+        let tile_bytes = texture_tile_storage_bytes(format, TILE_EDGE, TILE_EDGE);
         let tile_address = tile_index
             .checked_mul(tile_bytes)
             .and_then(|offset| u64::from(level.address).checked_add(offset as u64))
             .filter(|&value| value <= u64::from(u32::MAX))
             .ok_or(PicaTextureError::AddressOverflow)? as u32;
-        cache.texel(memory, tile_address, format, in_tile_x, in_tile_y)
+        let tile_origin_x = (x / TILE_EDGE) * TILE_EDGE;
+        let tile_origin_y = (y / TILE_EDGE) * TILE_EDGE;
+        let tile_width = (level.width - tile_origin_x).min(TILE_EDGE);
+        let tile_height = (level.height - tile_origin_y).min(TILE_EDGE);
+        cache.texel(
+            memory,
+            tile_address,
+            format,
+            in_tile_x,
+            in_tile_y,
+            tile_width,
+            tile_height,
+        )
     }
-}
+}}
 
 /// Location and size of one mip level.
 #[derive(Clone, Copy, Debug)]
@@ -2163,6 +2200,58 @@ mod tests {
             0.0
         );
     }
+    #[test]
+    fn partial_cube_mip_tile_reads_only_its_valid_morton_texels() {
+        let mut memory = GpuPhysicalMemory::new();
+        let mut tile = [0u8; 16];
+        for y in 0..4 {
+            for x in 0..4 {
+                tile[morton_index(x, y)] = (y * 4 + x + 1) as u8;
+            }
+        }
+        memory.write(VRAM_BASE, &tile).unwrap();
+
+        let mut cache = PicaTextureCache::default();
+        let sampled = cache
+            .texel(
+                &memory,
+                VRAM_BASE,
+                PicaTextureFormat::Intensity8,
+                3,
+                3,
+                4,
+                4,
+            )
+            .unwrap();
+        assert_eq!(sampled, [16, 16, 16, 255]);
+        assert_eq!(cache.stats().physical_bytes_read, 16);
+    }
+
+    #[test]
+    fn partial_cube_etc_mip_reads_only_complete_4x4_blocks() {
+        for (format, payload_bytes) in [
+            (PicaTextureFormat::Etc1, 8usize),
+            (PicaTextureFormat::Etc1A4, 16usize),
+        ] {
+            let mut memory = GpuPhysicalMemory::new();
+            let mut payload = vec![0u8; payload_bytes];
+            if format == PicaTextureFormat::Etc1A4 {
+                payload[..8].fill(0xFF);
+                payload[8..].copy_from_slice(&etc1_block([0x88, 0x88, 0x88, 0, 0, 0, 0, 0]));
+            } else {
+                payload.copy_from_slice(&etc1_block([0x88, 0x88, 0x88, 0, 0, 0, 0, 0]));
+            }
+            memory.write(VRAM_BASE, &payload).unwrap();
+
+            let mut cache = PicaTextureCache::default();
+            let sampled = cache
+                .texel(&memory, VRAM_BASE, format, 3, 3, 4, 4)
+                .unwrap();
+            assert_eq!(cache.stats().physical_bytes_read, payload_bytes as u64);
+            assert_eq!(sampled[3], 255);
+        }
+    }
+
     #[test]
     fn decoded_texture_tiles_are_reused_and_invalidated_by_shared_memory_writes() {
         let mut memory = GpuPhysicalMemory::new();
