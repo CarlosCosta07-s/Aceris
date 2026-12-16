@@ -10,7 +10,8 @@
 //! are resolved together with the normal quaternion and the view vector used
 //! by fragment lighting. The semantic numbering follows public hardware documentation.
 //!
-//! Incomplete semantic groups and duplicate semantics are explicit errors.
+//! Partially mapped groups retain 1.0 in unwritten lanes; wholly absent optional
+//! groups use caller defaults. Duplicate semantics and missing position are errors.
 
 use super::geometry::GeometryVertex;
 use super::pica200::Pica200;
