@@ -137,7 +137,9 @@ fn align_quaternion_to_hemisphere(reference: [f32; 4], mut quaternion: [f32; 4])
         .map(|(left, right)| left * right)
         .sum::<f32>();
     if dot < 0.0 {
-        quaternion.iter_mut().for_each(|component| *component = -*component);
+        quaternion
+            .iter_mut()
+            .for_each(|component| *component = -*component);
     }
     quaternion
 }
@@ -1239,7 +1241,10 @@ fn wrap_pica_viewport_triangle(
         } else {
             viewport_height - vertex.y
         };
-        [pica_unsigned_subpixel(vertex.x), pica_unsigned_subpixel(local_y)]
+        [
+            pica_unsigned_subpixel(vertex.x),
+            pica_unsigned_subpixel(local_y),
+        ]
     });
 
     let lowest_y = pica_positions
@@ -1340,7 +1345,10 @@ fn scissor_rejects(
     let Some(window_y_pixel) = (if flip_viewport {
         Some(y as u64)
     } else {
-        height.checked_sub(1).and_then(|last_row| last_row.checked_sub(y)).map(|row| row as u64)
+        height
+            .checked_sub(1)
+            .and_then(|last_row| last_row.checked_sub(y))
+            .map(|row| row as u64)
     }) else {
         return true;
     };
@@ -1350,8 +1358,8 @@ fn scissor_rejects(
     let minimum_y = u64::from(scissor.y1) * 16;
     let maximum_x = (u64::from(scissor.x2) + 1) * 16;
     let maximum_y = (u64::from(scissor.y2) + 1) * 16;
-    let inside = (minimum_x..maximum_x).contains(&sample_x)
-        && (minimum_y..maximum_y).contains(&sample_y);
+    let inside =
+        (minimum_x..maximum_x).contains(&sample_x) && (minimum_y..maximum_y).contains(&sample_y);
 
     match scissor.mode {
         PicaScissorMode::Include => !inside,
@@ -1404,8 +1412,7 @@ fn pica_unsigned_subpixel(value: f32) -> i64 {
 
 /// Whether the PICA 10-bit vertical wrap reverses the ordering of the extrema.
 fn pica_vertical_wrap_reorders(lowest_y: i64, highest_y: i64) -> bool {
-    highest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
-        < lowest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
+    highest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER) < lowest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
 }
 // DERIVED FROM AZAHAR END
 
@@ -1667,7 +1674,10 @@ mod tests {
         assert_eq!(unaligned_midpoint.varying.quaternion, [0.0; 4]);
 
         align_triangle_quaternion_hemispheres(&mut vertices);
-        assert_eq!(vertices[1].varying.quaternion, vertices[0].varying.quaternion);
+        assert_eq!(
+            vertices[1].varying.quaternion,
+            vertices[0].varying.quaternion
+        );
         assert_eq!(vertices[2].varying.quaternion, [0.0, 0.0, 1.0, 0.0]);
 
         let aligned_midpoint = vertices[0].interpolate(vertices[1], 0.5);
