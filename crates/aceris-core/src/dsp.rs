@@ -2578,6 +2578,9 @@ mod tests {
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 8);
         put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x28, 1);
         let base = flat_voice(&mut dsp, 0, address, 1 << 26);
+        // Start AUX at its target gain so this test measures the bus return,
+        // not the independent per-frame gain ramp from silence.
+        dsp.sources[0].gain[1] = [1.0; 4];
         put_f32(&dsp, 0, base + 0x14, 1.0);
         put_f32(&dsp, 0, base + 0x18, 1.0);
         dsp.mix_frame(&physical);
