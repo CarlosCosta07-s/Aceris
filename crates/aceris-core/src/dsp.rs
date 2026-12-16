@@ -2065,6 +2065,7 @@ mod tests {
     fn high_bit_rate_ends_non_looping_buffer_without_playing_samples() {
         let mut source = Source {
             enabled: true,
+            current_buffer_id: 9,
             rate_step: 0x8000_0000,
             interpolation_mode: 2,
             gain: [[1.0; 4]; 3],
@@ -2542,7 +2543,7 @@ mod tests {
 
         assert_eq!(dsp.mix_frame(&physical), 1);
         assert_eq!(final_samples(&dsp, 1)[0], 0, "AUX return starts empty");
-        let first_aux_sample = get(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 4);
+        let first_aux_sample = get(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES + 2 * 4, 4);
         assert_eq!(
             i32::from_le_bytes(first_aux_sample.try_into().unwrap()),
             1000
@@ -2575,7 +2576,7 @@ mod tests {
         put_f32(&dsp, 0, base + 0x18, 1.0);
         dsp.mix_frame(&physical);
         // Return volume is still zero: only the main mixer is audible.
-        assert_eq!(final_samples(&dsp, 1)[0], 1000);
+        assert_eq!(final_samples(&dsp, 1)[4], 1000, "main voice follows the two-sample predelay");
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
@@ -2583,7 +2584,7 @@ mod tests {
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x14, 1.0);
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x18, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 1)[0], 1500);
+        assert_eq!(final_samples(&dsp, 1)[4], 1500);
     }
 
     #[test]
@@ -2739,9 +2740,11 @@ mod tests {
         assert_eq!(region, 1);
         let mix = final_samples(&dsp, 1);
         assert_eq!(mix[0], 0);
-        assert_eq!(mix[2], 50); // 100 * 0.5
-        assert_eq!(mix[2 * 159], 7950); // 15900 * 0.5
-        assert_eq!(mix[2 * 159 + 1], 7950);
+        assert_eq!(mix[2], 0, "the second output frame is still in the predelay");
+        assert_eq!(mix[4], 0, "the first decoded sample is zero");
+        assert_eq!(mix[6], 50, "the second decoded sample follows the two-sample predelay");
+        assert_eq!(mix[2 * 159], 7850); // source sample 157 * 100 * 0.5
+        assert_eq!(mix[2 * 159 + 1], 7850);
         let status = OFF_SOURCE_STATUSES + 3 * SOURCE_STATUS_SIZE;
         let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 1, "enabled");
@@ -2753,7 +2756,7 @@ mod tests {
         // Second frame consumes the last 40 samples and finishes the buffer.
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[2 * 39], 9950); // sample 199 * 100 * 0.5
+        assert_eq!(mix[2 * 39], 9850); // source sample 197 * 100 * 0.5 after predelay
         assert_eq!(mix[2 * 40], 0, "silence after the buffer ends");
         let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 0, "voice disabled when queue empties");
@@ -2816,8 +2819,8 @@ mod tests {
         dsp.sources[0].interpolation_mode = 2;
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[2], 2 << 8, "second output is input sample 2");
-        assert_eq!(mix[2 * 10], 20 << 8);
+        assert_eq!(mix[4], 2 << 8, "rate-2 playback reaches input sample 2 after predelay");
+        assert_eq!(mix[2 * 10], 18 << 8, "rate-2 playback selects input sample 18 at output 10");
     }
 
     #[test]
@@ -2848,7 +2851,7 @@ mod tests {
         // value = (nibble << 11 + 0x400) >> 11 == sign-extended nibble.
         let signed = |n: usize| i16::from(((n as u8) << 4) as i8 >> 4);
         for n in 0..14usize {
-            assert_eq!(mix[2 * n], signed(n + 1), "sample {n}");
+            assert_eq!(mix[2 * (n + 2)], signed(n + 1), "ADPCM sample {n} after two-sample predelay");
         }
     }
 
@@ -2863,8 +2866,8 @@ mod tests {
         put_u16(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0xBC, 2);
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[2 * 50], 1, "restarts at the first sample");
-        assert_eq!(mix[2 * 159], 10, "159 % 50 = 9 -> sample value 10");
+        assert_eq!(mix[2 * 52], 1, "the first loop sample follows the two-sample predelay");
+        assert_eq!(mix[2 * 159], 8, "output 159 selects source sample 157; 157 % 50 = 7");
         let raw = get(&dsp, 1, OFF_SOURCE_STATUSES, 12);
         assert_eq!(raw[0], 1, "still enabled");
     }
@@ -3037,7 +3040,7 @@ mod tests {
             !source.buffer_id_dirty,
             "embedded buffer start is not a queue notification"
         );
-        assert_eq!(source.interpolation_history, [[0; 2]; 3]);
+        assert_eq!(source.interpolation_history, [[2000, 2000]; 3]);
     }
 
     #[test]

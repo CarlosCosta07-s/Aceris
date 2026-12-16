@@ -451,7 +451,9 @@ mod tests {
 
     #[test]
     fn output_saturates_to_signed_pcm16() {
-        assert_eq!(interpolate(0, 64 << 17, [[i16::MAX; 2]; 4]), [i16::MAX; 2]);
-        assert_eq!(interpolate(0, 64 << 17, [[i16::MIN; 2]; 4]), [i16::MIN; 2]);
+        // Table 2 phase 61 has a coefficient sum above unity, so both limits
+        // exercise the saturating output path rather than an under-unity filter.
+        assert_eq!(interpolate(2, 61 << 17, [[i16::MAX; 2]; 4]), [i16::MAX; 2]);
+        assert_eq!(interpolate(2, 61 << 17, [[i16::MIN; 2]; 4]), [i16::MIN; 2]);
     }
 }

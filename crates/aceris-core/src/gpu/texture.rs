@@ -2093,7 +2093,8 @@ mod tests {
         for y in 0..8 {
             for x in 0..8 {
                 let offset = morton_index(x, y) * 4;
-                tile[offset..offset + 4].copy_from_slice(&[255, 0, 0, 20]);
+                // PICA RGBA8 is stored in ABGR byte order.
+                tile[offset..offset + 4].copy_from_slice(&[20, 0, 0, 255]);
             }
         }
         memory.write(VRAM_BASE, &tile).unwrap();
@@ -2116,7 +2117,7 @@ mod tests {
 
         let texel = morton_index(0, 7);
         memory
-            .write(VRAM_BASE + (texel * 4) as u32, &[255, 0, 0, 200])
+            .write(VRAM_BASE + (texel * 4) as u32, &[200, 0, 0, 255])
             .unwrap();
         let updated = unit
             .sample_with_cache(&memory, 0.1, 0.1, false, &mut cache)

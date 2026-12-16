@@ -19119,7 +19119,8 @@ mod tests {
             .write(buffer_address, &pcm)
             .unwrap();
         let config = 0x1FF5_0000 + 0x3D24;
-        let dirty: u32 = 1 | (1 << 1) | (1 << 16) | (1 << 25) | (1 << 30);
+        let dirty: u32 =
+            1 | (1 << 1) | (1 << 16) | (1 << 17) | (1 << 25) | (1 << 30);
         let session = system.ncsd_session.as_mut().unwrap();
         session
             .write_memory_bytes(0x1FF5_7FFE, &4u16.to_le_bytes())
@@ -19149,6 +19150,8 @@ mod tests {
         session
             .write_memory_bytes(config + 0xB4, &(1u16 | (1 << 2)).to_le_bytes())
             .unwrap();
+        // Isolate the gain-ramp contract from the separate polyphase filter.
+        session.write_memory_bytes(config + 0x38, &[2]).unwrap();
 
         // One video frame without CPU budget still runs three DSP frames.
         system.run_frame_with_budget(0).unwrap();
