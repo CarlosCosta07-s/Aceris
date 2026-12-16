@@ -458,11 +458,11 @@ fn expand_4(value: u16) -> u8 {
 }
 
 fn expand_5(value: u16) -> u8 {
-    ((u32::from(value) * 255 + 15) / 31) as u8
+    ((value << 3) | (value >> 2)) as u8
 }
 
 fn expand_6(value: u16) -> u8 {
-    ((u32::from(value) * 255 + 31) / 63) as u8
+    ((value << 2) | (value >> 4)) as u8
 }
 
 /// Summary of one completed render-target write.
@@ -826,6 +826,15 @@ mod tests {
         assert_eq!(
             target.read_rgba8(&memory).unwrap(),
             rasterizer.color_buffer()
+        );
+    }
+
+    #[test]
+    fn packed_color_reads_repeat_high_component_bits_exactly() {
+        let rgb565 = ((3u16 << 11) | (15 << 5) | 3).to_le_bytes();
+        assert_eq!(
+            PicaColorBufferFormat::Rgb565.decode_pixel(&rgb565),
+            [24, 60, 24, 255]
         );
     }
 

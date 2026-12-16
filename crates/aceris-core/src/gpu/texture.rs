@@ -1668,6 +1668,15 @@ mod tests {
     }
 
     #[test]
+    fn packed_texture_reads_repeat_high_component_bits_exactly() {
+        let packed = ((3u16 << 11) | (15 << 5) | 3).to_le_bytes();
+        assert_eq!(
+            PicaTextureFormat::Rgb565.decode_texel(&packed),
+            [24, 60, 24, 255]
+        );
+    }
+
+    #[test]
     fn decodes_intensity_alpha_and_alpha_only_formats() {
         assert_eq!(
             PicaTextureFormat::IntensityAlpha8.decode_texel(&[64, 192]),
