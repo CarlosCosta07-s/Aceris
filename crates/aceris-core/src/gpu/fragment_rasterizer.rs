@@ -1554,11 +1554,7 @@ mod tests {
         ];
         let area = pica_triangle_signed_area(clockwise_on_screen);
         assert_eq!(area, 65_536);
-        assert!(!pica_face_is_culled(
-            area,
-            PicaCullMode::KeepAll,
-            false
-        ));
+        assert!(!pica_face_is_culled(area, PicaCullMode::KeepAll, false));
         assert!(pica_face_is_culled(
             area,
             PicaCullMode::KeepCounterClockwise,
@@ -1571,11 +1567,7 @@ mod tests {
         ));
 
         // Mirroring the viewport reverses the guest-visible winding.
-        assert!(pica_face_is_culled(
-            area,
-            PicaCullMode::KeepClockwise,
-            true
-        ));
+        assert!(pica_face_is_culled(area, PicaCullMode::KeepClockwise, true));
         assert!(!pica_face_is_culled(
             area,
             PicaCullMode::KeepCounterClockwise,
