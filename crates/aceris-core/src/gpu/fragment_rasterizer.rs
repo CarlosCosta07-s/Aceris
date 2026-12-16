@@ -743,8 +743,16 @@ impl PicaFragmentRasterizer {
                     vertices[1].varying,
                     vertices[2].varying,
                 ];
-                // Barycentrics one pixel to the right and down give the texture
-                // coordinate derivatives that select the mip level.
+                // The coverage decision above is integer 12.4. Derivative
+                // estimation remains in screen-space f64 and samples one pixel
+                // to the right/down, independently of edge inclusion.
+                let point = ScreenVertex {
+                    varying: vertices[0].varying,
+                    x: x as f32 + 0.5,
+                    y: y as f32 + 0.5,
+                    depth: 0.0,
+                    reciprocal_w: 1.0,
+                };
                 let step_weights = |dx: f32, dy: f32| {
                     let shifted = ScreenVertex {
                         x: point.x + dx,
@@ -752,9 +760,9 @@ impl PicaFragmentRasterizer {
                         ..point
                     };
                     [
-                        orient(vertices[1], vertices[2], shifted) / area,
-                        orient(vertices[2], vertices[0], shifted) / area,
-                        orient(vertices[0], vertices[1], shifted) / area,
+                        orient(vertices[1], vertices[2], shifted) / area_f64,
+                        orient(vertices[2], vertices[0], shifted) / area_f64,
+                        orient(vertices[0], vertices[1], shifted) / area_f64,
                     ]
                     .map(|weight| weight as f32)
                 };
@@ -1460,7 +1468,10 @@ mod tests {
             [14_336, 1_024, 1_024]
         );
         // A full 1024-pixel window is 16384 subpixels per axis.
-        assert_eq!(pica_subpixel_edge_area([0, 0], [16_384, 0], [0, 16_384]), 268_435_456);
+        assert_eq!(
+            pica_subpixel_edge_area([0, 0], [16_384, 0], [0, 16_384]),
+            268_435_456
+        );
     }
 
     #[test]
