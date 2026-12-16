@@ -843,10 +843,7 @@ mod tests {
         let mut encoded = [0u8; 2];
 
         PicaColorBufferFormat::Rgb565.encode_pixel([184, 200, 184, 255], &mut encoded);
-        assert_eq!(
-            u16::from_le_bytes(encoded),
-            (23 << 11) | (50 << 5) | 23
-        );
+        assert_eq!(u16::from_le_bytes(encoded), (23 << 11) | (50 << 5) | 23);
 
         PicaColorBufferFormat::Rgb5A1.encode_pixel([184, 200, 184, 128], &mut encoded);
         assert_eq!(
