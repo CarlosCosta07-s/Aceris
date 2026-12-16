@@ -406,8 +406,7 @@ mod tests {
         );
 
         // Wholly absent optional groups keep their semantic defaults.
-        let map =
-            PicaVertexOutputMap::from_registers(registers(&[0x0302_0100])).unwrap();
+        let map = PicaVertexOutputMap::from_registers(registers(&[0x0302_0100])).unwrap();
         let vertex = map
             .resolve(&outputs_with(&[(0, [3.0, 2.0, 1.0, 1.0])]))
             .unwrap();
