@@ -230,20 +230,13 @@ impl PicaBlendEquation {
         }
     }
 
-    fn apply(
-        self,
-        source: f32,
-        destination: f32,
-        source_factor: f32,
-        destination_factor: f32,
-    ) -> f32 {
+    fn apply(self, source_result: i32, destination_result: i32) -> i32 {
         match self {
-            Self::Add => source * source_factor + destination * destination_factor,
-            Self::Subtract => source * source_factor - destination * destination_factor,
-            Self::ReverseSubtract => destination * destination_factor - source * source_factor,
-            // The minimum/maximum equations operate on the un-factored colors.
-            Self::Minimum => source.min(destination),
-            Self::Maximum => source.max(destination),
+            Self::Add => source_result + destination_result,
+            Self::Subtract => source_result - destination_result,
+            Self::ReverseSubtract => destination_result - source_result,
+            Self::Minimum => source_result.min(destination_result),
+            Self::Maximum => source_result.max(destination_result),
         }
     }
 }
@@ -303,27 +296,27 @@ impl PicaBlendFactor {
     fn evaluate(
         self,
         channel: usize,
-        source: [f32; 4],
-        destination: [f32; 4],
-        constant: [f32; 4],
-    ) -> f32 {
+        source: [u8; 4],
+        destination: [u8; 4],
+        constant: [u8; 4],
+    ) -> u8 {
         match self {
-            Self::Zero => 0.0,
-            Self::One => 1.0,
+            Self::Zero => 0,
+            Self::One => u8::MAX,
             Self::SourceColor => source[channel],
-            Self::OneMinusSourceColor => 1.0 - source[channel],
+            Self::OneMinusSourceColor => u8::MAX - source[channel],
             Self::DestinationColor => destination[channel],
-            Self::OneMinusDestinationColor => 1.0 - destination[channel],
+            Self::OneMinusDestinationColor => u8::MAX - destination[channel],
             Self::SourceAlpha => source[3],
-            Self::OneMinusSourceAlpha => 1.0 - source[3],
+            Self::OneMinusSourceAlpha => u8::MAX - source[3],
             Self::DestinationAlpha => destination[3],
-            Self::OneMinusDestinationAlpha => 1.0 - destination[3],
+            Self::OneMinusDestinationAlpha => u8::MAX - destination[3],
             Self::ConstantColor => constant[channel],
-            Self::OneMinusConstantColor => 1.0 - constant[channel],
+            Self::OneMinusConstantColor => u8::MAX - constant[channel],
             Self::ConstantAlpha => constant[3],
-            Self::OneMinusConstantAlpha => 1.0 - constant[3],
-            Self::SourceAlphaSaturate if channel == 3 => 1.0,
-            Self::SourceAlphaSaturate => source[3].min(1.0 - destination[3]),
+            Self::OneMinusConstantAlpha => u8::MAX - constant[3],
+            Self::SourceAlphaSaturate if channel == 3 => u8::MAX,
+            Self::SourceAlphaSaturate => source[3].min(u8::MAX - destination[3]),
         }
     }
 }
@@ -527,9 +520,9 @@ impl PicaFragmentOutputState {
 
     /// Applies blend/logic operations to one normalized source/destination RGBA pair.
     ///
-    /// Logic operations quantize both inputs to RGBA8 before applying bitwise
-    /// operations. Blending uses normalized floating-point channels and rounds
-    /// the final result to RGBA8.
+    /// Both paths first quantize source and destination channels to RGBA8.
+    /// Blending multiplies 8-bit channels and factors as 32-bit integers,
+    /// divides by 255 with truncation, and clamps the final channels.
     pub fn apply(
         &self,
         source: [f32; 4],
@@ -548,9 +541,9 @@ impl PicaFragmentOutputState {
                 }))
             }
             PicaColorOperationMode::Blend => {
-                let destination = destination.map(|value| value.clamp(0.0, 1.0));
-                let constant = self.constant_color.map(|value| f32::from(value) / 255.0);
-                let source = source.map(|value| value.clamp(0.0, 1.0));
+                let source = source.map(to_u8);
+                let destination = destination.map(to_u8);
+                let constant = self.constant_color;
                 let mut result = [0; 4];
 
                 for channel in 0..4 {
@@ -572,13 +565,12 @@ impl PicaFragmentOutputState {
                         source_factor.evaluate(channel, source, destination, constant);
                     let destination_factor =
                         destination_factor.evaluate(channel, source, destination, constant);
-                    let value = equation.apply(
-                        source[channel],
-                        destination[channel],
-                        source_factor,
-                        destination_factor,
-                    );
-                    result[channel] = to_u8(value.clamp(0.0, 1.0));
+                    let source_result =
+                        i32::from(source[channel]) * i32::from(source_factor);
+                    let destination_result =
+                        i32::from(destination[channel]) * i32::from(destination_factor);
+                    let value = equation.apply(source_result, destination_result) / 255;
+                    result[channel] = value.clamp(0, i32::from(u8::MAX)) as u8;
                 }
                 Ok(result)
             }
@@ -731,12 +723,12 @@ mod tests {
             state
                 .apply([1.0, 0.0, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0])
                 .unwrap(),
-            [128, 0, 128, 128]
+            [128, 0, 127, 128]
         );
     }
 
     #[test]
-    fn min_max_ignore_factors_and_reverse_subtract_reverses_operands() {
+    fn min_max_use_factored_channels_and_reverse_subtract_reverses_operands() {
         let mut state = PicaFragmentOutputState {
             operation: PicaFragmentOperation::Default,
             mode: PicaColorOperationMode::Blend,
@@ -766,7 +758,7 @@ mod tests {
             state
                 .apply([0.25, 0.75, 0.5, 0.25], [0.5, 0.5, 0.25, 0.75])
                 .unwrap(),
-            [64, 128, 64, 191]
+            [0, 0, 0, 0]
         );
 
         state.rgb_equation = PicaBlendEquation::ReverseSubtract;
@@ -780,6 +772,44 @@ mod tests {
                 .apply([0.25, 0.75, 0.5, 0.25], [0.5, 0.5, 0.25, 0.75])
                 .unwrap(),
             [64, 0, 0, 64]
+        );
+    }
+
+    #[test]
+    fn blend_add_truncates_integer_products_instead_of_rounding() {
+        let state = PicaFragmentOutputState {
+            operation: PicaFragmentOperation::Default,
+            mode: PicaColorOperationMode::Blend,
+            rgb_equation: PicaBlendEquation::Add,
+            alpha_equation: PicaBlendEquation::Add,
+            rgb_source_factor: PicaBlendFactor::SourceAlpha,
+            rgb_destination_factor: PicaBlendFactor::OneMinusSourceAlpha,
+            alpha_source_factor: PicaBlendFactor::One,
+            alpha_destination_factor: PicaBlendFactor::Zero,
+            logic_operation: PicaLogicOperation::Copy,
+            constant_color: [0; 4],
+            alpha_test_enabled: false,
+            alpha_test_function: PicaAlphaTestFunction::Always,
+            alpha_test_reference: 0,
+            stencil: PicaStencilState {
+                enabled: false,
+                function: PicaStencilFunction::Always,
+                write_mask: 0xFF,
+                reference: 0,
+                compare_mask: 0xFF,
+                stencil_fail: PicaStencilOperation::Keep,
+                depth_fail: PicaStencilOperation::Keep,
+                depth_pass: PicaStencilOperation::Keep,
+            },
+        };
+
+        // 129*128 + 128*127 = 32768; integer division by 255 truncates to 128.
+        assert_eq!(
+            state.apply(
+                [129.0 / 255.0, 0.0, 0.0, 128.0 / 255.0],
+                [128.0 / 255.0, 0.0, 0.0, 0.0]
+            ),
+            Ok([128, 0, 0, 128])
         );
     }
 
