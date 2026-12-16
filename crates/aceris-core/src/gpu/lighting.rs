@@ -446,13 +446,7 @@ impl PicaLightingState {
     }
 
     /// Looks up a sampler through its input selector, scale and abs flag.
-    fn sampler(
-        &self,
-        table: usize,
-        slot: usize,
-        dot: f32,
-        two_sided_diffuse: bool,
-    ) -> f32 {
+    fn sampler(&self, table: usize, slot: usize, dot: f32, two_sided_diffuse: bool) -> f32 {
         let absolute = !self.absolute_disabled[slot];
         let value = prepare_lighting_lut_input(dot, absolute, two_sided_diffuse);
         self.lookup(table, value, absolute) * self.scales[slot]
@@ -977,14 +971,8 @@ mod tests {
 
     #[test]
     fn spotlight_lut_uses_the_stored_inverse_direction_without_extra_negation() {
-        assert_eq!(
-            spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
-            1.0
-        );
-        assert_eq!(
-            spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
-            -1.0
-        );
+        assert_eq!(spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]), 1.0);
+        assert_eq!(spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]), -1.0);
     }
 
     #[test]
