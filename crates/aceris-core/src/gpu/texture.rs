@@ -413,6 +413,37 @@ pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f3
     Some((face, 0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0)))
 }
 
+/// Projects a direction into an explicitly selected cubemap face.
+///
+/// Keeping the face fixed is useful when differentiating cube coordinates:
+/// neighbouring fragments must be compared in the current fragment's face
+/// coordinate system instead of independently switching faces at an edge.
+pub(crate) fn cube_face_coordinates_on_face(
+    face: PicaCubeFace,
+    x: f32,
+    y: f32,
+    z: f32,
+) -> Option<(f32, f32)> {
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+        return None;
+    }
+
+    let (major, sc, tc) = match face {
+        PicaCubeFace::PositiveX => (x.abs(), -z, -y),
+        PicaCubeFace::NegativeX => (x.abs(), z, -y),
+        PicaCubeFace::PositiveY => (y.abs(), x, z),
+        PicaCubeFace::NegativeY => (y.abs(), x, -z),
+        PicaCubeFace::PositiveZ => (z.abs(), x, -y),
+        PicaCubeFace::NegativeZ => (z.abs(), -x, -y),
+    };
+    if major == 0.0 {
+        return None;
+    }
+
+    let coordinates = (0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0));
+    (coordinates.0.is_finite() && coordinates.1.is_finite()).then_some(coordinates)
+}
+
 /// Maximum number of decoded 8x8 tiles retained by one fragment render session.
 /// At 256 bytes per decoded tile this bounds the payload to 256 KiB.
 const MAX_CACHED_TEXTURE_TILES: usize = 1024;
@@ -1458,6 +1489,45 @@ mod tests {
         assert_eq!(cube_face_coordinates(1.0, 1.0, 1.0).unwrap().0, PositiveZ);
         assert!(cube_face_coordinates(0.0, 0.0, 0.0).is_none());
         assert!(cube_face_coordinates(f32::NAN, 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn fixed_cube_face_projection_matches_each_face_and_tracks_w() {
+        let directions = [
+            [1.0, 0.2, 0.3],
+            [-1.0, 0.2, 0.3],
+            [0.2, 1.0, 0.3],
+            [0.2, -1.0, 0.3],
+            [0.2, 0.3, 1.0],
+            [0.2, 0.3, -1.0],
+        ];
+
+        for direction in directions {
+            let (face, s, t) = cube_face_coordinates(
+                direction[0],
+                direction[1],
+                direction[2],
+            )
+            .unwrap();
+            let fixed = cube_face_coordinates_on_face(
+                face,
+                direction[0],
+                direction[1],
+                direction[2],
+            )
+            .unwrap();
+            assert!((fixed.0 - s).abs() < 1.0e-6);
+            assert!((fixed.1 - t).abs() < 1.0e-6);
+        }
+
+        let (face, _, _) = cube_face_coordinates(0.2, 0.1, 1.0).unwrap();
+        assert_eq!(face, PicaCubeFace::PositiveZ);
+        let base = cube_face_coordinates_on_face(face, 0.2, 0.1, 1.0).unwrap();
+        let neighbour = cube_face_coordinates_on_face(face, 0.2, 0.1, 0.5).unwrap();
+        assert!((base.0 - 0.6).abs() < 1.0e-6);
+        assert!((base.1 - 0.45).abs() < 1.0e-6);
+        assert!((neighbour.0 - 0.7).abs() < 1.0e-6);
+        assert!((neighbour.1 - 0.4).abs() < 1.0e-6);
     }
 
     #[test]
