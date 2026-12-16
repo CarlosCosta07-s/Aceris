@@ -562,30 +562,22 @@ impl PicaFragmentRasterizer {
         state: PicaFragmentRasterState,
         report: &mut PicaFragmentRasterReport,
     ) -> Result<(), PicaFragmentRasterError> {
-        let winding_area = orient(vertices[0], vertices[1], vertices[2]);
-        if !winding_area.is_finite() {
+        if vertices
+            .iter()
+            .any(|vertex| !vertex.x.is_finite() || !vertex.y.is_finite())
+        {
             return Err(PicaFragmentRasterError::InvalidScreenTriangle);
         }
-        if winding_area == 0.0 {
+        // PICA converts viewport coordinates to unsigned 12.4 before triangle
+        // winding and culling. Use the same integer orientation as coverage.
+        let winding_area = pica_triangle_signed_area(vertices);
+        if winding_area == 0 {
             return Ok(());
         }
-        // `winding_area` uses top-left screen coordinates (Y down); the guest
-        // uses PICA window coordinates (Y up). The framebuffer flip mirrors
-        // the viewport a second time, so account for that before culling.
-        let guest_winding_area = if state.flip_viewport {
-            -winding_area
-        } else {
-            winding_area
-        };
-        let culled = match state.cull_mode {
-            PicaCullMode::KeepAll => false,
-            PicaCullMode::KeepClockwise => guest_winding_area < 0.0,
-            PicaCullMode::KeepCounterClockwise => guest_winding_area > 0.0,
-        };
-        if culled {
+        if pica_face_is_culled(winding_area, state.cull_mode, state.flip_viewport) {
             return Ok(());
         }
-        if winding_area < 0.0 {
+        if winding_area < 0 {
             vertices.swap(1, 2);
         }
 
@@ -1181,7 +1173,7 @@ fn wrap_pica_viewport_triangle(
     vertices: &mut [ScreenVertex; 3],
     viewport_height: f32,
     flip_viewport: bool,
-) -> Option<f64> {
+) -> Option<i64> {
     let pica_y = vertices.map(|vertex| {
         if flip_viewport {
             vertex.y
@@ -1220,8 +1212,8 @@ fn wrap_pica_viewport_triangle(
         };
     }
 
-    let area = orient(vertices[0], vertices[1], vertices[2]);
-    (area.is_finite() && area > 0.0).then_some(area)
+    let area = pica_triangle_signed_area(*vertices);
+    (area > 0).then_some(area)
 }
 
 /// Maps one viewport-local pixel to the physical framebuffer after the
@@ -1369,6 +1361,30 @@ fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
 }
 // DERIVED FROM AZAHAR END
+
+fn pica_triangle_signed_area(vertices: [ScreenVertex; 3]) -> i64 {
+    let positions = vertices.map(pica_subpixel_position);
+    pica_subpixel_edge_area(positions[0], positions[1], positions[2])
+}
+
+/// Converts the screen-space orientation into the guest's PICA window orientation
+/// and applies the selected culling mode using the 12.4 signed area.
+fn pica_face_is_culled(
+    screen_winding_area: i64,
+    cull_mode: PicaCullMode,
+    flip_viewport: bool,
+) -> bool {
+    let guest_winding_area = if flip_viewport {
+        -screen_winding_area
+    } else {
+        screen_winding_area
+    };
+    match cull_mode {
+        PicaCullMode::KeepAll => false,
+        PicaCullMode::KeepClockwise => guest_winding_area < 0,
+        PicaCullMode::KeepCounterClockwise => guest_winding_area > 0,
+    }
+}
 
 /// Aceris's top-left inclusion rule expressed on integer 12.4 coordinates.
 fn is_top_left_subpixel(a: [i64; 2], b: [i64; 2]) -> bool {
@@ -1530,6 +1546,62 @@ mod tests {
     }
 
     #[test]
+    fn pica_fixed_point_winding_drives_guest_face_culling() {
+        let clockwise_on_screen = [
+            screen_vertex_for_wrap(0.0, 0.0),
+            screen_vertex_for_wrap(16.0, 0.0),
+            screen_vertex_for_wrap(0.0, 16.0),
+        ];
+        let area = pica_triangle_signed_area(clockwise_on_screen);
+        assert_eq!(area, 65_536);
+        assert!(!pica_face_is_culled(
+            area,
+            PicaCullMode::KeepAll,
+            false
+        ));
+        assert!(pica_face_is_culled(
+            area,
+            PicaCullMode::KeepCounterClockwise,
+            false
+        ));
+        assert!(!pica_face_is_culled(
+            area,
+            PicaCullMode::KeepClockwise,
+            false
+        ));
+
+        // Mirroring the viewport reverses the guest-visible winding.
+        assert!(pica_face_is_culled(
+            area,
+            PicaCullMode::KeepClockwise,
+            true
+        ));
+        assert!(!pica_face_is_culled(
+            area,
+            PicaCullMode::KeepCounterClockwise,
+            true
+        ));
+
+        let counter_clockwise_on_screen = [
+            clockwise_on_screen[0],
+            clockwise_on_screen[2],
+            clockwise_on_screen[1],
+        ];
+        assert_eq!(
+            pica_triangle_signed_area(counter_clockwise_on_screen),
+            -65_536
+        );
+
+        // Vertices that collapse to one 12.4 position form a degenerate face.
+        let collapsed = [
+            screen_vertex_for_wrap(0.0, 0.0),
+            screen_vertex_for_wrap(0.01, 0.0),
+            screen_vertex_for_wrap(0.0, 0.01),
+        ];
+        assert_eq!(pica_triangle_signed_area(collapsed), 0);
+    }
+
+    #[test]
     fn pica_pixel_center_bounds_follow_quantized_12_4_extents() {
         // A 2.51-pixel floating edge rounds to 2.5 in 12.4. Its center
         // sample belongs in the integer bounds even though the original f32
@@ -1584,7 +1656,7 @@ mod tests {
             screen_vertex_for_wrap(1040.0, 100.0),
             screen_vertex_for_wrap(1000.0, 140.0),
         ];
-        assert!(orient(vertices[0], vertices[1], vertices[2]) > 0.0);
+        assert!(pica_triangle_signed_area(vertices) > 0);
         assert!(wrap_pica_viewport_triangle(&mut vertices, 400.0, true).is_none());
     }
 
