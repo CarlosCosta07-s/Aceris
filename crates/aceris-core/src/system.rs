@@ -7334,36 +7334,34 @@ impl System {
                 ))
             })?;
 
+        // Read the command list in one contiguous transaction. The previous
+        // per-word path acquired the shared physical-memory lock for every u32.
+        let mut command_bytes = Vec::new();
+        command_bytes.try_reserve_exact(byte_count).map_err(|error| {
+            Error::Io(io::Error::other(format!(
+                "could not allocate PICA200 command byte buffer: {error}"
+            )))
+        })?;
+        command_bytes.resize(byte_count, 0);
+        self.physical_memory
+            .read(address, &mut command_bytes)
+            .map_err(|error| {
+                Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    error.to_string(),
+                ))
+            })?;
+
         let mut words = Vec::new();
         words.try_reserve_exact(word_count).map_err(|error| {
             Error::Io(io::Error::other(format!(
                 "could not allocate PICA200 command buffer: {error}"
             )))
         })?;
-        for index in 0..word_count {
-            let offset = u32::try_from(index.checked_mul(4).ok_or_else(|| {
-                Error::Io(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "PICA200 command offset overflowed",
-                ))
-            })?)
-            .map_err(|_| {
-                Error::Io(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "PICA200 command offset exceeds 32-bit addressing",
-                ))
-            })?;
-            words.push(
-                self.physical_memory
-                    .read_u32(address + offset)
-                    .map_err(|error| {
-                        Error::Io(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            error.to_string(),
-                        ))
-                    })?,
-            );
-        }
+        words.extend(command_bytes.chunks_exact(4).map(|word| {
+            u32::from_le_bytes([word[0], word[1], word[2], word[3]])
+        }));
+        debug_assert_eq!(words.len(), word_count);
 
         if let Some(settings) = self.pica_fragment_render_settings {
             // Use the same command parser and draw-trigger callback as the
@@ -11068,6 +11066,34 @@ mod tests {
         assert_eq!(report.commands, 1);
         assert_eq!(report.register_writes, 1);
         assert_eq!(system.gpu().register(0x100), Some(0xDEAD_BEEF));
+    }
+
+    #[test]
+    fn submits_pica_command_list_across_physical_page_boundary() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(clear_ncsd_cartridge_fixture()),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+
+        let address = FCRAM_BASE + 0x2FFC;
+        let mut command_bytes = [0u8; 8];
+        command_bytes[..4].copy_from_slice(&0xA55A_1234u32.to_le_bytes());
+        command_bytes[4..].copy_from_slice(&0x000F_0100u32.to_le_bytes());
+        system
+            .physical_memory_mut()
+            .write(address, &command_bytes)
+            .unwrap();
+
+        let report = system
+            .submit_pica_command_list_from_memory(address, 2)
+            .unwrap();
+        assert_eq!(report.commands, 1);
+        assert_eq!(report.register_writes, 1);
+        assert_eq!(system.gpu().register(0x100), Some(0xA55A_1234));
     }
 
     #[test]
