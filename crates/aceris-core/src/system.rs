@@ -7337,11 +7337,13 @@ impl System {
         // Read the command list in one contiguous transaction. The previous
         // per-word path acquired the shared physical-memory lock for every u32.
         let mut command_bytes = Vec::new();
-        command_bytes.try_reserve_exact(byte_count).map_err(|error| {
-            Error::Io(io::Error::other(format!(
-                "could not allocate PICA200 command byte buffer: {error}"
-            )))
-        })?;
+        command_bytes
+            .try_reserve_exact(byte_count)
+            .map_err(|error| {
+                Error::Io(io::Error::other(format!(
+                    "could not allocate PICA200 command byte buffer: {error}"
+                )))
+            })?;
         command_bytes.resize(byte_count, 0);
         self.physical_memory
             .read(address, &mut command_bytes)
