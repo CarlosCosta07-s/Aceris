@@ -413,6 +413,13 @@ pub fn cube_face_coordinates(x: f32, y: f32, z: f32) -> Option<(PicaCubeFace, f3
     Some((face, 0.5 * (sc / major + 1.0), 0.5 * (tc / major + 1.0)))
 }
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: expose ConvertCubeCoord's major-axis projection for a caller-selected face so neighbouring directions can be differentiated in one face space.
+// See docs/AZAHAR_PROVENANCE.md for details.
 /// Projects a direction into an explicitly selected cubemap face.
 ///
 /// Keeping the face fixed is useful when differentiating cube coordinates:
