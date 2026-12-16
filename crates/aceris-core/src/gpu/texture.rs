@@ -22,6 +22,8 @@ pub const REG_TEXUNIT_CONFIG: u16 = 0x080;
 pub const PICA_TEXTURE_UNIT_COUNT: usize = 3;
 const TILE_EDGE: usize = 8;
 const TILE_PIXELS: usize = TILE_EDGE * TILE_EDGE;
+/// Azahar's PICA surface representation stores at most eight mip levels.
+const MAX_PICA_MIP_LEVELS: u8 = 8;
 
 /// Register addresses for border color, dimensions, parameters, base address
 /// and pixel format, respectively, for texture units 0, 1 and 2.
@@ -882,13 +884,21 @@ impl PicaTextureUnit {
         level
     }
 
-    /// Cubemap faces retain mip levels down to 4x4. The reference surface
-    /// resolver rejects smaller source levels for cube faces.
+    // DERIVED FROM AZAHAR
+    // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/rasterizer_cache/surface_params.h
+    // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_opengl/gl_rasterizer.cpp
+    // Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+    // Upstream file license: surface_params.h GPL-3.0-or-later; gl_rasterizer.cpp GPL-2.0-or-later
+    // Ported on: 2026-12-16
+    // Aceris changes: cap cube mip levels to the eight entries supported by the reference surface cache.
+    // See docs/AZAHAR_PROVENANCE.md for details.
+    /// Cubemap faces retain mip levels down to 4x4, subject to the eight-level
+    /// PICA surface limit (maximum level index 7).
     fn highest_cube_level(&self) -> u8 {
         const MIN_CUBE_MIP_EDGE: u16 = 4;
         let mut dimension = self.width.min(self.height);
         let mut level = 0u8;
-        while dimension > MIN_CUBE_MIP_EDGE {
+        while dimension > MIN_CUBE_MIP_EDGE && level < MAX_PICA_MIP_LEVELS - 1 {
             level += 1;
             dimension >>= 1;
         }
@@ -1495,6 +1505,22 @@ mod tests {
                 level(40 + index as u8)
             );
         }
+    }
+
+    #[test]
+    fn cube_mip_chain_respects_the_eight_level_pica_surface_limit() {
+        let mut unit = sample_unit(PicaTextureFormat::Intensity8);
+        unit.width = 1024;
+        unit.height = 1024;
+        unit.max_level = 15;
+
+        // Eight stored levels are 1024, 512, 256, 128, 64, 32, 16 and 8.
+        assert_eq!(unit.highest_cube_level(), 7);
+
+        unit.width = 512;
+        unit.height = 512;
+        // The last supported level can reach 4x4 for a smaller base image.
+        assert_eq!(unit.highest_cube_level(), 7);
     }
 
     #[test]
