@@ -1734,6 +1734,69 @@ mod tests {
     }
 
     #[test]
+    fn cubemap_lod_derivatives_use_texcoord0_w_to_select_face_mip() {
+        const FACE_STRIDE: u32 = 80;
+        let mut memory = GpuPhysicalMemory::new();
+        let mut faces = [0u32; 6];
+        for (index, address) in faces.iter_mut().enumerate() {
+            let base = VRAM_BASE + index as u32 * FACE_STRIDE;
+            *address = base;
+            memory.write(base, &vec![10 + index as u8; 64]).unwrap();
+            memory
+                .write(base + 64, &vec![200 + index as u8; 16])
+                .unwrap();
+        }
+
+        let sample = |w0: f32, w1: f32, w2: f32| {
+            let mut pica = Pica200::new();
+            pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+            pica.write_register(0x082, (8 << 16) | 8).unwrap();
+            pica.write_register(0x083, 1 << 28).unwrap();
+            pica.write_register(0x084, 1 << 16).unwrap();
+            pica.write_register(0x085, faces[0] >> 3).unwrap();
+            for (index, address) in faces.iter().enumerate().skip(1) {
+                pica.write_register(0x085 + index as u16, address >> 3)
+                    .unwrap();
+            }
+            pica.write_register(0x08E, 7).unwrap();
+            configure_tev(&mut pica, PicaTevSource::Texture0);
+            let pipeline = pica.fragment_pipeline().unwrap();
+
+            let vertex = |w| PicaFragmentVertex {
+                clip_position: [0.0, 0.0, 0.0, 1.0],
+                primary_color: [1.0; 4],
+                fragment_primary_color: [1.0; 4],
+                fragment_secondary_color: [0.0; 4],
+                texture_coordinates: [[0.3, 0.3]; 3],
+                texcoord0_w: w,
+                quaternion: [0.0, 0.0, 0.0, 1.0],
+                view: [0.0, 0.0, 1.0],
+            };
+            pipeline
+                .shade_triangle_sample_with_derivatives(
+                    &memory,
+                    [vertex(w0), vertex(w1), vertex(w2)],
+                    [0.875, 0.125, 0.0],
+                    [0.75, 0.25, 0.0],
+                    [0.875, 0.125, 0.0],
+                    [false; 3],
+                )
+                .unwrap()
+        };
+
+        // With constant W, the raw u/v coordinates have no gradient: level 0
+        // remains selected. The +Z face is index 4 in PICA face order.
+        let unprojected = sample(0.31, 0.31, 0.31);
+        assert!((unprojected[0] - 14.0 / 255.0).abs() < 1.0e-6);
+
+        // W changes from 0.31 to 0.43 over one pixel while u/v stay fixed.
+        // The fixed +Z projection produces >1 texel of gradient and selects
+        // the 4x4 mip level on that face.
+        let projected = sample(0.19, 1.15, 0.19);
+        assert!((projected[0] - 204.0 / 255.0).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn rejects_enabled_procedural_unit_with_invalid_zero_width() {
         let mut pica = Pica200::new();
         pica.write_register(REG_TEXUNIT_CONFIG, 1 << 10).unwrap();
