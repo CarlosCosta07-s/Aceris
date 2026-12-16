@@ -1331,6 +1331,13 @@ fn pica_pixel_center_bounds(
 }
 // DERIVED FROM AZAHAR END
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: use a widened i64 cross product for 12.4 signed edge areas.
+// See docs/AZAHAR_PROVENANCE.md for details.
 // DERIVED FROM AZAHAR START
 fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
