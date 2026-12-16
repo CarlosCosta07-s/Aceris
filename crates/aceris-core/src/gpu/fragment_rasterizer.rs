@@ -1042,38 +1042,46 @@ fn clip_polygon(
     }
 
     let mut output = Vec::with_capacity(MAX_CLIPPED_VERTICES);
-    let mut previous = *polygon.last().expect("non-empty polygon checked");
-    let mut previous_distance = plane.distance(previous.varying.clip_position);
-    let mut previous_inside = previous_distance >= -PICA_CLIP_PLANE_EPSILON;
-
-    for current in polygon {
+    for index in 0..polygon.len() {
+        // Match Azahar's v[i] -> v[i + 1] traversal. Starting at the first
+        // input vertex also preserves the fan-triangulation anchor.
+        let current = polygon[index];
+        let next = polygon[(index + 1) % polygon.len()];
         let current_distance = plane.distance(current.varying.clip_position);
+        let next_distance = plane.distance(next.varying.clip_position);
         let current_inside = current_distance >= -PICA_CLIP_PLANE_EPSILON;
+        let next_inside = next_distance >= -PICA_CLIP_PLANE_EPSILON;
 
-        if current_inside != previous_inside {
-            let denominator = previous_distance - current_distance;
+        if current_inside {
+            output.push(current);
+            if !next_inside {
+                let denominator = current_distance - next_distance;
+                if denominator == 0.0 || !denominator.is_finite() {
+                    return Err(PicaFragmentRasterError::InvalidClipIntersection);
+                }
+                // Azahar classifies against a small epsilon but computes the
+                // intersection on the mathematical plane. A vertex accepted
+                // within the epsilon band can therefore yield a slight extrapolation.
+                let amount = current_distance / denominator;
+                if !amount.is_finite() {
+                    return Err(PicaFragmentRasterError::InvalidClipIntersection);
+                }
+                output.push(current.interpolate(next, amount));
+            }
+        } else if next_inside {
+            let denominator = current_distance - next_distance;
             if denominator == 0.0 || !denominator.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipIntersection);
             }
-            let amount = previous_distance / denominator;
-            // Azahar classifies against a small epsilon but computes the
-            // intersection on the mathematical plane. A vertex accepted
-            // within the epsilon band can therefore yield a slight extrapolation.
+            let amount = current_distance / denominator;
             if !amount.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipIntersection);
             }
-            output.push(previous.interpolate(current, amount));
-        }
-        if current_inside {
-            output.push(current);
+            output.push(current.interpolate(next, amount));
         }
         if output.len() > MAX_CLIPPED_VERTICES {
             return Err(PicaFragmentRasterError::ClippedPolygonOverflow);
         }
-
-        previous = current;
-        previous_distance = current_distance;
-        previous_inside = current_inside;
     }
 
     Ok(output)
@@ -1100,41 +1108,45 @@ fn clip_pica_plane(
     };
 
     let mut output = Vec::with_capacity(MAX_CLIPPED_VERTICES);
-    let mut previous = *polygon.last().expect("non-empty polygon checked");
-    let mut previous_distance = distance(previous.varying.clip_position);
-    if !previous_distance.is_finite() {
-        return Err(PicaFragmentRasterError::InvalidClipPlane);
-    }
-    let mut previous_inside = previous_distance >= -PICA_CLIP_PLANE_EPSILON;
-
-    for current in polygon {
+    for index in 0..polygon.len() {
+        // Use the same vertex-zero-anchored traversal as the standard clip planes.
+        let current = polygon[index];
+        let next = polygon[(index + 1) % polygon.len()];
         let current_distance = distance(current.varying.clip_position);
-        if !current_distance.is_finite() {
+        let next_distance = distance(next.varying.clip_position);
+        if !current_distance.is_finite() || !next_distance.is_finite() {
             return Err(PicaFragmentRasterError::InvalidClipPlane);
         }
         let current_inside = current_distance >= -PICA_CLIP_PLANE_EPSILON;
+        let next_inside = next_distance >= -PICA_CLIP_PLANE_EPSILON;
 
-        if current_inside != previous_inside {
-            let denominator = previous_distance - current_distance;
+        if current_inside {
+            output.push(current);
+            if !next_inside {
+                let denominator = current_distance - next_distance;
+                if denominator == 0.0 || !denominator.is_finite() {
+                    return Err(PicaFragmentRasterError::InvalidClipPlane);
+                }
+                let amount = current_distance / denominator;
+                if !amount.is_finite() {
+                    return Err(PicaFragmentRasterError::InvalidClipPlane);
+                }
+                output.push(current.interpolate(next, amount));
+            }
+        } else if next_inside {
+            let denominator = current_distance - next_distance;
             if denominator == 0.0 || !denominator.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipPlane);
             }
-            let amount = previous_distance / denominator;
+            let amount = current_distance / denominator;
             if !amount.is_finite() {
                 return Err(PicaFragmentRasterError::InvalidClipPlane);
             }
-            output.push(previous.interpolate(current, amount));
-        }
-        if current_inside {
-            output.push(current);
+            output.push(current.interpolate(next, amount));
         }
         if output.len() > MAX_CLIPPED_VERTICES {
             return Err(PicaFragmentRasterError::ClippedPolygonOverflow);
         }
-
-        previous = current;
-        previous_distance = current_distance;
-        previous_inside = current_inside;
     }
     Ok(output)
 }
@@ -2641,6 +2653,66 @@ mod tests {
             .unwrap();
         let stored = depth_config.read_stencil_values(&memory).unwrap().unwrap();
         assert_eq!(stored[pixel_index], 11);
+    }
+
+    #[test]
+    fn pica_clip_polygon_preserves_azahar_edge_traversal_order() {
+        let polygon = vec![
+            ClipVertex {
+                varying: fragment_vertex([0.0, 0.0, 0.0, 1.0], [1.0; 4]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([0.5, 0.4, 0.0, 1.0], [1.0; 4]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([-2.0, 0.8, 0.0, 1.0], [1.0; 4]),
+            },
+        ];
+
+        let clipped = clip_polygon(polygon, PicaClipPlane::Left).unwrap();
+        let positions = clipped
+            .iter()
+            .map(|vertex| vertex.varying.clip_position)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            positions,
+            [
+                [0.0, 0.0, 0.0, 1.0],
+                [0.5, 0.4, 0.0, 1.0],
+                [-1.0, 0.64, 0.0, 1.0],
+                [-1.0, 0.4, 0.0, 1.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn custom_pica_clip_polygon_preserves_azahar_edge_traversal_order() {
+        let polygon = vec![
+            ClipVertex {
+                varying: fragment_vertex([2.0, 0.0, 0.0, 1.0], [1.0; 4]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([1.0, 1.0, 0.0, 1.0], [1.0; 4]),
+            },
+            ClipVertex {
+                varying: fragment_vertex([-1.0, 6.0, 0.0, 1.0], [1.0; 4]),
+            },
+        ];
+
+        let clipped = clip_pica_plane(polygon, [1.0, 0.0, 0.0, 0.0]).unwrap();
+        let positions = clipped
+            .iter()
+            .map(|vertex| vertex.varying.clip_position)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            positions,
+            [
+                [2.0, 0.0, 0.0, 1.0],
+                [1.0, 1.0, 0.0, 1.0],
+                [0.0, 3.5, 0.0, 1.0],
+                [0.0, 4.0, 0.0, 1.0],
+            ]
+        );
     }
 
     #[test]
