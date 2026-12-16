@@ -2,7 +2,7 @@
 
 ## Atualização incremental — 16/12/2026
 
-O sampler de texturas PICA200 teve a decodificação de quatro formatos alinhada à referência Azahar fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`: RGB8 usa bytes BGR na memória, HILO8 mapeia o segundo byte para R e o primeiro para G, IA8 lê intensidade no byte 1 e alfa no byte 0, e A8 gera RGB zero com o canal alfa do texel. As regressões usam valores assimétricos para detectar trocas de canal. A proveniência e as licenças por arquivo foram registradas em `docs/AZAHAR_PROVENANCE.md`. A integração está na `main`; a CI desta revisão e a comparação em hardware ainda estão pendentes. Isso não comprova compatibilidade com jogos comerciais.
+O sampler de texturas PICA200 teve a decodificação de cinco formatos alinhada à referência Azahar fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`: RGB8 usa bytes BGR na memória, HILO8 mapeia o segundo byte para R e o primeiro para G, IA8 lê intensidade no byte 1 e alfa no byte 0, e A8/A4 geram RGB zero e preservam somente o canal alfa do texel. As regressões usam valores assimétricos para detectar trocas de canal. A proveniência e as licenças por arquivo foram registradas em `docs/AZAHAR_PROVENANCE.md`. A integração está na `main`; a CI desta revisão e a comparação em hardware ainda estão pendentes. Isso não comprova compatibilidade com jogos comerciais.
 
 
 ## Atualização incremental — 11/12/2026
