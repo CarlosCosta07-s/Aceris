@@ -7358,9 +7358,11 @@ impl System {
                 "could not allocate PICA200 command buffer: {error}"
             )))
         })?;
-        words.extend(command_bytes.chunks_exact(4).map(|word| {
-            u32::from_le_bytes([word[0], word[1], word[2], word[3]])
-        }));
+        words.extend(
+            command_bytes
+                .chunks_exact(4)
+                .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])),
+        );
         debug_assert_eq!(words.len(), word_count);
 
         if let Some(settings) = self.pica_fragment_render_settings {
@@ -19145,8 +19147,7 @@ mod tests {
             .write(buffer_address, &pcm)
             .unwrap();
         let config = 0x1FF5_0000 + 0x3D24;
-        let dirty: u32 =
-            1 | (1 << 1) | (1 << 16) | (1 << 17) | (1 << 25) | (1 << 30);
+        let dirty: u32 = 1 | (1 << 1) | (1 << 16) | (1 << 17) | (1 << 25) | (1 << 30);
         let session = system.ncsd_session.as_mut().unwrap();
         session
             .write_memory_bytes(0x1FF5_7FFE, &4u16.to_le_bytes())
