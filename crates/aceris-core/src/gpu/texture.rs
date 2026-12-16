@@ -486,9 +486,7 @@ impl PicaTextureCache {
         self.misses = self.misses.saturating_add(1);
         let decoded = decode_texture_tile(memory, tile_address, format)?;
         self.decoded_tiles = self.decoded_tiles.saturating_add(1);
-        self.physical_bytes_read = self
-            .physical_bytes_read
-            .saturating_add(source_bytes as u64);
+        self.physical_bytes_read = self.physical_bytes_read.saturating_add(source_bytes as u64);
         let pixel = decoded[morton_index(x, y)];
         if !self.tiles.contains_key(&key) {
             self.insertion_order.push_back(key);
