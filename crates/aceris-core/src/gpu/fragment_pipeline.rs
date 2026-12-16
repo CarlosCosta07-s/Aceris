@@ -193,6 +193,8 @@ fn project_texture0_coordinate(coordinate: [f32; 2], w: f32) -> Option<[f32; 2]>
         .then_some(projected)
 }
 
+// LOD extension: derive screen-space gradients from Azahar's PICA cube-face
+// projection, keeping the face selected at the current sample for its neighbours.
 fn texture_lod_coordinates(
     sample: &PicaFragmentVaryings,
     coordinate_index: usize,
