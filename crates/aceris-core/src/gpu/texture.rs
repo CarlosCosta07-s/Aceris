@@ -1861,7 +1861,7 @@ mod tests {
         let mut memory = GpuPhysicalMemory::new();
         let morton = morton_index(3, 5);
         memory
-            .write(VRAM_BASE + (morton * 2) as u32, &[0x12, 0xE4])
+            .write(VRAM_BASE + (morton * 2) as u32, &[0xE4, 0x12])
             .unwrap();
         let unit = sample_unit(PicaTextureFormat::HiLo8);
 
@@ -1882,7 +1882,7 @@ mod tests {
                 let hi = (x * 30 + y * 40) as u8;
                 let lo = (x * 20 + y * 60) as u8;
                 memory
-                    .write(VRAM_BASE + (morton * 2) as u32, &[hi, lo])
+                    .write(VRAM_BASE + (morton * 2) as u32, &[lo, hi])
                     .unwrap();
             }
         }
@@ -1903,10 +1903,10 @@ mod tests {
     fn hilo8_supports_linear_mipmap_blending_for_both_channels() {
         let mut memory = GpuPhysicalMemory::new();
         // 16x16 level zero occupies four 8x8 Morton tiles (256 texels).
-        memory.write(VRAM_BASE, &[20, 40].repeat(256)).unwrap();
+        memory.write(VRAM_BASE, &[40, 20].repeat(256)).unwrap();
         // The contiguous 8x8 mip level follows level zero.
         memory
-            .write(VRAM_BASE + 512, &[100, 200].repeat(64))
+            .write(VRAM_BASE + 512, &[200, 100].repeat(64))
             .unwrap();
 
         let mut unit = sample_unit(PicaTextureFormat::HiLo8);
