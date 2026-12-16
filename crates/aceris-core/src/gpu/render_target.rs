@@ -95,7 +95,7 @@ impl PicaColorBufferFormat {
         }
     }
 
-    /// Rounds an RGBA8 pixel to what this format can store: encoding and
+    /// Truncates an RGBA8 pixel to what this format can store: encoding and
     /// decoding it again. Alpha reads back as 255 for formats without alpha.
     pub(super) fn quantize(self, rgba: [u8; 4]) -> [u8; 4] {
         let size = self.bytes_per_pixel();
@@ -449,8 +449,8 @@ impl PicaColorBufferFormat {
 }
 
 fn reduce(value: u8, bits: u32) -> u16 {
-    let max = (1u32 << bits) - 1;
-    ((u32::from(value) * max + 127) / 255) as u16
+    debug_assert!((1..=8).contains(&bits));
+    u16::from(value >> (8 - bits))
 }
 
 fn expand_4(value: u16) -> u8 {
@@ -830,6 +830,26 @@ mod tests {
     }
 
     #[test]
+    fn packed_16_bit_render_targets_truncate_low_channel_bits() {
+        let mut encoded = [0u8; 2];
+
+        PicaColorBufferFormat::Rgb565.encode_pixel([184, 200, 184, 255], &mut encoded);
+        assert_eq!(
+            u16::from_le_bytes(encoded),
+            (23 << 11) | (50 << 5) | 23
+        );
+
+        PicaColorBufferFormat::Rgb5A1.encode_pixel([184, 200, 184, 128], &mut encoded);
+        assert_eq!(
+            u16::from_le_bytes(encoded),
+            (23 << 11) | (25 << 6) | (23 << 1) | 1
+        );
+
+        PicaColorBufferFormat::Rgba4.encode_pixel([144, 144, 144, 144], &mut encoded);
+        assert_eq!(u16::from_le_bytes(encoded), 0x9999);
+    }
+
+    #[test]
     fn rejects_dimension_mismatch_before_writing_memory() {
         let rasterizer = patterned_rasterizer(8, 8);
         let target = target_config(
@@ -868,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn quantize_rounds_to_each_formats_precision_and_alpha() {
+    fn quantize_truncates_to_each_formats_precision_and_alpha() {
         let pixel = [100, 150, 200, 77];
         assert_eq!(PicaColorBufferFormat::Rgba8.quantize(pixel), pixel);
         // 565 has no alpha: it always reads back as opaque.
