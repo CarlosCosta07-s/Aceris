@@ -211,7 +211,8 @@ fn texture_lod_coordinates(
             coordinate[0],
             coordinate[1],
             sample.texcoord0_w,
-        );
+        )
+        .map(|(s, t)| [s, t]);
     }
     if texture_unit == 0 && texture0_projection {
         return project_texture0_coordinate(coordinate, sample.texcoord0_w);
