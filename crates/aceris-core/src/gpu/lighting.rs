@@ -446,8 +446,16 @@ impl PicaLightingState {
     }
 
     /// Looks up a sampler through its input selector, scale and abs flag.
-    fn sampler(&self, table: usize, slot: usize, dot: f32) -> f32 {
-        self.lookup(table, dot, !self.absolute_disabled[slot]) * self.scales[slot]
+    fn sampler(
+        &self,
+        table: usize,
+        slot: usize,
+        dot: f32,
+        two_sided_diffuse: bool,
+    ) -> f32 {
+        let absolute = !self.absolute_disabled[slot];
+        let value = prepare_lighting_lut_input(dot, absolute, two_sided_diffuse);
+        self.lookup(table, value, absolute) * self.scales[slot]
     }
 
     /// Evaluates the fragment primary and secondary colors.
@@ -483,7 +491,7 @@ impl PicaLightingState {
                 LutInput::ViewHalf => dot(view, half),
                 LutInput::NormalView => dot(normal, view),
                 LutInput::LightNormal => dot(light_vector, normal),
-                LutInput::Spot => -dot(light_vector, light.spot_direction),
+                LutInput::Spot => spot_lut_input(light_vector, light.spot_direction),
                 LutInput::Tangent => {
                     let projected = sub(half, scale3(normal, dot(normal, half)));
                     dot(projected, tangent)
@@ -499,7 +507,7 @@ impl PicaLightingState {
 
             let mut attenuation = 1.0f32;
             if self.disable_distance & (1 << light_index) == 0 {
-                let distance = length(add(input.view, light.position));
+                let distance = light_distance(light.position, light.directional, input.view);
                 let x = light.distance_scale.mul_add(distance, light.distance_bias);
                 attenuation *= self.lookup(LUT_DA_BASE + light_index, x.clamp(0.0, 1.0), true);
             }
@@ -508,32 +516,58 @@ impl PicaLightingState {
                     LUT_SP_BASE + light_index,
                     SLOT_SP,
                     dot_for(self.inputs[SLOT_SP]),
+                    light.two_sided_diffuse,
                 );
             }
 
             let d0 = if self.sampler_supported(LUT_D0) && !self.disabled_samplers[SLOT_D0] {
-                self.sampler(LUT_D0, SLOT_D0, dot_for(self.inputs[SLOT_D0]))
+                self.sampler(
+                    LUT_D0,
+                    SLOT_D0,
+                    dot_for(self.inputs[SLOT_D0]),
+                    light.two_sided_diffuse,
+                )
             } else {
                 1.0
             };
             let d1 = if self.sampler_supported(LUT_D1) && !self.disabled_samplers[SLOT_D1] {
-                self.sampler(LUT_D1, SLOT_D1, dot_for(self.inputs[SLOT_D1]))
+                self.sampler(
+                    LUT_D1,
+                    SLOT_D1,
+                    dot_for(self.inputs[SLOT_D1]),
+                    light.two_sided_diffuse,
+                )
             } else {
                 1.0
             };
 
             let mut reflect = [1.0f32; 3];
             if self.sampler_supported(LUT_RR) && !self.disabled_samplers[SLOT_RR] {
-                reflect[0] = self.sampler(LUT_RR, SLOT_RR, dot_for(self.inputs[SLOT_RR]));
+                reflect[0] = self.sampler(
+                    LUT_RR,
+                    SLOT_RR,
+                    dot_for(self.inputs[SLOT_RR]),
+                    light.two_sided_diffuse,
+                );
                 reflect[1] = reflect[0];
                 reflect[2] = reflect[0];
             }
             if self.sampler_supported(LUT_RG) {
                 if !self.disabled_samplers[SLOT_RG] {
-                    reflect[1] = self.sampler(LUT_RG, SLOT_RG, dot_for(self.inputs[SLOT_RG]));
+                    reflect[1] = self.sampler(
+                        LUT_RG,
+                        SLOT_RG,
+                        dot_for(self.inputs[SLOT_RG]),
+                        light.two_sided_diffuse,
+                    );
                 }
                 if !self.disabled_samplers[SLOT_RB] {
-                    reflect[2] = self.sampler(LUT_RB, SLOT_RB, dot_for(self.inputs[SLOT_RB]));
+                    reflect[2] = self.sampler(
+                        LUT_RB,
+                        SLOT_RB,
+                        dot_for(self.inputs[SLOT_RB]),
+                        light.two_sided_diffuse,
+                    );
                 }
             }
 
@@ -541,7 +575,12 @@ impl PicaLightingState {
                 && self.sampler_supported(LUT_FR)
                 && !self.disabled_samplers[SLOT_FR]
             {
-                fresnel = self.sampler(LUT_FR, SLOT_FR, dot_for(self.inputs[SLOT_FR]));
+                fresnel = self.sampler(
+                    LUT_FR,
+                    SLOT_FR,
+                    dot_for(self.inputs[SLOT_FR]),
+                    light.two_sided_diffuse,
+                );
             }
 
             let geometric = |enabled: bool| {
@@ -655,6 +694,37 @@ impl PicaLightingState {
             normalize(rotate(surface_tangent)),
         )
     }
+}
+
+/// Applies the PICA lighting absolute-LUT input rule.
+///
+/// With absolute mode enabled, two-sided lights use |dot| while one-sided
+/// lights clamp negative dots to zero. Signed LUT mode preserves the value.
+fn prepare_lighting_lut_input(value: f32, absolute: bool, two_sided_diffuse: bool) -> f32 {
+    if !absolute {
+        value
+    } else if two_sided_diffuse {
+        value.abs()
+    } else {
+        value.max(0.0)
+    }
+}
+
+/// PICA stores the inverse spotlight direction, so the shader samples the
+/// direct dot product with the normalized light vector (no extra negation).
+fn spot_lut_input(light_vector: [f32; 3], inverse_spot_direction: [f32; 3]) -> f32 {
+    dot(light_vector, inverse_spot_direction)
+}
+
+/// Directional attenuation uses the configured direction vector's magnitude;
+/// positional attenuation uses the light position relative to the view vector.
+fn light_distance(position: [f32; 3], directional: bool, view: [f32; 3]) -> f32 {
+    let distance_vector = if directional {
+        position
+    } else {
+        add(position, view)
+    };
+    length(distance_vector)
 }
 
 fn decode_color(raw: u32) -> [f32; 3] {
@@ -896,6 +966,33 @@ mod tests {
             PicaLightingState::from_pica(&pica),
             Err(PicaLightingError::LutScale { slot: 0, value: 4 })
         );
+    }
+
+    #[test]
+    fn absolute_lighting_lut_clamps_one_sided_dots_and_abs_two_sided_dots() {
+        assert_eq!(prepare_lighting_lut_input(-0.25, true, false), 0.0);
+        assert_eq!(prepare_lighting_lut_input(-0.25, true, true), 0.25);
+        assert_eq!(prepare_lighting_lut_input(-0.25, false, false), -0.25);
+    }
+
+    #[test]
+    fn spotlight_lut_uses_the_stored_inverse_direction_without_extra_negation() {
+        assert_eq!(
+            spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+            1.0
+        );
+        assert_eq!(
+            spot_lut_input([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
+            -1.0
+        );
+    }
+
+    #[test]
+    fn directional_distance_attenuation_uses_direction_vector_magnitude() {
+        let position = [0.0, 0.0, 10.0];
+        let view = [0.0, 0.0, -9.0];
+        assert_eq!(light_distance(position, true, view), 10.0);
+        assert_eq!(light_distance(position, false, view), 1.0);
     }
 
     #[test]
