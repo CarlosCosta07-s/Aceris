@@ -535,9 +535,9 @@ impl PicaTextureCache {
 // Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
 // Upstream file license: GPL-2.0-or-later
 // Ported on: 2026-12-16
-// Aceris changes: A4 alpha-only texels keep RGB at zero while expanding the alpha nibble.
+// Aceris changes: decode valid partial mip tiles only and read exact Morton/ETC storage extents; preserves alpha-only channel layouts.
 // See docs/AZAHAR_PROVENANCE.md for details.
-/// Reads one Morton-ordered 8x8 source tile and converts it to RGBA8 once.
+/// Returns the byte footprint of a Morton tile or ETC block grid with these dimensions.
 fn texture_tile_storage_bytes(
     format: PicaTextureFormat,
     width: usize,
@@ -1115,7 +1115,7 @@ impl PicaTextureUnit {
             tile_height,
         )
     }
-}}
+}
 
 /// Location and size of one mip level.
 #[derive(Clone, Copy, Debug)]
