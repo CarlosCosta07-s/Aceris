@@ -663,6 +663,13 @@ impl PicaFragmentRasterizer {
 
         for y in y_start..=y_end {
             for x in x_start..=x_end {
+                // DERIVED FROM AZAHAR
+                // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_rasterizer.cpp
+                // Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+                // Upstream file license: GPL-3.0-or-later
+                // Ported on: 2026-12-16
+                // Aceris changes: preserve Aceris's top-left edge inclusion policy while using 12.4 pixel centers.
+                // See docs/AZAHAR_PROVENANCE.md for details.
                 // DERIVED FROM AZAHAR START
                 // The rasterizer samples the pixel center (8 units into a
                 // 16-unit 12.4 pixel) and evaluates signed integer edge areas.
@@ -1278,11 +1285,16 @@ fn orient(a: ScreenVertex, b: ScreenVertex, point: ScreenVertex) -> f64 {
     (bx - ax) * (py - ay) - (by - ay) * (px - ax)
 }
 
+// DERIVED FROM AZAHAR
+// Upstream:
+// https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.h
+// https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file licenses: sw_clipper.h GPL-3.0-or-later; sw_clipper.cpp GPL-2.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: adapt fixed-point screen positions to i64 pairs and widen the signed cross product.
+// See docs/AZAHAR_PROVENANCE.md for details.
 // DERIVED FROM AZAHAR START
-// Upstream references: sw_clipper.h::Fix12P4::FromFloat24 and
-// sw_clipper.cpp::SignedArea. Aceris stores the same 12.4 viewport positions
-// as f32, so this adapter converts those exact sixteenth-pixel values to
-// integer subpixels and uses a widened cross product to avoid host overflow.
 fn pica_subpixel_position(vertex: ScreenVertex) -> [i64; 2] {
     [
         (f64::from(vertex.x) * 16.0).round() as i64,
