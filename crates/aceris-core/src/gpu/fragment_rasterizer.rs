@@ -1719,7 +1719,11 @@ mod tests {
         assert_eq!(pica_unsigned_subpixel(4095.99), 65_535);
         // Values within the same window retain their vertical ordering.
         assert!(!pica_vertical_wrap_reorders(16_368, 16_383));
-        assert!(!pica_vertical_wrap_reorders(1_600, 12_800));
+        // Both values are in the same 1024-row window, so ordering is kept.
+        assert!(!pica_vertical_wrap_reorders(1_600, 1_700));
+        // 12_800 wraps to row 512 while 1_600 wraps to row 576, so the
+        // reference predicate detects reversed vertical ordering.
+        assert!(pica_vertical_wrap_reorders(1_600, 12_800));
         // The test is defined on whole-pixel rows after the 12.4 shift.
         assert!(!pica_vertical_wrap_reorders(16_360, 16_375));
     }
