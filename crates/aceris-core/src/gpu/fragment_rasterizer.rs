@@ -617,10 +617,26 @@ impl PicaFragmentRasterizer {
         // Bounding boxes must use the same rounded 12.4 coordinates as
         // coverage. Using the pre-quantized f32 extents can skip a pixel whose
         // center became an edge after PICA's sixteenth-pixel rounding.
-        let min_subpixel_x = subpixel_vertices.iter().map(|position| position[0]).min().unwrap();
-        let max_subpixel_x = subpixel_vertices.iter().map(|position| position[0]).max().unwrap();
-        let min_subpixel_y = subpixel_vertices.iter().map(|position| position[1]).min().unwrap();
-        let max_subpixel_y = subpixel_vertices.iter().map(|position| position[1]).max().unwrap();
+        let min_subpixel_x = subpixel_vertices
+            .iter()
+            .map(|position| position[0])
+            .min()
+            .unwrap();
+        let max_subpixel_x = subpixel_vertices
+            .iter()
+            .map(|position| position[0])
+            .max()
+            .unwrap();
+        let min_subpixel_y = subpixel_vertices
+            .iter()
+            .map(|position| position[1])
+            .min()
+            .unwrap();
+        let max_subpixel_y = subpixel_vertices
+            .iter()
+            .map(|position| position[1])
+            .max()
+            .unwrap();
 
         let minimum_y = if state.flip_viewport {
             0
@@ -1325,8 +1341,18 @@ fn pica_pixel_center_bounds(
 
     // Pixel centers are at 8 + 16*n. The first center must not precede
     // the minimum edge, and the last center must not exceed the maximum edge.
-    let first = minimum_subpixel.saturating_sub(8).div_ceil(16).max(minimum_pixel);
-    let last = maximum_subpixel.saturating_sub(8).div_euclid(16).min(maximum_pixel);
+    let first_center_offset = minimum_subpixel.saturating_sub(8);
+    let first_center_index = first_center_offset.div_euclid(16)
+        + if first_center_offset.rem_euclid(16) == 0 {
+            0
+        } else {
+            1
+        };
+    let first = first_center_index.max(minimum_pixel);
+    let last = maximum_subpixel
+        .saturating_sub(8)
+        .div_euclid(16)
+        .min(maximum_pixel);
     (first <= last).then_some((first, last))
 }
 // DERIVED FROM AZAHAR END
