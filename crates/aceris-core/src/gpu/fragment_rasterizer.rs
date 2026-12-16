@@ -121,6 +121,33 @@ impl ClipVertex {
     }
 }
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: re-express FlipQuaternionIfOpposite using f32 arrays before clipping starts.
+// See docs/AZAHAR_PROVENANCE.md for details.
+fn align_quaternion_to_hemisphere(reference: [f32; 4], mut quaternion: [f32; 4]) -> [f32; 4] {
+    let dot = reference
+        .iter()
+        .zip(quaternion)
+        .map(|(left, right)| left * right)
+        .sum::<f32>();
+    if dot < 0.0 {
+        quaternion.iter_mut().for_each(|component| *component = -*component);
+    }
+    quaternion
+}
+
+fn align_triangle_quaternion_hemispheres(vertices: &mut [ClipVertex; 3]) {
+    let reference = vertices[0].varying.quaternion;
+    for vertex in &mut vertices[1..] {
+        vertex.varying.quaternion =
+            align_quaternion_to_hemisphere(reference, vertex.varying.quaternion);
+    }
+}
+
 /// Screen-space vertex retaining clip-space W for perspective interpolation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScreenVertex {
@@ -434,6 +461,10 @@ impl PicaFragmentRasterizer {
                     )?,
                 },
             ];
+
+            // Keep sign-equivalent normal quaternions in one hemisphere before
+            // any clip edge interpolates the per-vertex lighting attributes.
+            align_triangle_quaternion_hemispheres(&mut clip_vertices);
 
             for (vertex_index, vertex) in clip_vertices.iter_mut().enumerate() {
                 vertex.varying.clip_position =
@@ -1561,6 +1592,30 @@ mod tests {
         REG_FRAGOP_ALPHA_TEST, REG_LOGIC_OP, REG_STENCIL_OP, REG_STENCIL_TEST,
         REG_TEXENV_UPDATE_BUFFER, REG_TEXUNIT_CONFIG, TEXENV_STAGE_SOURCE_REGISTERS,
     };
+
+    #[test]
+    fn triangle_quaternions_are_hemisphere_aligned_before_clipping() {
+        let make_vertex = || ClipVertex {
+            varying: fragment_vertex([0.0, 0.0, 0.0, 1.0], [1.0; 4]),
+        };
+        let mut vertices = [make_vertex(), make_vertex(), make_vertex()];
+        vertices[0].varying.quaternion = [0.0, 0.0, 0.0, 1.0];
+        // q and -q describe the same rotation, but direct linear interpolation
+        // would collapse to zero at a clipping intersection halfway between them.
+        vertices[1].varying.quaternion = [0.0, 0.0, 0.0, -1.0];
+        // An orthogonal quaternion has a zero dot product and is not flipped.
+        vertices[2].varying.quaternion = [0.0, 0.0, 1.0, 0.0];
+
+        let unaligned_midpoint = vertices[0].interpolate(vertices[1], 0.5);
+        assert_eq!(unaligned_midpoint.varying.quaternion, [0.0; 4]);
+
+        align_triangle_quaternion_hemispheres(&mut vertices);
+        assert_eq!(vertices[1].varying.quaternion, vertices[0].varying.quaternion);
+        assert_eq!(vertices[2].varying.quaternion, [0.0, 0.0, 1.0, 0.0]);
+
+        let aligned_midpoint = vertices[0].interpolate(vertices[1], 0.5);
+        assert_eq!(aligned_midpoint.varying.quaternion, [0.0, 0.0, 0.0, 1.0]);
+    }
 
     #[test]
     fn pica_viewport_positions_use_unsigned_sixteenth_pixel_fixed_point() {
