@@ -382,7 +382,10 @@ mod tests {
         let map =
             PicaVertexOutputMap::from_registers(registers(&[0x0302_0100, 0x1F1F_1F08])).unwrap();
         let vertex = map
-            .resolve(&outputs_with(&[(0, [0.0, 0.0, 0.0, 1.0]), (1, [0.25, 0.0, 0.0, 0.0])]))
+            .resolve(&outputs_with(&[
+                (0, [0.0, 0.0, 0.0, 1.0]),
+                (1, [0.25, 0.0, 0.0, 0.0]),
+            ]))
             .unwrap();
         assert_eq!(vertex.color, Some([0.25, 1.0, 1.0, 1.0]));
 
