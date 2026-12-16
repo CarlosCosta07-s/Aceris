@@ -2571,12 +2571,18 @@ mod tests {
         let mut dsp = Dsp::new().unwrap();
         let (physical, address) = physical_with(&constant_samples(1000));
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
+        put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 8);
+        put_u16(&dsp, 0, OFF_DSP_CONFIGURATION + 0x28, 1);
         let base = flat_voice(&mut dsp, 0, address, 1 << 26);
         put_f32(&dsp, 0, base + 0x14, 1.0);
         put_f32(&dsp, 0, base + 0x18, 1.0);
         dsp.mix_frame(&physical);
         // Return volume is still zero: only the main mixer is audible.
-        assert_eq!(final_samples(&dsp, 1)[4], 1000, "main voice follows the two-sample predelay");
+        assert_eq!(
+            final_samples(&dsp, 1)[4],
+            1000,
+            "main voice follows the two-sample predelay"
+        );
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
@@ -2740,9 +2746,15 @@ mod tests {
         assert_eq!(region, 1);
         let mix = final_samples(&dsp, 1);
         assert_eq!(mix[0], 0);
-        assert_eq!(mix[2], 0, "the second output frame is still in the predelay");
+        assert_eq!(
+            mix[2], 0,
+            "the second output frame is still in the predelay"
+        );
         assert_eq!(mix[4], 0, "the first decoded sample is zero");
-        assert_eq!(mix[6], 50, "the second decoded sample follows the two-sample predelay");
+        assert_eq!(
+            mix[6], 50,
+            "the second decoded sample follows the two-sample predelay"
+        );
         assert_eq!(mix[2 * 159], 7850); // source sample 157 * 100 * 0.5
         assert_eq!(mix[2 * 159 + 1], 7850);
         let status = OFF_SOURCE_STATUSES + 3 * SOURCE_STATUS_SIZE;
@@ -2819,8 +2831,16 @@ mod tests {
         dsp.sources[0].interpolation_mode = 2;
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[4], 2 << 8, "rate-2 playback reaches input sample 2 after predelay");
-        assert_eq!(mix[2 * 10], 18 << 8, "rate-2 playback selects input sample 18 at output 10");
+        assert_eq!(
+            mix[4],
+            2 << 8,
+            "rate-2 playback reaches input sample 2 after predelay"
+        );
+        assert_eq!(
+            mix[2 * 10],
+            18 << 8,
+            "rate-2 playback selects input sample 18 at output 10"
+        );
     }
 
     #[test]
@@ -2851,7 +2871,11 @@ mod tests {
         // value = (nibble << 11 + 0x400) >> 11 == sign-extended nibble.
         let signed = |n: usize| i16::from(((n as u8) << 4) as i8 >> 4);
         for n in 0..14usize {
-            assert_eq!(mix[2 * (n + 2)], signed(n + 1), "ADPCM sample {n} after two-sample predelay");
+            assert_eq!(
+                mix[2 * (n + 2)],
+                signed(n + 1),
+                "ADPCM sample {n} after two-sample predelay"
+            );
         }
     }
 
@@ -2866,8 +2890,16 @@ mod tests {
         put_u16(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0xBC, 2);
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[2 * 52], 1, "the first loop sample follows the two-sample predelay");
-        assert_eq!(mix[2 * 159], 8, "output 159 selects source sample 157; 157 % 50 = 7");
+        assert_eq!(
+            mix[2 * 52],
+            1,
+            "the first loop sample follows the two-sample predelay"
+        );
+        assert_eq!(
+            mix[2 * 159],
+            8,
+            "output 159 selects source sample 157; 157 % 50 = 7"
+        );
         let raw = get(&dsp, 1, OFF_SOURCE_STATUSES, 12);
         assert_eq!(raw[0], 1, "still enabled");
     }
