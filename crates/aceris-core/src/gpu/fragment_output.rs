@@ -565,8 +565,7 @@ impl PicaFragmentOutputState {
                         source_factor.evaluate(channel, source, destination, constant);
                     let destination_factor =
                         destination_factor.evaluate(channel, source, destination, constant);
-                    let source_result =
-                        i32::from(source[channel]) * i32::from(source_factor);
+                    let source_result = i32::from(source[channel]) * i32::from(source_factor);
                     let destination_result =
                         i32::from(destination[channel]) * i32::from(destination_factor);
                     let value = equation.apply(source_result, destination_result) / 255;

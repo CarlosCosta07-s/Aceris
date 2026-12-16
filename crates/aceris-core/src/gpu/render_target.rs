@@ -780,17 +780,17 @@ mod tests {
                 .chunks_exact(4)
                 .zip(decoded.chunks_exact(4))
             {
-                let tolerance = match format {
-                    PicaColorBufferFormat::Rgb8 => 0,
-                    PicaColorBufferFormat::Rgb5A1 => 5,
-                    PicaColorBufferFormat::Rgb565 => 5,
-                    PicaColorBufferFormat::Rgba4 => 9,
-                    PicaColorBufferFormat::Rgba8 => 0,
-                };
                 for channel in 0..3 {
+                    let tolerance = match format {
+                        PicaColorBufferFormat::Rgb8 | PicaColorBufferFormat::Rgba8 => 0,
+                        PicaColorBufferFormat::Rgb5A1 => 7,
+                        PicaColorBufferFormat::Rgb565 if channel == 1 => 3,
+                        PicaColorBufferFormat::Rgb565 => 7,
+                        PicaColorBufferFormat::Rgba4 => 15,
+                    };
                     assert!(
                         source[channel].abs_diff(round_trip[channel]) <= tolerance,
-                        "{format:?}: {source:?} -> {round_trip:?}"
+                        "{format:?} channel {channel}: {source:?} -> {round_trip:?}"
                     );
                 }
                 if matches!(

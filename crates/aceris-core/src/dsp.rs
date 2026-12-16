@@ -2563,7 +2563,7 @@ mod tests {
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 2000);
         assert_eq!(dsp.mix_frame(&physical), 0);
-        assert_eq!(final_samples(&dsp, 0)[0], 1000, "2000 * AUX return 0.5");
+        assert_eq!(final_samples(&dsp, 0)[0], 999, "2000 * AUX return 0.5, then Q15 master gain");
     }
 
     #[test]
@@ -2580,8 +2580,8 @@ mod tests {
         // Return volume is still zero: only the main mixer is audible.
         assert_eq!(
             final_samples(&dsp, 1)[4],
-            1000,
-            "main voice follows the two-sample predelay"
+            999,
+            "main voice follows the two-sample predelay and Q15 master gain"
         );
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
@@ -2590,7 +2590,7 @@ mod tests {
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x14, 1.0);
         put_f32(&dsp, 0, OFF_SOURCE_CONFIGURATIONS + 0x18, 1.0);
         dsp.mix_frame(&physical);
-        assert_eq!(final_samples(&dsp, 1)[4], 1500);
+        assert_eq!(final_samples(&dsp, 1)[4], 1499);
     }
 
     #[test]
@@ -2752,11 +2752,11 @@ mod tests {
         );
         assert_eq!(mix[4], 0, "the first decoded sample is zero");
         assert_eq!(
-            mix[6], 50,
-            "the second decoded sample follows the two-sample predelay"
+            mix[6], 49,
+            "the second decoded sample follows the two-sample predelay and Q15 gain"
         );
-        assert_eq!(mix[2 * 159], 7850); // source sample 157 * 100 * 0.5
-        assert_eq!(mix[2 * 159 + 1], 7850);
+        assert_eq!(mix[2 * 159], 7849); // source sample 157 * 100 * 0.5, then Q15 truncation
+        assert_eq!(mix[2 * 159 + 1], 7849);
         let status = OFF_SOURCE_STATUSES + 3 * SOURCE_STATUS_SIZE;
         let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 1, "enabled");
@@ -2768,7 +2768,7 @@ mod tests {
         // Second frame consumes the last 40 samples and finishes the buffer.
         dsp.mix_frame(&physical);
         let mix = final_samples(&dsp, 1);
-        assert_eq!(mix[2 * 39], 9850); // source sample 197 * 100 * 0.5 after predelay
+        assert_eq!(mix[2 * 39], 9849); // source sample 197 * 100 * 0.5, then Q15 truncation
         assert_eq!(mix[2 * 40], 0, "silence after the buffer ends");
         let raw = get(&dsp, 1, status, 12);
         assert_eq!(raw[0], 0, "voice disabled when queue empties");
@@ -2833,13 +2833,13 @@ mod tests {
         let mix = final_samples(&dsp, 1);
         assert_eq!(
             mix[4],
-            2 << 8,
-            "rate-2 playback reaches input sample 2 after predelay"
+            (2 << 8) - 1,
+            "rate-2 playback reaches input sample 2 after predelay and Q15 gain"
         );
         assert_eq!(
             mix[2 * 10],
-            18 << 8,
-            "rate-2 playback selects input sample 18 at output 10"
+            (18 << 8) - 1,
+            "rate-2 playback selects input sample 18 at output 10, then applies Q15 gain"
         );
     }
 
@@ -2873,8 +2873,11 @@ mod tests {
         for n in 0..14usize {
             assert_eq!(
                 mix[2 * (n + 2)],
-                signed(n + 1),
-                "ADPCM sample {n} after two-sample predelay"
+                {
+                    let sample = signed(n + 1);
+                    if sample > 0 { sample - 1 } else { sample }
+                },
+                "ADPCM sample {n} after predelay and Q15 master gain"
             );
         }
     }
@@ -2892,13 +2895,13 @@ mod tests {
         let mix = final_samples(&dsp, 1);
         assert_eq!(
             mix[2 * 52],
-            1,
-            "the first loop sample follows the two-sample predelay"
+            0,
+            "the first loop sample follows the two-sample predelay and Q15 gain"
         );
         assert_eq!(
             mix[2 * 159],
-            8,
-            "output 159 selects source sample 157; 157 % 50 = 7"
+            7,
+            "output 159 selects source sample 157; 157 % 50 = 7, then Q15 gain"
         );
         let raw = get(&dsp, 1, OFF_SOURCE_STATUSES, 12);
         assert_eq!(raw[0], 1, "still enabled");

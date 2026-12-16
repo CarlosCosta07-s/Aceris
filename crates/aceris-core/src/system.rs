@@ -19201,7 +19201,7 @@ mod tests {
             "the first DSP frame ramps up to the configured gain"
         );
         assert!(
-            samples[318..].iter().all(|sample| *sample == 1000),
+            samples[318..].iter().all(|sample| *sample == 999),
             "the final sample of the ramp and the following DSP frames use target gain"
         );
         // The guest reads the published mix back through its (invalidated) cache.
@@ -19210,7 +19210,7 @@ mod tests {
         session
             .read_memory_bytes(0x1FF7_0000 + 0xA80, &mut final_mix)
             .unwrap();
-        assert_eq!(i16::from_le_bytes([final_mix[0], final_mix[1]]), 1000);
+        assert_eq!(i16::from_le_bytes([final_mix[0], final_mix[1]]), 999);
         let mut status = [0u8; 1];
         session
             .read_memory_bytes(0x1FF7_0000 + 0xD00, &mut status)
