@@ -871,12 +871,14 @@ impl PicaTextureUnit {
             return Err(PicaTextureError::InvalidCoordinates { s, t });
         }
         let lod = lod + f32::from(self.lod_bias_fixed) / 256.0;
+        let top = f32::from(highest_valid_level.min(self.max_level));
+        let bottom = f32::from(self.min_level).min(top);
+        // The sampler's min/max LOD clamp is applied before selecting its
+        // magnification or minification filter (as in the Azahar GL backend).
+        let lod = lod.clamp(bottom, top);
         if lod <= 0.0 {
             return self.sample_level(memory, cache, 0, self.magnification_filter, s, t);
         }
-        let top = f32::from(highest_valid_level.min(self.max_level));
-        let bottom = f32::from(self.min_level).min(top);
-        let lod = lod.clamp(bottom, top);
         let filter = self.minification_filter;
         if self.mipmap_filter_linear {
             let lower = lod.floor();
@@ -2070,6 +2072,34 @@ mod tests {
         let blended = unit.sample_lod(&memory, 0.5, 0.5, 1.5).unwrap();
         assert!((blended[0] - 150.0 / 255.0).abs() < 1.0e-6);
         assert_eq!(unit.sample_lod(&memory, 0.5, 0.5, 1.0).unwrap(), level(100));
+    }
+
+    #[test]
+    fn lod_range_clamp_precedes_mag_min_filter_selection() {
+        let memory = mip_memory();
+        let mut unit = mip_unit(2);
+        unit.min_level = 1;
+
+        // A negative derivative LOD is raised to min_level before choosing
+        // the minification path, so mip level 1 is selected.
+        assert_eq!(unit.sample_lod(&memory, 0.5, 0.5, -0.5).unwrap(), level(100));
+
+        // With max_level zero, a positive LOD clamps to zero and uses the
+        // magnification filter rather than the minification filter.
+        let mut memory = GpuPhysicalMemory::new();
+        let mut tile = [0u8; TILE_PIXELS];
+        tile[morton_index(1, 3)] = 200;
+        memory.write(VRAM_BASE, &tile).unwrap();
+
+        let mut unit = sample_unit(PicaTextureFormat::Intensity8);
+        unit.minification_filter = PicaTextureFilter::Linear;
+        unit.magnification_filter = PicaTextureFilter::Nearest;
+        unit.max_level = 0;
+        assert_eq!(
+            unit.sample_lod(&memory, 1.0 / 8.0, 1.0 - (3.5 / 8.0), 2.0)
+                .unwrap(),
+            level(200)
+        );
     }
 
     #[test]
