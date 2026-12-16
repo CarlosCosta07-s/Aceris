@@ -413,6 +413,7 @@ struct TextureTileCacheKey {
     format: PicaTextureFormat,
 }
 
+#[derive(Debug)]
 struct CachedTextureTile {
     revision: (u64, u64, u32, u64, u32, u64),
     pixels: Box<[[u8; 4]; TILE_PIXELS]>,

@@ -509,9 +509,8 @@ impl GpuPhysicalMemory {
 
         if !input.is_empty() {
             let first_page = address / PHYSICAL_PAGE_SIZE as u32;
-            let last_page = (u64::from(address) + input.len() as u64 - 1)
-                .checked_div(PHYSICAL_PAGE_SIZE as u64)
-                .unwrap_or(u64::from(first_page)) as u32;
+            let last_page = ((u64::from(address) + input.len() as u64 - 1)
+                / PHYSICAL_PAGE_SIZE as u64) as u32;
             for page in first_page..=last_page {
                 let version = inner.texture_page_versions.entry(page).or_default();
                 *version = version.wrapping_add(1);
@@ -1185,6 +1184,19 @@ mod tests {
         memory.write(VRAM_BASE + 0x20, &[0x56]).unwrap();
         let written_revision = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
         assert_ne!(written_revision, texture_revision);
+
+        // RGB8 tiles are 192 bytes; a tile may straddle a 4 KiB page boundary.
+        let crossing_address = VRAM_BASE + 0xF80;
+        let crossing_revision =
+            memory.texture_cache_revision_for_range(crossing_address, 192);
+        memory
+            .write(VRAM_BASE + 0x1000, &[0x9A])
+            .unwrap();
+        assert_ne!(
+            memory.texture_cache_revision_for_range(crossing_address, 192),
+            crossing_revision,
+            "a write to either page of a crossing tile must invalidate it"
+        );
 
         let allocation = memory.allocate_linear_fcram(0x1000).unwrap();
         memory.write(allocation, &[0x78]).unwrap();
