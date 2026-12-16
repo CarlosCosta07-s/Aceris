@@ -179,50 +179,20 @@ impl PicaVertexOutputMap {
         self.slots.get(usize::from(semantic)).copied().flatten()
     }
 
+    /// Resolves semantic lanes. The PICA output register file starts at 1.0,
+    /// so every semantic lane not written by the shader retains that value.
     fn group<const N: usize>(
         &self,
         outputs: &[[f32; 4]; SHADER_OUTPUT_REGISTERS],
-        group: PicaOutputGroup,
         semantics: [u8; N],
-    ) -> Result<Option<[f32; N]>, PicaOutputMapError> {
-        let mapped = semantics
-            .iter()
-            .filter(|&&semantic| self.lane_for_semantic(semantic).is_some())
-            .count();
-        if mapped == 0 {
-            return Ok(None);
-        }
-        if mapped != N {
-            return Err(PicaOutputMapError::IncompleteGroup { group });
-        }
-        let mut values = [0.0f32; N];
-        for (value, semantic) in values.iter_mut().zip(semantics) {
-            let (output, lane) = self
-                .lane_for_semantic(semantic)
-                .expect("completeness was checked above");
-            *value = outputs[usize::from(output)][usize::from(lane)];
-        }
-        Ok(Some(values))
-    }
-
-    /// Like [`Self::group`] but tolerant of partial mappings: lanes that are not
-    /// mapped take `defaults`. Lighting vectors are consumed best-effort so a
-    /// shader that exports only some lanes does not halt rendering.
-    fn lenient_group<const N: usize>(
-        &self,
-        outputs: &[[f32; 4]; SHADER_OUTPUT_REGISTERS],
-        semantics: [u8; N],
-        defaults: [f32; N],
-    ) -> Option<[f32; N]> {
-        let mut any = false;
-        let mut values = defaults;
+    ) -> [f32; N] {
+        let mut values = [1.0f32; N];
         for (value, semantic) in values.iter_mut().zip(semantics) {
             if let Some((output, lane)) = self.lane_for_semantic(semantic) {
                 *value = outputs[usize::from(output)][usize::from(lane)];
-                any = true;
             }
         }
-        any.then_some(values)
+        values
     }
 
     /// Routes raw shader outputs into position, color and texture coordinates.
@@ -230,22 +200,17 @@ impl PicaVertexOutputMap {
         &self,
         outputs: &[[f32; 4]; SHADER_OUTPUT_REGISTERS],
     ) -> Result<PicaResolvedVertex, PicaOutputMapError> {
-        let position = self
-            .group(outputs, PicaOutputGroup::Position, POSITION)?
-            .ok_or(PicaOutputMapError::MissingPosition)?;
         Ok(PicaResolvedVertex {
-            position,
-            color: self.group(outputs, PicaOutputGroup::Color, COLOR)?,
+            position: self.group(outputs, POSITION),
+            color: Some(self.group(outputs, COLOR)),
             texcoords: [
-                self.group(outputs, PicaOutputGroup::TexCoord0, TEXCOORD0)?,
-                self.group(outputs, PicaOutputGroup::TexCoord1, TEXCOORD1)?,
-                self.group(outputs, PicaOutputGroup::TexCoord2, TEXCOORD2)?,
+                Some(self.group(outputs, TEXCOORD0)),
+                Some(self.group(outputs, TEXCOORD1)),
+                Some(self.group(outputs, TEXCOORD2)),
             ],
-            texcoord0_w: self
-                .group(outputs, PicaOutputGroup::TexCoord0W, TEXCOORD0_W)?
-                .map_or(1.0, |value| value[0]),
-            quaternion: self.lenient_group(outputs, QUATERNION, [0.0, 0.0, 0.0, 1.0]),
-            view: self.lenient_group(outputs, VIEW, [0.0, 0.0, 1.0]),
+            texcoord0_w: self.group(outputs, TEXCOORD0_W)[0],
+            quaternion: Some(self.group(outputs, QUATERNION)),
+            view: Some(self.group(outputs, VIEW)),
         })
     }
 }
@@ -253,16 +218,15 @@ impl PicaVertexOutputMap {
 impl PicaResolvedVertex {
     /// Converts to a geometry-stage vertex.
     ///
-    /// Color channels are clamped to 0..=1 and rounded to 8 bits. A vertex with
-    /// no mapped color takes `default_color`; the hardware behavior for that
-    /// case is not modeled, so the caller chooses explicitly.
+    /// PICA applies absolute value and saturation to vertex colors before
+    /// interpolation. The software geometry buffer stores the result as RGBA8.
     pub fn to_geometry_vertex(&self, default_color: [u8; 4]) -> GeometryVertex {
         let color = match self.color {
             Some(channels) => channels.map(|channel| {
                 if channel.is_nan() {
                     0
                 } else {
-                    (channel.clamp(0.0, 1.0) * 255.0).round() as u8
+                    (channel.abs().min(1.0) * 255.0).round() as u8
                 }
             }),
             None => default_color,
@@ -390,11 +354,11 @@ mod tests {
         let vertex = map
             .resolve(&outputs_with(&[(0, [1.0, 2.0, 3.0, 1.0])]))
             .unwrap();
-        assert_eq!(vertex.color, None);
-        assert_eq!(vertex.texcoords, [None, None, None]);
-        // Unmapped lanes keep identity/+Z defaults.
-        assert_eq!(vertex.quaternion, Some([0.0, 0.0, 0.0, 0.0]));
-        assert_eq!(vertex.view, Some([0.0, 0.0, 1.0]));
+        assert_eq!(vertex.color, Some([1.0; 4]));
+        assert_eq!(vertex.texcoords, [Some([1.0; 2]); 3]);
+        // Mapped lanes read the guest outputs; unmapped lanes retain 1.0.
+        assert_eq!(vertex.quaternion, Some([0.0, 1.0, 1.0, 0.0]));
+        assert_eq!(vertex.view, Some([0.0, 1.0, 1.0]));
     }
 
     #[test]
@@ -406,32 +370,31 @@ mod tests {
     }
 
     #[test]
-    fn partial_groups_and_missing_position_are_errors() {
-        // Position with only x, y, z mapped.
+    fn partial_and_unmapped_output_lanes_keep_the_hardware_default_one() {
+        // A partial position preserves its unmapped W lane as 1.0.
         let map = PicaVertexOutputMap::from_registers(registers(&[0x1F02_0100])).unwrap();
-        assert_eq!(
-            map.resolve(&outputs_with(&[])),
-            Err(PicaOutputMapError::IncompleteGroup {
-                group: PicaOutputGroup::Position
-            })
-        );
+        let vertex = map
+            .resolve(&outputs_with(&[(0, [3.0, 2.0, 1.0, 0.0])]))
+            .unwrap();
+        assert_eq!(vertex.position, [3.0, 2.0, 1.0, 1.0]);
 
-        // Complete position but only the red channel of the color.
+        // A partial color preserves its unmapped G/B/A lanes as 1.0.
         let map =
             PicaVertexOutputMap::from_registers(registers(&[0x0302_0100, 0x1F1F_1F08])).unwrap();
-        assert_eq!(
-            map.resolve(&outputs_with(&[])),
-            Err(PicaOutputMapError::IncompleteGroup {
-                group: PicaOutputGroup::Color
-            })
-        );
+        let vertex = map
+            .resolve(&outputs_with(&[(0, [0.0, 0.0, 0.0, 1.0]), (1, [0.25, 0.0, 0.0, 0.0])]))
+            .unwrap();
+        assert_eq!(vertex.color, Some([0.25, 1.0, 1.0, 1.0]));
 
-        // Nothing mapped at all.
+        // With no semantic map, every hardware output semantic starts at 1.0.
         let map = PicaVertexOutputMap::from_registers(registers(&[])).unwrap();
-        assert_eq!(
-            map.resolve(&outputs_with(&[])),
-            Err(PicaOutputMapError::MissingPosition)
-        );
+        let vertex = map.resolve(&outputs_with(&[])).unwrap();
+        assert_eq!(vertex.position, [1.0; 4]);
+        assert_eq!(vertex.color, Some([1.0; 4]));
+        assert_eq!(vertex.texcoords, [Some([1.0; 2]); 3]);
+        assert_eq!(vertex.texcoord0_w, 1.0);
+        assert_eq!(vertex.quaternion, Some([1.0; 4]));
+        assert_eq!(vertex.view, Some([1.0; 3]));
     }
 
     #[test]
@@ -459,8 +422,9 @@ mod tests {
             view: None,
         };
         let geometry = vertex.to_geometry_vertex([9, 9, 9, 9]);
+        // Negative vertex colors are made absolute before saturation.
         // 0.5 * 255 = 127.5, which rounds away from zero to 128.
-        assert_eq!(geometry.color, [255, 0, 128, 0]);
+        assert_eq!(geometry.color, [255, 128, 128, 0]);
         assert_eq!(geometry.position, [0.0, 0.0, 0.0, 1.0]);
 
         let no_color = PicaResolvedVertex {
@@ -525,8 +489,11 @@ mod tests {
         let mut gpu = Pica200::new();
         let empty_map = gpu.vertex_output_map().unwrap();
         assert_eq!(
-            empty_map.resolve(&[[0.0; 4]; SHADER_OUTPUT_REGISTERS]),
-            Err(PicaOutputMapError::MissingPosition)
+            empty_map
+                .resolve(&[[0.0; 4]; SHADER_OUTPUT_REGISTERS])
+                .unwrap()
+                .position,
+            [1.0; 4]
         );
 
         for index in 0..OUTMAP_REGISTER_COUNT as u16 {
