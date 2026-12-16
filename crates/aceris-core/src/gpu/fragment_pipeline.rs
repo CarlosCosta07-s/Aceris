@@ -220,6 +220,15 @@ fn texture_lod_coordinates(
     Some(coordinate)
 }
 
+fn texture_lod_cube_face(
+    sample: &PicaFragmentVaryings,
+    coordinate_index: usize,
+) -> Option<PicaCubeFace> {
+    let direction = sample.texture_coordinates[coordinate_index];
+    cube_face_coordinates(direction[0], direction[1], sample.texcoord0_w)
+        .map(|(face, _, _)| face)
+}
+
 /// Perspective-correct attributes at one fragment sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PicaFragmentVaryings {
@@ -715,13 +724,7 @@ impl PicaFragmentPipeline {
                 };
                 let cube_map = index == 0 && self.cube_faces.is_some();
                 let cube_lod_face = if cube_map {
-                    let direction = varyings.texture_coordinates[coordinate];
-                    cube_face_coordinates(
-                        direction[0],
-                        direction[1],
-                        varyings.texcoord0_w,
-                    )
-                    .map(|(face, _, _)| face)
+                    texture_lod_cube_face(&varyings, coordinate)
                 } else {
                     None
                 };
@@ -1731,6 +1734,47 @@ mod tests {
         let unprojected = texture_lod_coordinates(&neighbour, 0, 0, false, false, None).unwrap();
         assert_eq!(unprojected, current.texture_coordinates[0]);
         assert_ne!(dx, unprojected);
+    }
+
+    #[test]
+    fn cube_map_lod_keeps_current_face_chart_when_neighbor_crosses_edge() {
+        let mut current = PicaFragmentVaryings::default();
+        current.texture_coordinates[0] = [1.0, 0.0];
+        current.texcoord0_w = 0.99;
+
+        let face = texture_lod_cube_face(&current, 0).unwrap();
+        assert_eq!(face, PicaCubeFace::PositiveX);
+
+        let mut neighbour = current;
+        neighbour.texcoord0_w = 1.01;
+        // The adjacent sample selects +Z dynamically, but the derivative for
+        // the current +X fragment must remain in the +X face coordinate chart.
+        assert_eq!(
+            texture_lod_cube_face(&neighbour, 0),
+            Some(PicaCubeFace::PositiveZ)
+        );
+
+        let current_uv =
+            texture_lod_coordinates(&current, 0, 0, false, true, Some(face)).unwrap();
+        let projected_neighbour_uv =
+            texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(face)).unwrap();
+        let projected_step = ((projected_neighbour_uv[0] - current_uv[0]) * 8.0)
+            .hypot((projected_neighbour_uv[1] - current_uv[1]) * 8.0);
+        assert!(
+            projected_step < 1.0,
+            "fixed-face derivative should remain sub-texel, got {projected_step}"
+        );
+
+        let neighbour_face = texture_lod_cube_face(&neighbour, 0).unwrap();
+        let independently_projected =
+            texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(neighbour_face))
+                .unwrap();
+        let face_switch_step = ((independently_projected[0] - current_uv[0]) * 8.0)
+            .hypot((independently_projected[1] - current_uv[1]) * 8.0);
+        assert!(
+            face_switch_step > 7.0,
+            "independent face selection would create the regression, got {face_switch_step}"
+        );
     }
 
     #[test]
