@@ -562,17 +562,21 @@ impl PicaFragmentRasterizer {
         state: PicaFragmentRasterState,
         report: &mut PicaFragmentRasterReport,
     ) -> Result<(), PicaFragmentRasterError> {
-        let mut area = orient(vertices[0], vertices[1], vertices[2]);
-        if !area.is_finite() {
+        let winding_area = orient(vertices[0], vertices[1], vertices[2]);
+        if !winding_area.is_finite() {
             return Err(PicaFragmentRasterError::InvalidScreenTriangle);
         }
-        if area == 0.0 {
+        if winding_area == 0.0 {
             return Ok(());
         }
-        // `area` uses top-left screen coordinates (Y down); the guest uses
-        // PICA window coordinates (Y up). The framebuffer flip mirrors the
-        // viewport a second time, so account for that before culling.
-        let guest_winding_area = if state.flip_viewport { -area } else { area };
+        // `winding_area` uses top-left screen coordinates (Y down); the guest
+        // uses PICA window coordinates (Y up). The framebuffer flip mirrors
+        // the viewport a second time, so account for that before culling.
+        let guest_winding_area = if state.flip_viewport {
+            -winding_area
+        } else {
+            winding_area
+        };
         let culled = match state.cull_mode {
             PicaCullMode::KeepAll => false,
             PicaCullMode::KeepClockwise => guest_winding_area < 0.0,
@@ -581,19 +585,34 @@ impl PicaFragmentRasterizer {
         if culled {
             return Ok(());
         }
-        if area < 0.0 {
+        if winding_area < 0.0 {
             vertices.swap(1, 2);
         }
 
         // The PICA vertex-to-viewport stage first saturates to unsigned 12.4,
         // then wraps the local viewport coordinates at 1024. The 10-bit corner
         // is deliberately not added here: hardware applies it to each fragment.
-        let Some(wrapped_area) =
+        let Some(_wrapped_area) =
             wrap_pica_viewport_triangle(&mut vertices, state.viewport.height, state.flip_viewport)
         else {
             return Ok(());
         };
-        area = wrapped_area;
+
+        // DERIVED FROM AZAHAR START
+        // The upstream software rasterizer evaluates PICA triangle coverage
+        // in unsigned 12.4 coordinates. Keep the integer area for exact edge
+        // decisions; convert to f64 only for perspective interpolation below.
+        let subpixel_vertices = vertices.map(pica_subpixel_position);
+        let area = pica_subpixel_edge_area(
+            subpixel_vertices[0],
+            subpixel_vertices[1],
+            subpixel_vertices[2],
+        );
+        // DERIVED FROM AZAHAR END
+        if area <= 0 {
+            return Ok(());
+        }
+        let area_f64 = area as f64;
 
         let min_x = vertices
             .iter()
@@ -633,36 +652,28 @@ impl PicaFragmentRasterizer {
         let y_start = first_y as i64;
         let y_end = final_y as i64;
 
+        // Aceris retains its existing top-left fill convention. The Azahar
+        // software source documents a PSP-style edge bias but explicitly says
+        // its equivalence to 3DS hardware is unconfirmed.
         let edge_top_left = [
-            is_top_left(vertices[1], vertices[2]),
-            is_top_left(vertices[2], vertices[0]),
-            is_top_left(vertices[0], vertices[1]),
+            is_top_left_subpixel(subpixel_vertices[1], subpixel_vertices[2]),
+            is_top_left_subpixel(subpixel_vertices[2], subpixel_vertices[0]),
+            is_top_left_subpixel(subpixel_vertices[0], subpixel_vertices[1]),
         ];
 
         for y in y_start..=y_end {
             for x in x_start..=x_end {
-                let point = ScreenVertex {
-                    varying: PicaFragmentVertex {
-                        clip_position: [0.0; 4],
-                        primary_color: [0.0; 4],
-                        fragment_primary_color: [0.0; 4],
-                        fragment_secondary_color: [0.0; 4],
-                        texture_coordinates: [[0.0; 2]; 3],
-                        texcoord0_w: 1.0,
-                        quaternion: [0.0; 4],
-                        view: [0.0; 3],
-                    },
-                    x: x as f32 + 0.5,
-                    y: y as f32 + 0.5,
-                    depth: 0.0,
-                    reciprocal_w: 1.0,
-                };
+                // DERIVED FROM AZAHAR START
+                // The rasterizer samples the pixel center (8 units into a
+                // 16-unit 12.4 pixel) and evaluates signed integer edge areas.
+                let sample = [x * 16 + 8, y * 16 + 8];
                 let edges = [
-                    orient(vertices[1], vertices[2], point),
-                    orient(vertices[2], vertices[0], point),
-                    orient(vertices[0], vertices[1], point),
+                    pica_subpixel_edge_area(subpixel_vertices[1], subpixel_vertices[2], sample),
+                    pica_subpixel_edge_area(subpixel_vertices[2], subpixel_vertices[0], sample),
+                    pica_subpixel_edge_area(subpixel_vertices[0], subpixel_vertices[1], sample),
                 ];
-                if (0..3).any(|index| !inside_edge(edges[index], edge_top_left[index])) {
+                // DERIVED FROM AZAHAR END
+                if (0..3).any(|index| !inside_subpixel_edge(edges[index], edge_top_left[index])) {
                     continue;
                 }
 
@@ -689,7 +700,7 @@ impl PicaFragmentRasterizer {
                 }
 
                 report.covered_pixels = report.covered_pixels.saturating_add(1);
-                let weights = edges.map(|edge| edge / area);
+                let weights = edges.map(|edge| edge as f64 / area_f64);
                 let interpolated_depth = (0..3)
                     .map(|index| weights[index] * f64::from(vertices[index].depth))
                     .sum::<f64>() as f32;
@@ -1267,14 +1278,32 @@ fn orient(a: ScreenVertex, b: ScreenVertex, point: ScreenVertex) -> f64 {
     (bx - ax) * (py - ay) - (by - ay) * (px - ax)
 }
 
-fn is_top_left(a: ScreenVertex, b: ScreenVertex) -> bool {
-    let dx = f64::from(b.x) - f64::from(a.x);
-    let dy = f64::from(b.y) - f64::from(a.y);
-    dy < 0.0 || (dy == 0.0 && dx > 0.0)
+// DERIVED FROM AZAHAR START
+// Upstream references: sw_clipper.h::Fix12P4::FromFloat24 and
+// sw_clipper.cpp::SignedArea. Aceris stores the same 12.4 viewport positions
+// as f32, so this adapter converts those exact sixteenth-pixel values to
+// integer subpixels and uses a widened cross product to avoid host overflow.
+fn pica_subpixel_position(vertex: ScreenVertex) -> [i64; 2] {
+    [
+        (f64::from(vertex.x) * 16.0).round() as i64,
+        (f64::from(vertex.y) * 16.0).round() as i64,
+    ]
 }
 
-fn inside_edge(value: f64, top_left: bool) -> bool {
-    value > 0.0 || (value == 0.0 && top_left)
+fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
+    (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+}
+// DERIVED FROM AZAHAR END
+
+/// Aceris's top-left inclusion rule expressed on integer 12.4 coordinates.
+fn is_top_left_subpixel(a: [i64; 2], b: [i64; 2]) -> bool {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    dy < 0 || (dy == 0 && dx > 0)
+}
+
+fn inside_subpixel_edge(value: i64, top_left: bool) -> bool {
+    value > 0 || (value == 0 && top_left)
 }
 
 fn depth_passes(function: DepthFunction, source: f32, destination: f32) -> bool {
@@ -1400,6 +1429,49 @@ mod tests {
         assert_eq!(quantize_pica_viewport_position(1.0), 1.0);
         assert_eq!(quantize_pica_viewport_position(5000.0), 4095.9375);
         assert_eq!(quantize_pica_viewport_position(-1.0), 0.0);
+    }
+
+    #[test]
+    fn pica_integer_subpixel_edges_match_12_4_reference_areas() {
+        let v0 = [0, 0];
+        let v1 = [128, 0];
+        let v2 = [0, 128];
+        let sample = [8, 8];
+
+        assert_eq!(pica_subpixel_edge_area(v0, v1, v2), 16_384);
+        assert_eq!(
+            [
+                pica_subpixel_edge_area(v1, v2, sample),
+                pica_subpixel_edge_area(v2, v0, sample),
+                pica_subpixel_edge_area(v0, v1, sample),
+            ],
+            [14_336, 1_024, 1_024]
+        );
+        // A full 1024-pixel window is 16384 subpixels per axis.
+        assert_eq!(pica_subpixel_edge_area([0, 0], [16_384, 0], [0, 16_384]), 268_435_456);
+    }
+
+    #[test]
+    fn pica_top_left_fill_assigns_a_shared_integer_edge_to_one_triangle() {
+        let p00 = [0, 0];
+        let p10 = [128, 0];
+        let p11 = [128, 128];
+        let p01 = [0, 128];
+        let on_diagonal = [64, 64];
+
+        let covered = |triangle: [[i64; 2]; 3]| {
+            (0..3).all(|edge| {
+                let a = triangle[(edge + 1) % 3];
+                let b = triangle[(edge + 2) % 3];
+                let top_left = is_top_left_subpixel(a, b);
+                let value = pica_subpixel_edge_area(a, b, on_diagonal);
+                inside_subpixel_edge(value, top_left)
+            })
+        };
+
+        let first = covered([p00, p10, p11]);
+        let second = covered([p00, p11, p01]);
+        assert_ne!(first, second, "shared diagonal must belong to one triangle");
     }
 
     fn screen_vertex_for_wrap(x: f32, y: f32) -> ScreenVertex {
