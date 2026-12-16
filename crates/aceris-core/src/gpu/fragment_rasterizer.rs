@@ -1026,6 +1026,9 @@ fn validate_clip_vertex(
                 .iter()
                 .flat_map(|coordinate| coordinate.iter()),
         )
+        .chain(std::iter::once(&vertex.texcoord0_w))
+        .chain(vertex.quaternion.iter())
+        .chain(vertex.view.iter())
         .any(|value| !value.is_finite())
     {
         return Err(PicaFragmentRasterError::NonFiniteVertex { index });
@@ -1606,6 +1609,30 @@ mod tests {
         REG_FRAGOP_ALPHA_TEST, REG_LOGIC_OP, REG_STENCIL_OP, REG_STENCIL_TEST,
         REG_TEXENV_UPDATE_BUFFER, REG_TEXUNIT_CONFIG, TEXENV_STAGE_SOURCE_REGISTERS,
     };
+
+    #[test]
+    fn clip_vertex_rejects_non_finite_lighting_and_projection_varyings() {
+        let mut vertex = fragment_vertex([0.0, 0.0, 0.0, 1.0], [1.0; 4]);
+        vertex.texcoord0_w = f32::NAN;
+        assert!(matches!(
+            validate_clip_vertex(vertex, 0),
+            Err(PicaFragmentRasterError::NonFiniteVertex { index: 0 })
+        ));
+
+        let mut vertex = fragment_vertex([0.0, 0.0, 0.0, 1.0], [1.0; 4]);
+        vertex.quaternion[2] = f32::INFINITY;
+        assert!(matches!(
+            validate_clip_vertex(vertex, 1),
+            Err(PicaFragmentRasterError::NonFiniteVertex { index: 1 })
+        ));
+
+        let mut vertex = fragment_vertex([0.0, 0.0, 0.0, 1.0], [1.0; 4]);
+        vertex.view[1] = f32::NAN;
+        assert!(matches!(
+            validate_clip_vertex(vertex, 2),
+            Err(PicaFragmentRasterError::NonFiniteVertex { index: 2 })
+        ));
+    }
 
     #[test]
     fn pica_clip_planes_follow_azahar_order() {
