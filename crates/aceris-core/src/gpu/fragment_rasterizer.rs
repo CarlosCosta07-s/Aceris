@@ -48,13 +48,15 @@ enum PicaClipPlane {
 }
 
 impl PicaClipPlane {
+    // Match Azahar's clipping_edges order. Reordering planes can change f32
+    // rounding at intersections where a polygon crosses multiple clip planes.
     const ALL: [Self; 7] = [
-        Self::Left,
         Self::Right,
-        Self::Bottom,
+        Self::Left,
         Self::Top,
-        Self::Near,
+        Self::Bottom,
         Self::Far,
+        Self::Near,
         Self::PositiveW,
     ];
 
@@ -1592,6 +1594,22 @@ mod tests {
         REG_FRAGOP_ALPHA_TEST, REG_LOGIC_OP, REG_STENCIL_OP, REG_STENCIL_TEST,
         REG_TEXENV_UPDATE_BUFFER, REG_TEXUNIT_CONFIG, TEXENV_STAGE_SOURCE_REGISTERS,
     };
+
+    #[test]
+    fn pica_clip_planes_follow_azahar_order() {
+        assert_eq!(
+            PicaClipPlane::ALL,
+            [
+                PicaClipPlane::Right,
+                PicaClipPlane::Left,
+                PicaClipPlane::Top,
+                PicaClipPlane::Bottom,
+                PicaClipPlane::Far,
+                PicaClipPlane::Near,
+                PicaClipPlane::PositiveW,
+            ]
+        );
+    }
 
     #[test]
     fn triangle_quaternions_are_hemisphere_aligned_before_clipping() {
