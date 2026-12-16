@@ -2563,7 +2563,11 @@ mod tests {
         put_u16(&dsp, 1, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES, 2000);
         assert_eq!(dsp.mix_frame(&physical), 0);
-        assert_eq!(final_samples(&dsp, 0)[0], 999, "2000 * AUX return 0.5, then Q15 master gain");
+        assert_eq!(
+            final_samples(&dsp, 0)[0],
+            999,
+            "2000 * AUX return 0.5, then Q15 master gain"
+        );
     }
 
     #[test]
