@@ -829,12 +829,11 @@ impl PicaTextureUnit {
 
     /// Samples with an explicit level of detail (log2 of texels per pixel).
     ///
-    /// A LOD at or below zero magnifies on level 0 with the magnification
-    /// filter. Otherwise the level is chosen after adding the guest bias and
-    /// clamping to the guest min/max level and to the levels that fit the
-    /// texture; with linear mip filtering the two neighbouring levels are
-    /// blended, otherwise the nearest level is used. Level layout, rounding
-    /// and the LOD register encoding are not verified on hardware.
+    /// The guest bias is added before clamping the LOD to the configured
+    /// min/max levels and the levels available in the texture. The clamped LOD
+    /// then selects magnification (at or below zero) or minification; linear
+    /// mip filtering blends the two neighbouring levels. Level layout,
+    /// rounding and the LOD register encoding are not verified on hardware.
     pub fn sample_lod(
         &self,
         memory: &GpuPhysicalMemory,
@@ -873,8 +872,10 @@ impl PicaTextureUnit {
         let lod = lod + f32::from(self.lod_bias_fixed) / 256.0;
         let top = f32::from(highest_valid_level.min(self.max_level));
         let bottom = f32::from(self.min_level).min(top);
-        // The sampler's min/max LOD clamp is applied before selecting its
-        // magnification or minification filter (as in the Azahar GL backend).
+        // Azahar maps PICA min_level/max_level to GL_TEXTURE_MIN_LOD/MAX_LOD.
+        // OpenGL clamps lambda before deciding between magnification/minification.
+        // See OpenGL 2.0 specification, section 3.8.8:
+        // https://registry.khronos.org/OpenGL/specs/gl/glspec20.pdf
         let lod = lod.clamp(bottom, top);
         if lod <= 0.0 {
             return self.sample_level(memory, cache, 0, self.magnification_filter, s, t);
