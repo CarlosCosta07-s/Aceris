@@ -413,6 +413,11 @@ struct TextureTileCacheKey {
     format: PicaTextureFormat,
 }
 
+struct CachedTextureTile {
+    revision: (u64, u64, u32, u64, u32, u64),
+    pixels: Box<[[u8; 4]; TILE_PIXELS]>,
+}
+
 /// Cumulative counters for a PICA software texture-tile cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PicaTextureCacheStats {
@@ -434,14 +439,12 @@ pub struct PicaTextureCacheStats {
 
 /// Bounded cache of decoded PICA texture tiles.
 ///
-/// The cache is shared across draws in one fragment render session. Every
-/// physical write advances the backing revision and clears cached tiles on
-/// the next lookup; this deliberately favors correctness over fine-grained
-/// invalidation until per-page revisions are justified by profiling.
+/// The cache is shared across draws in one fragment render session. Each decoded
+/// tile carries the revisions of the physical pages it spans, so writes to
+/// unrelated pages do not flush useful texture data.
 #[derive(Debug, Default)]
 pub struct PicaTextureCache {
-    memory_revision: Option<(u64, u64)>,
-    tiles: HashMap<TextureTileCacheKey, Box<[[u8; 4]; TILE_PIXELS]>>,
+    tiles: HashMap<TextureTileCacheKey, CachedTextureTile>,
     insertion_order: VecDeque<TextureTileCacheKey>,
     hits: u64,
     misses: u64,
@@ -452,18 +455,6 @@ pub struct PicaTextureCache {
 }
 
 impl PicaTextureCache {
-    fn prepare_for_memory(&mut self, memory: &GpuPhysicalMemory) {
-        let revision = memory.texture_cache_revision();
-        if self.memory_revision != Some(revision) {
-            if self.memory_revision.is_some() && !self.tiles.is_empty() {
-                self.invalidations = self.invalidations.saturating_add(1);
-            }
-            self.tiles.clear();
-            self.insertion_order.clear();
-            self.memory_revision = Some(revision);
-        }
-    }
-
     fn texel(
         &mut self,
         memory: &GpuPhysicalMemory,
@@ -472,30 +463,42 @@ impl PicaTextureCache {
         x: usize,
         y: usize,
     ) -> Result<[u8; 4], PicaTextureError> {
-        self.prepare_for_memory(memory);
         let key = TextureTileCacheKey {
             address: tile_address,
             format,
         };
+        let source_bytes = TILE_PIXELS * format.bits_per_texel() / 8;
+        let revision = memory.texture_cache_revision_for_range(tile_address, source_bytes);
         if let Some(tile) = self.tiles.get(&key) {
-            self.hits = self.hits.saturating_add(1);
-            return Ok(tile[morton_index(x, y)]);
-        }
-
-        self.misses = self.misses.saturating_add(1);
-        let source_bytes = (TILE_PIXELS * format.bits_per_texel() / 8) as u64;
-        let decoded = decode_texture_tile(memory, tile_address, format)?;
-        self.decoded_tiles = self.decoded_tiles.saturating_add(1);
-        self.physical_bytes_read = self.physical_bytes_read.saturating_add(source_bytes);
-        if self.tiles.len() >= MAX_CACHED_TEXTURE_TILES {
+            if tile.revision == revision {
+                self.hits = self.hits.saturating_add(1);
+                return Ok(tile.pixels[morton_index(x, y)]);
+            }
+            self.invalidations = self.invalidations.saturating_add(1);
+        } else if self.tiles.len() >= MAX_CACHED_TEXTURE_TILES {
             if let Some(oldest) = self.insertion_order.pop_front() {
                 self.tiles.remove(&oldest);
                 self.evicted_tiles = self.evicted_tiles.saturating_add(1);
             }
         }
-        self.insertion_order.push_back(key);
+
+        self.misses = self.misses.saturating_add(1);
+        let decoded = decode_texture_tile(memory, tile_address, format)?;
+        self.decoded_tiles = self.decoded_tiles.saturating_add(1);
+        self.physical_bytes_read = self
+            .physical_bytes_read
+            .saturating_add(source_bytes as u64);
         let pixel = decoded[morton_index(x, y)];
-        self.tiles.insert(key, decoded);
+        if !self.tiles.contains_key(&key) {
+            self.insertion_order.push_back(key);
+        }
+        self.tiles.insert(
+            key,
+            CachedTextureTile {
+                revision,
+                pixels: decoded,
+            },
+        );
         Ok(pixel)
     }
 
@@ -2115,6 +2118,16 @@ mod tests {
         assert_eq!(warm_stats.physical_bytes_read, 256);
         assert_eq!(warm_stats.resident_tiles, 1);
 
+        // A device write to an unrelated page must preserve this decoded tile.
+        memory.write(VRAM_BASE + 0x1000, &[0xAA]).unwrap();
+        let unaffected = unit
+            .sample_with_cache(&memory, 0.1, 0.1, false, &mut cache)
+            .unwrap();
+        assert_eq!(unaffected, first);
+        let unaffected_stats = cache.stats();
+        assert_eq!(unaffected_stats.hits, 2);
+        assert_eq!(unaffected_stats.invalidations, 0);
+
         let texel = morton_index(0, 7);
         memory
             .write(VRAM_BASE + (texel * 4) as u32, &[200, 0, 0, 255])
@@ -2125,7 +2138,7 @@ mod tests {
         assert_ne!(updated, first);
         assert_eq!(updated[3], 200.0 / 255.0);
         let invalidated_stats = cache.stats();
-        assert_eq!(invalidated_stats.hits, 1);
+        assert_eq!(invalidated_stats.hits, 2);
         assert_eq!(invalidated_stats.misses, 2);
         assert_eq!(invalidated_stats.decoded_tiles, 2);
         assert_eq!(invalidated_stats.invalidations, 1);

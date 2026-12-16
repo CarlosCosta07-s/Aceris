@@ -195,9 +195,12 @@ struct GpuPhysicalMemoryInner {
     /// Write generation per exclusive-reservation granule, bumped by every
     /// physical write so CPU exclusive monitors observe DMA/GPU/LCD stores.
     exclusive_versions: BTreeMap<u32, u64>,
-    /// Shared physical-memory revision used to invalidate decoded PICA texture tiles.
-    /// This is runtime-only and deliberately is not part of save-state encoding.
+    /// Global runtime epoch for physical-memory replacement (for example save-state restore).
+    /// This is deliberately not part of save-state encoding.
     texture_cache_epoch: u64,
+    /// Runtime write generations for physical pages sampled by the PICA texture cache.
+    /// Unchanged pages retain their generation when unrelated memory is written.
+    texture_page_versions: BTreeMap<u32, u64>,
 }
 
 impl Default for GpuPhysicalMemoryInner {
@@ -208,6 +211,7 @@ impl Default for GpuPhysicalMemoryInner {
             linear_allocations: BTreeMap::new(),
             exclusive_versions: BTreeMap::new(),
             texture_cache_epoch: 0,
+            texture_page_versions: BTreeMap::new(),
         }
     }
 }
@@ -230,16 +234,42 @@ impl GpuPhysicalMemory {
             .backing_id
     }
 
-    /// Runtime revision shared by all aliases of this physical backing.
+    /// Returns an exact revision signature for the physical pages touched by a texture tile.
     ///
-    /// Any byte write, linear-allocation release or save-state restore advances
-    /// it, so decoded texture data can never survive a potentially stale write.
-    pub(crate) fn texture_cache_revision(&self) -> (u64, u64) {
+    /// PICA tiles are at most 256 bytes, so at most two 4 KiB pages can be involved.
+    /// The global epoch invalidates all prior signatures after save-state restore;
+    /// normal writes and frees advance only the affected page generations.
+    pub(crate) fn texture_cache_revision_for_range(
+        &self,
+        address: u32,
+        length: usize,
+    ) -> (u64, u64, u32, u64, u32, u64) {
         let inner = self
             .inner
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (inner.backing_id, inner.texture_cache_epoch)
+        let page_size = PHYSICAL_PAGE_SIZE as u64;
+        let first_page = (u64::from(address) / page_size) as u32;
+        let last_byte = u64::from(address).saturating_add(length.saturating_sub(1) as u64);
+        let last_page = (last_byte / page_size) as u32;
+        let first_version = inner
+            .texture_page_versions
+            .get(&first_page)
+            .copied()
+            .unwrap_or(0);
+        let last_version = inner
+            .texture_page_versions
+            .get(&last_page)
+            .copied()
+            .unwrap_or(0);
+        (
+            inner.backing_id,
+            inner.texture_cache_epoch,
+            first_page,
+            first_version,
+            last_page,
+            last_version,
+        )
     }
 
     /// Number of 4 KiB backing pages currently materialized.
@@ -399,8 +429,11 @@ impl GpuPhysicalMemory {
             }
             granule = granule.saturating_add(granule_size);
         }
+        for page in first_page..end_page {
+            let version = inner.texture_page_versions.entry(page).or_default();
+            *version = version.wrapping_add(1);
+        }
         inner.linear_allocations.remove(&address);
-        inner.texture_cache_epoch = inner.texture_cache_epoch.wrapping_add(1);
         Ok(())
     }
 
@@ -475,6 +508,14 @@ impl GpuPhysicalMemory {
         }
 
         if !input.is_empty() {
+            let first_page = address / PHYSICAL_PAGE_SIZE as u32;
+            let last_page = (u64::from(address) + input.len() as u64 - 1)
+                .checked_div(PHYSICAL_PAGE_SIZE as u64)
+                .unwrap_or(u64::from(first_page)) as u32;
+            for page in first_page..=last_page {
+                let version = inner.texture_page_versions.entry(page).or_default();
+                *version = version.wrapping_add(1);
+            }
             let end = u64::from(address) + input.len() as u64;
             let granule = crate::memory::EXCLUSIVE_RESERVATION_GRANULE;
             let mut current = u64::from(address & !(granule - 1));
@@ -486,7 +527,6 @@ impl GpuPhysicalMemory {
                 }
                 current += u64::from(granule);
             }
-            inner.texture_cache_epoch = inner.texture_cache_epoch.wrapping_add(1);
         }
         Ok(())
     }
@@ -878,6 +918,7 @@ fn decode_snapshot(
         linear_allocations,
         exclusive_versions,
         texture_cache_epoch: 0,
+        texture_page_versions: BTreeMap::new(),
     })
 }
 
@@ -1132,27 +1173,36 @@ mod tests {
         assert_eq!(memory.allocated_page_count(), 0);
     }
     #[test]
-    fn texture_cache_epoch_advances_on_writes_frees_and_save_state_restore() {
+    fn texture_cache_revisions_track_only_touched_pages_and_restore_globally() {
         let mut memory = GpuPhysicalMemory::new();
-        let initial = memory.texture_cache_revision().1;
-        memory.write(VRAM_BASE, &[0x12, 0x34]).unwrap();
-        assert_eq!(memory.texture_cache_revision().1, initial.wrapping_add(1));
+        let texture_revision = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
+        memory.write(VRAM_BASE + 0x1000, &[0x12, 0x34]).unwrap();
+        assert_eq!(
+            memory.texture_cache_revision_for_range(VRAM_BASE, 256),
+            texture_revision,
+            "an unrelated page write must not invalidate this tile"
+        );
+        memory.write(VRAM_BASE + 0x20, &[0x56]).unwrap();
+        let written_revision = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
+        assert_ne!(written_revision, texture_revision);
 
         let allocation = memory.allocate_linear_fcram(0x1000).unwrap();
-        memory.write(allocation, &[0x56]).unwrap();
-        let before_free = memory.texture_cache_revision().1;
+        memory.write(allocation, &[0x78]).unwrap();
+        let before_free = memory.texture_cache_revision_for_range(allocation, 256);
         memory.free_linear_fcram(allocation, 0x1000).unwrap();
-        assert_eq!(
-            memory.texture_cache_revision().1,
-            before_free.wrapping_add(1)
+        assert_ne!(
+            memory.texture_cache_revision_for_range(allocation, 256),
+            before_free,
+            "freeing linear memory must invalidate tiles backed by that page"
         );
 
         let snapshot = memory.encode_save_state().unwrap();
-        let before_restore = memory.texture_cache_revision().1;
+        let before_restore = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
         memory.restore_save_state(&snapshot).unwrap();
-        assert_eq!(
-            memory.texture_cache_revision().1,
-            before_restore.wrapping_add(1)
+        assert_ne!(
+            memory.texture_cache_revision_for_range(VRAM_BASE, 256),
+            before_restore,
+            "restoring memory must invalidate all old tile signatures"
         );
     }
 }
