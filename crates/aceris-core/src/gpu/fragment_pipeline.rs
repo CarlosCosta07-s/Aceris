@@ -8,7 +8,9 @@
 //! the intended fragment-stage order.
 
 use super::lighting::{PicaLightingError, PicaLightingInput, PicaLightingState};
-use super::texture::PicaTextureCache;
+use super::texture::{
+    cube_face_coordinates, cube_face_coordinates_on_face, PicaCubeFace, PicaTextureCache,
+};
 use super::{
     FOG_LUT_ENTRY_COUNT, GpuPhysicalMemory, Pica200, PicaFragmentInputs, PicaFragmentOutputError,
     PicaFragmentOutputState, PicaOutputMapError, PicaProceduralTextureError,
@@ -189,6 +191,30 @@ fn project_texture0_coordinate(coordinate: [f32; 2], w: f32) -> Option<[f32; 2]>
         .iter()
         .all(|value| value.is_finite())
         .then_some(projected)
+}
+
+fn texture_lod_coordinates(
+    sample: &PicaFragmentVaryings,
+    coordinate_index: usize,
+    texture_unit: usize,
+    texture0_projection: bool,
+    cube_map: bool,
+    cube_face: Option<PicaCubeFace>,
+) -> Option<[f32; 2]> {
+    let coordinate = sample.texture_coordinates[coordinate_index];
+    if texture_unit == 0 && cube_map {
+        let face = cube_face?;
+        return cube_face_coordinates_on_face(
+            face,
+            coordinate[0],
+            coordinate[1],
+            sample.texcoord0_w,
+        );
+    }
+    if texture_unit == 0 && texture0_projection {
+        return project_texture0_coordinate(coordinate, sample.texcoord0_w);
+    }
+    Some(coordinate)
 }
 
 /// Perspective-correct attributes at one fragment sample.
@@ -684,13 +710,27 @@ impl PicaFragmentPipeline {
                 } else {
                     index
                 };
+                let cube_map = index == 0 && self.cube_faces.is_some();
+                let cube_lod_face = if cube_map {
+                    let direction = varyings.texture_coordinates[coordinate];
+                    cube_face_coordinates(
+                        direction[0],
+                        direction[1],
+                        varyings.texcoord0_w,
+                    )
+                    .map(|(face, _, _)| face)
+                } else {
+                    None
+                };
                 let project = |sample: &PicaFragmentVaryings| {
-                    let coordinate = sample.texture_coordinates[coordinate];
-                    if index == 0 && self.texture0_projection {
-                        project_texture0_coordinate(coordinate, sample.texcoord0_w)
-                    } else {
-                        Some(coordinate)
-                    }
+                    texture_lod_coordinates(
+                        sample,
+                        coordinate,
+                        index,
+                        self.texture0_projection,
+                        cube_map,
+                        cube_lod_face,
+                    )
                 };
                 if let (Some(current), Some(dx_coordinate), Some(dy_coordinate)) =
                     (project(&varyings), project(&dx), project(&dy))
@@ -1663,6 +1703,31 @@ mod tests {
                 PicaFragmentInterpolationError::InvalidClipW { vertex: 0 }
             ))
         );
+    }
+
+    #[test]
+    fn cube_map_lod_derivatives_use_projected_current_face_coordinates() {
+        let mut current = PicaFragmentVaryings::default();
+        current.texture_coordinates[0] = [0.2, 0.1];
+        current.texcoord0_w = 1.0;
+        let (face, _, _) = cube_face_coordinates(0.2, 0.1, 1.0).unwrap();
+
+        let base = texture_lod_coordinates(&current, 0, 0, false, true, Some(face)).unwrap();
+        let mut neighbour = current;
+        neighbour.texcoord0_w = 0.5;
+        let dx = texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(face)).unwrap();
+
+        // Raw u/v stay unchanged, but the +Z face UV changes because W
+        // participates in the major-axis projection used by cube sampling.
+        assert_eq!(current.texture_coordinates[0], neighbour.texture_coordinates[0]);
+        assert!((base[0] - 0.6).abs() < 1.0e-6);
+        assert!((base[1] - 0.45).abs() < 1.0e-6);
+        assert!((dx[0] - 0.7).abs() < 1.0e-6);
+        assert!((dx[1] - 0.4).abs() < 1.0e-6);
+
+        let unprojected = texture_lod_coordinates(&neighbour, 0, 0, false, false, None).unwrap();
+        assert_eq!(unprojected, current.texture_coordinates[0]);
+        assert_ne!(dx, unprojected);
     }
 
     #[test]
