@@ -599,6 +599,26 @@ pub struct PicaTextureUnit {
 }
 
 impl PicaTextureUnit {
+    fn disabled(unit: usize, border_color: [u8; 4]) -> Self {
+        Self {
+            unit,
+            enabled: false,
+            address: 0,
+            width: 0,
+            height: 0,
+            format: PicaTextureFormat::Rgba8,
+            wrap_s: PicaTextureWrap::ClampToEdge,
+            wrap_t: PicaTextureWrap::ClampToEdge,
+            magnification_filter: PicaTextureFilter::Nearest,
+            minification_filter: PicaTextureFilter::Nearest,
+            mipmap_filter_linear: false,
+            max_level: 0,
+            min_level: 0,
+            lod_bias_fixed: 0,
+            border_color,
+        }
+    }
+
     /// Decodes one of the three guest-configured 2D texture units.
     ///
     /// The address register stores the physical base in 8-byte units. Width
@@ -620,23 +640,7 @@ impl PicaTextureUnit {
             // Disabled units may legitimately have zero dimensions and an
             // uninitialized format register. Preserve their disabled state
             // without interpreting irrelevant register contents.
-            return Ok(Self {
-                unit,
-                enabled: false,
-                address: 0,
-                width: 0,
-                height: 0,
-                format: PicaTextureFormat::Rgba8,
-                wrap_s: PicaTextureWrap::ClampToEdge,
-                wrap_t: PicaTextureWrap::ClampToEdge,
-                magnification_filter: PicaTextureFilter::Nearest,
-                minification_filter: PicaTextureFilter::Nearest,
-                mipmap_filter_linear: false,
-                max_level: 0,
-                min_level: 0,
-                lod_bias_fixed: 0,
-                border_color,
-            });
+            return Ok(Self::disabled(unit, border_color));
         }
 
         let dimensions = pica.register(registers[1]).unwrap_or(0);
@@ -649,6 +653,11 @@ impl PicaTextureUnit {
         // Only unit 0 consumes this selector. Cube maps and shadow maps
         // decode their common 2D image layout here; the fragment pipeline
         // applies face selection and depth comparison from the captured type.
+        if unit == 0 && texture_type == PicaTextureType::Disabled {
+            // The texture-0 type selector can disable this unit even while
+            // its ordinary enable bit remains set. The shader samples zero.
+            return Ok(Self::disabled(unit, border_color));
+        }
         if unit == 0
             && !matches!(
                 texture_type,
@@ -1315,6 +1324,22 @@ mod tests {
         assert_eq!(
             unit.sample(&GpuPhysicalMemory::new(), 0.5, 0.5, false),
             Err(PicaTextureError::Disabled { unit: 1 })
+        );
+    }
+
+    #[test]
+    fn texture0_disabled_type_skips_uninitialized_surface_registers() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
+        pica.write_register(UNIT_REGISTERS[0][2], 5 << 28).unwrap();
+
+        let unit = PicaTextureUnit::from_pica(&pica, 0).unwrap();
+        assert!(!unit.enabled);
+        assert_eq!(unit.address, 0);
+        assert_eq!((unit.width, unit.height), (0, 0));
+        assert_eq!(
+            unit.sample(&GpuPhysicalMemory::new(), 0.5, 0.5, false),
+            Err(PicaTextureError::Disabled { unit: 0 })
         );
     }
 
