@@ -589,11 +589,9 @@ impl PicaFragmentRasterizer {
         // The PICA vertex-to-viewport stage first saturates to unsigned 12.4,
         // then wraps the local viewport coordinates at 1024. The 10-bit corner
         // is deliberately not added here: hardware applies it to each fragment.
-        let Some(wrapped_area) = wrap_pica_viewport_triangle(
-            &mut vertices,
-            state.viewport.height,
-            state.flip_viewport,
-        ) else {
+        let Some(wrapped_area) =
+            wrap_pica_viewport_triangle(&mut vertices, state.viewport.height, state.flip_viewport)
+        else {
             return Ok(());
         };
         area = wrapped_area;
@@ -1099,8 +1097,7 @@ fn to_screen(
     // 12.4 fixed point before the window corner is applied. This matches the
     // reference rasterizer's round(value * 16) and 16-bit saturation.
     let local_x = quantize_pica_viewport_position((ndc_x + 1.0) * (viewport.width * 0.5));
-    let pica_local_y =
-        quantize_pica_viewport_position((ndc_y + 1.0) * (viewport.height * 0.5));
+    let pica_local_y = quantize_pica_viewport_position((ndc_y + 1.0) * (viewport.height * 0.5));
     // Keep triangle coverage viewport-local. The framebuffer corner is a
     // separate 10-bit addition performed for each covered fragment.
     let x = local_x;
