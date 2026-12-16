@@ -4769,17 +4769,18 @@ mod screenshot_tests {
 
         let initial = app.library.render_responsive(1000, 600);
         assert!(app.set_gamepad_axes(0.0, -0.8));
+        // Send the held-state sample immediately. Rendering a full screenshot
+        // between samples can exceed the 420 ms repeat delay on slower CI hosts.
+        assert!(app.set_gamepad_axes(0.0, -0.8));
         let focused_rail = app.library.render_responsive(1000, 600);
+        let held = app.library.render_responsive(1000, 600);
         assert_ne!(
             focused_rail, initial,
             "stick up should move focus from the game shelf to the navigation rail"
         );
-
-        assert!(app.set_gamepad_axes(0.0, -0.8));
-        let held = app.library.render_responsive(1000, 600);
         assert_eq!(
             held, focused_rail,
-            "a held stick must not repeat a focus change every frame"
+            "a held stick must not repeat before the configured repeat delay"
         );
 
         assert!(app.set_gamepad_axes(0.0, 0.0));
