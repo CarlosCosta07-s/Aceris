@@ -888,7 +888,7 @@ impl PicaTextureUnit {
     // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/rasterizer_cache/surface_params.h
     // Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_opengl/gl_rasterizer.cpp
     // Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
-    // Upstream file license: surface_params.h GPL-3.0-or-later; gl_rasterizer.cpp GPL-2.0-or-later
+    // Upstream file license: surface_params.h and gl_rasterizer.cpp GPL-3.0-or-later
     // Ported on: 2026-12-16
     // Aceris changes: cap cube mip levels to the eight entries supported by the reference surface cache.
     // See docs/AZAHAR_PROVENANCE.md for details.
