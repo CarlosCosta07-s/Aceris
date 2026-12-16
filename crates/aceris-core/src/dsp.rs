@@ -2587,6 +2587,15 @@ mod tests {
             999,
             "main voice follows the two-sample predelay and Q15 master gain"
         );
+
+        // The application receives the generated AUX bus in bank 1 and
+        // returns that PCM32 sample in bank 0 for the next DSP frame.
+        let returned_aux = get(&dsp, 1, OFF_INTERMEDIATE_MIX_SAMPLES + 2 * 4, 4);
+        assert_eq!(
+            i32::from_le_bytes(returned_aux.clone().try_into().unwrap()),
+            1000
+        );
+        put(&dsp, 0, OFF_INTERMEDIATE_MIX_SAMPLES + 2 * 4, &returned_aux);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 2);
         put_u32(&dsp, 0, OFF_DSP_CONFIGURATION, 1 << 24);
         put_f32(&dsp, 0, OFF_DSP_CONFIGURATION + 8, 0.5);
@@ -2850,11 +2859,14 @@ mod tests {
     #[test]
     fn adpcm_voice_decodes_with_coefficients() {
         let mut dsp = Dsp::new().unwrap();
-        // One ADPCM frame: predictor 0, scale 0, nibbles 1,2,3,... 14 samples.
+        // The first ADPCM frame contains nibbles 1..14. A second zeroed
+        // frame supplies two tail samples so the initial two-sample
+        // interpolation history does not truncate the final decoded values.
         let mut frame = vec![0x00u8];
         for pair in 0..7u8 {
             frame.push(((pair * 2 + 1) << 4) | (pair * 2 + 2));
         }
+        frame.extend_from_slice(&[0; 8]);
         let (physical, address) = physical_with(&frame);
         put_u16(&dsp, 0, OFF_FRAME_COUNTER, 1);
         // Coefficients: c0 = 0, c1 = 0 (pure scaled nibbles).
@@ -2867,7 +2879,7 @@ mod tests {
         put_f32(&dsp, 0, base + 0x08, 1.0);
         put(&dsp, 0, base + 0xA0, &[1]);
         put_u32(&dsp, 0, base + 0xAC, encode_u32_dsp(address));
-        put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(14));
+        put_u32(&dsp, 0, base + 0xB0, encode_u32_dsp(16));
         put_u16(&dsp, 0, base + 0xB4, 1 | (2 << 2)); // mono ADPCM
         dsp.sources[0].interpolation_mode = 2;
         dsp.mix_frame(&physical);
