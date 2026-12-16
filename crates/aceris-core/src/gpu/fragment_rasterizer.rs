@@ -583,7 +583,6 @@ impl PicaFragmentRasterizer {
         }
         if area < 0.0 {
             vertices.swap(1, 2);
-            area = -area;
         }
 
         // The PICA vertex-to-viewport stage first saturates to unsigned 12.4,

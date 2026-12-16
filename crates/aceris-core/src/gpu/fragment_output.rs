@@ -1006,43 +1006,44 @@ mod tests {
     #[test]
     fn every_blend_factor_evaluates_per_channel_and_alpha() {
         use PicaBlendFactor as F;
-        let source = [0.2, 0.4, 0.6, 0.5];
-        let destination = [0.9, 0.8, 0.7, 0.25];
-        let constant = [0.1, 0.3, 0.5, 0.75];
-        let close = |a: f32, b: f32| (a - b).abs() < 1.0e-6;
+        let source = [51, 102, 153, 128];
+        let destination = [230, 204, 179, 64];
+        let constant = [26, 77, 128, 191];
         for (factor, red, alpha) in [
-            (F::Zero, 0.0, 0.0),
-            (F::One, 1.0, 1.0),
-            (F::SourceColor, 0.2, 0.5),
-            (F::OneMinusSourceColor, 0.8, 0.5),
-            (F::DestinationColor, 0.9, 0.25),
-            (F::OneMinusDestinationColor, 0.1, 0.75),
-            (F::SourceAlpha, 0.5, 0.5),
-            (F::OneMinusSourceAlpha, 0.5, 0.5),
-            (F::DestinationAlpha, 0.25, 0.25),
-            (F::OneMinusDestinationAlpha, 0.75, 0.75),
-            (F::ConstantColor, 0.1, 0.75),
-            (F::OneMinusConstantColor, 0.9, 0.25),
-            (F::ConstantAlpha, 0.75, 0.75),
-            (F::OneMinusConstantAlpha, 0.25, 0.25),
-            // min(source alpha, 1 - destination alpha) for color, 1 for alpha.
-            (F::SourceAlphaSaturate, 0.5, 1.0),
+            (F::Zero, 0, 0),
+            (F::One, 255, 255),
+            (F::SourceColor, 51, 128),
+            (F::OneMinusSourceColor, 204, 127),
+            (F::DestinationColor, 230, 64),
+            (F::OneMinusDestinationColor, 25, 191),
+            (F::SourceAlpha, 128, 128),
+            (F::OneMinusSourceAlpha, 127, 127),
+            (F::DestinationAlpha, 64, 64),
+            (F::OneMinusDestinationAlpha, 191, 191),
+            (F::ConstantColor, 26, 191),
+            (F::OneMinusConstantColor, 229, 64),
+            (F::ConstantAlpha, 191, 191),
+            (F::OneMinusConstantAlpha, 64, 64),
+            // min(source alpha, 255 - destination alpha) for color, 255 for alpha.
+            (F::SourceAlphaSaturate, 128, 255),
         ] {
-            assert!(
-                close(factor.evaluate(0, source, destination, constant), red),
+            assert_eq!(
+                factor.evaluate(0, source, destination, constant),
+                red,
                 "{factor:?} red"
             );
-            assert!(
-                close(factor.evaluate(3, source, destination, constant), alpha),
+            assert_eq!(
+                factor.evaluate(3, source, destination, constant),
+                alpha,
                 "{factor:?} alpha"
             );
         }
         // The saturate factor limits itself by the remaining destination alpha.
-        let nearly_full = [0.9, 0.8, 0.7, 0.9];
-        assert!(close(
+        let nearly_full = [230, 204, 179, 230];
+        assert_eq!(
             F::SourceAlphaSaturate.evaluate(0, source, nearly_full, constant),
-            0.1
-        ));
+            25
+        );
     }
 
     #[test]
