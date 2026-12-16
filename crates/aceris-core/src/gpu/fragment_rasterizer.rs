@@ -1174,41 +1174,42 @@ fn wrap_pica_viewport_triangle(
     viewport_height: f32,
     flip_viewport: bool,
 ) -> Option<i64> {
-    let pica_y = vertices.map(|vertex| {
-        if flip_viewport {
-            vertex.y
-        } else {
-            viewport_height - vertex.y
-        }
-    });
-    if pica_y.iter().any(|value| !value.is_finite()) {
-        return None;
-    }
-
-    let lowest_y = pica_y.iter().copied().fold(f32::INFINITY, f32::min).floor() as i64;
-    let highest_y = pica_y
-        .iter()
-        .copied()
-        .fold(f32::NEG_INFINITY, f32::max)
-        .floor() as i64;
-    if highest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
-        < lowest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
-    {
-        return None;
-    }
-
-    for vertex in vertices.iter_mut() {
-        vertex.x = vertex.x.rem_euclid(PICA_WINDOW_WRAP);
+    // Convert the pre-wrap coordinates to the same unsigned 12.4 domain
+    // used by PICA's vertex-to-rasterizer stage. Keeping the 10-bit wrap in
+    // integer subpixels avoids floor/modulo decisions on reconstructed f32s.
+    let pica_positions = vertices.map(|vertex| {
         let local_y = if flip_viewport {
             vertex.y
         } else {
             viewport_height - vertex.y
         };
-        let wrapped_y = local_y.rem_euclid(PICA_WINDOW_WRAP);
+        [pica_unsigned_subpixel(vertex.x), pica_unsigned_subpixel(local_y)]
+    });
+
+    let lowest_y = pica_positions
+        .iter()
+        .map(|position| position[1])
+        .min()?
+        .div_euclid(16);
+    let highest_y = pica_positions
+        .iter()
+        .map(|position| position[1])
+        .max()?
+        .div_euclid(16);
+    if pica_vertical_wrap_reorders(lowest_y, highest_y) {
+        return None;
+    }
+
+    let wrap_subpixels = PICA_WINDOW_WRAP_INTEGER * 16;
+    for (vertex, position) in vertices.iter_mut().zip(pica_positions) {
+        let wrapped_x = position[0].rem_euclid(wrap_subpixels);
+        let wrapped_y = position[1].rem_euclid(wrap_subpixels);
+        vertex.x = wrapped_x as f32 / 16.0;
+        let local_y = wrapped_y as f32 / 16.0;
         vertex.y = if flip_viewport {
-            wrapped_y
+            local_y
         } else {
-            viewport_height - wrapped_y
+            viewport_height - local_y
         };
     }
 
@@ -1258,6 +1259,14 @@ fn pica_framebuffer_pixel(
 }
 
 /// Whether the scissor discards the pixel at top-left coordinates (`x`, `y`).
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_rasterizer.cpp
+// Upstream commit: 4a752e92ea2629f92fe3ce733ea5dbeb3d60331d
+// Upstream file license: GPL-3.0-or-later
+// Ported on: 2026-12-16
+// Aceris changes: test the wrapped pixel center against half-open 12.4 scissor bounds in Rust.
+// See docs/AZAHAR_PROVENANCE.md for details.
+// DERIVED FROM AZAHAR START
 fn scissor_rejects(
     scissor: PicaScissorState,
     x: usize,
@@ -1268,22 +1277,32 @@ fn scissor_rejects(
     if scissor.mode == PicaScissorMode::Disabled {
         return false;
     }
-    // Convert the top-left pixel row to PICA window coordinates. With a
-    // vertically flipped framebuffer, the scissor rectangle is mirrored too.
-    let window_y = if flip_viewport {
-        y as u64
+
+    // PICA scissor coordinates are integer pixels, represented as half-open
+    // 12.4 extents. Test the center of the wrapped framebuffer pixel.
+    let Some(window_y_pixel) = (if flip_viewport {
+        Some(y as u64)
     } else {
-        (height - 1 - y) as u64
+        height.checked_sub(1).and_then(|last_row| last_row.checked_sub(y)).map(|row| row as u64)
+    }) else {
+        return true;
     };
-    let window_x = x as u64;
-    let inside = (u64::from(scissor.x1)..=u64::from(scissor.x2)).contains(&window_x)
-        && (u64::from(scissor.y1)..=u64::from(scissor.y2)).contains(&window_y);
+    let sample_x = (x as u64) * 16 + 8;
+    let sample_y = window_y_pixel * 16 + 8;
+    let minimum_x = u64::from(scissor.x1) * 16;
+    let minimum_y = u64::from(scissor.y1) * 16;
+    let maximum_x = (u64::from(scissor.x2) + 1) * 16;
+    let maximum_y = (u64::from(scissor.y2) + 1) * 16;
+    let inside = (minimum_x..maximum_x).contains(&sample_x)
+        && (minimum_y..maximum_y).contains(&sample_y);
+
     match scissor.mode {
         PicaScissorMode::Include => !inside,
         PicaScissorMode::Exclude => inside,
         PicaScissorMode::Disabled => false,
     }
 }
+// DERIVED FROM AZAHAR END
 
 fn orient(a: ScreenVertex, b: ScreenVertex, point: ScreenVertex) -> f64 {
     let ax = f64::from(a.x);
@@ -1310,6 +1329,17 @@ fn pica_subpixel_position(vertex: ScreenVertex) -> [i64; 2] {
         (f64::from(vertex.x) * 16.0).round() as i64,
         (f64::from(vertex.y) * 16.0).round() as i64,
     ]
+}
+
+/// Converts a viewport coordinate to the unsigned 12.4 value used by PICA.
+fn pica_unsigned_subpixel(value: f32) -> i64 {
+    (f64::from(value) * 16.0).round().clamp(0.0, 65_535.0) as i64
+}
+
+/// Whether the PICA 10-bit vertical wrap reverses the ordering of the extrema.
+fn pica_vertical_wrap_reorders(lowest_y: i64, highest_y: i64) -> bool {
+    highest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
+        < lowest_y.rem_euclid(PICA_WINDOW_WRAP_INTEGER)
 }
 // DERIVED FROM AZAHAR END
 
@@ -1650,6 +1680,55 @@ mod tests {
         ];
         assert!(pica_triangle_signed_area(vertices) > 0);
         assert!(wrap_pica_viewport_triangle(&mut vertices, 400.0, true).is_none());
+    }
+
+    #[test]
+    fn pica_vertical_wrap_uses_unsigned_12_4_rows() {
+        // A highest point rounded to the first row after 1024 wraps to zero;
+        // the lowest point remains near row 1024, so the primitive is rejected.
+        assert!(pica_vertical_wrap_reorders(16_368, 16_384));
+        // Values within the same window retain their vertical ordering.
+        assert!(!pica_vertical_wrap_reorders(16_368, 16_383));
+        assert!(!pica_vertical_wrap_reorders(1_600, 12_800));
+        // The test is defined on whole-pixel rows after the 12.4 shift.
+        assert!(!pica_vertical_wrap_reorders(16_360, 16_375));
+    }
+
+    #[test]
+    fn pica_scissor_tests_pixel_centers_in_12_4_space() {
+        let scissor = PicaScissorState {
+            mode: PicaScissorMode::Include,
+            x1: 2,
+            y1: 3,
+            x2: 5,
+            y2: 7,
+        };
+        assert!(!scissor_rejects(scissor, 2, 6, 10, false));
+        assert!(!scissor_rejects(scissor, 5, 2, 10, false));
+        assert!(scissor_rejects(scissor, 1, 6, 10, false));
+        assert!(scissor_rejects(scissor, 6, 6, 10, false));
+        assert!(scissor_rejects(scissor, 2, 1, 10, false));
+
+        let exclude = PicaScissorState {
+            mode: PicaScissorMode::Exclude,
+            ..scissor
+        };
+        assert!(scissor_rejects(exclude, 2, 6, 10, false));
+        assert!(!scissor_rejects(exclude, 1, 6, 10, false));
+
+        let flipped = PicaScissorState {
+            mode: PicaScissorMode::Include,
+            ..scissor
+        };
+        assert!(!scissor_rejects(flipped, 2, 3, 10, true));
+        assert!(scissor_rejects(flipped, 2, 6, 10, true));
+        assert!(!scissor_rejects(
+            PicaScissorState::default(),
+            usize::MAX,
+            usize::MAX,
+            0,
+            false
+        ));
     }
 
     #[test]
