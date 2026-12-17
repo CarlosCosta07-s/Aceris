@@ -525,6 +525,21 @@ impl PicaTextureEnvironment {
     /// The combiner buffer starts at zero while its next value starts from the
     /// guest color register. Per-stage masks schedule RGB/alpha writes for the
     /// following stage, independently.
+    /// RGB stage-update mask captured from GPUREG_TEXENV_UPDATE_BUFFER.
+    pub const fn update_mask_rgb(&self) -> u8 {
+        self.update_mask_rgb
+    }
+
+    /// Alpha stage-update mask captured from GPUREG_TEXENV_UPDATE_BUFFER.
+    pub const fn update_mask_alpha(&self) -> u8 {
+        self.update_mask_alpha
+    }
+
+    /// Initial combiner-buffer color, supplied as dynamic draw data.
+    pub const fn combiner_buffer_color(&self) -> [f32; 4] {
+        self.combiner_buffer_color
+    }
+
     pub fn evaluate(&self, inputs: &PicaFragmentInputs) -> Result<[f32; 4], PicaTevError> {
         let mut previous = [0.0; 4];
         let mut combiner_buffer = [0.0; 4];

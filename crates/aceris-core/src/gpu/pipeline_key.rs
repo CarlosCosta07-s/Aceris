@@ -114,6 +114,8 @@ pub struct PicaStaticPipelineKey {
     color_write_mask: [bool; 4],
     blend: PicaBlendPipelineKey,
     tev_stages: [PicaTevStagePipelineKey; super::PICA_TEV_STAGE_COUNT],
+    tev_update_mask_rgb: u8,
+    tev_update_mask_alpha: u8,
     fog_mode: PicaFogMode,
     texture0_type: PicaTextureType,
     texture_enabled: [bool; 3],
@@ -155,6 +157,8 @@ impl PicaStaticPipelineKey {
             color_write_mask: packet.raster_state().color_write_mask,
             blend: PicaBlendPipelineKey::from_output(output),
             tev_stages,
+            tev_update_mask_rgb: fragment.tev_update_masks().0,
+            tev_update_mask_alpha: fragment.tev_update_masks().1,
             fog_mode: fragment.fog_mode(),
             texture0_type: fragment.texture0_type(),
             texture_enabled: std::array::from_fn(|index| fragment.texture_units()[index].enabled),
@@ -242,6 +246,10 @@ impl PicaStaticPipelineKey {
         &self.tev_stages
     }
 
+    pub const fn tev_update_masks(&self) -> (u8, u8) {
+        (self.tev_update_mask_rgb, self.tev_update_mask_alpha)
+    }
+
     pub const fn fog_mode(&self) -> PicaFogMode {
         self.fog_mode
     }
@@ -279,6 +287,7 @@ pub struct PicaDynamicPipelineState {
     pub depth_map: Option<super::PicaDepthMap>,
     pub blend_constant_color: [u8; 4],
     pub alpha_test_reference: u8,
+    pub tev_combiner_buffer_color: [f32; 4],
     pub stencil: super::PicaStencilState,
     pub resources: PicaDrawResourceBindings,
     pub vertex_constants: PicaShaderRuntimeConstants,
@@ -302,6 +311,7 @@ impl PicaDynamicPipelineState {
             depth_map: packet.raster_state().depth_map,
             blend_constant_color: output.constant_color,
             alpha_test_reference: output.alpha_test_reference,
+            tev_combiner_buffer_color: fragment.tev_combiner_buffer_color(),
             stencil: output.stencil,
             resources: PicaDrawResourceBindings::from_pipeline(fragment),
             vertex_constants: make_constants(packet.vertex_shader()),

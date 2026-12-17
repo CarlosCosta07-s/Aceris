@@ -849,6 +849,19 @@ impl PicaFragmentPipeline {
         &self.texture_environment
     }
 
+    /// Stage update masks alter combiner sequencing and therefore belong to pipeline identity.
+    pub const fn tev_update_masks(&self) -> (u8, u8) {
+        (
+            self.texture_environment.update_mask_rgb(),
+            self.texture_environment.update_mask_alpha(),
+        )
+    }
+
+    /// Initial combiner buffer color is dynamic data, not pipeline identity.
+    pub const fn tev_combiner_buffer_color(&self) -> [f32; 4] {
+        self.texture_environment.combiner_buffer_color()
+    }
+
     /// Fixed-function blend, logic, alpha-test and stencil selectors.
     pub const fn output_state(&self) -> PicaFragmentOutputState {
         self.output_state
