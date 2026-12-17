@@ -1442,6 +1442,7 @@ fn pica_pixel_center_bounds(
 fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
 }
+// DERIVED FROM AZAHAR END
 
 /// Barycentric change for a one-pixel step in PICA's unsigned 12.4 domain.
 fn pica_subpixel_barycentric_step(
@@ -1461,7 +1462,6 @@ fn pica_subpixel_barycentric_step(
         edge_step(vertices[0], vertices[1]),
     ]
 }
-// DERIVED FROM AZAHAR END
 
 fn pica_triangle_signed_area(vertices: [ScreenVertex; 3]) -> i64 {
     let positions = vertices.map(pica_subpixel_position);
