@@ -39,9 +39,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-linux-android,aarch64-linux-android
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
+      - name: Install cargo-ndk from crates.io
+        run: cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build native libraries
         run: cargo ndk -t x86_64 -t arm64-v8a build --locked -p aceris-android --release
       - name: Inspect arm64 library
