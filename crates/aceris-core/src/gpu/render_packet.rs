@@ -54,6 +54,7 @@ pub struct PicaRenderDrawPacket {
     resolved_physical_byte_base: u32,
     vertex_input: PicaVertexInputState,
     vertex_shader_input: PicaVertexShaderInputState,
+    vertex_shader_entrypoint: usize,
     vertex_shader: PicaVertexShaderProgram,
     geometry_shader: Option<PicaGeometryShaderProgram>,
     shaded_draw: PicaShadedDraw,
@@ -129,6 +130,7 @@ impl PicaRenderDrawPacket {
         let vertex_shader_input = pica
             .vertex_shader_input_state()
             .map_err(PicaRenderDrawPacketError::ShaderInput)?;
+        let vertex_shader_entrypoint = pica.vertex_shader_entrypoint();
         let vertex_shader = pica.vertex_shader_program();
         let geometry_shader = (request.primitive_mode
             == super::PicaPrimitiveMode::GeometryPrimitive)
@@ -152,11 +154,12 @@ impl PicaRenderDrawPacket {
         }
 
         let shaded_draw = pica
-            .shade_draw_at_registered_entrypoint(
+            .shade_draw(
                 request,
                 memory,
                 resolved_physical_byte_base,
                 &vertex_shader,
+                vertex_shader_entrypoint,
             )
             .map_err(PicaRenderDrawPacketError::Draw)?;
         let vertex_defaults = PicaFragmentVertexDefaults {
@@ -243,6 +246,7 @@ impl PicaRenderDrawPacket {
             resolved_physical_byte_base,
             vertex_input,
             vertex_shader_input,
+            vertex_shader_entrypoint,
             vertex_shader,
             geometry_shader,
             shaded_draw,
@@ -276,6 +280,10 @@ impl PicaRenderDrawPacket {
 
     pub fn vertex_shader_input(&self) -> &PicaVertexShaderInputState {
         &self.vertex_shader_input
+    }
+
+    pub const fn vertex_shader_entrypoint(&self) -> usize {
+        self.vertex_shader_entrypoint
     }
 
     pub fn vertex_shader(&self) -> &PicaVertexShaderProgram {

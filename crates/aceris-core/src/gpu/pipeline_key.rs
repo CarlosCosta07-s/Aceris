@@ -99,6 +99,7 @@ impl PicaBlendPipelineKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PicaStaticPipelineKey {
     vertex_shader: PicaShaderProgramKey,
+    vertex_shader_entrypoint: usize,
     geometry_shader: Option<(PicaShaderProgramKey, PicaGeometryShaderConfig)>,
     vertex_layout: PicaVertexInputLayout,
     vertex_shader_input: PicaVertexShaderInputLayout,
@@ -139,6 +140,7 @@ impl PicaStaticPipelineKey {
 
         Self {
             vertex_shader: packet.vertex_shader().pipeline_key(),
+            vertex_shader_entrypoint: packet.vertex_shader_entrypoint(),
             geometry_shader,
             vertex_layout: packet.vertex_input().layout.clone(),
             vertex_shader_input: packet.vertex_shader_input().layout.clone(),
@@ -172,6 +174,84 @@ impl PicaStaticPipelineKey {
         let mut hasher = DefaultHasher::new();
         self.hash(&mut hasher);
         hasher.finish()
+    }
+
+    pub fn vertex_shader(&self) -> &PicaShaderProgramKey {
+        &self.vertex_shader
+    }
+
+    pub const fn vertex_shader_entrypoint(&self) -> usize {
+        self.vertex_shader_entrypoint
+    }
+
+    pub fn geometry_shader(
+        &self,
+    ) -> Option<&(PicaShaderProgramKey, PicaGeometryShaderConfig)> {
+        self.geometry_shader.as_ref()
+    }
+
+    pub fn vertex_layout(&self) -> &PicaVertexInputLayout {
+        &self.vertex_layout
+    }
+
+    pub fn vertex_shader_input(&self) -> &PicaVertexShaderInputLayout {
+        &self.vertex_shader_input
+    }
+
+    pub fn output_map(&self) -> &PicaVertexOutputMap {
+        &self.output_map
+    }
+
+    pub const fn primitive_mode(&self) -> PicaPrimitiveMode {
+        self.primitive_mode
+    }
+
+    pub const fn color_format(&self) -> PicaColorBufferFormat {
+        self.color_format
+    }
+
+    pub const fn depth_format(&self) -> Option<PicaDepthBufferFormat> {
+        self.depth_format
+    }
+
+    pub const fn cull_mode(&self) -> PicaCullMode {
+        self.cull_mode
+    }
+
+    pub const fn flip_viewport(&self) -> bool {
+        self.flip_viewport
+    }
+
+    pub const fn depth_function(&self) -> DepthFunction {
+        self.depth_function
+    }
+
+    pub const fn depth_write_enabled(&self) -> bool {
+        self.depth_write_enabled
+    }
+
+    pub const fn color_write_mask(&self) -> [bool; 4] {
+        self.color_write_mask
+    }
+
+    pub const fn blend(&self) -> &PicaBlendPipelineKey {
+        &self.blend
+    }
+
+    pub const fn tev_stages(&self) -> &[PicaTevStagePipelineKey; super::PICA_TEV_STAGE_COUNT] {
+        &self.tev_stages
+    }
+
+    pub const fn fog_mode(&self) -> PicaFogMode {
+        self.fog_mode
+    }
+
+    pub fn lighting(&self) -> Option<&super::lighting::PicaLightingPipelineKey> {
+        self.lighting.as_ref()
+    }
+
+    pub const fn is_procedural_texture_enabled(&self) -> bool {
+        self.procedural_texture_enabled
     }
 
     pub const fn texture0_type(&self) -> PicaTextureType {
