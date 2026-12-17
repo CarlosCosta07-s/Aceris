@@ -11,9 +11,8 @@ use super::{
     GpuPhysicalMemory, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBufferConfig, PicaDepthBufferError, PicaDrawExecError, PicaDrawRequest,
     PicaFragmentPipelineError, PicaFragmentRasterError, PicaFragmentRasterReport,
-    PicaFragmentRasterizer, PicaOutputMapError, PicaRenderDrawPacket,
-    PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings, PicaRenderTargetConfig,
-    PicaRenderTargetError,
+    PicaFragmentRasterizer, PicaOutputMapError, PicaRenderDrawPacket, PicaRenderDrawPacketError,
+    PicaRenderReport, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
 };
 
 /// Failure while drawing through the PICA fragment-stage backend.
@@ -159,13 +158,8 @@ impl PicaFragmentRenderSession {
     ) -> Result<PicaRenderReport, PicaFragmentRenderSessionError> {
         let vertex_base =
             vertex_base.ok_or(PicaFragmentRenderSessionError::UnresolvedVertexBase)?;
-        let packet = PicaRenderDrawPacket::capture(
-            pica,
-            request,
-            memory,
-            vertex_base,
-            self.settings,
-        )?;
+        let packet =
+            PicaRenderDrawPacket::capture(pica, request, memory, vertex_base, self.settings)?;
         let config = packet.render_target();
         let depth_config = packet.depth_target();
         let target_changed = self.select_target(config, depth_config, memory)?;
