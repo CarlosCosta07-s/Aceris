@@ -20,7 +20,7 @@ pub struct PicaVertexShaderInputState {
 }
 
 /// Mapping from input-buffer attribute order to shader registers v0-v15.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PicaVertexShaderInputLayout {
     attribute_count: u8,
     register_indices: [u8; MAX_VERTEX_SHADER_REGISTERS],

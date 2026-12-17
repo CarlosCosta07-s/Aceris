@@ -94,7 +94,7 @@ impl std::fmt::Display for PicaOutputMapError {
 impl std::error::Error for PicaOutputMapError {}
 
 /// Decoded semantic-to-output-lane mapping.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PicaVertexOutputMap {
     /// For each semantic byte below 32: the (output register, lane) carrying it.
     slots: [Option<(u8, u8)>; SEMANTIC_SLOTS],

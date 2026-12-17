@@ -20,7 +20,7 @@ pub const MAX_VERTEX_ARRAYS: usize = 12;
 pub const MAX_COMPONENTS_PER_ARRAY: usize = 12;
 pub const MAX_COMPONENTS_PER_ATTRIBUTE: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttributeDataType {
     SignedByte,
     UnsignedByte,
@@ -79,7 +79,7 @@ impl AttributeDataType {
 }
 
 /// Bit width of one scalar component as encoded in the format nibble.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttributeBitWidth {
     Bits8,
     Bits16,
@@ -107,7 +107,7 @@ impl AttributeBitWidth {
 /// Each 4-bit descriptor stores a 2-bit scalar type and a 2-bit component
 /// width. The number of components actually supplied for an attribute is
 /// determined by how many array component selectors reference that attribute.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VertexAttributeFormat {
     pub data_type: AttributeDataType,
     pub bit_width: AttributeBitWidth,
@@ -236,14 +236,14 @@ pub struct NumericVertexInput {
     pub resolved_fixed_attribute_mask: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct ArrayComponent {
     attribute: Option<u8>,
     byte_offset: u8,
     byte_width: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VertexArrayLayout {
     base_offset: u32,
     stride_bytes: u8,
@@ -265,7 +265,7 @@ impl VertexArrayLayout {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PicaVertexInputLayout {
     formats: [VertexAttributeFormat; MAX_VERTEX_ATTRIBUTES],
     attribute_count: u8,

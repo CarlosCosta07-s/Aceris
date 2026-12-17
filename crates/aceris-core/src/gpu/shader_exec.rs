@@ -20,6 +20,7 @@ use super::vertex_shader::{
     PicaShaderFormat4Emit, PicaShaderOperandDescriptor, PicaVertexShaderInstruction,
     PicaVertexShaderInstructionFormat,
 };
+use std::sync::Arc;
 
 /// Number of shader input registers (v0..v15).
 pub const SHADER_INPUT_REGISTERS: usize = 16;
@@ -336,11 +337,32 @@ struct DecodedShaderInstruction {
     descriptor: Option<PicaShaderOperandDescriptor>,
 }
 
+/// Identity of guest shader instructions and operand descriptors.
+///
+/// Constant banks are deliberately excluded: they are runtime data, not a
+/// reason to create another host graphics pipeline. Arc-backed words make
+/// cloning a pipeline key cheap while equality still compares the full code.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PicaShaderProgramKey {
+    code: Arc<[Option<u32>]>,
+    descriptors: Arc<[Option<u32>]>,
+}
+
+impl PicaShaderProgramKey {
+    pub fn code_words(&self) -> &[Option<u32>] {
+        &self.code
+    }
+
+    pub fn operand_descriptor_words(&self) -> &[Option<u32>] {
+        &self.descriptors
+    }
+}
+
 /// Snapshot of an uploaded vertex shader program, ready to run per vertex.
 #[derive(Clone, Debug)]
 pub struct PicaVertexShaderProgram {
-    code: Vec<Option<u32>>,
-    descriptors: Vec<Option<u32>>,
+    code: Arc<[Option<u32>]>,
+    descriptors: Arc<[Option<u32>]>,
     decoded: Vec<Option<DecodedShaderInstruction>>,
     uniforms: Vec<[f32; 4]>,
     boolean_uniforms: u16,
@@ -380,12 +402,20 @@ impl PicaVertexShaderProgram {
             })
             .collect();
         Self {
-            code,
-            descriptors,
+            code: Arc::from(code),
+            descriptors: Arc::from(descriptors),
             decoded,
             uniforms,
             boolean_uniforms: 0,
             integer_uniforms: [[0; 4]; 4],
+        }
+    }
+
+    /// Returns a collision-safe identity for static pipeline lookup.
+    pub fn pipeline_key(&self) -> PicaShaderProgramKey {
+        PicaShaderProgramKey {
+            code: Arc::clone(&self.code),
+            descriptors: Arc::clone(&self.descriptors),
         }
     }
 
@@ -2965,6 +2995,21 @@ mod tests {
             program.integer_uniforms_raw(),
             &[[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]
         );
+
+        let other_constants = PicaVertexShaderProgram::new(
+            vec![Some(0x1234_5678), None],
+            vec![Some(0x8765_4321), None],
+            vec![[9.0, 8.0, 7.0, 6.0]],
+        )
+        .with_special_registers(0x0002, [[16, 15, 14, 13], [12, 11, 10, 9], [8, 7, 6, 5], [4, 3, 2, 1]]);
+        assert_eq!(program.pipeline_key(), other_constants.pipeline_key());
+
+        let changed_code = PicaVertexShaderProgram::new(
+            vec![Some(0x1234_5679), None],
+            vec![Some(0x8765_4321), None],
+            vec![[1.0, 2.0, 3.0, 4.0]],
+        );
+        assert_ne!(program.pipeline_key(), changed_code.pipeline_key());
 
         let cloned = program.clone();
         assert_eq!(cloned.code_words(), program.code_words());

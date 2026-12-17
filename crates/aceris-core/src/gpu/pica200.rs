@@ -506,7 +506,7 @@ pub struct PicaGeometryStageState {
 }
 
 /// Decoded input/output routing for the PICA geometry shader unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PicaGeometryShaderConfig {
     /// Number of guest attributes in the geometry shader input buffer (1..=16).
     pub input_attribute_count: u8,
