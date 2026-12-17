@@ -1453,8 +1453,9 @@ fn pica_subpixel_barycentric_step(
     let dx = pixel_step[0] * 16;
     let dy = pixel_step[1] * 16;
     let area = area as f64;
-    let edge_step =
-        |a: [i64; 2], b: [i64; 2]| ((b[0] - a[0]) * dy - (b[1] - a[1]) * dx) as f64 / area;
+    let edge_step = |a: [i64; 2], b: [i64; 2]| {
+        ((b[0] - a[0]) * dy - (b[1] - a[1]) * dx) as f64 / area
+    };
     [
         edge_step(vertices[1], vertices[2]),
         edge_step(vertices[2], vertices[0]),
