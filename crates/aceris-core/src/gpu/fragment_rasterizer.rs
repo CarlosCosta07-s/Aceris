@@ -785,7 +785,8 @@ impl PicaFragmentRasterizer {
                     vertices[2].varying,
                 ];
                 // Add the precomputed one-pixel barycentric steps to the
-                // current weights. Keeping both in 12.4 avoids a 1/256 LOD error.
+                // current weights. This matches neighbouring 12.4 pixel-center samples
+                // without recalculating all three edge functions for each fragment.
                 let weights_dx = std::array::from_fn(|index| {
                     (weights[index] + barycentric_step_x[index]) as f32
                 });
@@ -1652,6 +1653,32 @@ mod tests {
         for index in 0..3 {
             assert!((step_x[index] - expected_x[index]).abs() < 1.0e-10);
             assert!((step_y[index] - expected_y[index]).abs() < 1.0e-10);
+        }
+    }
+
+    #[test]
+    fn pica_subpixel_barycentric_steps_match_neighbor_sample_differences() {
+        let vertices = [[13, 7], [211, 41], [67, 239]];
+        let area = pica_subpixel_edge_area(vertices[0], vertices[1], vertices[2]);
+        let sample = [93, 87];
+        let barycentric_at = |point| {
+            [
+                pica_subpixel_edge_area(vertices[1], vertices[2], point),
+                pica_subpixel_edge_area(vertices[2], vertices[0], point),
+                pica_subpixel_edge_area(vertices[0], vertices[1], point),
+            ]
+            .map(|edge| edge as f64 / area as f64)
+        };
+
+        let current = barycentric_at(sample);
+        let right = barycentric_at([sample[0] + 16, sample[1]]);
+        let down = barycentric_at([sample[0], sample[1] + 16]);
+        let step_x = pica_subpixel_barycentric_step(vertices, area, [1, 0]);
+        let step_y = pica_subpixel_barycentric_step(vertices, area, [0, 1]);
+
+        for index in 0..3 {
+            assert!((step_x[index] - (right[index] - current[index])).abs() < 1.0e-12);
+            assert!((step_y[index] - (down[index] - current[index])).abs() < 1.0e-12);
         }
     }
 
