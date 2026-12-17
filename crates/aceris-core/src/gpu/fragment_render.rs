@@ -488,6 +488,32 @@ mod skip_tests {
         assert_eq!(lenient.take_skipped_reasons().len(), 1);
         assert!(lenient.take_skipped_reasons().is_empty());
     }
+
+    #[test]
+    fn command_list_renders_each_draw_with_register_state_at_its_trigger() {
+        let write = |register: u16, value: u32| [value, 0x000F_0000 | u32::from(register)];
+        let mut words = geometry_draw_list();
+        // Reconfigure the next draw to a valid triangle list with no vertices.
+        // If draws were deferred until the end of the list, the first geometry
+        // draw would incorrectly observe this later primitive mode as well.
+        words.extend(write(REG_PRIMITIVE_CONFIG, 0x0000));
+        words.extend(write(REG_NUMVERTICES, 0));
+        words.extend(write(REG_DRAWARRAYS, 1));
+
+        let mut session = PicaFragmentRenderSession::new(settings());
+        session.set_skip_failed_draws(true);
+        let mut pica = Pica200::new();
+        let mut memory = GpuPhysicalMemory::new();
+        let (command_report, render_report) = session
+            .execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0))
+            .expect("the valid second draw should finish the command list");
+
+        assert_eq!(command_report.draw_requests, 2);
+        assert_eq!(session.skipped_draws(), 1);
+        assert_eq!(session.draws_rendered(), 1);
+        assert_eq!(render_report.triangles_submitted, 0);
+        assert_eq!(session.take_skipped_reasons().len(), 1);
+    }
 }
 
 #[cfg(test)]
