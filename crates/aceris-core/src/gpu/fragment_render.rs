@@ -59,6 +59,9 @@ impl From<PicaRenderDrawPacketError> for PicaFragmentRenderSessionError {
             PicaRenderDrawPacketError::VertexInput(error) => {
                 Self::Draw(PicaDrawExecError::Vertex(error))
             }
+            PicaRenderDrawPacketError::ShaderInput(error) => {
+                Self::Draw(PicaDrawExecError::ShaderInput(error))
+            }
             PicaRenderDrawPacketError::Pipeline(error) => Self::Pipeline(error),
             PicaRenderDrawPacketError::OutputMap(error) => Self::OutputMap(error),
             PicaRenderDrawPacketError::Draw(error) => Self::Draw(error),

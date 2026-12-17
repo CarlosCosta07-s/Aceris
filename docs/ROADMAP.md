@@ -177,7 +177,8 @@ Este documento registra o estado observado no código. Não marque um item como 
 
 ### GPU PICA200
 
-- [~] Pacote backend-neutral `PicaRenderDrawPacket`: captura no instante do trigger o snapshot de entrada de vértices, shaders PICA enviados pelo guest e constantes, saída do caminho CPU de referência, output map, pipeline de fragmentos, render/depth targets e raster state. `PicaFragmentRenderSession` consome o mesmo pacote; a estrutura foi desenhada após estudo arquitetural do Azahar, sem copiar código. Próximas etapas: contrato explícito de recursos guest e gerações de cache, chaves de pipeline estático, tradução de shaders e backend host. A etapa atual ainda executa VSH no CPU e não acelera DRAWARRAYS/DRAWELEMENTS em OpenGL/Vulkan. CI da revisão precisa concluir e não há validação em hardware físico.
+- [x] Pacote backend-neutral `PicaRenderDrawPacket`: captura no trigger o snapshot de vertex input, shader/geometry program, permutação de inputs, output map, fragment pipeline, targets e raster state. `PicaFragmentRenderSession` consome o mesmo pacote.
+- [~] Separação inicial entre `PicaStaticPipelineKey` e `PicaDynamicPipelineState`, estudada a partir de `StaticPipelineInfo`/`DynamicPipelineInfo` do Azahar: igualdade estrutural completa de shader code/descriptors e estado estático; uniforms, endereços de textura, blend constants, viewport/scissor e depth mapping ficam dinâmicos. Unidade procedural 3 permanece explicitamente não-cacheável até seu variant key estar completo. Próximas etapas: gerações/invalidations de recursos guest, contrato de readback e tradução de shaders PICA. Ainda não há draw PICA acelerado em OpenGL/Vulkan. CI da revisão precisa concluir e não há validação em hardware físico.
 
 
 - [x] Banco inicial de 0x400 registradores PICA200

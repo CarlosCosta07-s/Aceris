@@ -78,6 +78,16 @@ O caminho CPU `PicaFragmentRenderSession` agora consome esse pacote, em vez de r
 
 O formato da fronteira é uma implementação original em Rust. A pesquisa arquitetural no Azahar foi fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`: `RasterizerOpenGL` mantém sincronização explícita de estado, texturas e shaders; o cabeçalho Vulkan agrupa estado estático de rasterização, depth/stencil, blending, attachments e layout para montagem/cache de pipeline. Foram usados apenas como referências de separação de responsabilidades; nenhum código foi copiado. Ver `docs/AZAHAR_PROVENANCE.md`.
 
+## Chave de pipeline estático e estado dinâmico — 17/12/2026
+
+O Aceris expõe `PicaStaticPipelineKey` e `PicaDynamicPipelineState`, seguindo a separação conceitual do Azahar entre `StaticPipelineInfo` e `DynamicPipelineInfo` no backend Vulkan.
+
+A chave estática compara a identidade completa dos words de shader e operand descriptors (não somente um hash curto), vertex layout e permutação de inputs, output map, topology, formatos dos attachments, cull/flip, depth/stencil, blend/logic, estrutura dos seis estágios TEV, fog mode, tipo de texture 0, enable dos texture units e variante estrutural de lighting. Constantes de shader/TEV, endereços e sampler descriptors, cor constante de blend, referências de alpha/stencil, viewport, scissor e depth mapping ficam no estado dinâmico e nos descritores de recursos.
+
+O hash de 64 bits serve somente para acelerar lookup em memória; igualdade estrutural completa resolve colisões. Ele não é um identificador portátil para persistência. A unidade procedural 3 marca a chave como não elegível para cache até que sua configuração completa de shader e LUT tenha uma identidade normalizada. Endereços de textura continuam sendo endereços guest: o backend deverá obter bytes pelo modelo de memória do Aceris, nunca convertê-los em ponteiros host.
+
+A fronteira é implementação original em Rust. A referência arquitetural Azahar permanece fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`, especialmente `StaticPipelineInfo`, `DynamicPipelineInfo` e `StaticPipelineInfo::OptimizedHash` em `vk_graphics_pipeline.h/.cpp`; nenhum código C++ foi copiado. A chave ainda não cria pipelines OpenGL/Vulkan nem objetos de API.
+
 ## Diferença entre apresentar e acelerar PICA
 
 **Presenter OpenGL/Vulkan:** recebe os três buffers LCD RGBA, faz upload e compõe as telas em uma surface/swapchain. Isso pode reduzir o custo de composição e apresentação, mas continua pagando pelo rasterizador PICA em CPU. É uma primeira entrega útil, porém não é um rasterizador PICA acelerado.

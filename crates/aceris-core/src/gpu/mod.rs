@@ -18,6 +18,7 @@ mod input_fetch;
 mod lighting;
 mod output_map;
 mod physical_memory;
+mod pipeline_key;
 mod pica200;
 mod procedural_texture;
 mod rasterizer;
@@ -106,6 +107,10 @@ pub use physical_memory::{
     FCRAM_BASE, FCRAM_SIZE, GpuPhysicalMemory, GpuPhysicalMemoryError, PHYSICAL_PAGE_SIZE,
     VRAM_BASE, VRAM_SIZE,
 };
+pub use pipeline_key::{
+    PicaBlendPipelineKey, PicaDynamicPipelineState, PicaShaderRuntimeConstants,
+    PicaStaticPipelineKey, PicaTevStagePipelineKey,
+};
 pub use pica200::{
     FOG_LUT_ENTRY_COUNT, GAS_LUT_ENTRY_COUNT, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,
     GSH_OPDESC_TRANSFER_WORDS, PROCTEX_LUT_DATA_REGISTER_COUNT, Pica200, PicaClipPlaneState,
@@ -175,8 +180,8 @@ pub use shader_input::{
 };
 pub use texture::{
     PICA_TEXTURE_UNIT_COUNT, PicaTextureAxis, PicaTextureCache, PicaTextureCacheStats,
-    PicaCubeFace, PicaTextureError, PicaTextureFilter, PicaTextureFormat, PicaTextureType,
-    PicaTextureUnit,
+    PicaCubeFace, PicaShadowTexture, PicaTextureError, PicaTextureFilter,
+    PicaTextureFormat, PicaTextureType, PicaTextureUnit,
     PicaTextureWrap, REG_TEXUNIT_CONFIG,
 };
 pub use texture_copy::{
