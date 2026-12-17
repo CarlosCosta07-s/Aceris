@@ -508,7 +508,8 @@ mod skip_tests {
             .execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0))
             .expect("the valid second draw should finish the command list");
 
-        assert_eq!(command_report.draw_requests, 2);
+        assert_eq!(command_report.commands, 6);
+        assert_eq!(command_report.register_writes, 6);
         assert_eq!(session.skipped_draws(), 1);
         assert_eq!(session.draws_rendered(), 1);
         assert_eq!(render_report.triangles_submitted, 0);
