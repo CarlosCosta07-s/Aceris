@@ -22,6 +22,7 @@ mod pica200;
 mod procedural_texture;
 mod rasterizer;
 mod render;
+mod render_packet;
 mod render_target;
 mod shader_exec;
 mod shader_input;
@@ -151,6 +152,7 @@ pub use render::{
     PicaRenderError, PicaRenderReport, PicaRenderSession, PicaRenderSessionError,
     PicaRenderSettings, PicaRenderingRunError,
 };
+pub use render_packet::{PicaRenderDrawPacket, PicaRenderDrawPacketError};
 pub use render_target::{
     PicaColorBufferFormat, PicaColorBufferFormatSelector, PicaRenderBlockMode,
     PicaRenderTargetConfig, PicaRenderTargetError, PicaRenderTargetWriteReport,

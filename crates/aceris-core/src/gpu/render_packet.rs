@@ -1,0 +1,276 @@
+//! Backend-neutral snapshots for individual PICA200 draw submissions.
+//!
+//! A packet owns the guest state captured at one DRAW trigger. It contains both
+//! the uploaded programmable stages and the software-resolved vertices used by
+//! the reference renderer, so a future host renderer can translate the same
+//! snapshot without rereading mutable PICA registers.
+
+use super::{
+    DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaDepthBufferConfig,
+    PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthBuffering, PicaDepthMap,
+    PicaDepthMode, PicaDrawExecError, PicaDrawRequest, PicaFragmentDraw,
+    PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
+    PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
+    PicaOutputMapError, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
+    PicaShadedDraw, PicaVertexInputState, PicaVertexOutputMap, PicaVertexShaderProgram,
+    VertexInputError, Viewport,
+};
+
+/// Complete, API-independent state needed to execute one guest PICA draw.
+///
+/// All fields are private and exposed through shared references or copied
+/// scalar/config values. The packet owns its buffers and shader snapshots; it
+/// does not borrow the mutable PICA register file or guest memory.
+#[derive(Clone, Debug)]
+pub struct PicaRenderDrawPacket {
+    request: PicaDrawRequest,
+    render_target: PicaRenderTargetConfig,
+    depth_target: Option<PicaDepthBufferConfig>,
+    resolved_physical_byte_base: u32,
+    vertex_input: PicaVertexInputState,
+    vertex_shader: PicaVertexShaderProgram,
+    geometry_shader: Option<PicaGeometryShaderProgram>,
+    shaded_draw: PicaShadedDraw,
+    output_map: PicaVertexOutputMap,
+    fragment_draw: PicaFragmentDraw,
+    fragment_pipeline: PicaFragmentPipeline,
+    vertex_defaults: PicaFragmentVertexDefaults,
+    raster_state: PicaFragmentRasterState,
+}
+
+/// Failure while capturing one complete backend-neutral PICA draw packet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PicaRenderDrawPacketError {
+    Target(PicaRenderTargetError),
+    DepthBuffer(PicaDepthBufferError),
+    VertexInput(VertexInputError),
+    Pipeline(PicaFragmentPipelineError),
+    OutputMap(PicaOutputMapError),
+    Draw(PicaDrawExecError),
+    FragmentDraw(PicaFragmentDrawError),
+    InvalidViewport,
+    StencilBufferRequired,
+    StencilReadDisabled,
+}
+
+impl std::fmt::Display for PicaRenderDrawPacketError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Target(error) => write!(formatter, "render target snapshot failed: {error}"),
+            Self::DepthBuffer(error) => write!(formatter, "depth target snapshot failed: {error}"),
+            Self::VertexInput(error) => write!(formatter, "vertex input snapshot failed: {error}"),
+            Self::Pipeline(error) => write!(formatter, "fragment pipeline snapshot failed: {error}"),
+            Self::OutputMap(error) => write!(formatter, "vertex output map snapshot failed: {error}"),
+            Self::Draw(error) => write!(formatter, "PICA vertex draw failed: {error}"),
+            Self::FragmentDraw(error) => write!(formatter, "fragment draw preparation failed: {error}"),
+            Self::InvalidViewport => formatter.write_str("PICA viewport is invalid"),
+            Self::StencilBufferRequired => {
+                formatter.write_str("PICA stencil testing requires a physical D24S8 depth buffer")
+            }
+            Self::StencilReadDisabled => {
+                formatter.write_str("PICA stencil testing requires stencil-buffer read access")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PicaRenderDrawPacketError {}
+
+impl PicaRenderDrawPacket {
+    /// Captures all state for one DRAW trigger without retaining mutable guest references.
+    pub fn capture(
+        pica: &Pica200,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+        settings: PicaRenderSettings,
+    ) -> Result<Self, PicaRenderDrawPacketError> {
+        let render_target = pica
+            .render_target_config()
+            .map_err(PicaRenderDrawPacketError::Target)?;
+        let depth_target = PicaDepthBufferConfig::from_pica(
+            pica,
+            render_target.width,
+            render_target.height,
+        )
+        .map_err(PicaRenderDrawPacketError::DepthBuffer)?;
+
+        let vertex_input = pica
+            .vertex_input_state()
+            .map_err(PicaRenderDrawPacketError::VertexInput)?;
+        let vertex_shader = pica.vertex_shader_program();
+        let geometry_shader = (request.primitive_mode
+            == super::PicaPrimitiveMode::GeometryPrimitive)
+            .then(|| pica.geometry_shader_program());
+
+        let fragment_pipeline = pica
+            .fragment_pipeline()
+            .map_err(PicaRenderDrawPacketError::Pipeline)?;
+        let output_map = pica
+            .vertex_output_map()
+            .map_err(PicaRenderDrawPacketError::OutputMap)?;
+
+        let stencil_state = fragment_pipeline.stencil_state();
+        if stencil_state.enabled {
+            let depth = depth_target
+                .filter(|depth| depth.format == PicaDepthBufferFormat::D24S8)
+                .ok_or(PicaRenderDrawPacketError::StencilBufferRequired)?;
+            if !depth.stencil_read_enabled {
+                return Err(PicaRenderDrawPacketError::StencilReadDisabled);
+            }
+        }
+
+        let shaded_draw = pica
+            .shade_draw_at_registered_entrypoint(
+                request,
+                memory,
+                resolved_physical_byte_base,
+                &vertex_shader,
+            )
+            .map_err(PicaRenderDrawPacketError::Draw)?;
+        let vertex_defaults = PicaFragmentVertexDefaults {
+            primary_color: settings
+                .default_color
+                .map(|channel| f32::from(channel) / 255.0),
+            texture_coordinates: [[0.0; 2]; 3],
+        };
+        let fragment_draw = PicaFragmentDraw::from_shaded_draw(
+            &shaded_draw,
+            &output_map,
+            vertex_defaults.primary_color,
+            vertex_defaults.texture_coordinates,
+        )
+        .map_err(PicaRenderDrawPacketError::FragmentDraw)?;
+
+        let guest_viewport = pica.viewport_state();
+        let viewport_width = guest_viewport.half_width * 2.0;
+        let viewport_height = guest_viewport.half_height * 2.0;
+        let flip_viewport = render_target.vertical_flip_enabled;
+        let viewport_top = if flip_viewport {
+            f32::from(guest_viewport.origin_y)
+        } else {
+            render_target.height as f32
+                - (f32::from(guest_viewport.origin_y) + viewport_height)
+        };
+        let viewport = Viewport::new(
+            f32::from(guest_viewport.origin_x),
+            viewport_top,
+            viewport_width,
+            viewport_height,
+        )
+        .map_err(|_| PicaRenderDrawPacketError::InvalidViewport)?;
+
+        let guest_depth = pica.depth_state();
+        let depth_map = PicaDepthMap {
+            scale: guest_depth.scale,
+            offset: guest_depth.offset,
+            mode: match guest_depth.buffering {
+                PicaDepthBuffering::WBuffer => PicaDepthMode::WBuffer,
+                PicaDepthBuffering::ZBuffer => PicaDepthMode::ZBuffer,
+            },
+        };
+        let depth_test = pica.depth_test_state();
+        let depth_function = if depth_test.enabled {
+            depth_test.function
+        } else {
+            DepthFunction::Always
+        };
+
+        let depth_color_mask = pica.register(super::REG_DEPTH_COLOR_MASK).unwrap_or(0);
+        let color_buffer_write = pica.register(super::REG_COLORBUFFER_WRITE).unwrap_or(0) & 0xF;
+        let depth_buffer_write = pica.register(super::REG_DEPTHBUFFER_WRITE).unwrap_or(0);
+        let color_write_mask = [
+            depth_color_mask & (1 << 8) != 0 && color_buffer_write & (1 << 0) != 0,
+            depth_color_mask & (1 << 9) != 0 && color_buffer_write & (1 << 1) != 0,
+            depth_color_mask & (1 << 10) != 0 && color_buffer_write & (1 << 2) != 0,
+            depth_color_mask & (1 << 11) != 0 && color_buffer_write & (1 << 3) != 0,
+        ];
+        let depth_write_enabled = depth_color_mask & (1 << 12) != 0
+            && depth_buffer_write & (1 << 1) != 0
+            && depth_target.is_some_and(|depth| depth.depth_write_enabled);
+        let clip_plane = pica.clip_plane_state();
+        let raster_state = PicaFragmentRasterState {
+            transform: Matrix4::identity(),
+            viewport,
+            depth_function,
+            color_write_mask,
+            depth_write_enabled,
+            stencil_write_enabled: depth_target.is_some_and(|depth| depth.stencil_write_enabled),
+            depth_format: depth_target.map(|depth| depth.format),
+            depth_map: Some(depth_map),
+            pica_clip_plane: clip_plane.enabled.then(|| clip_plane.coefficients()),
+            minifying: [false; 3],
+            cull_mode: pica.cull_mode(),
+            flip_viewport,
+            scissor: pica.scissor_state(),
+        };
+
+        Ok(Self {
+            request: *request,
+            render_target,
+            depth_target,
+            resolved_physical_byte_base,
+            vertex_input,
+            vertex_shader,
+            geometry_shader,
+            shaded_draw,
+            output_map,
+            fragment_draw,
+            fragment_pipeline,
+            vertex_defaults,
+            raster_state,
+        })
+    }
+
+    pub const fn request(&self) -> &PicaDrawRequest {
+        &self.request
+    }
+
+    pub const fn render_target(&self) -> PicaRenderTargetConfig {
+        self.render_target
+    }
+
+    pub const fn depth_target(&self) -> Option<PicaDepthBufferConfig> {
+        self.depth_target
+    }
+
+    pub const fn resolved_physical_byte_base(&self) -> u32 {
+        self.resolved_physical_byte_base
+    }
+
+    pub fn vertex_input(&self) -> &PicaVertexInputState {
+        &self.vertex_input
+    }
+
+    pub fn vertex_shader(&self) -> &PicaVertexShaderProgram {
+        &self.vertex_shader
+    }
+
+    pub fn geometry_shader(&self) -> Option<&PicaGeometryShaderProgram> {
+        self.geometry_shader.as_ref()
+    }
+
+    pub fn shaded_draw(&self) -> &PicaShadedDraw {
+        &self.shaded_draw
+    }
+
+    pub fn output_map(&self) -> &PicaVertexOutputMap {
+        &self.output_map
+    }
+
+    pub fn fragment_draw(&self) -> &PicaFragmentDraw {
+        &self.fragment_draw
+    }
+
+    pub fn fragment_pipeline(&self) -> &PicaFragmentPipeline {
+        &self.fragment_pipeline
+    }
+
+    pub const fn vertex_defaults(&self) -> PicaFragmentVertexDefaults {
+        self.vertex_defaults
+    }
+
+    pub const fn raster_state(&self) -> PicaFragmentRasterState {
+        self.raster_state
+    }
+}

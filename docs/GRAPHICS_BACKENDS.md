@@ -70,6 +70,14 @@ O backend host não deve substituir o modelo de memória guest nem executar APIs
 
 O pacote de draw deve ser independente de OpenGL/Vulkan; nenhuma estrutura `Vk*`, `GLenum` ou handle de janela deve entrar em `aceris-core` como parte do estado guest.
 
+## Pacote de draw independente da API — 17/12/2026
+
+A primeira fronteira backend-neutral foi integrada em `aceris-core` por `PicaRenderDrawPacket`. O pacote é capturado no instante do trigger DRAW e possui, sem referências mutáveis, o snapshot de vertex input e de shader (palavras de instrução, operand descriptors e constantes), configuração do geometry shader quando aplicável, base física já resolvida, draw sombreado de referência, output map, vértices com semânticas resolvidas, pipeline de fragmentos, render target, depth target e estado de viewport/scissor/depth/culling/máscaras.
+
+O caminho CPU `PicaFragmentRenderSession` agora consome esse pacote, em vez de reconstruir separadamente o estado depois do trigger. Isso cria uma entrada comum para futuros backends e preserva a rota CPU existente como referência. O pacote ainda contém saída de vertex shader calculada pelo CPU; esta etapa **não** traduz shaders PICA para WGSL/SPIR-V, não submete draws a OpenGL/Vulkan e não introduz cache de pipelines ou de recursos.
+
+O formato da fronteira é uma implementação original em Rust. A pesquisa arquitetural no Azahar foi fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`: `RasterizerOpenGL` mantém sincronização explícita de estado, texturas e shaders; o cabeçalho Vulkan agrupa estado estático de rasterização, depth/stencil, blending, attachments e layout para montagem/cache de pipeline. Foram usados apenas como referências de separação de responsabilidades; nenhum código foi copiado. Ver `docs/AZAHAR_PROVENANCE.md`.
+
 ## Diferença entre apresentar e acelerar PICA
 
 **Presenter OpenGL/Vulkan:** recebe os três buffers LCD RGBA, faz upload e compõe as telas em uma surface/swapchain. Isso pode reduzir o custo de composição e apresentação, mas continua pagando pelo rasterizador PICA em CPU. É uma primeira entrega útil, porém não é um rasterizador PICA acelerado.

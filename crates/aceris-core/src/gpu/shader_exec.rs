@@ -340,6 +340,7 @@ struct DecodedShaderInstruction {
 #[derive(Clone, Debug)]
 pub struct PicaVertexShaderProgram {
     code: Vec<Option<u32>>,
+    descriptors: Vec<Option<u32>>,
     decoded: Vec<Option<DecodedShaderInstruction>>,
     uniforms: Vec<[f32; 4]>,
     boolean_uniforms: u16,
@@ -380,11 +381,37 @@ impl PicaVertexShaderProgram {
             .collect();
         Self {
             code,
+            descriptors,
             decoded,
             uniforms,
             boolean_uniforms: 0,
             integer_uniforms: [[0; 4]; 4],
         }
+    }
+
+    /// Raw uploaded instruction words. Unwritten slots remain None.
+    pub fn code_words(&self) -> &[Option<u32>] {
+        &self.code
+    }
+
+    /// Raw uploaded operand-descriptor words. Unwritten slots remain None.
+    pub fn operand_descriptor_words(&self) -> &[Option<u32>] {
+        &self.descriptors
+    }
+
+    /// Captured c0-c95 vector constants.
+    pub fn vector_uniforms(&self) -> &[[f32; 4]] {
+        &self.uniforms
+    }
+
+    /// Captured raw b0-b15 boolean constant bank.
+    pub const fn boolean_uniforms_raw(&self) -> u16 {
+        self.boolean_uniforms
+    }
+
+    /// Captured raw i0-i3 integer constant bank.
+    pub const fn integer_uniforms_raw(&self) -> &[[u8; 4]; 4] {
+        &self.integer_uniforms
     }
 
     /// Adds the PICA200 boolean and integer constant banks to this program snapshot.
@@ -2919,6 +2946,36 @@ mod tests {
     }
 
     #[test]
+    fn shader_snapshot_exposes_uploaded_words_and_constant_banks() {
+        let program = PicaVertexShaderProgram::new(
+            vec![Some(0x1234_5678), None],
+            vec![Some(0x8765_4321), None],
+            vec![[1.0, 2.0, 3.0, 4.0]],
+        )
+        .with_special_registers(0x8001, [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]);
+
+        assert_eq!(program.code_words(), &[Some(0x1234_5678), None]);
+        assert_eq!(
+            program.operand_descriptor_words(),
+            &[Some(0x8765_4321), None]
+        );
+        assert_eq!(program.vector_uniforms(), &[[1.0, 2.0, 3.0, 4.0]]);
+        assert_eq!(program.boolean_uniforms_raw(), 0x8001);
+        assert_eq!(
+            program.integer_uniforms_raw(),
+            &[[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]
+        );
+
+        let cloned = program.clone();
+        assert_eq!(cloned.code_words(), program.code_words());
+        assert_eq!(
+            cloned.operand_descriptor_words(),
+            program.operand_descriptor_words()
+        );
+        assert_eq!(cloned.vector_uniforms(), program.vector_uniforms());
+    }
+
+    #[test]
     fn snapshot_of_an_empty_gpu_reports_missing_code() {
         let program = Pica200::new().vertex_shader_program();
         assert_eq!(
@@ -2951,6 +3008,11 @@ impl PicaGeometryShaderProgram {
 
     pub const fn config(&self) -> PicaGeometryShaderConfig {
         self.config
+    }
+
+    /// Returns the immutable uploaded geometry-shader program snapshot.
+    pub fn program(&self) -> &PicaVertexShaderProgram {
+        &self.program
     }
 
     /// Runs a point-mode batch of guest output attributes through the geometry shader.

@@ -177,6 +177,9 @@ Este documento registra o estado observado no código. Não marque um item como 
 
 ### GPU PICA200
 
+- [~] Pacote backend-neutral `PicaRenderDrawPacket`: captura no instante do trigger o snapshot de entrada de vértices, shaders PICA enviados pelo guest e constantes, saída do caminho CPU de referência, output map, pipeline de fragmentos, render/depth targets e raster state. `PicaFragmentRenderSession` consome o mesmo pacote; a estrutura foi desenhada após estudo arquitetural do Azahar, sem copiar código. Próximas etapas: contrato explícito de recursos guest e gerações de cache, chaves de pipeline estático, tradução de shaders e backend host. A etapa atual ainda executa VSH no CPU e não acelera DRAWARRAYS/DRAWELEMENTS em OpenGL/Vulkan. CI da revisão precisa concluir e não há validação em hardware físico.
+
+
 - [x] Banco inicial de 0x400 registradores PICA200
 - [x] Valores iniciais GSP/PICA portados do Azahar (IRQ_AUTOSTOP, IRQ_MASK e IRQ_COMPARE; commit `ad8526c4cfba63ec0aa69b14fc08a6b667417b09`) e teste de construção/reset. O comparador de `IRQ_REQUEST` é um caminho separado, descrito abaixo.
 - [x] Decodificador de command lists com parâmetros, cabeçalhos, máscaras de byte, escrita consecutiva e validação de limites

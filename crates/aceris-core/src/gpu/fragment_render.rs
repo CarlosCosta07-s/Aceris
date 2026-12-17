@@ -8,14 +8,12 @@
 
 use super::texture::{PicaTextureCache, PicaTextureCacheStats};
 use super::{
-    DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaCommandListReport,
-    PicaCommandListRunError, PicaDepthBufferConfig, PicaDepthBufferError, PicaDepthBufferFormat,
-    PicaDepthBuffering, PicaDepthMap, PicaDepthMode, PicaDrawExecError, PicaDrawRequest,
+    GpuPhysicalMemory, Pica200, PicaCommandListReport, PicaCommandListRunError,
+    PicaDepthBufferConfig, PicaDepthBufferError, PicaDrawExecError, PicaDrawRequest,
     PicaFragmentPipelineError, PicaFragmentRasterError, PicaFragmentRasterReport,
-    PicaFragmentRasterState, PicaFragmentRasterizer, PicaFragmentVertexDefaults,
-    PicaOutputMapError, PicaRenderReport, PicaRenderSettings, PicaRenderTargetConfig,
-    PicaRenderTargetError, REG_COLORBUFFER_WRITE, REG_DEPTH_COLOR_MASK, REG_DEPTHBUFFER_WRITE,
-    Viewport,
+    PicaFragmentRasterizer, PicaOutputMapError, PicaRenderDrawPacket,
+    PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings, PicaRenderTargetConfig,
+    PicaRenderTargetError,
 };
 
 /// Failure while drawing through the PICA fragment-stage backend.
@@ -50,6 +48,29 @@ impl std::fmt::Display for PicaFragmentRenderSessionError {
             Self::UnresolvedVertexBase => {
                 formatter.write_str("vertex base address was not resolved")
             }
+        }
+    }
+}
+
+impl From<PicaRenderDrawPacketError> for PicaFragmentRenderSessionError {
+    fn from(error: PicaRenderDrawPacketError) -> Self {
+        match error {
+            PicaRenderDrawPacketError::Target(error) => Self::Target(error),
+            PicaRenderDrawPacketError::DepthBuffer(error) => Self::DepthBuffer(error),
+            PicaRenderDrawPacketError::VertexInput(error) => {
+                Self::Draw(PicaDrawExecError::Vertex(error))
+            }
+            PicaRenderDrawPacketError::Pipeline(error) => Self::Pipeline(error),
+            PicaRenderDrawPacketError::OutputMap(error) => Self::OutputMap(error),
+            PicaRenderDrawPacketError::Draw(error) => Self::Draw(error),
+            PicaRenderDrawPacketError::FragmentDraw(error) => {
+                Self::Rasterizer(PicaFragmentRasterError::Draw(error))
+            }
+            PicaRenderDrawPacketError::InvalidViewport => {
+                Self::Rasterizer(PicaFragmentRasterError::InvalidViewport)
+            }
+            PicaRenderDrawPacketError::StencilBufferRequired => Self::StencilBufferRequired,
+            PicaRenderDrawPacketError::StencilReadDisabled => Self::StencilReadDisabled,
         }
     }
 }
@@ -138,11 +159,15 @@ impl PicaFragmentRenderSession {
     ) -> Result<PicaRenderReport, PicaFragmentRenderSessionError> {
         let vertex_base =
             vertex_base.ok_or(PicaFragmentRenderSessionError::UnresolvedVertexBase)?;
-        let config = pica
-            .render_target_config()
-            .map_err(PicaFragmentRenderSessionError::Target)?;
-        let depth_config = PicaDepthBufferConfig::from_pica(pica, config.width, config.height)
-            .map_err(PicaFragmentRenderSessionError::DepthBuffer)?;
+        let packet = PicaRenderDrawPacket::capture(
+            pica,
+            request,
+            memory,
+            vertex_base,
+            self.settings,
+        )?;
+        let config = packet.render_target();
+        let depth_config = packet.depth_target();
         let target_changed = self.select_target(config, depth_config, memory)?;
         if self.reload_on_next_draw {
             if !target_changed {
@@ -152,122 +177,24 @@ impl PicaFragmentRenderSession {
             self.reload_on_next_draw = false;
         }
 
-        let guest_viewport = pica.viewport_state();
-        let viewport_width = guest_viewport.half_width * 2.0;
-        let viewport_height = guest_viewport.half_height * 2.0;
-        // The guest framebuffer bit mirrors the viewport vertically. The
-        // software target is top-left, so convert the guest rectangle and
-        // apply the optional second mirror before creating the viewport.
-        let flip_viewport = config.vertical_flip_enabled;
-        let viewport_top = pica_viewport_top(
-            config.height as f32,
-            guest_viewport.origin_y,
-            viewport_height,
-            flip_viewport,
-        );
-        let viewport = Viewport::new(
-            guest_viewport.origin_x as f32,
-            viewport_top,
-            viewport_width,
-            viewport_height,
-        )
-        .map_err(|_| {
-            PicaFragmentRenderSessionError::Rasterizer(PicaFragmentRasterError::InvalidViewport)
-        })?;
-
-        let guest_depth = pica.depth_state();
-        let depth_map = PicaDepthMap {
-            scale: guest_depth.scale,
-            offset: guest_depth.offset,
-            mode: match guest_depth.buffering {
-                PicaDepthBuffering::WBuffer => PicaDepthMode::WBuffer,
-                PicaDepthBuffering::ZBuffer => PicaDepthMode::ZBuffer,
-            },
-        };
-        let depth_test = pica.depth_test_state();
-        let depth_function = if depth_test.enabled {
-            depth_test.function
-        } else {
-            DepthFunction::Always
-        };
-
-        // Decode a snapshot at the draw trigger. Later command-list register
-        // writes must not retroactively change this draw.
-        let fragment_pipeline = pica
-            .fragment_pipeline()
-            .map_err(PicaFragmentRenderSessionError::Pipeline)?;
-        let output_map = pica
-            .vertex_output_map()
-            .map_err(PicaFragmentRenderSessionError::OutputMap)?;
-        let stencil_state = fragment_pipeline.stencil_state();
-        if stencil_state.enabled {
-            let depth = depth_config
-                .filter(|depth| depth.format == PicaDepthBufferFormat::D24S8)
-                .ok_or(PicaFragmentRenderSessionError::StencilBufferRequired)?;
-            if !depth.stencil_read_enabled {
-                return Err(PicaFragmentRenderSessionError::StencilReadDisabled);
-            }
-        }
-        let vertex_program = pica.vertex_shader_program();
-        let shaded = pica
-            .shade_draw_at_registered_entrypoint(request, memory, vertex_base, &vertex_program)
-            .map_err(PicaFragmentRenderSessionError::Draw)?;
-
-        let defaults = PicaFragmentVertexDefaults {
-            primary_color: self
-                .settings
-                .default_color
-                .map(|channel| f32::from(channel) / 255.0),
-            texture_coordinates: [[0.0; 2]; 3],
-        };
-        let depth_color_mask = pica.register(REG_DEPTH_COLOR_MASK).unwrap_or(0);
-        let color_buffer_write = pica.register(REG_COLORBUFFER_WRITE).unwrap_or(0) & 0xF;
-        let depth_buffer_write = pica.register(REG_DEPTHBUFFER_WRITE).unwrap_or(0);
-        let color_write_mask = [
-            depth_color_mask & (1 << 8) != 0 && color_buffer_write & (1 << 0) != 0,
-            depth_color_mask & (1 << 9) != 0 && color_buffer_write & (1 << 1) != 0,
-            depth_color_mask & (1 << 10) != 0 && color_buffer_write & (1 << 2) != 0,
-            depth_color_mask & (1 << 11) != 0 && color_buffer_write & (1 << 3) != 0,
-        ];
-        let depth_write_enabled = depth_color_mask & (1 << 12) != 0
-            && depth_buffer_write & (1 << 1) != 0
-            && depth_config.is_some_and(|depth| depth.depth_write_enabled);
-
-        let clip_plane = pica.clip_plane_state();
-        let raster_state = PicaFragmentRasterState {
-            transform: Matrix4::identity(),
-            viewport,
-            depth_function,
-            color_write_mask,
-            depth_write_enabled,
-            stencil_write_enabled: depth_config.is_some_and(|depth| depth.stencil_write_enabled),
-            depth_format: depth_config.map(|depth| depth.format),
-            depth_map: Some(depth_map),
-            pica_clip_plane: clip_plane.enabled.then(|| clip_plane.coefficients()),
-            minifying: [false; 3],
-            cull_mode: pica.cull_mode(),
-            flip_viewport,
-            scissor: pica.scissor_state(),
-        };
-
         let rasterizer = &mut self
             .active
             .as_mut()
             .expect("render target was selected above")
             .2;
-        // A partial draw that later fails is still committed on flush.
+        // The CPU reference renderer and future host backends consume the same
+        // immutable draw packet; the guest register file is not reread here.
         self.dirty = true;
-        let fragment_report = rasterizer
-            .draw_shaded_with_texture_cache(
-                &shaded,
-                &output_map,
-                defaults,
-                &fragment_pipeline,
+        let mut fragment_report = rasterizer
+            .draw_with_texture_cache(
+                packet.fragment_draw(),
+                packet.fragment_pipeline(),
                 memory,
-                raster_state,
+                packet.raster_state(),
                 &mut self.texture_cache,
             )
             .map_err(PicaFragmentRenderSessionError::Rasterizer)?;
+        fragment_report.executed_instructions = packet.shaded_draw().executed_instructions;
 
         let report = render_report(fragment_report);
         self.draws_rendered = self.draws_rendered.saturating_add(1);
