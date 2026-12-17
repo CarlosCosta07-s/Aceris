@@ -640,6 +640,10 @@ impl PicaFragmentRasterizer {
             return Ok(());
         }
         let area_f64 = area as f64;
+        // Barycentric changes for a one-pixel screen step are constant across
+        // the triangle. Precompute them once, in the same 12.4 domain as area.
+        let barycentric_step_x = pica_subpixel_barycentric_step(subpixel_vertices, area, [1, 0]);
+        let barycentric_step_y = pica_subpixel_barycentric_step(subpixel_vertices, area, [0, 1]);
 
         // Bounding boxes must use the same rounded 12.4 coordinates as
         // coverage. Using the pre-quantized f32 extents can skip a pixel whose
@@ -780,23 +784,22 @@ impl PicaFragmentRasterizer {
                     vertices[1].varying,
                     vertices[2].varying,
                 ];
-                // Derivative samples use the same 12.4 coordinate domain as
-                // coverage and its area. One pixel is exactly 16 subpixel units;
-                // mixing pixel-space edge values with the 12.4 area would shrink
-                // the gradients by 1/256 and select the wrong texture mip level.
-                let step_weights = |dx: i64, dy: i64| {
-                    let shifted_sample = [sample[0] + dx * 16, sample[1] + dy * 16];
-                    pica_subpixel_barycentric_weights(subpixel_vertices, area, shifted_sample)
-                        .map(|weight| weight as f32)
-                };
+                // Add the precomputed one-pixel barycentric steps to the
+                // current weights. Keeping both in 12.4 avoids a 1/256 LOD error.
+                let weights_dx = std::array::from_fn(|index| {
+                    (weights[index] + barycentric_step_x[index]) as f32
+                });
+                let weights_dy = std::array::from_fn(|index| {
+                    (weights[index] + barycentric_step_y[index]) as f32
+                });
                 let mut shade_fragment = || {
                     pipeline
                         .shade_triangle_sample_with_derivatives_and_cache(
                             memory,
                             varyings,
                             weights.map(|weight| weight as f32),
-                            step_weights(1, 0),
-                            step_weights(0, 1),
+                            weights_dx,
+                            weights_dy,
                             state.minifying,
                             texture_cache,
                         )
@@ -1440,19 +1443,23 @@ fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
 }
 
-/// Computes barycentric weights in PICA's unsigned 12.4 screen-space domain.
-fn pica_subpixel_barycentric_weights(
+/// Barycentric change for a one-pixel step in PICA's unsigned 12.4 domain.
+fn pica_subpixel_barycentric_step(
     vertices: [[i64; 2]; 3],
     area: i64,
-    sample: [i64; 2],
+    pixel_step: [i64; 2],
 ) -> [f64; 3] {
+    let dx = pixel_step[0] * 16;
+    let dy = pixel_step[1] * 16;
     let area = area as f64;
+    let edge_step = |a: [i64; 2], b: [i64; 2]| {
+        ((b[0] - a[0]) * dy - (b[1] - a[1]) * dx) as f64 / area
+    };
     [
-        pica_subpixel_edge_area(vertices[1], vertices[2], sample),
-        pica_subpixel_edge_area(vertices[2], vertices[0], sample),
-        pica_subpixel_edge_area(vertices[0], vertices[1], sample),
+        edge_step(vertices[1], vertices[2]),
+        edge_step(vertices[2], vertices[0]),
+        edge_step(vertices[0], vertices[1]),
     ]
-    .map(|edge| edge as f64 / area)
 }
 // DERIVED FROM AZAHAR END
 
@@ -1637,19 +1644,14 @@ mod tests {
         let vertices = [[0, 0], [160, 0], [0, 160]];
         let area = pica_subpixel_edge_area(vertices[0], vertices[1], vertices[2]);
 
-        let center = pica_subpixel_barycentric_weights(vertices, area, [8, 8]);
-        let one_pixel_right =
-            pica_subpixel_barycentric_weights(vertices, area, [24, 8]);
-        let one_pixel_down =
-            pica_subpixel_barycentric_weights(vertices, area, [8, 24]);
+        let step_x = pica_subpixel_barycentric_step(vertices, area, [1, 0]);
+        let step_y = pica_subpixel_barycentric_step(vertices, area, [0, 1]);
+        let expected_x = [-0.1, 0.1, 0.0];
+        let expected_y = [-0.1, 0.0, 0.1];
 
-        let expected_center = [0.9, 0.05, 0.05];
-        let expected_right = [0.8, 0.15, 0.05];
-        let expected_down = [0.8, 0.05, 0.15];
         for index in 0..3 {
-            assert!((center[index] - expected_center[index]).abs() < 1.0e-10);
-            assert!((one_pixel_right[index] - expected_right[index]).abs() < 1.0e-10);
-            assert!((one_pixel_down[index] - expected_down[index]).abs() < 1.0e-10);
+            assert!((step_x[index] - expected_x[index]).abs() < 1.0e-10);
+            assert!((step_y[index] - expected_y[index]).abs() < 1.0e-10);
         }
     }
 
