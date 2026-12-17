@@ -72,7 +72,7 @@ impl PicaColorBufferFormatSelector {
 }
 
 /// Color format selected by GPUREG_COLORBUFFER_FORMAT.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaColorBufferFormat {
     /// 32-bit RGBA8, stored in memory as A, B, G, R.
     Rgba8,
