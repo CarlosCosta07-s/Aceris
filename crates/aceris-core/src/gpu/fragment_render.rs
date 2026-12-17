@@ -444,15 +444,19 @@ fn render_report(report: PicaFragmentRasterReport) -> PicaRenderReport {
 #[cfg(test)]
 mod skip_tests {
     use super::*;
+    use crate::gpu::draw::{PicaDrawKind, REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
+    use crate::gpu::index::{
+        IndexElementWidth, REG_INDEXBUFFER_CONFIG, REG_NUMVERTICES, REG_VERTEX_OFFSET,
+    };
     use crate::gpu::PicaPrimitiveMode;
-    use crate::gpu::draw::{REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
-    use crate::gpu::index::REG_NUMVERTICES;
 
     /// Command list: geometry-shader primitive mode, then one draw-arrays.
     fn geometry_draw_list() -> Vec<u32> {
         let write = |register: u16, value: u32| [value, 0x000F_0000 | u32::from(register)];
         let mut words = Vec::new();
         words.extend(write(REG_PRIMITIVE_CONFIG, 0x300));
+        words.extend(write(REG_INDEXBUFFER_CONFIG, 0x8000_0040));
+        words.extend(write(REG_VERTEX_OFFSET, 7));
         words.extend(write(REG_NUMVERTICES, 3));
         words.extend(write(REG_DRAWARRAYS, 1));
         words
@@ -494,9 +498,11 @@ mod skip_tests {
     fn command_list_delivers_each_draw_with_register_state_at_its_trigger() {
         let write = |register: u16, value: u32| [value, 0x000F_0000 | u32::from(register)];
         let mut words = geometry_draw_list();
-        // Reconfigure primitive mode after the first trigger. The observer
-        // must receive the geometry draw before these later writes are applied.
+        // Reconfigure every draw-input register after the first trigger.
+        // The observer must receive an immutable snapshot for each draw.
         words.extend(write(REG_PRIMITIVE_CONFIG, 0x0000));
+        words.extend(write(REG_INDEXBUFFER_CONFIG, 0x0000_0030));
+        words.extend(write(REG_VERTEX_OFFSET, 9));
         words.extend(write(REG_NUMVERTICES, 0));
         words.extend(write(REG_DRAWARRAYS, 1));
 
@@ -504,20 +510,42 @@ mod skip_tests {
         let mut observed_draws = Vec::new();
         let report = pica
             .execute_command_list_with_draws(&words, |_, request| {
-                observed_draws.push((request.primitive_mode, request.vertex_count));
+                observed_draws.push(*request);
                 Ok::<(), std::convert::Infallible>(())
             })
             .expect("both draw triggers should be delivered");
 
-        assert_eq!(report.commands, 6);
-        assert_eq!(report.register_writes, 6);
+        assert_eq!(report.commands, 10);
+        assert_eq!(report.register_writes, 10);
+        assert_eq!(observed_draws.len(), 2);
+
+        let first = observed_draws[0];
+        assert_eq!(first.kind, PicaDrawKind::Arrays);
+        assert_eq!(first.primitive_mode, PicaPrimitiveMode::GeometryPrimitive);
+        assert_eq!(first.raw_primitive_config, 0x300);
+        assert_eq!(first.vertex_count, 3);
+        assert_eq!(first.raw_vertex_offset, 7);
+        assert_eq!(first.index_buffer.byte_offset(), 0x40);
         assert_eq!(
-            observed_draws,
-            vec![
-                (PicaPrimitiveMode::GeometryPrimitive, 3),
-                (PicaPrimitiveMode::Triangles, 0),
-            ]
+            first.index_buffer.element_width(),
+            IndexElementWidth::UnsignedShort
         );
+        assert_eq!(first.trigger_value, 1);
+        assert_eq!(first.sequence, 0);
+
+        let second = observed_draws[1];
+        assert_eq!(second.kind, PicaDrawKind::Arrays);
+        assert_eq!(second.primitive_mode, PicaPrimitiveMode::Triangles);
+        assert_eq!(second.raw_primitive_config, 0);
+        assert_eq!(second.vertex_count, 0);
+        assert_eq!(second.raw_vertex_offset, 9);
+        assert_eq!(second.index_buffer.byte_offset(), 0x30);
+        assert_eq!(
+            second.index_buffer.element_width(),
+            IndexElementWidth::UnsignedByte
+        );
+        assert_eq!(second.trigger_value, 1);
+        assert_eq!(second.sequence, 1);
     }
 }
 
