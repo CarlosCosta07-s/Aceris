@@ -744,7 +744,7 @@ impl PicaFragmentRasterizer {
                 }
 
                 report.covered_pixels = report.covered_pixels.saturating_add(1);
-                let weights = pica_subpixel_barycentric_weights(subpixel_vertices, area, sample);
+                let weights = edges.map(|edge| edge as f64 / area_f64);
                 let interpolated_depth = (0..3)
                     .map(|index| weights[index] * f64::from(vertices[index].depth))
                     .sum::<f64>() as f32;
