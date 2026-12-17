@@ -12,9 +12,34 @@ use super::{
     PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
     PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
     PicaOutputMapError, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
-    PicaShadedDraw, PicaVertexInputState, PicaVertexOutputMap, PicaVertexShaderProgram,
-    VertexInputError, Viewport,
+    PicaShadedDraw, PicaVertexInputState, PicaVertexOutputMap, PicaVertexShaderInputState,
+    PicaVertexShaderProgram, VertexInputError, VertexShaderInputError, Viewport,
 };
+
+/// Guest-memory resource descriptors for a native texture uploader.
+///
+/// Addresses are emulated physical addresses, never host pointers. A backend
+/// must fetch bytes through the Aceris GPU memory contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicaDrawResourceBindings {
+    pub texture_units: [super::PicaTextureUnit; 3],
+    pub texture0_type: super::PicaTextureType,
+    pub cube_face_addresses: Option<[u32; 6]>,
+    pub shadow_texture: Option<super::PicaShadowTexture>,
+    pub procedural_texture_enabled: bool,
+}
+
+impl PicaDrawResourceBindings {
+    pub(crate) fn from_pipeline(pipeline: &PicaFragmentPipeline) -> Self {
+        Self {
+            texture_units: *pipeline.texture_units(),
+            texture0_type: pipeline.texture0_type(),
+            cube_face_addresses: pipeline.cube_face_addresses(),
+            shadow_texture: pipeline.shadow_texture(),
+            procedural_texture_enabled: pipeline.procedural_texture_enabled(),
+        }
+    }
+}
 
 /// Complete, API-independent state needed to execute one guest PICA draw.
 ///
@@ -28,6 +53,7 @@ pub struct PicaRenderDrawPacket {
     depth_target: Option<PicaDepthBufferConfig>,
     resolved_physical_byte_base: u32,
     vertex_input: PicaVertexInputState,
+    vertex_shader_input: PicaVertexShaderInputState,
     vertex_shader: PicaVertexShaderProgram,
     geometry_shader: Option<PicaGeometryShaderProgram>,
     shaded_draw: PicaShadedDraw,
@@ -44,6 +70,7 @@ pub enum PicaRenderDrawPacketError {
     Target(PicaRenderTargetError),
     DepthBuffer(PicaDepthBufferError),
     VertexInput(VertexInputError),
+    ShaderInput(VertexShaderInputError),
     Pipeline(PicaFragmentPipelineError),
     OutputMap(PicaOutputMapError),
     Draw(PicaDrawExecError),
@@ -59,6 +86,7 @@ impl std::fmt::Display for PicaRenderDrawPacketError {
             Self::Target(error) => write!(formatter, "render target snapshot failed: {error}"),
             Self::DepthBuffer(error) => write!(formatter, "depth target snapshot failed: {error}"),
             Self::VertexInput(error) => write!(formatter, "vertex input snapshot failed: {error}"),
+            Self::ShaderInput(error) => write!(formatter, "vertex shader input snapshot failed: {error}"),
             Self::Pipeline(error) => write!(formatter, "fragment pipeline snapshot failed: {error}"),
             Self::OutputMap(error) => write!(formatter, "vertex output map snapshot failed: {error}"),
             Self::Draw(error) => write!(formatter, "PICA vertex draw failed: {error}"),
@@ -98,6 +126,9 @@ impl PicaRenderDrawPacket {
         let vertex_input = pica
             .vertex_input_state()
             .map_err(PicaRenderDrawPacketError::VertexInput)?;
+        let vertex_shader_input = pica
+            .vertex_shader_input_state()
+            .map_err(PicaRenderDrawPacketError::ShaderInput)?;
         let vertex_shader = pica.vertex_shader_program();
         let geometry_shader = (request.primitive_mode
             == super::PicaPrimitiveMode::GeometryPrimitive)
@@ -211,6 +242,7 @@ impl PicaRenderDrawPacket {
             depth_target,
             resolved_physical_byte_base,
             vertex_input,
+            vertex_shader_input,
             vertex_shader,
             geometry_shader,
             shaded_draw,
@@ -240,6 +272,10 @@ impl PicaRenderDrawPacket {
 
     pub fn vertex_input(&self) -> &PicaVertexInputState {
         &self.vertex_input
+    }
+
+    pub fn vertex_shader_input(&self) -> &PicaVertexShaderInputState {
+        &self.vertex_shader_input
     }
 
     pub fn vertex_shader(&self) -> &PicaVertexShaderProgram {

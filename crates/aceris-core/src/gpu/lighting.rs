@@ -53,7 +53,7 @@ const SLOT_COUNT: usize = 7;
 
 /// Values accepted by GPUREG_LIGHTING_CONFIG0's lighting configuration field.
 /// Configuration 7 is encoded as 8; selector 7 is reserved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PicaLightingConfiguration {
     ReflectD0Spot = 0,
@@ -175,7 +175,7 @@ impl std::fmt::Display for PicaLightingError {
 impl std::error::Error for PicaLightingError {}
 
 /// Dot-product input chosen for a LUT sampler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum LutInput {
     NormalHalf,
     ViewHalf,
@@ -212,7 +212,7 @@ fn decode_scale(slot: usize, value: u32) -> Result<f32, PicaLightingError> {
 }
 
 /// Bump-mapping mode selected by config0 bits 28..29.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaLightingBumpMode {
     None,
     NormalMap,
@@ -266,6 +266,32 @@ pub struct PicaLightingOutput {
     pub secondary: [f32; 4],
 }
 
+/// Static lighting-shader variant. Light values and LUT contents are dynamic resources.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PicaLightingPipelineKey {
+    config: PicaLightingConfiguration,
+    enable_primary_alpha: bool,
+    enable_secondary_alpha: bool,
+    clamp_highlights: bool,
+    shadow_enabled: bool,
+    shadow_primary: bool,
+    shadow_secondary: bool,
+    shadow_invert: bool,
+    shadow_alpha: bool,
+    shadow_selector: u8,
+    disable_shadow: u8,
+    bump_mode: PicaLightingBumpMode,
+    bump_selector: u8,
+    renormalize_bump: bool,
+    disable_spot: u8,
+    disable_distance: u8,
+    disabled_samplers: [bool; SLOT_COUNT],
+    absolute_disabled: [bool; SLOT_COUNT],
+    inputs: [LutInput; SLOT_COUNT],
+    scales_bits: [u32; SLOT_COUNT],
+    light_modes: Vec<(u8, bool, bool, [bool; 2])>,
+}
+
 /// Decoded light environment captured at draw time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PicaLightingState {
@@ -296,6 +322,34 @@ pub struct PicaLightingState {
 }
 
 impl PicaLightingState {
+    pub(crate) fn pipeline_key(&self) -> PicaLightingPipelineKey {
+        PicaLightingPipelineKey {
+            config: self.config,
+            enable_primary_alpha: self.enable_primary_alpha,
+            enable_secondary_alpha: self.enable_secondary_alpha,
+            clamp_highlights: self.clamp_highlights,
+            shadow_enabled: self.shadow_enabled,
+            shadow_primary: self.shadow_primary,
+            shadow_secondary: self.shadow_secondary,
+            shadow_invert: self.shadow_invert,
+            shadow_alpha: self.shadow_alpha,
+            shadow_selector: self.shadow_selector as u8,
+            disable_shadow: self.disable_shadow,
+            bump_mode: self.bump_mode,
+            bump_selector: self.bump_selector as u8,
+            renormalize_bump: self.renormalize_bump,
+            disable_spot: self.disable_spot,
+            disable_distance: self.disable_distance,
+            disabled_samplers: self.disabled_samplers,
+            absolute_disabled: self.absolute_disabled,
+            inputs: self.inputs,
+            scales_bits: self.scales.map(f32::to_bits),
+            light_modes: self.lights.iter().map(|(index, light)| {
+                (*index as u8, light.directional, light.two_sided_diffuse, light.geometric_factor)
+            }).collect(),
+        }
+    }
+
     /// Decodes the light environment, or `None` when lighting is off.
     pub fn from_pica(pica: &Pica200) -> Result<Option<Self>, PicaLightingError> {
         let register = |id: u16| pica.register(id).unwrap_or(0);

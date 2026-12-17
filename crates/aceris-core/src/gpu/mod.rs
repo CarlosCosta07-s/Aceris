@@ -152,7 +152,9 @@ pub use render::{
     PicaRenderError, PicaRenderReport, PicaRenderSession, PicaRenderSessionError,
     PicaRenderSettings, PicaRenderingRunError,
 };
-pub use render_packet::{PicaRenderDrawPacket, PicaRenderDrawPacketError};
+pub use render_packet::{
+    PicaDrawResourceBindings, PicaRenderDrawPacket, PicaRenderDrawPacketError,
+};
 pub use render_target::{
     PicaColorBufferFormat, PicaColorBufferFormatSelector, PicaRenderBlockMode,
     PicaRenderTargetConfig, PicaRenderTargetError, PicaRenderTargetWriteReport,
@@ -160,7 +162,8 @@ pub use render_target::{
 };
 pub use shader_exec::{
     MAX_SHADER_EXECUTION_INSTRUCTIONS, PicaGeometryEmittedPrimitive, PicaGeometryShaderOutput,
-    PicaGeometryShaderProgram, PicaShaderExecError, PicaShaderOpcode, PicaVertexShaderOutput,
+    PicaGeometryShaderProgram, PicaShaderExecError, PicaShaderOpcode, PicaShaderProgramKey,
+    PicaVertexShaderOutput,
     PicaVertexShaderProgram, SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS,
     SHADER_TEMPORARY_REGISTERS,
 };
