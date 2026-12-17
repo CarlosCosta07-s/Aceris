@@ -23,7 +23,7 @@ pub const REG_STENCIL_TEST: u16 = 0x105;
 pub const REG_STENCIL_OP: u16 = 0x106;
 
 /// Alpha-test comparison configured by GPUREG_FRAGOP_ALPHA_TEST.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaAlphaTestFunction {
     Never,
     Always,
@@ -64,7 +64,7 @@ impl PicaAlphaTestFunction {
 }
 
 /// Comparison function configured by GPUREG_STENCIL_TEST.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaStencilFunction {
     Never,
     Always,
@@ -105,7 +105,7 @@ impl PicaStencilFunction {
 }
 
 /// Stencil actions configured by GPUREG_STENCIL_OP.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaStencilOperation {
     Keep,
     Zero,
@@ -178,7 +178,7 @@ impl PicaStencilState {
 }
 
 /// PICA fragment operation mode selected by GPUREG_COLOR_OPERATION bits 0–1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaFragmentOperation {
     Default,
     Gas,
@@ -199,14 +199,14 @@ impl PicaFragmentOperation {
 }
 
 /// How the color operation combines source and destination.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaColorOperationMode {
     Logic,
     Blend,
 }
 
 /// Blend equations configured independently for RGB and alpha.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaBlendEquation {
     Add,
     Subtract,
@@ -249,7 +249,7 @@ pub enum PicaBlendChannel {
 }
 
 /// Blend factors from GPUREG_BLEND_FUNC.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaBlendFactor {
     Zero,
     One,
@@ -322,7 +322,7 @@ impl PicaBlendFactor {
 }
 
 /// Logic operations configured by GPUREG_LOGIC_OP.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaLogicOperation {
     Clear,
     And,

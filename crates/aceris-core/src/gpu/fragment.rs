@@ -37,7 +37,7 @@ const REG_TEXENV_UPDATE_BUFFER: u16 = 0x0E0;
 const REG_TEXENV_BUFFER_COLOR: u16 = 0x0FD;
 
 /// Sources accepted by the texture-environment combiner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTevSource {
     PrimaryColor,
     FragmentPrimaryColor,
@@ -87,7 +87,7 @@ pub enum PicaTevChannel {
 }
 
 /// RGB operand selectors described by GPUREG_TEXENVi_OPERAND.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTevRgbOperand {
     SourceColor,
     OneMinusSourceColor,
@@ -140,7 +140,7 @@ impl PicaTevRgbOperand {
 }
 
 /// Alpha operand selectors described by GPUREG_TEXENVi_OPERAND.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTevAlphaOperand {
     SourceAlpha,
     OneMinusSourceAlpha,
@@ -187,7 +187,7 @@ impl PicaTevAlphaOperand {
 }
 
 /// Combine operations supported by the PICA texture-environment registers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTevCombine {
     Replace,
     Modulate,

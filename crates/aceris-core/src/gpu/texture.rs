@@ -179,7 +179,7 @@ const fn expand_6(value: u16) -> u8 {
 }
 
 /// PICA texture types selected by the texture-0 parameter register.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaTextureType {
     Texture2D,
     TextureCube,
@@ -191,7 +191,7 @@ pub enum PicaTextureType {
 }
 
 impl PicaTextureType {
-    const fn from_register(value: u32) -> Self {
+    pub(crate) const fn from_register(value: u32) -> Self {
         match value & 0x7 {
             0 => Self::Texture2D,
             1 => Self::TextureCube,
@@ -203,7 +203,7 @@ impl PicaTextureType {
         }
     }
 
-    const fn raw_value(self) -> u8 {
+    pub(crate) const fn raw_value(self) -> u8 {
         match self {
             Self::Texture2D => 0,
             Self::TextureCube => 1,

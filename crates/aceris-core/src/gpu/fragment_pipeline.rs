@@ -9,7 +9,8 @@
 
 use super::lighting::{PicaLightingError, PicaLightingInput, PicaLightingState};
 use super::texture::{
-    cube_face_coordinates, cube_face_coordinates_on_face, PicaCubeFace, PicaTextureCache,
+    cube_face_coordinates, cube_face_coordinates_on_face, PicaCubeFace, PicaShadowTexture,
+    PicaTextureCache, PicaTextureType,
 };
 use super::{
     FOG_LUT_ENTRY_COUNT, GpuPhysicalMemory, Pica200, PicaFragmentInputs, PicaFragmentOutputError,
@@ -43,7 +44,7 @@ const TEXTURE0_W_EPSILON: f32 = 1.0e-8;
 ///
 /// This enum names the complete documented three-bit selector table. Gas is
 /// recognized here but is not evaluated by the fragment pipeline yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaFogMode {
     Disabled,
     Linear,
@@ -445,6 +446,8 @@ pub struct PicaFragmentPipeline {
     fog_lut: Option<PicaFogLut>,
     /// PICA GAS mode currently uses Azahar's transparent-fragment fallback.
     gas_mode: bool,
+    fog_mode: PicaFogMode,
+    texture0_type: PicaTextureType,
     /// Unit 2 can read either oTexCoord2 or oTexCoord1.
     texture2_coordinate_index: usize,
     /// Unit 0 interprets its coordinates as projected 2D when type 3 is selected.
@@ -474,10 +477,13 @@ impl PicaFragmentPipeline {
             None
         };
 
+        let update_buffer = pica.register(REG_TEXENV_UPDATE_BUFFER).unwrap_or(0);
+        let fog_mode = PicaFogMode::from_register(update_buffer);
+        let texture0_type = PicaTextureType::from_register(
+            pica.register(TEXTURE0_PARAM_REGISTER).unwrap_or(0) >> 28,
+        );
         let (linear_fog, fog_lut, gas_mode) = decode_fog_state(pica)?;
-        let texture0_projection = ((pica.register(TEXTURE0_PARAM_REGISTER).unwrap_or(0) >> 28)
-            & 0x7)
-            == TEXTURE0_PROJECTION_TYPE;
+        let texture0_projection = texture0_type == PicaTextureType::Projection2D;
 
         Ok(Self {
             texture_environment: pica
@@ -495,6 +501,8 @@ impl PicaFragmentPipeline {
             linear_fog,
             fog_lut,
             gas_mode,
+            fog_mode,
+            texture0_type,
             texture2_coordinate_index: if config & (1 << 13) != 0 { 1 } else { 2 },
             texture0_projection,
             cube_faces: super::texture::unit0_cube_faces(pica),
@@ -827,6 +835,54 @@ impl PicaFragmentPipeline {
         } else {
             color
         }
+    }
+
+    /// Guest texture-unit descriptors captured for this draw.
+    ///
+    /// Addresses remain guest physical addresses and must be resolved/read
+    /// through the GPU memory model; they are never host pointers.
+    pub const fn texture_units(&self) -> &[PicaTextureUnit; 3] {
+        &self.texture_units
+    }
+
+    /// Six TEV stages. Constant colors are runtime data and are not part of a pipeline key.
+    pub const fn texture_environment(&self) -> &PicaTextureEnvironment {
+        &self.texture_environment
+    }
+
+    /// Fixed-function blend, logic, alpha-test and stencil selectors.
+    pub const fn output_state(&self) -> PicaFragmentOutputState {
+        self.output_state
+    }
+
+    pub const fn fog_mode(&self) -> PicaFogMode {
+        self.fog_mode
+    }
+
+    pub const fn texture0_type(&self) -> PicaTextureType {
+        self.texture0_type
+    }
+
+    pub const fn texture2_coordinate_index(&self) -> usize {
+        self.texture2_coordinate_index
+    }
+
+    pub const fn cube_face_addresses(&self) -> Option<[u32; 6]> {
+        self.cube_faces
+    }
+
+    pub const fn shadow_texture(&self) -> Option<PicaShadowTexture> {
+        self.shadow_texture
+    }
+
+    pub const fn procedural_texture_enabled(&self) -> bool {
+        self.procedural_texture.is_some()
+    }
+
+    pub(crate) fn lighting_pipeline_key(
+        &self,
+    ) -> Option<super::lighting::PicaLightingPipelineKey> {
+        self.lighting.as_ref().map(PicaLightingState::pipeline_key)
     }
 
     /// Returns whether this draw has alpha testing enabled.
