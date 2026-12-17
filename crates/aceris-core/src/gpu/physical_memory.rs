@@ -1123,6 +1123,29 @@ mod tests {
     }
 
     #[test]
+    fn freeing_a_guest_range_invalidates_its_resource_revision() {
+        let mut memory = GpuPhysicalMemory::new();
+        let address = memory
+            .allocate_linear_fcram(PHYSICAL_PAGE_SIZE as u32)
+            .unwrap();
+        let before = memory.resource_revision_for_range(address, 64).unwrap();
+
+        memory
+            .write(address, &[0x11, 0x22, 0x33, 0x44])
+            .unwrap();
+        let written = memory.resource_revision_for_range(address, 64).unwrap();
+        assert_ne!(before, written);
+
+        memory
+            .free_linear_fcram(address, PHYSICAL_PAGE_SIZE as u32)
+            .unwrap();
+        let freed = memory.resource_revision_for_range(address, 64).unwrap();
+        assert_ne!(written, freed);
+        assert_eq!(freed.address(), address);
+        assert_eq!(freed.length(), 64);
+    }
+
+    #[test]
     fn writes_bump_the_exclusive_version_of_every_touched_granule() {
         let mut memory = GpuPhysicalMemory::new();
         let base = FCRAM_BASE + 0x1000;
