@@ -107,8 +107,8 @@ pub use output_map::{
     REG_VSH_OUTMAP_MASK,
 };
 pub use physical_memory::{
-    FCRAM_BASE, FCRAM_SIZE, GpuPhysicalMemory, GpuPhysicalMemoryError, PHYSICAL_PAGE_SIZE,
-    VRAM_BASE, VRAM_SIZE,
+    FCRAM_BASE, FCRAM_SIZE, GpuPhysicalMemory, GpuPhysicalMemoryError,
+    GpuPhysicalMemoryRangeRevision, PHYSICAL_PAGE_SIZE, VRAM_BASE, VRAM_SIZE,
 };
 pub use pipeline_key::{
     PicaBlendPipelineKey, PicaDynamicPipelineState, PicaFogRuntimeState,

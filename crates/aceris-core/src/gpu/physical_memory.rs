@@ -177,6 +177,57 @@ const MAX_LINEAR_ALLOCATION_COUNT: usize = FCRAM_SIZE as usize / PHYSICAL_PAGE_S
 const MAX_EXCLUSIVE_MONITOR_COUNT: usize = (VRAM_SIZE as usize + FCRAM_SIZE as usize)
     / crate::memory::EXCLUSIVE_RESERVATION_GRANULE as usize;
 
+/// Revision token for an exact guest physical byte range.
+///
+/// A host resource cache must key by both its resource description and this
+/// revision. Writes advance only touched page generations; save-state restore
+/// advances the backing epoch and invalidates all tokens from before restore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GpuPhysicalMemoryRangeRevision {
+    address: u32,
+    length: usize,
+    backing_id: u64,
+    restore_epoch: u64,
+    first_page: u32,
+    first_page_version: u64,
+    last_page: u32,
+    last_page_version: u64,
+}
+
+impl GpuPhysicalMemoryRangeRevision {
+    pub const fn address(self) -> u32 {
+        self.address
+    }
+
+    pub const fn length(self) -> usize {
+        self.length
+    }
+
+    pub const fn backing_id(self) -> u64 {
+        self.backing_id
+    }
+
+    pub const fn restore_epoch(self) -> u64 {
+        self.restore_epoch
+    }
+
+    pub const fn first_page(self) -> u32 {
+        self.first_page
+    }
+
+    pub const fn first_page_version(self) -> u64 {
+        self.first_page_version
+    }
+
+    pub const fn last_page(self) -> u32 {
+        self.last_page
+    }
+
+    pub const fn last_page_version(self) -> u64 {
+        self.last_page_version
+    }
+}
+
 /// Sparse physical backing visible to the GPU and display controllers.
 ///
 /// The original 3DS address map exposes 6 MiB of VRAM at 0x18000000 and
@@ -234,16 +285,18 @@ impl GpuPhysicalMemory {
             .backing_id
     }
 
-    /// Returns an exact revision signature for the physical pages touched by a texture tile.
+    /// Returns a revision token for an exact guest physical byte range.
     ///
-    /// PICA tiles are at most 256 bytes, so at most two 4 KiB pages can be involved.
-    /// The global epoch invalidates all prior signatures after save-state restore;
-    /// normal writes and frees advance only the affected page generations.
-    pub(crate) fn texture_cache_revision_for_range(
+    /// The caller must still use the GPU memory model to read the range. The
+    /// token is metadata only: it never exposes a host pointer or page storage.
+    /// Unrelated page writes do not change the token; writes touching either
+    /// covered page do. Restoring a save state changes the global epoch.
+    pub fn resource_revision_for_range(
         &self,
         address: u32,
         length: usize,
-    ) -> (u64, u64, u32, u64, u32, u64) {
+    ) -> Result<GpuPhysicalMemoryRangeRevision, GpuPhysicalMemoryError> {
+        self.validate_range(address, length)?;
         let inner = self
             .inner
             .read()
@@ -252,24 +305,26 @@ impl GpuPhysicalMemory {
         let first_page = (u64::from(address) / page_size) as u32;
         let last_byte = u64::from(address).saturating_add(length.saturating_sub(1) as u64);
         let last_page = (last_byte / page_size) as u32;
-        let first_version = inner
+        let first_page_version = inner
             .texture_page_versions
             .get(&first_page)
             .copied()
             .unwrap_or(0);
-        let last_version = inner
+        let last_page_version = inner
             .texture_page_versions
             .get(&last_page)
             .copied()
             .unwrap_or(0);
-        (
-            inner.backing_id,
-            inner.texture_cache_epoch,
+        Ok(GpuPhysicalMemoryRangeRevision {
+            address,
+            length,
+            backing_id: inner.backing_id,
+            restore_epoch: inner.texture_cache_epoch,
             first_page,
-            first_version,
+            first_page_version,
             last_page,
-            last_version,
-        )
+            last_page_version,
+        })
     }
 
     /// Number of 4 KiB backing pages currently materialized.
@@ -1033,6 +1088,38 @@ mod tests {
         let mut restored = GpuPhysicalMemory::new();
         restored.restore_save_state_section(&section).unwrap();
         assert_eq!(restored.read_u32(FCRAM_BASE + 0x1000).unwrap(), 0x1234_5678);
+    }
+
+    #[test]
+    fn resource_revision_tokens_change_only_for_touched_pages_and_restores() {
+        let mut memory = GpuPhysicalMemory::new();
+        let base = FCRAM_BASE + 0x20_000;
+        let range = base + PHYSICAL_PAGE_SIZE as u32 - 16;
+        let initial = memory.resource_revision_for_range(range, 32).unwrap();
+        assert_eq!(initial.address(), range);
+        assert_eq!(initial.length(), 32);
+        assert_eq!(initial.first_page(), range / PHYSICAL_PAGE_SIZE as u32);
+        assert_eq!(initial.last_page(), (range + 31) / PHYSICAL_PAGE_SIZE as u32);
+
+        // A write to an unrelated page preserves the exact range revision.
+        memory
+            .write(base + (PHYSICAL_PAGE_SIZE as u32 * 3), &[1, 2, 3, 4])
+            .unwrap();
+        assert_eq!(memory.resource_revision_for_range(range, 32).unwrap(), initial);
+
+        // The range crosses a page boundary; changing either page invalidates it.
+        memory.write(range + 20, &[9]).unwrap();
+        let changed = memory.resource_revision_for_range(range, 32).unwrap();
+        assert_ne!(changed, initial);
+        assert_eq!(changed.first_page_version(), initial.first_page_version());
+        assert_ne!(changed.last_page_version(), initial.last_page_version());
+
+        // Restoring even identical bytes advances the global epoch.
+        let snapshot = memory.encode_save_state().unwrap();
+        memory.restore_save_state(&snapshot).unwrap();
+        let restored = memory.resource_revision_for_range(range, 32).unwrap();
+        assert_ne!(restored.restore_epoch(), changed.restore_epoch());
+        assert_ne!(restored, changed);
     }
 
     #[test]

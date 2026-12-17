@@ -88,6 +88,8 @@ O hash de 64 bits serve somente para acelerar lookup em memória; igualdade estr
 
 O estado dinâmico também transporta o buffer inicial do TEV e suas seis cores constantes, coeficientes e LUT do fog linear/LUT, ambiente/luzes/LUTs de iluminação, uniforms de VSH/GSH e descritores de textura/shadow/cubemap. As máscaras de atualização RGB/alpha do TEV ficam na chave estática, pois alteram o encadeamento do combiner.
 
+`GpuPhysicalMemory::resource_revision_for_range` agora entrega um token de revisão por intervalo físico: identidade do backing, epoch de restore, páginas cobertas e suas gerações. O cache de tiles PICA usa esse mesmo token. Escritas em páginas não relacionadas preservam a revisão; escritas em qualquer página coberta ou restore invalidam o token. O token é metadado, não um ponteiro ou leitura de memória. Isso prepara a invalidação de futuros recursos host sem duplicar o mecanismo de versão.
+
 A fronteira é implementação original em Rust. A referência arquitetural Azahar permanece fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`, especialmente `StaticPipelineInfo`, `DynamicPipelineInfo` e `StaticPipelineInfo::OptimizedHash` em `vk_graphics_pipeline.h/.cpp`; nenhum código C++ foi copiado. A chave ainda não cria pipelines OpenGL/Vulkan nem objetos de API. Não há cache de pipelines persistente ou em memória, geração/invalidação de recursos guest, tradução de VSH/GSH para WGSL/SPIR-V, nem submissão de draws PICA à GPU host. Unidade procedural 3 continua sem chave completa e permanece fora do cache.
 
 ## Diferença entre apresentar e acelerar PICA

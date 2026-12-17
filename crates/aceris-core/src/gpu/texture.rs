@@ -12,7 +12,9 @@
 //! The fragment pipeline consumes perspective-correct interpolated coordinates
 //! and screen-derivative LOD values to connect texture sampling to TEV.
 
-use super::physical_memory::{GpuPhysicalMemory, GpuPhysicalMemoryError};
+use super::physical_memory::{
+    GpuPhysicalMemory, GpuPhysicalMemoryError, GpuPhysicalMemoryRangeRevision,
+};
 use super::pica200::Pica200;
 use std::collections::{HashMap, VecDeque};
 
@@ -465,7 +467,7 @@ struct TextureTileCacheKey {
 
 #[derive(Debug)]
 struct CachedTextureTile {
-    revision: (u64, u64, u32, u64, u32, u64),
+    revision: GpuPhysicalMemoryRangeRevision,
     pixels: Box<[[u8; 4]; TILE_PIXELS]>,
 }
 
@@ -523,7 +525,9 @@ impl PicaTextureCache {
             tile_height: tile_height as u8,
         };
         let source_bytes = texture_tile_storage_bytes(format, tile_width, tile_height);
-        let revision = memory.texture_cache_revision_for_range(tile_address, source_bytes);
+        let revision = memory
+            .resource_revision_for_range(tile_address, source_bytes)
+            .map_err(PicaTextureError::Memory)?;
         if let Some(tile) = self.tiles.get(&key) {
             if tile.revision == revision {
                 self.hits = self.hits.saturating_add(1);
