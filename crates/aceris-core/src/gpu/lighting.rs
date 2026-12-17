@@ -266,6 +266,16 @@ pub struct PicaLightingOutput {
     pub secondary: [f32; 4],
 }
 
+/// Structural mode of one enabled light. Its colors, position and attenuation values remain dynamic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PicaLightingLightPipelineKey {
+    pub index: u8,
+    pub directional: bool,
+    pub two_sided_diffuse: bool,
+    pub geometric_factor_0: bool,
+    pub geometric_factor_1: bool,
+}
+
 /// Static lighting-shader variant. Light values and LUT contents are dynamic resources.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PicaLightingPipelineKey {
@@ -289,7 +299,7 @@ pub struct PicaLightingPipelineKey {
     pub absolute_disabled: [bool; SLOT_COUNT],
     inputs: [LutInput; SLOT_COUNT],
     pub scales_bits: [u32; SLOT_COUNT],
-    pub light_modes: Vec<(u8, bool, bool, [bool; 2])],
+    pub light_modes: Vec<PicaLightingLightPipelineKey>,
 }
 
 /// Decoded light environment captured at draw time.
@@ -344,9 +354,17 @@ impl PicaLightingState {
             absolute_disabled: self.absolute_disabled,
             inputs: self.inputs,
             scales_bits: self.scales.map(f32::to_bits),
-            light_modes: self.lights.iter().map(|(index, light)| {
-                (*index as u8, light.directional, light.two_sided_diffuse, light.geometric_factor)
-            }).collect(),
+            light_modes: self
+                .lights
+                .iter()
+                .map(|(index, light)| PicaLightingLightPipelineKey {
+                    index: *index as u8,
+                    directional: light.directional,
+                    two_sided_diffuse: light.two_sided_diffuse,
+                    geometric_factor_0: light.geometric_factor[0],
+                    geometric_factor_1: light.geometric_factor[1],
+                })
+                .collect(),
         }
     }
 
