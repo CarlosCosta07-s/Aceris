@@ -444,9 +444,9 @@ fn render_report(report: PicaFragmentRasterReport) -> PicaRenderReport {
 #[cfg(test)]
 mod skip_tests {
     use super::*;
+    use crate::gpu::PicaPrimitiveMode;
     use crate::gpu::draw::{REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
     use crate::gpu::index::REG_NUMVERTICES;
-    use crate::gpu::PicaPrimitiveMode;
 
     /// Command list: geometry-shader primitive mode, then one draw-arrays.
     fn geometry_draw_list() -> Vec<u32> {
