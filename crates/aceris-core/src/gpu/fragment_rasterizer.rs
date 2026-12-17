@@ -744,7 +744,7 @@ impl PicaFragmentRasterizer {
                 }
 
                 report.covered_pixels = report.covered_pixels.saturating_add(1);
-                let weights = edges.map(|edge| edge as f64 / area_f64);
+                let weights = pica_subpixel_barycentric_weights(subpixel_vertices, area, sample);
                 let interpolated_depth = (0..3)
                     .map(|index| weights[index] * f64::from(vertices[index].depth))
                     .sum::<f64>() as f32;
@@ -780,28 +780,14 @@ impl PicaFragmentRasterizer {
                     vertices[1].varying,
                     vertices[2].varying,
                 ];
-                // The coverage decision above is integer 12.4. Derivative
-                // estimation remains in screen-space f64 and samples one pixel
-                // to the right/down, independently of edge inclusion.
-                let point = ScreenVertex {
-                    varying: vertices[0].varying,
-                    x: x as f32 + 0.5,
-                    y: y as f32 + 0.5,
-                    depth: 0.0,
-                    reciprocal_w: 1.0,
-                };
-                let step_weights = |dx: f32, dy: f32| {
-                    let shifted = ScreenVertex {
-                        x: point.x + dx,
-                        y: point.y + dy,
-                        ..point
-                    };
-                    [
-                        orient(vertices[1], vertices[2], shifted) / area_f64,
-                        orient(vertices[2], vertices[0], shifted) / area_f64,
-                        orient(vertices[0], vertices[1], shifted) / area_f64,
-                    ]
-                    .map(|weight| weight as f32)
+                // Derivative samples use the same 12.4 coordinate domain as
+                // coverage and its area. One pixel is exactly 16 subpixel units;
+                // mixing pixel-space edge values with the 12.4 area would shrink
+                // the gradients by 1/256 and select the wrong texture mip level.
+                let step_weights = |dx: i64, dy: i64| {
+                    let shifted_sample = [sample[0] + dx * 16, sample[1] + dy * 16];
+                    pica_subpixel_barycentric_weights(subpixel_vertices, area, shifted_sample)
+                        .map(|weight| weight as f32)
                 };
                 let mut shade_fragment = || {
                     pipeline
@@ -809,8 +795,8 @@ impl PicaFragmentRasterizer {
                             memory,
                             varyings,
                             weights.map(|weight| weight as f32),
-                            step_weights(1.0, 0.0),
-                            step_weights(0.0, 1.0),
+                            step_weights(1, 0),
+                            step_weights(0, 1),
                             state.minifying,
                             texture_cache,
                         )
@@ -1369,16 +1355,6 @@ fn scissor_rejects(
 }
 // DERIVED FROM AZAHAR END
 
-fn orient(a: ScreenVertex, b: ScreenVertex, point: ScreenVertex) -> f64 {
-    let ax = f64::from(a.x);
-    let ay = f64::from(a.y);
-    let bx = f64::from(b.x);
-    let by = f64::from(b.y);
-    let px = f64::from(point.x);
-    let py = f64::from(point.y);
-    (bx - ax) * (py - ay) - (by - ay) * (px - ax)
-}
-
 // DERIVED FROM AZAHAR
 // Upstream:
 // https://github.com/azahar-emu/azahar/blob/4a752e92ea2629f92fe3ce733ea5dbeb3d60331d/src/video_core/renderer_software/sw_clipper.h
@@ -1462,6 +1438,21 @@ fn pica_pixel_center_bounds(
 // DERIVED FROM AZAHAR START
 fn pica_subpixel_edge_area(a: [i64; 2], b: [i64; 2], point: [i64; 2]) -> i64 {
     (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+}
+
+/// Computes barycentric weights in PICA's unsigned 12.4 screen-space domain.
+fn pica_subpixel_barycentric_weights(
+    vertices: [[i64; 2]; 3],
+    area: i64,
+    sample: [i64; 2],
+) -> [f64; 3] {
+    let area = area as f64;
+    [
+        pica_subpixel_edge_area(vertices[1], vertices[2], sample),
+        pica_subpixel_edge_area(vertices[2], vertices[0], sample),
+        pica_subpixel_edge_area(vertices[0], vertices[1], sample),
+    ]
+    .map(|edge| edge as f64 / area)
 }
 // DERIVED FROM AZAHAR END
 
@@ -1639,6 +1630,27 @@ mod tests {
             validate_clip_vertex(vertex, 2),
             Err(PicaFragmentRasterError::NonFiniteVertex { index: 2 })
         ));
+    }
+
+    #[test]
+    fn pica_subpixel_barycentric_derivatives_advance_one_pixel() {
+        let vertices = [[0, 0], [160, 0], [0, 160]];
+        let area = pica_subpixel_edge_area(vertices[0], vertices[1], vertices[2]);
+
+        let center = pica_subpixel_barycentric_weights(vertices, area, [8, 8]);
+        let one_pixel_right =
+            pica_subpixel_barycentric_weights(vertices, area, [24, 8]);
+        let one_pixel_down =
+            pica_subpixel_barycentric_weights(vertices, area, [8, 24]);
+
+        let expected_center = [0.9, 0.05, 0.05];
+        let expected_right = [0.8, 0.15, 0.05];
+        let expected_down = [0.8, 0.05, 0.15];
+        for index in 0..3 {
+            assert!((center[index] - expected_center[index]).abs() < 1.0e-10);
+            assert!((one_pixel_right[index] - expected_right[index]).abs() < 1.0e-10);
+            assert!((one_pixel_down[index] - expected_down[index]).abs() < 1.0e-10);
+        }
     }
 
     #[test]
