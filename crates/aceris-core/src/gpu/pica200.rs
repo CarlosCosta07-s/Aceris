@@ -568,7 +568,7 @@ pub enum PicaDepthBuffering {
 /// window space, where Y points up. The register encodings (0 keep all,
 /// 1 keep clockwise, 2 keep counter-clockwise) come from public 3DS
 /// documentation and are not verified on hardware; value 3 is treated as keep all.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PicaCullMode {
     #[default]
     KeepAll,

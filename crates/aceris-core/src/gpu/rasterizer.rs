@@ -49,7 +49,7 @@ impl RasterVertex {
 }
 
 /// Depth comparison used before committing a covered fragment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DepthFunction {
     Never,
     #[default]

@@ -35,7 +35,7 @@ const DIMENSION_HEIGHT_MASK: u32 = 0x3FF;
 /// Azahar's software framebuffer codec. The low pixel-size field is retained
 /// as a separate register check; the reference codec chooses bytes per pixel
 /// from the format selector.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaColorBufferFormatSelector {
     Rgba8,
     Rgb8,

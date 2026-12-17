@@ -24,7 +24,7 @@ pub const REG_PRIMITIVE_CONFIG: u16 = 0x25E;
 pub const MAX_PENDING_DRAW_REQUESTS: usize = 4096;
 
 /// Primitive topology selected by GPUREG_PRIMITIVE_CONFIG bits 8..9.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaPrimitiveMode {
     Triangles,
     TriangleStrip,

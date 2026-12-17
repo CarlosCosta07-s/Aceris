@@ -19,7 +19,7 @@ const TILE_EDGE: usize = 8;
 const TILE_PIXELS: usize = TILE_EDGE * TILE_EDGE;
 
 /// Depth formats accepted by GPUREG_DEPTHBUFFER_FORMAT.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PicaDepthBufferFormat {
     D16,
     D24,
