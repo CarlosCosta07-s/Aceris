@@ -343,6 +343,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blend_constants_and_stencil_references_are_dynamic_not_pipeline_identity() {
+        let mut output = super::super::PicaFragmentOutputState {
+            operation: PicaFragmentOperation::Default,
+            mode: PicaColorOperationMode::Blend,
+            rgb_equation: PicaBlendEquation::Add,
+            alpha_equation: PicaBlendEquation::ReverseSubtract,
+            rgb_source_factor: PicaBlendFactor::SourceAlpha,
+            rgb_destination_factor: PicaBlendFactor::OneMinusSourceAlpha,
+            alpha_source_factor: PicaBlendFactor::One,
+            alpha_destination_factor: PicaBlendFactor::Zero,
+            logic_operation: PicaLogicOperation::Copy,
+            constant_color: [10, 20, 30, 40],
+            alpha_test_enabled: true,
+            alpha_test_function: PicaAlphaTestFunction::Greater,
+            alpha_test_reference: 100,
+            stencil: super::super::PicaStencilState {
+                enabled: true,
+                function: PicaStencilFunction::Less,
+                write_mask: 0x0F,
+                reference: 0x21,
+                compare_mask: 0x7F,
+                stencil_fail: PicaStencilOperation::Keep,
+                depth_fail: PicaStencilOperation::Zero,
+                depth_pass: PicaStencilOperation::Replace,
+            },
+        };
+        let baseline = PicaBlendPipelineKey::from_output(output);
+        output.constant_color = [200, 180, 160, 140];
+        output.alpha_test_reference = 200;
+        output.stencil.write_mask = 0xF0;
+        output.stencil.reference = 0xAB;
+        output.stencil.compare_mask = 0x0F;
+        assert_eq!(baseline, PicaBlendPipelineKey::from_output(output));
+
+        output.stencil.function = PicaStencilFunction::Greater;
+        assert_ne!(baseline, PicaBlendPipelineKey::from_output(output));
+    }
+
+    #[test]
     fn tev_constants_do_not_change_static_stage_identity() {
         let base = super::super::PicaTevStage {
             rgb_sources: [PicaTevSource::Texture0; 3],

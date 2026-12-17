@@ -911,6 +911,12 @@ mod tests {
             pica.write_register(REG_TEXENV_UPDATE_BUFFER, mask).unwrap();
 
             let environment = PicaTextureEnvironment::from_pica(&pica).unwrap();
+            assert_eq!(environment.update_mask_rgb(), ((mask >> 8) & 0xF) as u8);
+            assert_eq!(environment.update_mask_alpha(), ((mask >> 12) & 0xF) as u8);
+            assert_eq!(
+                environment.combiner_buffer_color(),
+                [16.0 / 255.0, 32.0 / 255.0, 48.0 / 255.0, 128.0 / 255.0]
+            );
             let inputs = PicaFragmentInputs {
                 primary_color: [32.0 / 255.0, 64.0 / 255.0, 96.0 / 255.0, 160.0 / 255.0],
                 ..PicaFragmentInputs::default()

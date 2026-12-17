@@ -86,7 +86,9 @@ A chave estática compara a identidade completa dos words de shader e operand de
 
 O hash de 64 bits serve somente para acelerar lookup em memória; igualdade estrutural completa resolve colisões. Ele não é um identificador portátil para persistência. A unidade procedural 3 marca a chave como não elegível para cache até que sua configuração completa de shader e LUT tenha uma identidade normalizada. Endereços de textura continuam sendo endereços guest: o backend deverá obter bytes pelo modelo de memória do Aceris, nunca convertê-los em ponteiros host.
 
-A fronteira é implementação original em Rust. A referência arquitetural Azahar permanece fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`, especialmente `StaticPipelineInfo`, `DynamicPipelineInfo` e `StaticPipelineInfo::OptimizedHash` em `vk_graphics_pipeline.h/.cpp`; nenhum código C++ foi copiado. A chave ainda não cria pipelines OpenGL/Vulkan nem objetos de API.
+O estado dinâmico também transporta o buffer inicial do TEV e suas seis cores constantes, coeficientes e LUT do fog linear/LUT, ambiente/luzes/LUTs de iluminação, uniforms de VSH/GSH e descritores de textura/shadow/cubemap. As máscaras de atualização RGB/alpha do TEV ficam na chave estática, pois alteram o encadeamento do combiner.
+
+A fronteira é implementação original em Rust. A referência arquitetural Azahar permanece fixada em `4a752e92ea2629f92fe3ce733ea5dbeb3d60331d`, especialmente `StaticPipelineInfo`, `DynamicPipelineInfo` e `StaticPipelineInfo::OptimizedHash` em `vk_graphics_pipeline.h/.cpp`; nenhum código C++ foi copiado. A chave ainda não cria pipelines OpenGL/Vulkan nem objetos de API. Não há cache de pipelines persistente ou em memória, geração/invalidação de recursos guest, tradução de VSH/GSH para WGSL/SPIR-V, nem submissão de draws PICA à GPU host. Unidade procedural 3 continua sem chave completa e permanece fora do cache.
 
 ## Diferença entre apresentar e acelerar PICA
 
