@@ -446,10 +446,7 @@ mod skip_tests {
     use super::*;
     use crate::gpu::draw::{REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
     use crate::gpu::index::REG_NUMVERTICES;
-    use crate::gpu::{
-        REG_COLORBUFFER_FORMAT, REG_COLORBUFFER_LOC, REG_FRAMEBUFFER_BLOCK32, REG_FRAMEBUFFER_DIM,
-        REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, VRAM_BASE,
-    };
+    use crate::gpu::PicaPrimitiveMode;
 
     /// Command list: geometry-shader primitive mode, then one draw-arrays.
     fn geometry_draw_list() -> Vec<u32> {
@@ -494,42 +491,33 @@ mod skip_tests {
     }
 
     #[test]
-    fn command_list_renders_each_draw_with_register_state_at_its_trigger() {
+    fn command_list_delivers_each_draw_with_register_state_at_its_trigger() {
         let write = |register: u16, value: u32| [value, 0x000F_0000 | u32::from(register)];
         let mut words = geometry_draw_list();
-        // Reconfigure the next draw to a valid triangle list with no vertices.
-        // If draws were deferred until the end of the list, the first geometry
-        // draw would incorrectly observe this later primitive mode as well.
+        // Reconfigure primitive mode after the first trigger. The observer
+        // must receive the geometry draw before these later writes are applied.
         words.extend(write(REG_PRIMITIVE_CONFIG, 0x0000));
         words.extend(write(REG_NUMVERTICES, 0));
         words.extend(write(REG_DRAWARRAYS, 1));
 
-        let mut session = PicaFragmentRenderSession::new(settings());
-        session.set_skip_failed_draws(true);
         let mut pica = Pica200::new();
-        // Both draws need a valid target and viewport so the first fails only
-        // because geometry-shader primitives are unsupported. The second draw
-        // has a supported topology and zero vertices, so it completes cleanly.
-        pica.write_register(REG_COLORBUFFER_LOC, VRAM_BASE >> 3)
-            .unwrap();
-        pica.write_register(REG_COLORBUFFER_FORMAT, 2).unwrap();
-        pica.write_register(REG_FRAMEBUFFER_BLOCK32, 0).unwrap();
-        pica.write_register(REG_FRAMEBUFFER_DIM, 8 | (7 << 12) | (1 << 24))
-            .unwrap();
-        pica.write_register(REG_VIEWPORT_WIDTH, 0x0041_0000).unwrap();
-        pica.write_register(REG_VIEWPORT_HEIGHT, 0x0041_0000)
-            .unwrap();
-        let mut memory = GpuPhysicalMemory::new();
-        let (command_report, render_report) = session
-            .execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0))
-            .expect("the valid second draw should finish the command list");
+        let mut observed_modes = Vec::new();
+        let report = pica
+            .execute_command_list_with_draws(&words, |_, request| {
+                observed_modes.push(request.primitive_mode);
+                Ok::<(), std::convert::Infallible>(())
+            })
+            .expect("both draw triggers should be delivered");
 
-        assert_eq!(command_report.commands, 6);
-        assert_eq!(command_report.register_writes, 6);
-        assert_eq!(session.skipped_draws(), 1);
-        assert_eq!(session.draws_rendered(), 1);
-        assert_eq!(render_report.triangles_submitted, 0);
-        assert_eq!(session.take_skipped_reasons().len(), 1);
+        assert_eq!(report.commands, 6);
+        assert_eq!(report.register_writes, 6);
+        assert_eq!(
+            observed_modes,
+            vec![
+                PicaPrimitiveMode::GeometryPrimitive,
+                PicaPrimitiveMode::Triangles,
+            ]
+        );
     }
 }
 
