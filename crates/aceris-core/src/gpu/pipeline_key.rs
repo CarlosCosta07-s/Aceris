@@ -271,6 +271,13 @@ impl PicaStaticPipelineKey {
     }
 }
 
+/// Fog uniforms/LUT values captured for one draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaFogRuntimeState {
+    pub linear: Option<(f32, f32, [f32; 3], bool)>,
+    pub lookup: Option<([u32; super::FOG_LUT_ENTRY_COUNT], [f32; 3], bool)>,
+}
+
 /// Runtime constants for one shader stage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PicaShaderRuntimeConstants {
@@ -288,6 +295,9 @@ pub struct PicaDynamicPipelineState {
     pub blend_constant_color: [u8; 4],
     pub alpha_test_reference: u8,
     pub tev_combiner_buffer_color: [f32; 4],
+    pub tev_stage_constant_colors: [[f32; 4]; super::PICA_TEV_STAGE_COUNT],
+    pub fog: PicaFogRuntimeState,
+    pub lighting: Option<super::PicaLightingRuntimeState>,
     pub stencil: super::PicaStencilState,
     pub resources: PicaDrawResourceBindings,
     pub vertex_constants: PicaShaderRuntimeConstants,
@@ -312,6 +322,14 @@ impl PicaDynamicPipelineState {
             blend_constant_color: output.constant_color,
             alpha_test_reference: output.alpha_test_reference,
             tev_combiner_buffer_color: fragment.tev_combiner_buffer_color(),
+            tev_stage_constant_colors: std::array::from_fn(|index| {
+                fragment.texture_environment().stages[index].constant_color
+            }),
+            fog: PicaFogRuntimeState {
+                linear: fragment.linear_fog_runtime(),
+                lookup: fragment.fog_lut_runtime(),
+            },
+            lighting: fragment.lighting_runtime_state(),
             stencil: output.stencil,
             resources: PicaDrawResourceBindings::from_pipeline(fragment),
             vertex_constants: make_constants(packet.vertex_shader()),

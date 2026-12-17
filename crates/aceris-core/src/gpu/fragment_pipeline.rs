@@ -897,6 +897,31 @@ impl PicaFragmentPipeline {
         self.lighting.as_ref().map(PicaLightingState::pipeline_key)
     }
 
+    /// Returns the complete per-draw lighting values and LUT data.
+    pub fn lighting_runtime_state(
+        &self,
+    ) -> Option<super::lighting::PicaLightingRuntimeState> {
+        self.lighting.as_ref().map(PicaLightingState::runtime_state)
+    }
+
+    /// Linear fog values captured from guest registers, if selected.
+    pub const fn linear_fog_runtime(&self) -> Option<(f32, f32, [f32; 3], bool)> {
+        match self.linear_fog {
+            Some(fog) => Some((fog.slope, fog.offset, fog.color, fog.z_flip)),
+            None => None,
+        }
+    }
+
+    /// Fog LUT values and color captured from guest registers, if selected.
+    pub const fn fog_lut_runtime(
+        &self,
+    ) -> Option<([u32; FOG_LUT_ENTRY_COUNT], [f32; 3], bool)> {
+        match self.fog_lut {
+            Some(fog) => Some((fog.entries, fog.color, fog.z_flip)),
+            None => None,
+        }
+    }
+
     /// Returns whether this draw has alpha testing enabled.
     pub const fn alpha_test_enabled(&self) -> bool {
         self.output_state.alpha_test_enabled

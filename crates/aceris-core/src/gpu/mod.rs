@@ -98,7 +98,8 @@ pub use index::{
     PicaIndexInputState, REG_INDEXBUFFER_CONFIG, REG_NUMVERTICES, REG_VERTEX_OFFSET,
 };
 pub use lighting::{
-    PicaLightingConfiguration, PicaLightingPipelineKey, PicaLightingSampler,
+    PicaLightingConfiguration, PicaLightingLightPipelineKey, PicaLightingPipelineKey,
+    PicaLightingRuntimeState, PicaLightingSampler,
 };
 pub use output_map::{
     OUTMAP_REGISTER_COUNT, PicaOutputGroup, PicaOutputMapError, PicaResolvedVertex,
@@ -110,8 +111,8 @@ pub use physical_memory::{
     VRAM_BASE, VRAM_SIZE,
 };
 pub use pipeline_key::{
-    PicaBlendPipelineKey, PicaDynamicPipelineState, PicaShaderRuntimeConstants,
-    PicaStaticPipelineKey, PicaTevStagePipelineKey,
+    PicaBlendPipelineKey, PicaDynamicPipelineState, PicaFogRuntimeState,
+    PicaShaderRuntimeConstants, PicaStaticPipelineKey, PicaTevStagePipelineKey,
 };
 pub use pica200::{
     FOG_LUT_ENTRY_COUNT, GAS_LUT_ENTRY_COUNT, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,

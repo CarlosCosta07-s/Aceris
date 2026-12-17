@@ -302,6 +302,14 @@ pub struct PicaLightingPipelineKey {
     pub light_modes: Vec<PicaLightingLightPipelineKey>,
 }
 
+/// Per-draw lighting colors, light vectors and lookup-table contents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaLightingRuntimeState {
+    pub global_ambient: [f32; 3],
+    pub lights: Vec<(usize, PicaLight)>,
+    pub lookup_tables: Vec<[u32; 256]>,
+}
+
 /// Decoded light environment captured at draw time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PicaLightingState {
@@ -332,6 +340,15 @@ pub struct PicaLightingState {
 }
 
 impl PicaLightingState {
+    /// Copies dynamic lighting values; structural mode remains in the pipeline key.
+    pub fn runtime_state(&self) -> PicaLightingRuntimeState {
+        PicaLightingRuntimeState {
+            global_ambient: self.global_ambient,
+            lights: self.lights.clone(),
+            lookup_tables: self.luts.clone(),
+        }
+    }
+
     pub(crate) fn pipeline_key(&self) -> PicaLightingPipelineKey {
         PicaLightingPipelineKey {
             config: self.config,
