@@ -501,10 +501,10 @@ mod skip_tests {
         words.extend(write(REG_DRAWARRAYS, 1));
 
         let mut pica = Pica200::new();
-        let mut observed_modes = Vec::new();
+        let mut observed_draws = Vec::new();
         let report = pica
             .execute_command_list_with_draws(&words, |_, request| {
-                observed_modes.push(request.primitive_mode);
+                observed_draws.push((request.primitive_mode, request.vertex_count));
                 Ok::<(), std::convert::Infallible>(())
             })
             .expect("both draw triggers should be delivered");
@@ -512,10 +512,10 @@ mod skip_tests {
         assert_eq!(report.commands, 6);
         assert_eq!(report.register_writes, 6);
         assert_eq!(
-            observed_modes,
+            observed_draws,
             vec![
-                PicaPrimitiveMode::GeometryPrimitive,
-                PicaPrimitiveMode::Triangles,
+                (PicaPrimitiveMode::GeometryPrimitive, 3),
+                (PicaPrimitiveMode::Triangles, 0),
             ]
         );
     }
