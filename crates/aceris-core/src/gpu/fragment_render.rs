@@ -446,6 +446,10 @@ mod skip_tests {
     use super::*;
     use crate::gpu::draw::{REG_DRAWARRAYS, REG_PRIMITIVE_CONFIG};
     use crate::gpu::index::REG_NUMVERTICES;
+    use crate::gpu::{
+        REG_COLORBUFFER_FORMAT, REG_COLORBUFFER_LOC, REG_FRAMEBUFFER_BLOCK32, REG_FRAMEBUFFER_DIM,
+        REG_VIEWPORT_HEIGHT, REG_VIEWPORT_WIDTH, VRAM_BASE,
+    };
 
     /// Command list: geometry-shader primitive mode, then one draw-arrays.
     fn geometry_draw_list() -> Vec<u32> {
@@ -503,6 +507,18 @@ mod skip_tests {
         let mut session = PicaFragmentRenderSession::new(settings());
         session.set_skip_failed_draws(true);
         let mut pica = Pica200::new();
+        // Both draws need a valid target and viewport so the first fails only
+        // because geometry-shader primitives are unsupported. The second draw
+        // has a supported topology and zero vertices, so it completes cleanly.
+        pica.write_register(REG_COLORBUFFER_LOC, VRAM_BASE >> 3)
+            .unwrap();
+        pica.write_register(REG_COLORBUFFER_FORMAT, 2).unwrap();
+        pica.write_register(REG_FRAMEBUFFER_BLOCK32, 0).unwrap();
+        pica.write_register(REG_FRAMEBUFFER_DIM, 8 | (7 << 12) | (1 << 24))
+            .unwrap();
+        pica.write_register(REG_VIEWPORT_WIDTH, 0x0041_0000).unwrap();
+        pica.write_register(REG_VIEWPORT_HEIGHT, 0x0041_0000)
+            .unwrap();
         let mut memory = GpuPhysicalMemory::new();
         let (command_report, render_report) = session
             .execute_command_list(&mut pica, &words, &mut memory, |_, _| Some(0))
