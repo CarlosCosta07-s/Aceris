@@ -1589,7 +1589,8 @@ mod tests {
     use super::*;
     use crate::gpu::{
         REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_INDEX, REG_GSH_FLOATUNIFORM_DATA0,
-        REG_USE_GEOMETRY_SHADER, REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_INDEX,
+        REG_GSH_FLOATUNIFORM_INDEX, REG_USE_GEOMETRY_SHADER, REG_VSH_CODETRANSFER_DATA0,
+        REG_VSH_CODETRANSFER_INDEX,
         REG_VSH_FLOATUNIFORM_INDEX, REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX,
     };
 
@@ -3110,6 +3111,22 @@ mod tests {
             &first.program.decoded,
             &second.program.decoded
         ));
+
+        // Dynamic GSH constants are refreshed without rebuilding decoded instructions.
+        gpu.write_register(REG_GSH_FLOATUNIFORM_INDEX, 0).unwrap();
+        for (offset, word) in [0x4100_0040, 0x0000_4000, 0x003F_0000]
+            .into_iter()
+            .enumerate()
+        {
+            gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + offset as u16, word)
+                .unwrap();
+        }
+        let updated = gpu.geometry_shader_program();
+        assert!(std::sync::Arc::ptr_eq(
+            &second.program.decoded,
+            &updated.program.decoded
+        ));
+        assert_eq!(updated.program.vector_uniforms()[0], [1.0, 2.0, 2.0, 4.0]);
 
         gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0).unwrap();
         gpu.write_register(REG_GSH_CODETRANSFER_DATA0, NOP).unwrap();
