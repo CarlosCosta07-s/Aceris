@@ -3,7 +3,7 @@
 //! This crate deliberately stays outside aceris-core: operating-system
 //! windows, GPU instances, surfaces, swapchains and host API objects are not
 //! guest PICA state. The first GPU path uploads completed LCD frames to a host
-//! texture and presents them through Vulkan or OpenGL/OpenGL ES. Android RGBA
+//! texture and presents them through Direct3D 12, Vulkan, or OpenGL/OpenGL ES. Android RGBA
 //! frames and desktop BGRX frames are uploaded in their native byte order; the
 //! BGRX path avoids a per-frame CPU channel-conversion pass. The software PICA
 //! renderer remains the compatibility reference and fallback.
@@ -91,12 +91,15 @@ impl FrameUploadFormat {
 /// Selects which native host API wgpu should initialize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphicsBackend {
-    /// Try Vulkan and OpenGL/OpenGL ES; use Metal on macOS.
+    /// Enable available native APIs: DX12/Vulkan/GL on Windows, Vulkan/GL on
+    /// Linux and Android, and Metal on macOS.
     Auto,
     /// Native OpenGL on desktop or OpenGL ES through EGL on Android.
     OpenGl,
     /// Vulkan through the platform Vulkan loader and surface extensions.
     Vulkan,
+    /// Direct3D 12 through wgpu's native Windows backend.
+    DirectX12,
     /// Disable host GPU presentation and keep the software window path.
     Software,
 }
@@ -305,7 +308,7 @@ fn select_present_mode(
 }
 
 impl GraphicsBackend {
-    /// Reads ACERIS_GRAPHICS_BACKEND (auto, opengl, vulkan, software).
+    /// Reads ACERIS_GRAPHICS_BACKEND (auto, opengl, vulkan, dx12, software).
     /// An unset variable selects auto.
     pub fn from_env() -> Result<Self, String> {
         match env::var("ACERIS_GRAPHICS_BACKEND") {
@@ -320,9 +323,10 @@ impl GraphicsBackend {
             "auto" => Ok(Self::Auto),
             "gl" | "opengl" | "gles" | "opengles" => Ok(Self::OpenGl),
             "vk" | "vulkan" => Ok(Self::Vulkan),
+            "dx12" | "d3d12" | "directx12" | "direct3d12" => Ok(Self::DirectX12),
             "software" | "cpu" | "off" | "none" => Ok(Self::Software),
             _ => Err(format!(
-                "unknown ACERIS_GRAPHICS_BACKEND value {value:?}; use auto, opengl, vulkan or software"
+                "unknown ACERIS_GRAPHICS_BACKEND value {value:?}; use auto, opengl, vulkan, dx12 or software"
             )),
         }
     }
@@ -334,7 +338,11 @@ impl GraphicsBackend {
                 {
                     Ok(wgpu::Backends::METAL)
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
+                {
+                    Ok(wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::GL)
+                }
+                #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
                 {
                     Ok(wgpu::Backends::VULKAN | wgpu::Backends::GL)
                 }
@@ -348,6 +356,16 @@ impl GraphicsBackend {
                 #[cfg(not(target_os = "macos"))]
                 {
                     Ok(wgpu::Backends::VULKAN)
+                }
+            }
+            Self::DirectX12 => {
+                #[cfg(target_os = "windows")]
+                {
+                    Ok(wgpu::Backends::DX12)
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    Err("Direct3D 12 is only available on Windows; use Vulkan or OpenGL".to_string())
                 }
             }
             Self::Software => {
@@ -1109,6 +1127,14 @@ mod tests {
             GraphicsBackend::Vulkan
         );
         assert_eq!(
+            GraphicsBackend::parse("D3D12").unwrap(),
+            GraphicsBackend::DirectX12
+        );
+        assert_eq!(
+            GraphicsBackend::parse("DirectX12").unwrap(),
+            GraphicsBackend::DirectX12
+        );
+        assert_eq!(
             GraphicsBackend::parse("SOFTWARE").unwrap(),
             GraphicsBackend::Software
         );
@@ -1116,6 +1142,32 @@ mod tests {
             GraphicsBackend::parse("auto").unwrap(),
             GraphicsBackend::Auto
         );
+    }
+
+    #[test]
+    fn native_backend_selection_matches_the_host_platform() {
+        let automatic = GraphicsBackend::Auto.enabled_backends().unwrap();
+
+        #[cfg(target_os = "windows")]
+        {
+            assert!(automatic.contains(wgpu::Backends::DX12));
+            assert!(automatic.contains(wgpu::Backends::VULKAN));
+            assert!(automatic.contains(wgpu::Backends::GL));
+            assert_eq!(
+                GraphicsBackend::DirectX12.enabled_backends().unwrap(),
+                wgpu::Backends::DX12
+            );
+        }
+
+        #[cfg(target_os = "macos")]
+        assert_eq!(automatic, wgpu::Backends::METAL);
+
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        {
+            assert!(automatic.contains(wgpu::Backends::VULKAN));
+            assert!(automatic.contains(wgpu::Backends::GL));
+            assert!(GraphicsBackend::DirectX12.enabled_backends().is_err());
+        }
     }
 
     #[test]
