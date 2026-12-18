@@ -372,6 +372,7 @@ pub enum PicaShaderTranslationError {
     },
     InvalidBooleanUniform { index: usize, constant: usize },
     InvalidFlowTarget { index: usize, target: usize },
+    BackwardJumpUnsupported { index: usize, target: usize },
     RecursiveCallUnsupported { index: usize, target: usize },
     CallDepthExceeded { index: usize, depth: usize },
     MissingEndInstruction,
@@ -410,6 +411,10 @@ impl std::fmt::Display for PicaShaderTranslationError {
             Self::InvalidFlowTarget { index, target } => write!(
                 formatter,
                 "PICA shader flow instruction at index {index} has invalid target {target}"
+            ),
+            Self::BackwardJumpUnsupported { index, target } => write!(
+                formatter,
+                "PICA shader jump at instruction {index} targets {target}; backward/self jumps require the dynamic-PC WGSL dispatcher"
             ),
             Self::RecursiveCallUnsupported { index, target } => write!(
                 formatter,
@@ -867,6 +872,8 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::CallU
             | PicaShaderOpcode::IfC
             | PicaShaderOpcode::IfU
+            | PicaShaderOpcode::JmpC
+            | PicaShaderOpcode::JmpU
             | PicaShaderOpcode::Dphi
             | PicaShaderOpcode::Dsti
             | PicaShaderOpcode::Sgei
@@ -1037,6 +1044,62 @@ fn lower_shader_instruction(
         return Ok((statement, resume_target));
     }
 
+
+
+    if opcode == PicaShaderOpcode::JmpC || opcode == PicaShaderOpcode::JmpU {
+        let (target, condition) = match (opcode, instruction) {
+            (PicaShaderOpcode::JmpC, PicaVertexShaderInstruction::Format2Flow(flow)) => (
+                usize::from(flow.destination_offset),
+                format!(
+                    "pica_flow_condition(comparison_flags[0], comparison_flags[1], {}u, {}, {})",
+                    flow.condition_operator,
+                    flow.reference_x,
+                    flow.reference_y
+                ),
+            ),
+            (
+                PicaShaderOpcode::JmpU,
+                PicaVertexShaderInstruction::Format3BooleanFlow(flow),
+            ) => {
+                let constant = usize::from(flow.constant_id);
+                if constant >= 16 {
+                    return Err(PicaShaderTranslationError::InvalidBooleanUniform {
+                        index,
+                        constant,
+                    });
+                }
+                let base = format!(
+                    "((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"
+                );
+                let condition = if flow.instruction_count & 1 != 0 {
+                    format!("!({base})")
+                } else {
+                    base
+                };
+                (usize::from(flow.destination_offset), condition)
+            }
+            _ => {
+                return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+            }
+        };
+
+        if target <= index {
+            return Err(PicaShaderTranslationError::BackwardJumpUnsupported { index, target });
+        }
+        if target > enclosing_end {
+            return Err(PicaShaderTranslationError::InvalidFlowTarget { index, target });
+        }
+
+        // A taken forward jump skips the intervening instruction range. When
+        // the condition is false, the range executes normally before the
+        // lowering resumes at the absolute destination.
+        let fallthrough_body =
+            lower_shader_range_with_context(program, index + 1, target, call_path)?;
+        let statement = format!(
+            "    if (!({condition})) {{\\n{fallthrough_body}    }}\\n"
+        );
+        return Ok((statement, target));
+    }
 
     if matches!(
         opcode,
@@ -4014,6 +4077,165 @@ mod tests {
             "if (((constants.boolean_uniforms & (1u << 3u)) != 0u))"
         ));
         assert!(wgsl.contains("outputs[0].x = pica_4_result.x;"));
+    }
+
+
+    #[test]
+    fn jmpc_lowers_forward_taken_and_fallthrough_paths_to_valid_wgsl() {
+        let code = [
+            format1_compare(V0, V1, 2, 5), // CMP x < x, y >= y
+            format2(0x2C, 0, 4, 2, true, false), // JMPC on cmp.x to pc 4
+            format1_unary(0x13, O0, V0),
+            NOP,
+            format1_unary(0x13, O1, V1),
+            END,
+        ];
+        let program =
+            PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains(
+            "if (!(pica_flow_condition(comparison_flags[0], comparison_flags[1], 2u, true, false)))"
+        ));
+
+        let taken = program
+            .run(0, &inputs([1.0; 4], [2.0; 4]))
+            .unwrap();
+        assert_eq!(taken.outputs[0], [0.0; 4]);
+        assert_eq!(taken.outputs[1], [2.0; 4]);
+
+        let fallthrough = program
+            .run(0, &inputs([3.0; 4], [2.0; 4]))
+            .unwrap();
+        assert_eq!(fallthrough.outputs[0], [3.0; 4]);
+        assert_eq!(fallthrough.outputs[1], [2.0; 4]);
+    }
+
+    #[test]
+    fn jmpu_lowers_boolean_uniform_polarity_to_valid_wgsl() {
+        let code = [
+            format3(0x2D, 0, 4, 3), // JMPU b3 to pc 4
+            format1_unary(0x13, O0, V0),
+            NOP,
+            NOP,
+            format1_unary(0x13, O1, V1),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains(
+            "if (!(((constants.boolean_uniforms & (1u << 3u)) != 0u)))"
+        ));
+
+        let taken = program
+            .clone()
+            .with_runtime_state(vec![], 1 << 3, [[0; 4]; 4])
+            .run(0, &inputs([4.0; 4], [8.0; 4]))
+            .unwrap();
+        assert_eq!(taken.outputs[0], [0.0; 4]);
+        assert_eq!(taken.outputs[1], [8.0; 4]);
+
+        let fallthrough = program
+            .with_runtime_state(vec![], 0, [[0; 4]; 4])
+            .run(0, &inputs([4.0; 4], [8.0; 4]))
+            .unwrap();
+        assert_eq!(fallthrough.outputs[0], [4.0; 4]);
+        assert_eq!(fallthrough.outputs[1], [8.0; 4]);
+    }
+
+    #[test]
+    fn jmpu_inverts_the_boolean_condition_when_instruction_count_is_odd() {
+        let code = [
+            format3(0x2D, 1, 4, 3), // odd instruction_count inverts b3
+            format1_unary(0x13, O0, V0),
+            NOP,
+            NOP,
+            format1_unary(0x13, O1, V1),
+            END,
+        ];
+        let program =
+            PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains(
+            "if (!(!(((constants.boolean_uniforms & (1u << 3u)) != 0u))))"
+        ));
+
+        let inverted_taken = program
+            .clone()
+            .with_runtime_state(vec![], 0, [[0; 4]; 4])
+            .run(0, &inputs([4.0; 4], [8.0; 4]))
+            .unwrap();
+        assert_eq!(inverted_taken.outputs[0], [0.0; 4]);
+
+        let inverted_fallthrough = program
+            .with_runtime_state(vec![], 1 << 3, [[0; 4]; 4])
+            .run(0, &inputs([4.0; 4], [8.0; 4]))
+            .unwrap();
+        assert_eq!(inverted_fallthrough.outputs[0], [4.0; 4]);
+    }
+
+    #[test]
+    fn backward_and_self_jumps_are_rejected_by_static_wgsl_lowering() {
+        let backward = PicaVertexShaderProgram::from_words(
+            &[
+                format1_unary(0x13, O0, V0),
+                NOP,
+                format2(0x2C, 0, 1, 2, true, false),
+                END,
+            ],
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+        assert_eq!(
+            backward.to_wgsl(),
+            Err(PicaShaderTranslationError::BackwardJumpUnsupported {
+                index: 2,
+                target: 1,
+            })
+        );
+
+        let self_jump = PicaVertexShaderProgram::from_words(
+            &[format3(0x2D, 0, 0, 0), END],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            self_jump.to_wgsl(),
+            Err(PicaShaderTranslationError::BackwardJumpUnsupported {
+                index: 0,
+                target: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn forward_jump_cannot_escape_its_current_structured_range() {
+        let code = [
+            format3(0x27, 1, 4, 0), // IFU then body pc 1..3
+            format2(0x2C, 0, 5, 2, true, false), // would jump beyond IF range
+            NOP,
+            NOP,
+            NOP,
+            END,
+        ];
+        let program =
+            PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index: 1,
+                target: 5,
+            })
+        );
     }
 
     #[test]
