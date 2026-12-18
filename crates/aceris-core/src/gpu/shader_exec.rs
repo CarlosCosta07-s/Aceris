@@ -3050,6 +3050,36 @@ mod tests {
     }
 
     #[test]
+    fn cached_vertex_shader_reuses_decoding_but_refreshes_runtime_constants() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, END).unwrap();
+
+        let first = gpu.vertex_shader_program();
+
+        gpu.write_register(REG_VSH_FLOATUNIFORM_INDEX, 0).unwrap();
+        for (offset, word) in [0x4100_0040, 0x0000_4000, 0x003F_0000]
+            .into_iter()
+            .enumerate()
+        {
+            gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + offset as u16, word)
+                .unwrap();
+        }
+
+        let updated = gpu.vertex_shader_program();
+        assert!(std::sync::Arc::ptr_eq(&first.decoded, &updated.decoded));
+        assert_eq!(first.pipeline_key(), updated.pipeline_key());
+        assert_eq!(updated.vector_uniforms()[0], [1.0, 2.0, 2.0, 4.0]);
+
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, NOP).unwrap();
+        let changed = gpu.vertex_shader_program();
+
+        assert!(!std::sync::Arc::ptr_eq(&updated.decoded, &changed.decoded));
+        assert_ne!(updated.pipeline_key(), changed.pipeline_key());
+    }
+
+    #[test]
     fn snapshot_of_an_empty_gpu_reports_missing_code() {
         let program = Pica200::new().vertex_shader_program();
         assert_eq!(
