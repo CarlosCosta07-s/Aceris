@@ -3445,6 +3445,100 @@ mod tests {
         assert_ne!(second.program.pipeline_key(), changed.program.pipeline_key());
     }
 
+    fn validate_generated_wgsl(source: &str) {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("generated WGSL did not parse: {error}"));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("generated WGSL should pass Naga validation");
+    }
+
+    #[test]
+    fn linear_vertex_shader_lowers_to_valid_wgsl() {
+        let code = [
+            format1(0x00, O0, V0, V1), // ADD o0, v0, v1
+            format1_unary(0x13, O1, V0), // MOV o1, v0
+            mad(O2, V0, C0, V1), // MAD o2, v0, c0, v1
+            END,
+        ];
+        let descriptors = [plain_descriptor(0b1111); 3];
+        let program =
+            PicaVertexShaderProgram::from_words(&code, &descriptors, &[[0.0; 4]; 96]);
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains("fn pica_vertex("));
+        assert!(wgsl.contains("inputs[0]"));
+        assert!(wgsl.contains("constants.values[0]"));
+        assert!(wgsl.contains("outputs[0].x = pica_0_result.x;"));
+        assert!(wgsl.contains("temporaries"));
+    }
+
+    #[test]
+    fn wgsl_lowering_rejects_control_flow_and_relative_constants() {
+        let flow = PicaVertexShaderProgram::from_words(
+            &[format3(0x27, 0, 0, 0), END],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            flow.to_wgsl(),
+            Err(PicaShaderTranslationError::UnsupportedOpcode {
+                index: 0,
+                opcode: PicaShaderOpcode::IfU,
+            })
+        );
+
+        let relative_constant = (0x00 << 26)
+            | (O0 << 21)
+            | (1 << 19)
+            | (0x20 << 12)
+            | (V1 << 7);
+        let relative = PicaVertexShaderProgram::from_words(
+            &[relative_constant, END],
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+        assert_eq!(
+            relative.to_wgsl(),
+            Err(PicaShaderTranslationError::RelativeAddressingUnsupported {
+                index: 0,
+                register: 0x20,
+                address_index: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn wgsl_lowering_rejects_missing_descriptors_and_missing_end() {
+        let missing_descriptor = PicaVertexShaderProgram::from_words(
+            &[format1_unary(0x13, O0, V0), END],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            missing_descriptor.to_wgsl(),
+            Err(PicaShaderTranslationError::DescriptorNotUploaded {
+                index: 0,
+                descriptor: 0,
+            })
+        );
+
+        let missing_end = PicaVertexShaderProgram::from_words(
+            &[format1_unary(0x13, O0, V0)],
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+        assert_eq!(
+            missing_end.to_wgsl(),
+            Err(PicaShaderTranslationError::MissingEndInstruction)
+        );
+    }
+
     #[test]
     fn snapshot_of_an_empty_gpu_reports_missing_code() {
         let program = Pica200::new().vertex_shader_program();
