@@ -4084,29 +4084,14 @@ mod tests {
             NOP,
             NOP,
             format2(0x24, 1, 6, 0, false, false), // subroutine 1 -> 2
+            NOP,
             format2(0x24, 1, 8, 0, false, false), // subroutine 2 -> 3
+            NOP,
             format2(0x24, 1, 10, 0, false, false), // subroutine 3 -> 4
-            format2(0x24, 1, 12, 0, false, false), // subroutine 4 -> 5
-            format2(0x24, 1, 14, 0, false, false), // subroutine 5 -> 6 (depth 6)
-            format2(0x24, 1, 16, 0, false, false), // subroutine 6 -> 7
-            format2(0x24, 1, 18, 0, false, false),
-            format2(0x24, 1, 20, 0, false, false),
-            format2(0x24, 1, 22, 0, false, false),
-            format2(0x24, 1, 24, 0, false, false),
-            format2(0x24, 1, 26, 0, false, false),
-            format2(0x24, 1, 28, 0, false, false),
-            format2(0x24, 1, 30, 0, false, false),
-            format2(0x24, 1, 32, 0, false, false),
-            format2(0x24, 1, 34, 0, false, false),
-            format2(0x24, 1, 36, 0, false, false),
-            format2(0x24, 1, 38, 0, false, false),
-            format2(0x24, 1, 40, 0, false, false),
-            format2(0x24, 1, 42, 0, false, false),
-            format2(0x24, 1, 44, 0, false, false),
-            format2(0x24, 1, 46, 0, false, false),
-            format2(0x24, 1, 48, 0, false, false),
-            format2(0x24, 1, 50, 0, false, false),
-            END,
+            NOP,
+            format2(0x24, 1, 12, 0, false, false), // subroutine 4 -> 5 (depth 5)
+            NOP,
+            NOP,
         ];
         let program = PicaVertexShaderProgram::from_words(&code, &[], &[]);
         assert_eq!(
