@@ -3588,8 +3588,9 @@ mod tests {
         );
         let second = runtime_snapshot.to_wgsl_shared().unwrap();
 
-        assert!(Arc::ptr_eq(&first, &second));
-        assert_eq!(&*first, runtime_snapshot.to_wgsl().unwrap());
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        let copied_source = runtime_snapshot.to_wgsl().unwrap();
+        assert_eq!(first.as_ref(), copied_source.as_str());
     }
 
     #[test]
