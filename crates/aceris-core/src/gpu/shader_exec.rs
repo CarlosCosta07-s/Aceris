@@ -975,9 +975,7 @@ fn lower_shader_instruction(
                 (
                     usize::from(flow.destination_offset),
                     usize::from(flow.instruction_count),
-                    format!(
-                        "((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"
-                    ),
+                    format!("((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"),
                 )
             }
             (PicaShaderOpcode::IfC, PicaVertexShaderInstruction::Format2Flow(flow)) => (
@@ -3819,11 +3817,7 @@ mod tests {
             format1_unary(0x13, O1, V1),
             END,
         ];
-        let program = PicaVertexShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-        );
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
@@ -3849,11 +3843,7 @@ mod tests {
             format1_unary(0x13, 3, V1),
             END,
         ];
-        let program = PicaVertexShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-        );
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
@@ -3867,7 +3857,8 @@ mod tests {
 
     #[test]
     fn ifu_rejects_boolean_uniforms_outside_hardware_bank() {
-        let program = PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 1, 16), END], &[], &[]);
+        let program =
+            PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 1, 16), END], &[], &[]);
         assert_eq!(
             program.to_wgsl(),
             Err(PicaShaderTranslationError::InvalidBooleanUniform {
