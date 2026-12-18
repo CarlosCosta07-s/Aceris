@@ -358,6 +358,56 @@ impl PicaShaderProgramKey {
     }
 }
 
+/// Failure while lowering a PICA vertex shader to the supported WGSL subset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PicaShaderTranslationError {
+    InstructionNotUploaded { index: usize },
+    UnsupportedInstruction { index: usize, word: u32 },
+    UnsupportedOpcode { index: usize, opcode: PicaShaderOpcode },
+    DescriptorNotUploaded { index: usize, descriptor: usize },
+    RelativeAddressingUnsupported {
+        index: usize,
+        register: u8,
+        address_index: u8,
+    },
+    MissingEndInstruction,
+}
+
+impl std::fmt::Display for PicaShaderTranslationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InstructionNotUploaded { index } => {
+                write!(formatter, "PICA shader instruction {index} was not uploaded before END")
+            }
+            Self::UnsupportedInstruction { index, word } => write!(
+                formatter,
+                "PICA shader instruction {index} ({word:#010x}) cannot be decoded"
+            ),
+            Self::UnsupportedOpcode { index, opcode } => write!(
+                formatter,
+                "PICA shader opcode {opcode:?} at instruction {index} is not supported by the WGSL lowering"
+            ),
+            Self::DescriptorNotUploaded { index, descriptor } => write!(
+                formatter,
+                "PICA shader instruction {index} needs operand descriptor {descriptor}, which was not uploaded"
+            ),
+            Self::RelativeAddressingUnsupported {
+                index,
+                register,
+                address_index,
+            } => write!(
+                formatter,
+                "PICA shader instruction {index} uses relative constant register {register:#04x} through address register {address_index}, which is not supported by the WGSL lowering"
+            ),
+            Self::MissingEndInstruction => {
+                formatter.write_str("PICA shader has no END instruction or implicit final END slot")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PicaShaderTranslationError {}
+
 /// Snapshot of an uploaded vertex shader program, ready to run per vertex.
 #[derive(Clone, Debug)]
 pub struct PicaVertexShaderProgram {
@@ -466,6 +516,19 @@ impl PicaVertexShaderProgram {
         self.boolean_uniforms = boolean_uniforms;
         self.integer_uniforms = integer_uniforms;
         self
+    }
+
+    /// Lowers a straight-line arithmetic vertex shader into a WGSL function.
+    ///
+    /// The generated function accepts sixteen vec4 input registers and a
+    /// 96-entry float constant bank, and returns the sixteen PICA output
+    /// registers. Flow control, CMP/MOVA, geometry emission and relative
+    /// constant addressing are rejected rather than approximated.
+    ///
+    /// This is a backend-neutral lowering step. It does not create a wgpu
+    /// pipeline or replace the reference CPU executor.
+    pub fn to_wgsl(&self) -> Result<String, PicaShaderTranslationError> {
+        lower_vertex_shader_to_wgsl(self)
     }
 
     /// Returns one of the sixteen PICA200 boolean constants b0-b15.
@@ -684,6 +747,227 @@ impl PicaVertexShaderProgram {
             }
         }
     }
+}
+
+fn wgsl_shader_source(
+    source: Source,
+    selector: u8,
+    negate: bool,
+    instruction_index: usize,
+) -> Result<String, PicaShaderTranslationError> {
+    if source.register >= 0x20 && source.address_index != 0 {
+        return Err(PicaShaderTranslationError::RelativeAddressingUnsupported {
+            index: instruction_index,
+            register: source.register,
+            address_index: source.address_index,
+        });
+    }
+
+    let register_expression = match source.register {
+        0x00..=0x0F => format!("inputs[{}]", source.register),
+        0x10..=0x1F => format!("temporaries[{}]", source.register - 0x10),
+        register => {
+            let constant_index = (usize::from(register - 0x20)) & 0x7F;
+            if constant_index < VSH_FLOAT_UNIFORM_COUNT {
+                format!("constants.values[{constant_index}]")
+            } else {
+                "vec4<f32>(1.0)".to_string()
+            }
+        }
+    };
+
+    let components = ['x', 'y', 'z', 'w'];
+    let mut swizzle = String::with_capacity(4);
+    for lane in 0..4 {
+        let component = PicaShaderOperandDescriptor::source_component(selector, lane)
+            .expect("WGSL lowering iterates the four valid vector lanes");
+        swizzle.push(components[usize::from(component)]);
+    }
+    let sign = if negate { "-" } else { "" };
+    Ok(format!("({sign}({register_expression})).{swizzle}"))
+}
+
+fn wgsl_expression(
+    opcode: PicaShaderOpcode,
+    a: &str,
+    b: &str,
+    c: &str,
+) -> Option<&'static str> {
+    match opcode {
+        PicaShaderOpcode::Add => Some("a + b"),
+        PicaShaderOpcode::Dst => Some("vec4<f32>(1.0, pica_mul(a.y, b.y), a.z, b.w)"),
+        PicaShaderOpcode::Dsti => Some("vec4<f32>(1.0, pica_mul(b.y, a.y), b.z, a.w)"),
+        PicaShaderOpcode::Mul => Some("pica_mul4(a, b)"),
+        PicaShaderOpcode::Sge | PicaShaderOpcode::Sgei => {
+            Some("select(vec4<f32>(0.0), vec4<f32>(1.0), a >= b)")
+        }
+        PicaShaderOpcode::Slt | PicaShaderOpcode::Slti => {
+            Some("select(vec4<f32>(0.0), vec4<f32>(1.0), a < b)")
+        }
+        PicaShaderOpcode::Flr => Some("floor(a)"),
+        PicaShaderOpcode::Max => Some("select(b, a, a > b)"),
+        PicaShaderOpcode::Min => Some("select(b, a, a < b)"),
+        PicaShaderOpcode::Dp3 => Some("vec4<f32>(pica_dot3(a, b))"),
+        PicaShaderOpcode::Dp4 => Some("vec4<f32>(pica_dot4(a, b))"),
+        PicaShaderOpcode::Dph | PicaShaderOpcode::Dphi => {
+            Some("vec4<f32>(pica_dot4(vec4<f32>(a.xyz, 1.0), b))")
+        }
+        PicaShaderOpcode::Ex2 => Some("vec4<f32>(exp2(a.x))"),
+        PicaShaderOpcode::Lg2 => Some("vec4<f32>(log2(a.x))"),
+        PicaShaderOpcode::Rcp => Some("vec4<f32>(1.0 / a.x)"),
+        PicaShaderOpcode::Rsq => Some("vec4<f32>(1.0 / sqrt(a.x))"),
+        PicaShaderOpcode::Mov => Some("a"),
+        PicaShaderOpcode::Mad | PicaShaderOpcode::Madi => {
+            let _ = c;
+            Some("pica_mul4(a, b) + c")
+        }
+        _ => {
+            let _ = (a, b, c);
+            None
+        }
+    }
+}
+
+fn lower_vertex_shader_to_wgsl(
+    program: &PicaVertexShaderProgram,
+) -> Result<String, PicaShaderTranslationError> {
+    let mut body = String::new();
+    let mut terminated = false;
+
+    for index in 0..program.code.len() {
+        // The PICA instruction RAM's final slot behaves as an implicit END.
+        if program.code.len() == VSH_CODE_TRANSFER_WORDS
+            && index == VSH_CODE_TRANSFER_WORDS - 1
+        {
+            terminated = true;
+            break;
+        }
+
+        let Some(word) = program.code[index] else {
+            return Err(PicaShaderTranslationError::InstructionNotUploaded { index });
+        };
+        let opcode = PicaShaderOpcode::from_word(word)
+            .ok_or(PicaShaderTranslationError::UnsupportedInstruction { index, word })?;
+        if opcode == PicaShaderOpcode::End {
+            terminated = true;
+            break;
+        }
+        if opcode == PicaShaderOpcode::Nop {
+            continue;
+        }
+        if wgsl_expression(opcode, "a", "b", "c").is_none() {
+            return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+        }
+
+        let decoded = program
+            .decoded
+            .get(index)
+            .copied()
+            .flatten()
+            .ok_or(PicaShaderTranslationError::UnsupportedInstruction { index, word })?;
+        let instruction = decoded
+            .instruction
+            .ok_or(PicaShaderTranslationError::UnsupportedOpcode { index, opcode })?;
+        let (destination, descriptor_index, sources) = operands(instruction);
+        let descriptor = decoded
+            .descriptor
+            .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
+                index,
+                descriptor: decoded.descriptor_index.unwrap_or(descriptor_index),
+            })?;
+
+        let selectors = [
+            (descriptor.source1_selector, descriptor.source1_negate),
+            (descriptor.source2_selector, descriptor.source2_negate),
+            (descriptor.source3_selector, descriptor.source3_negate),
+        ];
+        let source_names = ["a", "b", "c"];
+        for (slot, source) in sources.iter().enumerate() {
+            if let Some(source) = source {
+                let expression = wgsl_shader_source(
+                    *source,
+                    selectors[slot].0,
+                    selectors[slot].1,
+                    index,
+                )?;
+                body.push_str(&format!(
+                    "    let pica_{index}_{} = {expression};\n",
+                    source_names[slot]
+                ));
+            }
+        }
+
+        let result_expression = wgsl_expression(opcode, "a", "b", "c")
+            .expect("opcode support was checked before operand lowering")
+            .replace("a", &format!("pica_{index}_a"))
+            .replace("b", &format!("pica_{index}_b"))
+            .replace("c", &format!("pica_{index}_c"));
+        body.push_str(&format!(
+            "    let pica_{index}_result = {result_expression};\n"
+        ));
+
+        let (target, target_index) = if destination < 0x10 {
+            ("outputs", destination)
+        } else {
+            ("temporaries", destination - 0x10)
+        };
+        for lane in 0..4u8 {
+            if descriptor.destination_lane_enabled(lane) {
+                let component = ['x', 'y', 'z', 'w'][usize::from(lane)];
+                body.push_str(&format!(
+                    "    {target}[{target_index}].{component} = pica_{index}_result.{component};\n"
+                ));
+            }
+        }
+    }
+
+    if !terminated {
+        return Err(PicaShaderTranslationError::MissingEndInstruction);
+    }
+
+    Ok(format!(
+        r#"struct PicaShaderConstants {{
+    values: array<vec4<f32>, 96>,
+}};
+
+fn pica_mul(a: f32, b: f32) -> f32 {{
+    let product = a * b;
+    if (isNan(product) && !isNan(a) && !isNan(b)) {{
+        return 0.0;
+    }}
+    return product;
+}}
+
+fn pica_mul4(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {{
+    return vec4<f32>(
+        pica_mul(a.x, b.x),
+        pica_mul(a.y, b.y),
+        pica_mul(a.z, b.z),
+        pica_mul(a.w, b.w),
+    );
+}}
+
+fn pica_dot3(a: vec4<f32>, b: vec4<f32>) -> f32 {{
+    return pica_mul(a.x, b.x) + pica_mul(a.y, b.y) + pica_mul(a.z, b.z);
+}}
+
+fn pica_dot4(a: vec4<f32>, b: vec4<f32>) -> f32 {{
+    return pica_dot3(a, b) + pica_mul(a.w, b.w);
+}}
+
+// The host backend supplies the input registers and constant bank.
+// This helper intentionally has no @vertex entry point until an output-map
+// layout and host vertex-buffer contract are selected by the graphics layer.
+fn pica_vertex(
+    inputs: array<vec4<f32>, 16>,
+    constants: PicaShaderConstants,
+) -> array<vec4<f32>, 16> {{
+    var temporaries: array<vec4<f32>, 16>;
+    var outputs: array<vec4<f32>, 16>;
+{body}    return outputs;
+}}
+"#
+    ))
 }
 
 impl Pica200 {
