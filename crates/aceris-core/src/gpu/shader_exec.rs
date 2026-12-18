@@ -535,9 +535,9 @@ impl PicaVertexShaderProgram {
     ///
     /// The generated function accepts sixteen vec4 input registers and a
     /// 96-entry float constant bank, and returns the sixteen PICA output
-    /// registers. MOVA, CMP and a0/a1 relative constant addressing are supported.
-    /// Flow control, geometry emission and aL-based addressing (which depends
-    /// on LOOP state) are rejected rather than approximated.
+    /// registers. MOVA, CMP, IFU/IFC and a0/a1 relative constant addressing are
+    /// supported. CALL, JMP, LOOP, BREAK, geometry emission and aL-based
+    /// addressing (which depends on LOOP state) remain unsupported.
     ///
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
@@ -3798,18 +3798,12 @@ mod tests {
             format1_unary(0x13, O1, V1),
             END,
         ];
-        let program = PicaVertexShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-        );
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
 
-        assert!(wgsl.contains(
-            "if ((constants.boolean_uniforms & (1u << 3u)) != 0u)"
-        ));
+        assert!(wgsl.contains("if ((constants.boolean_uniforms & (1u << 3u)) != 0u)"));
         assert!(wgsl.contains("outputs[0].x = pica_1_result.x;"));
         assert!(wgsl.contains("outputs[1].x = pica_4_result.x;"));
         assert!(wgsl.contains("boolean_uniforms: u32"));
@@ -3843,12 +3837,37 @@ mod tests {
     }
 
     #[test]
-    fn ifu_rejects_boolean_uniforms_outside_hardware_bank() {
+    fn nested_ifu_blocks_lower_recursively_to_valid_wgsl() {
+        let code = [
+            format3(0x27, 1, 7, 0), // outer IFU b0; else at pc 7
+            format3(0x27, 1, 4, 1), // inner IFU b1; else at pc 4
+            format1_unary(0x13, O0, V0),
+            NOP,
+            format1_unary(0x13, O1, V1),
+            format1_unary(0x13, O2, V0),
+            NOP,
+            format1_unary(0x13, 3, V1),
+            END,
+        ];
         let program = PicaVertexShaderProgram::from_words(
-            &[format3(0x27, 0, 1, 16), END],
-            &[],
+            &code,
+            &[plain_descriptor(0b1111)],
             &[],
         );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert_eq!(wgsl.matches("if ((constants.boolean_uniforms").count(), 2);
+        assert!(wgsl.contains("outputs[0].x = pica_2_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_4_result.x;"));
+        assert!(wgsl.contains("outputs[2].x = pica_5_result.x;"));
+        assert!(wgsl.contains("outputs[3].x = pica_7_result.x;"));
+    }
+
+    #[test]
+    fn ifu_rejects_boolean_uniforms_outside_hardware_bank() {
+        let program = PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 1, 16), END], &[], &[]);
         assert_eq!(
             program.to_wgsl(),
             Err(PicaShaderTranslationError::InvalidBooleanUniform {
