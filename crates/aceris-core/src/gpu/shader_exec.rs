@@ -916,14 +916,6 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
     Some(expression)
 }
 
-fn lower_shader_range(
-    program: &PicaVertexShaderProgram,
-    start: usize,
-    end: usize,
-) -> Result<String, PicaShaderTranslationError> {
-    lower_shader_range_with_context(program, start, end, false)
-}
-
 fn lower_shader_range_with_context(
     program: &PicaVertexShaderProgram,
     start: usize,
@@ -1104,7 +1096,7 @@ fn lower_shader_instruction(
         let call_body =
             lower_shader_range_with_context(program, target, end_target, true)?;
         let statement = if let Some(condition) = condition {
-            format!("    if ({condition}) {{\\n{call_body}    }}\\n")
+            format!("    if ({condition}) {{\n{call_body}    }}\n")
         } else {
             call_body
         };
