@@ -7,10 +7,13 @@
 //! wgpu objects to aceris-core.
 
 use std::borrow::Cow;
+use std::sync::mpsc;
 
 use aceris_core::gpu::{
-    PicaShaderProgramKey, PicaShaderTranslationError, PicaVertexShaderProgram,
+    PicaDrawVertexInputBatch, PicaShaderProgramKey, PicaShaderTranslationError,
+    PicaVertexShaderProgram,
 };
+use wgpu::util::DeviceExt;
 
 /// Number of vertex shader invocations issued by one compute workgroup.
 pub const PICA_VERTEX_COMPUTE_WORKGROUP_SIZE: u32 = 64;
@@ -185,6 +188,172 @@ impl PicaVertexComputePipeline {
     }
 }
 
+    /// Uploads one captured sparse batch, dispatches this PICA shader on the host GPU,
+    /// and returns a readback handle for its sixteen output registers per vertex.
+    ///
+    /// This method is intentionally separate from the live emulation session.
+    /// It provides a deterministic parity path for the translated vertex stage;
+    /// output mapping, geometry processing, rasterization and fragment stages
+    /// still need to be integrated before this can replace software rendering.
+    pub fn execute(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &PicaDrawVertexInputBatch,
+        program: &PicaVertexShaderProgram,
+    ) -> Result<PicaVertexComputeReadback, PicaVertexComputeError> {
+        if !self.is_compatible_with(program) {
+            return Err(PicaVertexComputeError::ProgramMismatch);
+        }
+        if batch.vertices().is_empty() {
+            return Err(PicaVertexComputeError::EmptyBatch);
+        }
+
+        let vertex_count = u32::try_from(batch.vertices().len())
+            .map_err(|_| PicaVertexComputeError::BufferSizeOverflow("vertex count"))?;
+        let mut range_words = Vec::with_capacity(batch.vertices().len() * 2);
+        let mut register_words = Vec::new();
+        let mut source_indices = Vec::with_capacity(batch.vertices().len());
+
+        for (vertex_index, vertex) in batch.vertices().iter().enumerate() {
+            let register_offset = u32::try_from(register_words.len() / 5)
+                .map_err(|_| PicaVertexComputeError::BufferSizeOverflow("input register offset"))?;
+            let bindings = batch.input_registers(vertex_index).unwrap_or(&[]);
+            let register_count = u32::try_from(bindings.len())
+                .map_err(|_| PicaVertexComputeError::BufferSizeOverflow("input register count"))?;
+            range_words.push(register_offset);
+            range_words.push(register_count);
+            source_indices.push(vertex.source_index());
+
+            for binding in bindings {
+                if binding.shader_register >= 16 {
+                    return Err(PicaVertexComputeError::InvalidShaderRegister {
+                        vertex_index,
+                        shader_register: binding.shader_register,
+                    });
+                }
+                register_words.push(u32::from(binding.shader_register));
+                register_words.extend(binding.value.map(f32::to_bits));
+            }
+        }
+
+        if register_words.is_empty() {
+            // Storage buffers cannot be bound with a zero-sized range. The
+            // per-vertex register_count values remain zero, so this dummy
+            // record is never read by the shader.
+            register_words.extend_from_slice(&[0; 5]);
+        }
+
+        let range_bytes = words_as_bytes(&range_words);
+        let register_bytes = words_as_bytes(&register_words);
+        let constants_bytes = pica_constants_bytes(program);
+        let output_byte_len = u64::from(vertex_count)
+            .checked_mul(16 * 16)
+            .ok_or(PicaVertexComputeError::BufferSizeOverflow("vertex outputs"))?;
+        check_buffer_binding_limit(
+            device,
+            "input ranges",
+            range_bytes.len() as u64,
+            device.limits().max_storage_buffer_binding_size,
+        )?;
+        check_buffer_binding_limit(
+            device,
+            "input registers",
+            register_bytes.len() as u64,
+            device.limits().max_storage_buffer_binding_size,
+        )?;
+        check_buffer_binding_limit(
+            device,
+            "vertex outputs",
+            output_byte_len,
+            device.limits().max_storage_buffer_binding_size,
+        )?;
+        check_buffer_binding_limit(
+            device,
+            "shader constants",
+            constants_bytes.len() as u64,
+            device.limits().max_uniform_buffer_binding_size,
+        )?;
+
+        let input_ranges = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Aceris PICA vertex input ranges"),
+            contents: &range_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let input_registers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Aceris PICA sparse vertex registers"),
+            contents: &register_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let constants = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Aceris PICA vertex shader constants"),
+            contents: &constants_bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Aceris PICA vertex shader outputs"),
+            size: output_byte_len,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Aceris PICA vertex output readback"),
+            size: output_byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Aceris PICA vertex compute bind group"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: input_ranges.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: input_registers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: output.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: constants.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Aceris PICA vertex compute commands"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("Aceris PICA vertex shader dispatch"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(vertex_count.div_ceil(PICA_VERTEX_COMPUTE_WORKGROUP_SIZE), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_byte_len);
+        let submission_index = queue.submit(Some(encoder.finish()));
+
+        Ok(PicaVertexComputeReadback {
+            readback,
+            source_indices,
+            vertex_count: batch.vertices().len(),
+            submission_index,
+            _input_ranges: input_ranges,
+            _input_registers: input_registers,
+            _constants: constants,
+            _output: output,
+            _bind_group: bind_group,
+        })
+    }
+
 fn storage_buffer_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -196,6 +365,182 @@ fn storage_buffer_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroup
         },
         count: None,
     }
+}
+
+/// One PICA vertex shader result produced by the compute backend.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaVertexComputeVertex {
+    pub source_index: u32,
+    pub outputs: [[f32; 4]; 16],
+}
+
+/// A submitted GPU batch whose output buffer is ready to be mapped.
+pub struct PicaVertexComputeReadback {
+    readback: wgpu::Buffer,
+    source_indices: Vec<u32>,
+    vertex_count: usize,
+    submission_index: wgpu::SubmissionIndex,
+    _input_ranges: wgpu::Buffer,
+    _input_registers: wgpu::Buffer,
+    _constants: wgpu::Buffer,
+    _output: wgpu::Buffer,
+    _bind_group: wgpu::BindGroup,
+}
+
+impl PicaVertexComputeReadback {
+    /// Waits for this submission and copies the sixteen output vec4s per vertex.
+    ///
+    /// Readback is intended for CPU/GPU parity checks and initial integration.
+    /// A real-time renderer should keep the result on the GPU and avoid mapping
+    /// every frame.
+    pub fn read(
+        self,
+        device: &wgpu::Device,
+    ) -> Result<Vec<PicaVertexComputeVertex>, PicaVertexComputeError> {
+        let expected_bytes = self
+            .vertex_count
+            .checked_mul(16 * 16)
+            .ok_or(PicaVertexComputeError::BufferSizeOverflow("readback length"))?;
+        let slice = self.readback.slice(..);
+        let (sender, receiver) = mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(self.submission_index),
+                timeout: None,
+            })
+            .map_err(|error| PicaVertexComputeError::DevicePoll(error.to_string()))?;
+        receiver
+            .recv()
+            .map_err(|_| PicaVertexComputeError::MapCallbackDropped)?
+            .map_err(|error| PicaVertexComputeError::BufferMap(error.to_string()))?;
+
+        let mapped = slice.get_mapped_range();
+        if mapped.len() != expected_bytes {
+            return Err(PicaVertexComputeError::ReadbackSizeMismatch {
+                expected: expected_bytes,
+                actual: mapped.len(),
+            });
+        }
+
+        let mut vertices = Vec::with_capacity(self.vertex_count);
+        for vertex_index in 0..self.vertex_count {
+            let vertex_offset = vertex_index * 16 * 16;
+            let mut outputs = [[0.0; 4]; 16];
+            for (register_index, register) in outputs.iter_mut().enumerate() {
+                for (component_index, component) in register.iter_mut().enumerate() {
+                    let offset = vertex_offset + (register_index * 4 + component_index) * 4;
+                    let bytes: [u8; 4] = mapped[offset..offset + 4]
+                        .try_into()
+                        .expect("readback component has four bytes");
+                    *component = f32::from_le_bytes(bytes);
+                }
+            }
+            vertices.push(PicaVertexComputeVertex {
+                source_index: self.source_indices[vertex_index],
+                outputs,
+            });
+        }
+        drop(mapped);
+        self.readback.unmap();
+        Ok(vertices)
+    }
+}
+
+/// Errors reported while packing, dispatching or reading a PICA vertex batch.
+#[derive(Debug)]
+pub enum PicaVertexComputeError {
+    ShaderTranslation(PicaShaderTranslationError),
+    ProgramMismatch,
+    EmptyBatch,
+    InvalidShaderRegister {
+        vertex_index: usize,
+        shader_register: u8,
+    },
+    BufferSizeOverflow(&'static str),
+    BufferBindingLimitExceeded {
+        label: &'static str,
+        size: u64,
+        limit: u64,
+    },
+    DevicePoll(String),
+    BufferMap(String),
+    MapCallbackDropped,
+    ReadbackSizeMismatch {
+        expected: usize,
+        actual: usize,
+    },
+}
+
+impl std::fmt::Display for PicaVertexComputeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ShaderTranslation(error) => write!(formatter, "PICA shader translation failed: {error}"),
+            Self::ProgramMismatch => formatter.write_str("PICA compute pipeline does not match the supplied shader program"),
+            Self::EmptyBatch => formatter.write_str("an empty PICA vertex batch cannot be dispatched"),
+            Self::InvalidShaderRegister { vertex_index, shader_register } => write!(
+                formatter,
+                "vertex {vertex_index} contains invalid PICA input register v{shader_register}"
+            ),
+            Self::BufferSizeOverflow(label) => write!(formatter, "{label} buffer size overflowed"),
+            Self::BufferBindingLimitExceeded { label, size, limit } => write!(
+                formatter,
+                "{label} buffer requires {size} bytes but the device binding limit is {limit}"
+            ),
+            Self::DevicePoll(error) => write!(formatter, "PICA compute submission polling failed: {error}"),
+            Self::BufferMap(error) => write!(formatter, "PICA compute readback mapping failed: {error}"),
+            Self::MapCallbackDropped => formatter.write_str("PICA compute readback callback was dropped"),
+            Self::ReadbackSizeMismatch { expected, actual } => write!(
+                formatter,
+                "PICA compute readback has {actual} bytes; expected {expected}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PicaVertexComputeError {}
+
+fn check_buffer_binding_limit(
+    device: &wgpu::Device,
+    label: &'static str,
+    size: u64,
+    binding_limit: u32,
+) -> Result<(), PicaVertexComputeError> {
+    let buffer_limit = device.limits().max_buffer_size;
+    let limit = u64::from(binding_limit).min(buffer_limit);
+    if size > limit {
+        return Err(PicaVertexComputeError::BufferBindingLimitExceeded {
+            label,
+            size,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+fn words_as_bytes(words: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for word in words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+fn pica_constants_bytes(program: &PicaVertexShaderProgram) -> Vec<u8> {
+    const FLOAT_BANK_BYTES: usize = 96 * 16;
+    const CONSTANTS_STRUCT_BYTES: usize = FLOAT_BANK_BYTES + 16;
+    let mut bytes = vec![0; CONSTANTS_STRUCT_BYTES];
+    for (index, value) in program.vector_uniforms().iter().take(96).enumerate() {
+        for (component_index, component) in value.iter().enumerate() {
+            let offset = (index * 4 + component_index) * 4;
+            bytes[offset..offset + 4].copy_from_slice(&component.to_le_bytes());
+        }
+    }
+    bytes[FLOAT_BANK_BYTES..FLOAT_BANK_BYTES + 4]
+        .copy_from_slice(&u32::from(program.boolean_uniforms_raw()).to_le_bytes());
+    bytes
 }
 
 #[cfg(test)]
