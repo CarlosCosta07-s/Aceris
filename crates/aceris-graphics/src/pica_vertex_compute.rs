@@ -350,7 +350,11 @@ impl PicaVertexComputePipeline {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(vertex_count.div_ceil(PICA_VERTEX_COMPUTE_WORKGROUP_SIZE), 1, 1);
+            pass.dispatch_workgroups(
+                vertex_count.div_ceil(PICA_VERTEX_COMPUTE_WORKGROUP_SIZE),
+                1,
+                1,
+            );
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_byte_len);
         let submission_index = queue.submit(Some(encoder.finish()));
@@ -497,9 +501,15 @@ pub enum PicaVertexComputeError {
 impl std::fmt::Display for PicaVertexComputeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ShaderTranslation(error) => write!(formatter, "PICA shader translation failed: {error}"),
-            Self::ProgramMismatch => formatter.write_str("PICA compute pipeline does not match the supplied shader program"),
-            Self::EmptyBatch => formatter.write_str("an empty PICA vertex batch cannot be dispatched"),
+            Self::ShaderTranslation(error) => {
+                write!(formatter, "PICA shader translation failed: {error}")
+            }
+            Self::ProgramMismatch => formatter.write_str(
+                "PICA compute pipeline does not match the supplied shader program",
+            ),
+            Self::EmptyBatch => {
+                formatter.write_str("an empty PICA vertex batch cannot be dispatched")
+            }
             Self::InvalidShaderRegister { vertex_index, shader_register } => write!(
                 formatter,
                 "vertex {vertex_index} contains invalid PICA input register v{shader_register}"
@@ -509,9 +519,15 @@ impl std::fmt::Display for PicaVertexComputeError {
                 formatter,
                 "{label} buffer requires {size} bytes but the device binding limit is {limit}"
             ),
-            Self::DevicePoll(error) => write!(formatter, "PICA compute submission polling failed: {error}"),
-            Self::BufferMap(error) => write!(formatter, "PICA compute readback mapping failed: {error}"),
-            Self::MapCallbackDropped => formatter.write_str("PICA compute readback callback was dropped"),
+            Self::DevicePoll(error) => {
+                write!(formatter, "PICA compute submission polling failed: {error}")
+            }
+            Self::BufferMap(error) => {
+                write!(formatter, "PICA compute readback mapping failed: {error}")
+            }
+            Self::MapCallbackDropped => {
+                formatter.write_str("PICA compute readback callback was dropped")
+            }
             Self::ReadbackSizeMismatch { expected, actual } => write!(
                 formatter,
                 "PICA compute readback has {actual} bytes; expected {expected}"
@@ -609,13 +625,17 @@ mod tests {
         const FULL_IDENTITY_DESCRIPTOR: u32 =
             0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            force_fallback_adapter: true,
-            compatible_surface: None,
-            ..Default::default()
-        })) {
+        let instance = wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        );
+        let adapter = match pollster::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                force_fallback_adapter: true,
+                compatible_surface: None,
+                ..Default::default()
+            },
+        )) {
             Ok(adapter) => adapter,
             Err(error) => {
                 eprintln!("Skipping headless PICA GPU parity test: no fallback adapter ({error})");

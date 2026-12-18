@@ -1318,6 +1318,9 @@ fn lower_vertex_shader_to_wgsl(
     program: &PicaVertexShaderProgram,
     entrypoint: usize,
 ) -> Result<String, PicaShaderTranslationError> {
+    if program.code.is_empty() && entrypoint == 0 {
+        return Err(PicaShaderTranslationError::MissingEndInstruction);
+    }
     if entrypoint >= program.code.len() {
         return Err(PicaShaderTranslationError::InvalidEntrypoint { entrypoint });
     }
@@ -2515,8 +2518,11 @@ mod tests {
         const MOV_O0_V0: u32 = 0x13 << 26;
         const FULL_IDENTITY_DESCRIPTOR: u32 =
             0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
-        let program =
-            PicaVertexShaderProgram::from_words(&[END, MOV_O0_V0, END], &[FULL_IDENTITY_DESCRIPTOR], &[]);
+        let program = PicaVertexShaderProgram::from_words(
+            &[END, MOV_O0_V0, END],
+            &[FULL_IDENTITY_DESCRIPTOR],
+            &[],
+        );
 
         let entry_zero = program.to_wgsl_at_entrypoint(0).unwrap();
         let entry_one = program.to_wgsl_at_entrypoint(1).unwrap();
@@ -2526,6 +2532,11 @@ mod tests {
         assert_eq!(
             program.to_wgsl_at_entrypoint(3),
             Err(PicaShaderTranslationError::InvalidEntrypoint { entrypoint: 3 })
+        );
+        let empty_program = PicaVertexShaderProgram::from_words(&[], &[], &[]);
+        assert_eq!(
+            empty_program.to_wgsl(),
+            Err(PicaShaderTranslationError::MissingEndInstruction)
         );
     }
 
