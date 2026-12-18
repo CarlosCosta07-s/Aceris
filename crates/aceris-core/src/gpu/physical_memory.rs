@@ -1348,42 +1348,42 @@ mod tests {
     #[test]
     fn texture_cache_revisions_track_only_touched_pages_and_restore_globally() {
         let mut memory = GpuPhysicalMemory::new();
-        let texture_revision = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
+        let texture_revision = memory.resource_revision_for_range(VRAM_BASE, 256);
         memory.write(VRAM_BASE + 0x1000, &[0x12, 0x34]).unwrap();
         assert_eq!(
-            memory.texture_cache_revision_for_range(VRAM_BASE, 256),
+            memory.resource_revision_for_range(VRAM_BASE, 256),
             texture_revision,
             "an unrelated page write must not invalidate this tile"
         );
         memory.write(VRAM_BASE + 0x20, &[0x56]).unwrap();
-        let written_revision = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
+        let written_revision = memory.resource_revision_for_range(VRAM_BASE, 256);
         assert_ne!(written_revision, texture_revision);
 
         // RGB8 tiles are 192 bytes; a tile may straddle a 4 KiB page boundary.
         let crossing_address = VRAM_BASE + 0xF80;
-        let crossing_revision = memory.texture_cache_revision_for_range(crossing_address, 192);
+        let crossing_revision = memory.resource_revision_for_range(crossing_address, 192);
         memory.write(VRAM_BASE + 0x1000, &[0x9A]).unwrap();
         assert_ne!(
-            memory.texture_cache_revision_for_range(crossing_address, 192),
+            memory.resource_revision_for_range(crossing_address, 192),
             crossing_revision,
             "a write to either page of a crossing tile must invalidate it"
         );
 
         let allocation = memory.allocate_linear_fcram(0x1000).unwrap();
         memory.write(allocation, &[0x78]).unwrap();
-        let before_free = memory.texture_cache_revision_for_range(allocation, 256);
+        let before_free = memory.resource_revision_for_range(allocation, 256);
         memory.free_linear_fcram(allocation, 0x1000).unwrap();
         assert_ne!(
-            memory.texture_cache_revision_for_range(allocation, 256),
+            memory.resource_revision_for_range(allocation, 256),
             before_free,
             "freeing linear memory must invalidate tiles backed by that page"
         );
 
         let snapshot = memory.encode_save_state().unwrap();
-        let before_restore = memory.texture_cache_revision_for_range(VRAM_BASE, 256);
+        let before_restore = memory.resource_revision_for_range(VRAM_BASE, 256);
         memory.restore_save_state(&snapshot).unwrap();
         assert_ne!(
-            memory.texture_cache_revision_for_range(VRAM_BASE, 256),
+            memory.resource_revision_for_range(VRAM_BASE, 256),
             before_restore,
             "restoring memory must invalidate all old tile signatures"
         );
