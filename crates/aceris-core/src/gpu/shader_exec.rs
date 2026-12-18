@@ -522,12 +522,9 @@ impl PicaVertexShaderProgram {
     ///
     /// The generated function accepts sixteen vec4 input registers and a
     /// 96-entry float constant bank, and returns the sixteen PICA output
-    /// registers. Flow control, CMP/MOVA, geometry emission and relative
-    /// constant addressing are rejected rather than approximated.
-    ///
-    /// MOVA and its a0/a1 relative constant addressing are supported. Flow
-    /// control, CMP, geometry emission and aL-based addressing (which depends
-    /// on LOOP state) are rejected rather than approximated.
+    /// registers. MOVA and a0/a1 relative constant addressing are supported.
+    /// Flow control, CMP, geometry emission and aL-based addressing (which
+    /// depends on LOOP state) are rejected rather than approximated.
     ///
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
