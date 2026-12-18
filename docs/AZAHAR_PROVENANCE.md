@@ -61,3 +61,13 @@ O pacote `PicaRenderDrawPacket` é código original Aceris em Rust. As fontes GP
 - Release 2127.0: registra a mudança de GPLv2+ para GPLv3+ e orienta projetos downstream a atualizar metadados e cumprir os termos: https://github.com/azahar-emu/azahar/releases
 - A licença de cada arquivo e de cada dependência ainda deve ser verificada individualmente antes de transpor código.
 
+
+## Integrações adicionais de semântica PICA200 — 18/12/2026
+
+As linhas abaixo registram transposições pontuais para alinhar os contratos guest do Aceris ao comportamento já implementado no Azahar. Elas não representam a importação integral do rasterizador acelerado.
+
+| Aceris path | Azahar path | Commit upstream | Licença do arquivo | Tipo | Testes / validação | Estado |
+|---|---|---|---|---|---|---|
+| `crates/aceris-core/src/gpu/pica200.rs` — índice de uniforms float VSH/GSH com 7 bits e regra de não avançar quando o índice está fora do banco de 96 vetores | `src/video_core/pica/regs_shader.h` (`ShaderRegs::uniform_setup.index`) e `src/video_core/pica/shader_setup.cpp` (`ShaderSetup::WriteUniformFloatReg`) | `9103e90217ea1ca7252dd03e2cc73d366fe0c91f` | GPL-2.0-or-later (ambos os arquivos) | AZAHAR-DERIVED — regra de campo e avanço adaptados ao FIFO de registros Rust já existente; VSH/GSH mantêm seus bancos e contratos atuais | `vertex_shader_uniform_index_is_seven_bits_and_invalid_index_does_not_advance`, `geometry_shader_uniform_index_uses_the_same_seven_bit_bounds` e regressão VSH de índice fora da faixa. CI pendente; sem validação em hardware | Integrado na `main`; aguardando CI |
+| `crates/aceris-core/src/gpu/fragment_pipeline.rs` — valor absoluto e saturação da cor do vertex shader antes da interpolação | `src/video_core/pica/output_vertex.cpp` (`OutputVertex::OutputVertex`) | `9103e90217ea1ca7252dd03e2cc73d366fe0c91f` | GPL-2.0-or-later | AZAHAR-DERIVED — regra de cor aplicada na fronteira Aceris entre semantic output map e fragment varyings; a cor de fallback de frontend permanece inalterada | `pica_vertex_color_is_absolute_and_saturated_before_interpolation` e `missing_pica_vertex_color_keeps_the_frontend_default`. CI pendente; sem comparação em hardware | Integrado na `main`; aguardando CI |
+
