@@ -370,6 +370,8 @@ pub enum PicaShaderTranslationError {
         register: u8,
         address_index: u8,
     },
+    InvalidBooleanUniform { index: usize, constant: usize },
+    InvalidFlowTarget { index: usize, target: usize },
     MissingEndInstruction,
 }
 
@@ -398,6 +400,14 @@ impl std::fmt::Display for PicaShaderTranslationError {
             } => write!(
                 formatter,
                 "PICA shader instruction {index} uses relative constant register {register:#04x} through address register {address_index}, which is not supported by the WGSL lowering"
+            ),
+            Self::InvalidBooleanUniform { index, constant } => write!(
+                formatter,
+                "PICA shader IFU at instruction {index} references invalid boolean uniform b{constant}"
+            ),
+            Self::InvalidFlowTarget { index, target } => write!(
+                formatter,
+                "PICA shader IF at instruction {index} has invalid else/resume target {target}"
             ),
             Self::MissingEndInstruction => {
                 formatter.write_str("PICA shader has no END instruction or implicit final END slot")
@@ -842,6 +852,8 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::Mov
             | PicaShaderOpcode::Mova
             | PicaShaderOpcode::Cmp
+            | PicaShaderOpcode::IfC
+            | PicaShaderOpcode::IfU
             | PicaShaderOpcode::Dphi
             | PicaShaderOpcode::Dsti
             | PicaShaderOpcode::Sgei
@@ -896,13 +908,225 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
     Some(expression)
 }
 
+fn lower_shader_range(
+    program: &PicaVertexShaderProgram,
+    start: usize,
+    end: usize,
+) -> Result<String, PicaShaderTranslationError> {
+    let mut body = String::new();
+    let mut index = start;
+    while index < end {
+        let (statement, next_index) = lower_shader_instruction(program, index, end)?;
+        if next_index <= index || next_index > end {
+            return Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index,
+                target: next_index,
+            });
+        }
+        body.push_str(&statement);
+        index = next_index;
+    }
+    Ok(body)
+}
+
+fn lower_shader_instruction(
+    program: &PicaVertexShaderProgram,
+    index: usize,
+    enclosing_end: usize,
+) -> Result<(String, usize), PicaShaderTranslationError> {
+    let Some(word) = program.code.get(index).copied().flatten() else {
+        return Err(PicaShaderTranslationError::InstructionNotUploaded { index });
+    };
+    let opcode = PicaShaderOpcode::from_word(word)
+        .ok_or(PicaShaderTranslationError::UnsupportedInstruction { index, word })?;
+    if opcode == PicaShaderOpcode::End {
+        return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+    }
+    if opcode == PicaShaderOpcode::Nop {
+        return Ok((String::new(), index + 1));
+    }
+    if !is_wgsl_opcode_supported(opcode) {
+        return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+    }
+
+    let decoded = program
+        .decoded
+        .get(index)
+        .copied()
+        .flatten()
+        .ok_or(PicaShaderTranslationError::UnsupportedInstruction { index, word })?;
+    let instruction = decoded
+        .instruction
+        .ok_or(PicaShaderTranslationError::UnsupportedOpcode { index, opcode })?;
+
+    if opcode == PicaShaderOpcode::IfU || opcode == PicaShaderOpcode::IfC {
+        let (else_target, else_length, condition) = match (opcode, instruction) {
+            (
+                PicaShaderOpcode::IfU,
+                PicaVertexShaderInstruction::Format3BooleanFlow(flow),
+            ) => {
+                let constant = usize::from(flow.constant_id);
+                if constant >= 16 {
+                    return Err(PicaShaderTranslationError::InvalidBooleanUniform {
+                        index,
+                        constant,
+                    });
+                }
+                (
+                    usize::from(flow.destination_offset),
+                    usize::from(flow.instruction_count),
+                    format!(
+                        "((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"
+                    ),
+                )
+            }
+            (PicaShaderOpcode::IfC, PicaVertexShaderInstruction::Format2Flow(flow)) => (
+                usize::from(flow.destination_offset),
+                usize::from(flow.instruction_count),
+                format!(
+                    "pica_flow_condition(comparison_flags[0], comparison_flags[1], {}u, {}, {})",
+                    flow.condition_operator,
+                    flow.reference_x,
+                    flow.reference_y
+                ),
+            ),
+            _ => {
+                return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+            }
+        };
+
+        let resume_target = else_target.checked_add(else_length).ok_or(
+            PicaShaderTranslationError::InvalidFlowTarget {
+                index,
+                target: usize::MAX,
+            },
+        )?;
+        if else_target < index + 1 || resume_target > enclosing_end {
+            return Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index,
+                target: resume_target,
+            });
+        }
+
+        let true_body = lower_shader_range(program, index + 1, else_target)?;
+        let false_body = lower_shader_range(program, else_target, resume_target)?;
+        let statement = format!(
+            "    if ({condition}) {{\n{true_body}    }} else {{\n{false_body}    }}\n"
+        );
+        return Ok((statement, resume_target));
+    }
+
+    if opcode == PicaShaderOpcode::Cmp {
+        let PicaVertexShaderInstruction::Format1Compare(compare) = instruction else {
+            return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+        };
+        let descriptor = decoded
+            .descriptor
+            .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
+                index,
+                descriptor: decoded
+                    .descriptor_index
+                    .unwrap_or(usize::from(compare.descriptor)),
+            })?;
+        let source_a = wgsl_shader_source(
+            Source {
+                register: compare.source1,
+                address_index: compare.source1_address_index,
+            },
+            descriptor.source1_selector,
+            descriptor.source1_negate,
+            index,
+        )?;
+        let source_b = wgsl_shader_source(
+            Source {
+                register: compare.source2,
+                address_index: 0,
+            },
+            descriptor.source2_selector,
+            descriptor.source2_negate,
+            index,
+        )?;
+        let statement = format!(
+            "    let pica_{index}_cmp_a = {source_a};\n    let pica_{index}_cmp_b = {source_b};\n    comparison_flags[0] = pica_compare(pica_{index}_cmp_a.x, pica_{index}_cmp_b.x, {}u);\n    comparison_flags[1] = pica_compare(pica_{index}_cmp_a.y, pica_{index}_cmp_b.y, {}u);\n",
+            compare.compare_x, compare.compare_y
+        );
+        return Ok((statement, index + 1));
+    }
+
+    let (destination, descriptor_index, sources) = operands(instruction);
+    let descriptor = decoded
+        .descriptor
+        .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
+            index,
+            descriptor: decoded.descriptor_index.unwrap_or(descriptor_index),
+        })?;
+    let selectors = [
+        (descriptor.source1_selector, descriptor.source1_negate),
+        (descriptor.source2_selector, descriptor.source2_negate),
+        (descriptor.source3_selector, descriptor.source3_negate),
+    ];
+    let source_names = ["a", "b", "c"];
+    let mut body = String::new();
+    for (slot, source) in sources.iter().enumerate() {
+        if let Some(source) = source {
+            let expression = wgsl_shader_source(
+                *source,
+                selectors[slot].0,
+                selectors[slot].1,
+                index,
+            )?;
+            body.push_str(&format!(
+                "    let pica_{index}_{} = {expression};\n",
+                source_names[slot]
+            ));
+        }
+    }
+
+    if opcode == PicaShaderOpcode::Mova {
+        let source = format!("pica_{index}_a");
+        if descriptor.destination_lane_enabled(0) {
+            body.push_str(&format!(
+                "    address_registers[0] = pica_to_i32({source}.x);\n"
+            ));
+        }
+        if descriptor.destination_lane_enabled(1) {
+            body.push_str(&format!(
+                "    address_registers[1] = pica_to_i32({source}.y);\n"
+            ));
+        }
+        return Ok((body, index + 1));
+    }
+
+    let result_expression = wgsl_expression(opcode, index)
+        .ok_or(PicaShaderTranslationError::UnsupportedOpcode { index, opcode })?;
+    body.push_str(&format!(
+        "    let pica_{index}_result = {result_expression};\n"
+    ));
+
+    let (target, target_index) = if destination < 0x10 {
+        ("outputs", destination)
+    } else {
+        ("temporaries", destination - 0x10)
+    };
+    for lane in 0..4u8 {
+        if descriptor.destination_lane_enabled(lane) {
+            let component = ['x', 'y', 'z', 'w'][usize::from(lane)];
+            body.push_str(&format!(
+                "    {target}[{target_index}].{component} = pica_{index}_result.{component};\n"
+            ));
+        }
+    }
+    Ok((body, index + 1))
+}
+
 fn lower_vertex_shader_to_wgsl(
     program: &PicaVertexShaderProgram,
 ) -> Result<String, PicaShaderTranslationError> {
     let mut body = String::new();
+    let mut index = 0usize;
     let mut terminated = false;
 
-    for index in 0..program.code.len() {
+    while index < program.code.len() {
         // The PICA instruction RAM's final slot behaves as an implicit END.
         if program.code.len() == VSH_CODE_TRANSFER_WORDS
             && index == VSH_CODE_TRANSFER_WORDS - 1
@@ -910,7 +1134,6 @@ fn lower_vertex_shader_to_wgsl(
             terminated = true;
             break;
         }
-
         let Some(word) = program.code[index] else {
             return Err(PicaShaderTranslationError::InstructionNotUploaded { index });
         };
@@ -920,126 +1143,10 @@ fn lower_vertex_shader_to_wgsl(
             terminated = true;
             break;
         }
-        if opcode == PicaShaderOpcode::Nop {
-            continue;
-        }
-        if !is_wgsl_opcode_supported(opcode) {
-            return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
-        }
-
-        let decoded = program
-            .decoded
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or(PicaShaderTranslationError::UnsupportedInstruction { index, word })?;
-        let instruction = decoded
-            .instruction
-            .ok_or(PicaShaderTranslationError::UnsupportedOpcode { index, opcode })?;
-
-        if opcode == PicaShaderOpcode::Cmp {
-            let PicaVertexShaderInstruction::Format1Compare(compare) = instruction else {
-                return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
-            };
-            let descriptor = decoded
-                .descriptor
-                .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
-                    index,
-                    descriptor: decoded
-                        .descriptor_index
-                        .unwrap_or(usize::from(compare.descriptor)),
-                })?;
-            let source_a = wgsl_shader_source(
-                Source {
-                    register: compare.source1,
-                    address_index: compare.source1_address_index,
-                },
-                descriptor.source1_selector,
-                descriptor.source1_negate,
-                index,
-            )?;
-            let source_b = wgsl_shader_source(
-                Source {
-                    register: compare.source2,
-                    address_index: 0,
-                },
-                descriptor.source2_selector,
-                descriptor.source2_negate,
-                index,
-            )?;
-            body.push_str(&format!(
-                "    let pica_{index}_cmp_a = {source_a};\n    let pica_{index}_cmp_b = {source_b};\n"
-            ));
-            body.push_str(&format!(
-                "    comparison_flags[0] = pica_compare(pica_{index}_cmp_a.x, pica_{index}_cmp_b.x, {}u);\n    comparison_flags[1] = pica_compare(pica_{index}_cmp_a.y, pica_{index}_cmp_b.y, {}u);\n",
-                compare.compare_x, compare.compare_y
-            ));
-            continue;
-        }
-
-        let (destination, descriptor_index, sources) = operands(instruction);
-        let descriptor = decoded
-            .descriptor
-            .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
-                index,
-                descriptor: decoded.descriptor_index.unwrap_or(descriptor_index),
-            })?;
-
-        let selectors = [
-            (descriptor.source1_selector, descriptor.source1_negate),
-            (descriptor.source2_selector, descriptor.source2_negate),
-            (descriptor.source3_selector, descriptor.source3_negate),
-        ];
-        let source_names = ["a", "b", "c"];
-        for (slot, source) in sources.iter().enumerate() {
-            if let Some(source) = source {
-                let expression = wgsl_shader_source(
-                    *source,
-                    selectors[slot].0,
-                    selectors[slot].1,
-                    index,
-                )?;
-                body.push_str(&format!(
-                    "    let pica_{index}_{} = {expression};\n",
-                    source_names[slot]
-                ));
-            }
-        }
-
-        if opcode == PicaShaderOpcode::Mova {
-            let source = format!("pica_{index}_a");
-            if descriptor.destination_lane_enabled(0) {
-                body.push_str(&format!(
-                    "    address_registers[0] = pica_to_i32({source}.x);\n"
-                ));
-            }
-            if descriptor.destination_lane_enabled(1) {
-                body.push_str(&format!(
-                    "    address_registers[1] = pica_to_i32({source}.y);\n"
-                ));
-            }
-            continue;
-        }
-
-        let result_expression = wgsl_expression(opcode, index)
-            .expect("opcode support was checked before operand lowering");
-        body.push_str(&format!(
-            "    let pica_{index}_result = {result_expression};\n"
-        ));
-
-        let (target, target_index) = if destination < 0x10 {
-            ("outputs", destination)
-        } else {
-            ("temporaries", destination - 0x10)
-        };
-        for lane in 0..4u8 {
-            if descriptor.destination_lane_enabled(lane) {
-                let component = ['x', 'y', 'z', 'w'][usize::from(lane)];
-                body.push_str(&format!(
-                    "    {target}[{target_index}].{component} = pica_{index}_result.{component};\n"
-                ));
-            }
-        }
+        let (statement, next_index) =
+            lower_shader_instruction(program, index, program.code.len())?;
+        body.push_str(&statement);
+        index = next_index;
     }
 
     if !terminated {
@@ -1049,6 +1156,7 @@ fn lower_vertex_shader_to_wgsl(
     Ok(format!(
         r#"struct PicaShaderConstants {{
     values: array<vec4<f32>, 96>,
+    boolean_uniforms: u32,
 }};
 
 fn pica_mul(a: f32, b: f32) -> f32 {{
@@ -1123,6 +1231,30 @@ fn pica_compare(a: f32, b: f32, operation: u32) -> bool {{
         return a >= b;
     }}
     return operation == 6u || operation == 7u;
+}}
+
+fn pica_flow_condition(
+    comparison_x: bool,
+    comparison_y: bool,
+    operation: u32,
+    reference_x: bool,
+    reference_y: bool,
+) -> bool {{
+    let x_matches = comparison_x == reference_x;
+    let y_matches = comparison_y == reference_y;
+    if (operation == 0u) {{
+        return x_matches || y_matches;
+    }}
+    if (operation == 1u) {{
+        return x_matches && y_matches;
+    }}
+    if (operation == 2u) {{
+        return x_matches;
+    }}
+    if (operation == 3u) {{
+        return y_matches;
+    }}
+    return false;
 }}
 
 fn pica_dot3(a: vec4<f32>, b: vec4<f32>) -> f32 {{
@@ -3654,6 +3786,76 @@ mod tests {
             "comparison_flags[1] = pica_compare(pica_0_cmp_a.y, pica_0_cmp_b.y, 5u);"
         ));
         assert!(wgsl.contains("return operation == 6u || operation == 7u;"));
+    }
+
+    #[test]
+    fn ifu_lowers_boolean_uniform_and_both_structured_branches_to_valid_wgsl() {
+        let code = [
+            format3(0x27, 1, 4, 3), // IFU b3, else at pc 4, one else instruction
+            format1_unary(0x13, O0, V0),
+            NOP,
+            NOP,
+            format1_unary(0x13, O1, V1),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains(
+            "if ((constants.boolean_uniforms & (1u << 3u)) != 0u)"
+        ));
+        assert!(wgsl.contains("outputs[0].x = pica_1_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_4_result.x;"));
+        assert!(wgsl.contains("boolean_uniforms: u32"));
+    }
+
+    #[test]
+    fn ifc_uses_cmp_flags_and_preserves_the_two_branch_ranges() {
+        let code = [
+            format1_compare(V0, V1, 2, 5), // CMP x < x and y >= y
+            format2(0x28, 1, 4, 2, true, false), // IFC on cmp.x, false branch at pc 4
+            format1_unary(0x13, O0, V0),
+            NOP,
+            format1_unary(0x13, O1, V1),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains(
+            "pica_flow_condition(comparison_flags[0], comparison_flags[1], 2u, true, false)"
+        ));
+        assert!(wgsl.contains("comparison_flags[0] = pica_compare"));
+        assert!(wgsl.contains("outputs[0].x = pica_2_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_4_result.x;"));
+    }
+
+    #[test]
+    fn ifu_rejects_boolean_uniforms_outside_hardware_bank() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[format3(0x27, 0, 1, 16), END],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::InvalidBooleanUniform {
+                index: 0,
+                constant: 16,
+            })
+        );
     }
 
     #[test]
