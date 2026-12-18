@@ -43,7 +43,10 @@ pub use draw::{
     PicaDrawKind, PicaDrawRequest, PicaPrimitiveMode, REG_DRAWARRAYS, REG_DRAWELEMENTS,
     REG_PRIMITIVE_CONFIG,
 };
-pub use draw_exec::{PicaDrawExecError, PicaShadedDraw, PicaShadedVertex};
+pub use draw_exec::{
+    PicaDrawExecError, PicaDrawVertexInputBatch, PicaDrawVertexInputRegister,
+    PicaDrawVertexShaderInput, PicaShadedDraw, PicaShadedVertex,
+};
 pub use fixed_attribute::{
     FIXED_ATTRIBUTE_COUNT, FixedVertexAttribute, Float24, IMMEDIATE_ATTRIBUTE_INDEX,
     MAX_IMMEDIATE_INPUT_ATTRIBUTES, MAX_PENDING_IMMEDIATE_VERTICES, PicaImmediateVertex,
