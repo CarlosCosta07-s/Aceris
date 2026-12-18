@@ -26,6 +26,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `676af78`: adiciona o primeiro pipeline compute PICA no backend gráfico, com wrapper WGSL para reconstruir v0-v15 do lote esparso e escrever o0-o15; a criação do pipeline ainda não inclui packing/dispatch nem rasterização.
 - `7f4952d`: restaura o arquivo completo do presenter, adiciona packing/dispatch/readback do vertex compute e um teste headless de paridade GPU-vs-CPU para MOV quando há adapter fallback.
 - `69551f5`: faz o lowering WGSL respeitar o entrypoint real do draw e inclui o entrypoint na identidade do pipeline compute, com teste para uma entrada não-zero.
+- `f1a8373`: validação CI detectou incompatibilidades de tipos e assinaturas com `wgpu 30` no pipeline compute; a correção correspondente está sendo aplicada antes de retomar a integração.
 
 ### Tradução PICA200 para WGSL
 
@@ -48,7 +49,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 
 - `aceris-graphics` continua apresentando o LCD final via wgpu. O backend agora cria um pipeline compute para o subconjunto traduzível do vertex shader PICA, inclui o entrypoint do draw na geração/key do pipeline, empacota lotes esparsos, despacha uma invocação por vértice e permite ler os 16 outputs para comparação. Um teste headless GPU-vs-CPU cobre um shader MOV simples quando um adapter de fallback está disponível. O fluxo ainda não está ligado à sessão de emulação, ao output map, ao GSH, à rasterização ou ao fragment pipeline; isso ainda não acelera jogos em execução.
 - Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
-- A execução de CI dos commits de captura de inputs precisa concluir antes de marcar Rustfmt, Clippy, testes, desktop ou Android como aprovados. Builds anteriores de APK e diagnósticos Android não validam automaticamente os novos commits; também não substituem teste em aparelho físico.
+- A primeira CI do pipeline compute (HEAD `f1a8373`) falhou por incompatibilidades explícitas com a API do `wgpu 30`: limites de buffer usam `u64`, o layout recebe `Option<&BindGroupLayout>` e `immediate_size`, e `get_mapped_range` é fallible. A correção atualiza esses contratos; não marcar desktop ou Android como aprovados até a CI do commit corretivo concluir. Diagnósticos Android dependentes do build também falharam e devem ser repetidos após a compilação.
 - Próximo marco: integrar a execução compute como estágio opcional do `PicaRenderDrawPacket`, comparar o resultado integralmente com `shade_reference` para mais opcodes e constantes, e manter fallback CPU para shaders fora do subconjunto. Só depois ligar output map, clipping, rasterização, texturas e GSH, evitando readback por frame.
 
 ---

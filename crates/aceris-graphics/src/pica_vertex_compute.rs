@@ -158,8 +158,8 @@ impl PicaVertexComputePipeline {
             });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Aceris PICA vertex compute pipeline layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("Aceris PICA vertex compute pipeline"),
@@ -438,7 +438,11 @@ impl PicaVertexComputeReadback {
                 .map_err(|_| PicaVertexComputeError::MapCallbackDropped)?
                 .map_err(|error| PicaVertexComputeError::BufferMap(error.to_string()))?;
 
-            let mapped = slice.get_mapped_range();
+            let mapped = slice
+                .get_mapped_range()
+                .map_err(|error| PicaVertexComputeError::BufferMap(format!(
+                    "could not access mapped output range: {error:?}"
+                )))?;
             if mapped.len() != expected_bytes {
                 return Err(PicaVertexComputeError::ReadbackSizeMismatch {
                     expected: expected_bytes,
@@ -542,10 +546,10 @@ fn check_buffer_binding_limit(
     device: &wgpu::Device,
     label: &'static str,
     size: u64,
-    binding_limit: u32,
+    binding_limit: u64,
 ) -> Result<(), PicaVertexComputeError> {
     let buffer_limit = device.limits().max_buffer_size;
-    let limit = u64::from(binding_limit).min(buffer_limit);
+    let limit = binding_limit.min(buffer_limit);
     if size > limit {
         return Err(PicaVertexComputeError::BufferBindingLimitExceeded {
             label,
