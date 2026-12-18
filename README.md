@@ -1,89 +1,65 @@
 <p align="center">
-  <img src="assets/icon/png/aceris-256.png" alt="Ícone do Aceris: uma acerola" width="160">
+  <img src="assets/icon/png/aceris-256.png" alt="Ícone do Aceris" width="160">
 </p>
 
 <h1 align="center">Aceris</h1>
 
 <p align="center">
-  Um emulador de um certo console de 2 telas para PC e Android, com núcleo atual em Rust e arquitetura multilíngue.
+  Emulador experimental de Nintendo 3DS para PC e Android.
 </p>
 
-> **Teste imediato:** o roteiro do APK Android atual e as próximas transposições priorizadas do Azahar estão em [docs/TESTAR_AGORA.md](docs/TESTAR_AGORA.md).
+<p align="center">
+  <a href="https://github.com/CarlosCosta07-s/Aceris/releases">Versões</a>
+  ·
+  <a href="https://github.com/CarlosCosta07-s/Aceris/issues">Ajuda e problemas</a>
+  ·
+  <a href="LICENSE">Licença</a>
+</p>
 
-> **Estado de desenvolvimento em 06/12/2026.** O homebrew Lua Player Plus Cookie Clicker (CIA NoCrypto, fornecido localmente pelo mantenedor) já passou da abertura, exibiu o menu nas duas telas e entrou em gameplay básico em ensaio headless reproduzível: oito toques produziram “8 COOKIES” no HUD. O ensaio de 1.000 quadros não representa velocidade em tempo real; medições anteriores ficaram em aproximadamente 3,5 quadros/s. Áudio audível, execução em Android físico e compatibilidade de jogos comerciais permanecem sem validação. O CIA não é incluído no repositório ou na CI.
+> **Estado atual:** Aceris ainda é um projeto experimental. Não há uma versão estável publicada, a compatibilidade com jogos comerciais não foi confirmada e o aplicativo Android ainda não passou por validação em aparelhos físicos.
 
-> **Validação de CI em 06/12/2026:** o workflow [47680117007](https://github.com/CarlosCosta07-s/Aceris/actions/runs/47680117007), no commit `37fda6dd919480e464f96b0b947fc2002669e5b4`, concluiu com sucesso em Linux, Windows e macOS: Rustfmt, build do workspace, testes completos, testes/lint do backend gráfico, testes de benchmark, Clippy, build Release do benchmark e perfilamento standalone. O perfilamento de despacho MMU traduzido foi executado no Ubuntu; o perfilamento de acessos esparsos à memória GPU passou nos três sistemas. O build Android ARM64 também passou. Workflows separados de diagnóstico de inicialização em emuladores Android API 30/34/36 ([47680117046](https://github.com/CarlosCosta07-s/Aceris/actions/runs/47680117046)) e geração do APK ARM64 ([47680116996](https://github.com/CarlosCosta07-s/Aceris/actions/runs/47680116996)) também concluíram com sucesso. Esses resultados não comprovam execução em aparelho físico, áudio funcional ou compatibilidade com jogos comerciais.
+## Sobre o Aceris
 
-O Aceris possui núcleo ARM11/Thumb, MMU/TLB, VFPv2, memória/cache esparsa, loaders CIA/NCSD/NCCH/3DSX, kernel/SVC/IPC parcial, serviços HLE, GPU PICA200 em evolução (incluindo a unidade procedural conectada ao TEV), DSP HLE e frontends nativos. O loader já integra stores de chaves fornecidas pelo usuário e SEEDDB no caminho normal de NCSD/CIA, mas nenhum jogo comercial criptografado foi validado. O homebrew Cookie Clicker já percorreu a cadeia guest → HID/GSP → PICA200 → LCD e demonstrou gameplay básico headless (oito toques produziram oito cookies), mas ainda está muito abaixo de tempo real; áudio audível e execução em Android físico não foram validados. Consulte o [roadmap](docs/ROADMAP.md), [arquitetura](docs/ARCHITECTURE.md), [frontends](docs/FRONTENDS.md), [pesquisa técnica](docs/INDEPENDENT_RESEARCH.md), [tabelas PICA200](docs/AZAHAR_PICA_REGISTER_COMPATIBILITY.md) e [benchmark](docs/PERFORMANCE_TESTING.md).
+Aceris é um emulador de Nintendo 3DS pensado para computadores e dispositivos Android. Seu objetivo é oferecer uma experiência simples de navegar, organizar e executar jogos, mantendo a característica das duas telas do console.
 
-O nome vem da **acerola**, a pequena fruta vermelha cheia de energia.
+A interface reúne biblioteca de jogos e homebrew, favoritos, títulos recentes e configurações em um só lugar. Durante a execução, as telas superior e inferior podem ser organizadas de diferentes maneiras para se adaptar à tela do dispositivo.
 
-## Princípios
+## Recursos disponíveis
 
-- **Desenvolvimento multilíngue.** A exigência de implementar 100% do produto em Rust foi revogada em 17/12/2026. Todo o código que já existe em Rust será preservado; não haverá reescrita geral por causa dessa decisão. Novos componentes podem ser desenvolvidos em outras linguagens.
-- **Linguagem adequada para cada subsistema.** Rust continua sendo uma opção e permanece no núcleo atual. C, C++, C#, Java, Kotlin e outras linguagens também podem ser escolhidas quando oferecerem vantagens concretas de desempenho, integração com a plataforma, bibliotecas, ferramentas ou manutenção.
-- **Integração explícita.** Componentes em linguagens diferentes devem se comunicar por contratos bem definidos, como APIs, FFI/ABI, JNI ou IPC, conforme a necessidade. Limites de memória, ownership, erros, threads e ciclo de vida precisam ser documentados e testados.
-- **PC e Android.** O projeto pode compartilhar o núcleo e as regras de emulação existentes, mas não precisa forçar a mesma linguagem nas camadas específicas de cada plataforma.
-- **Referências e licenças.** Código derivado do Azahar ou de qualquer outro projeto deve respeitar a licença do arquivo de origem, preservar os avisos obrigatórios e ter sua proveniência registrada em [docs/AZAHAR_PROVENANCE.md](docs/AZAHAR_PROVENANCE.md).
-- **Sem conteúdo protegido.** O projeto não inclui nem distribui jogos, firmware ou chaves. Você precisa usar arquivos obtidos legalmente dos seus próprios dispositivos.
-## Estrutura
+- **Biblioteca de jogos:** reúne títulos e aplicações homebrew encontrados nas pastas selecionadas.
+- **Organização pessoal:** páginas de Jogos, Homebrew, Favoritos e Recentes, com pesquisa, filtros por formato e opções de visualização em grade ou lista.
+- **Duas telas:** apresenta os LCDs superior e inferior e oferece seis layouts: lado a lado, vertical, tela superior ampliada, tela inferior ampliada e exibição de apenas uma das telas.
+- **Controles:** entrada por teclado e mouse no PC, suporte básico a gamepads e controles de toque no Android.
+- **Personalização:** ajustes de biblioteca, layout das telas, zona morta dos analógicos e controles virtuais no Android.
+- **Capturas de tela:** permite salvar uma imagem da composição atual das telas durante a partida.
 
-```
-aceris/
-├── crates/
-│   ├── aceris-common/    erros e utilitários compartilhados
-│   ├── aceris-core/      núcleo de emulação (CPU, memória, loader, sistema)
-│   ├── aceris-graphics/  apresentação host Vulkan/OpenGL via wgpu
-│   └── aceris-gl/        contexto EGL/OpenGL offscreen por carga dinâmica
-├── frontends/
-│   ├── desktop/          binário `aceris` com backends X11, Win32 e Cocoa
-│   └── android/          NativeActivity e biblioteca Rust nativa (cdylib)
-├── assets/icon/          ícone (SVG, PNGs, .ico)
-├── tools/                scripts de desenvolvimento
-└── docs/                 arquitetura, roadmap, pesquisa e benchmark
-```
+A disponibilidade de cada recurso pode variar conforme a plataforma e o título executado. Alguns recursos de entrada, apresentação e áudio ainda precisam de validação em hardware real.
 
-Mais detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-[docs/ROADMAP.md](docs/ROADMAP.md), [docs/INDEPENDENT_RESEARCH.md](docs/INDEPENDENT_RESEARCH.md),
-no [estudo de referências de desempenho](docs/PERFORMANCE_REFERENCE_STUDY.md),
-no guia de [personalização e frontends](docs/FRONTENDS.md), no guia de
-[capas personalizadas da biblioteca](docs/GAME_ARTWORK.md) e na documentação de
-[fontes e licenças](docs/FONTS.md).
+## Plataformas
 
-## Compilando
+| Plataforma | Situação |
+|---|---|
+| Windows | Frontend para PC disponível; validação com jogos e hardware variados ainda pendente. |
+| Linux | Frontend para PC disponível; validação com jogos e hardware variados ainda pendente. |
+| macOS | Frontend para PC disponível; validação com jogos e hardware variados ainda pendente. |
+| Android ARM64 | Existe compilação de teste; instalação, controles, áudio e desempenho ainda não foram confirmados em aparelho físico. |
 
-Requer o [Rust](https://rustup.rs) estável **1.87 ou mais recente**, conforme `rust-version` no workspace.
+## Compatibilidade
 
-```sh
-cargo build            # compila núcleo e frontend desktop
-cargo test --workspace # roda os testes
-cargo run -- --help    # executa o frontend desktop
-cargo run -- --selftest # roda o autoteste da CPU
-```
+O Aceris reconhece arquivos nos formatos `.3DS`, `.CCI`, `.CIA` e `.3DSX`, mas reconhecer um arquivo não significa que ele será executado corretamente.
 
-### Android
+O carregamento de cada formato depende das características e da proteção do conteúdo. Arquivos CIA podem ser iniciados diretamente quando atendem às condições suportadas pelo emulador; isso não significa instalação permanente, gerenciamento de atualizações ou suporte geral a jogos criptografados.
 
-```sh
-rustup target add aarch64-linux-android
-cargo install cargo-ndk
-cargo ndk -t arm64-v8a build -p aceris-android --release
-```
+Até o momento, não há compatibilidade confirmada com uma biblioteca de jogos comerciais. Um título homebrew demonstrou execução básica em um teste controlado, mas isso ainda não representa desempenho adequado para jogar normalmente.
 
-É necessário ter o Android NDK instalado (`ANDROID_NDK_HOME`). O projeto inclui NativeActivity em Rust, manifesto e lógica nativa. A CI compila ARM64 e já produz um APK de desenvolvimento; instalação, ciclo de vida, áudio, desempenho e gameplay ainda precisam ser validados em aparelho físico. Consulte [docs/ANDROID_BUILD.md](docs/ANDROID_BUILD.md) e [docs/ANDROID_DEVICE_TRIAL.md](docs/ANDROID_DEVICE_TRIAL.md).
+## Como obter o Aceris
 
-## Ícone
+Ainda não há pacote estável para download. Quando uma versão pública estiver pronta, ela será publicada na página de [Releases](https://github.com/CarlosCosta07-s/Aceris/releases).
 
-O ícone é um desenho original, gerado por uma ferramenta própria em Rust,
-[`tools/icongen`](tools/icongen), sem dependências externas. Uma única descrição
-vetorial produz o SVG, os PNGs, o `.ico` do Windows e os ícones adaptativos do Android:
+## Arquivos e responsabilidade do usuário
 
-```sh
-cargo run --release -p aceris-icongen
-```
-
-Paleta, regras de uso e pendências: [`docs/IDENTIDADE_VISUAL.md`](docs/IDENTIDADE_VISUAL.md).
-
+O Aceris não distribui jogos, firmware, chaves criptográficas ou outros arquivos protegidos do console. Utilize somente cópias e dados obtidos legalmente e que você tenha direito de usar. Arquivos pessoais de jogos e sistema não devem ser enviados para este repositório, para as issues ou para os releases.
 
 ## Licença
 
-O projeto passa a ser distribuído sob [GNU GPL-3.0-or-later](LICENSE), necessária para a integração de código derivado do Azahar. O aviso/licença MIT histórico está preservado em [LICENSE-MIT](LICENSE-MIT) para os componentes originalmente publicados sob MIT. Cada arquivo derivado mantém os avisos e a licença de sua origem; consulte o [registro de proveniência](docs/AZAHAR_PROVENANCE.md).
+O Aceris é distribuído sob a licença [GNU GPL-3.0-or-later](LICENSE). Alguns componentes preservam avisos e condições de licenças anteriores ou de suas dependências; consulte os arquivos de licença incluídos no repositório.
