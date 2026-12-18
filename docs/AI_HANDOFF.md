@@ -12,28 +12,38 @@ A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). O A
 
 As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
-## Estado atual — tradução PICA200 para WGSL (18/12/2026)
+## Estado atual — preparação do caminho PICA/WGSL para backend GPU (18/12/2026)
 
-O trabalho atual está na branch `main`. Commits desta etapa:
-- `61b2f1b`: LITP no lowering WGSL.
-- `9fa7b4b`: MOVA e endereçamento relativo por a0/a1.
-- `ab7340b`: CMP e flags comparativas.
-- `0669321` / `25f0a04`: IFU/IFC estruturados e aninhados.
-- `bbf0dc7`: cache compartilhada da fonte WGSL entre snapshots; `657a4a4`: teste da cache.
-- `c2c3a79` / `b0ce5be`: CALL/CALLC/CALLU por expansão estática e correção da emissão de blocos WGSL.
-- `2252256` / `29ee265`: chamadas aninhadas acíclicas limitadas à profundidade de quatro e regressão do limite de pilha.
-- `9c16cca`: remove metadado interno não utilizado da expansão estática; `a1d3b74`: adiciona regressão com quatro chamadas aninhadas e retorno de vários frames no mesmo PC.
+O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
+- `4f4c9ea`: substitui chamadas WGSL inválidas a `isNan` por classificação IEEE-754 via `bitcast<u32>`; corrige regressões para o limite do banco booleano e para o fluxo ainda não traduzido.
+- `d3e88fa`: aplica o alinhamento exigido pelo Rustfmt na regressão de salto.
+- `d618e6d`: adiciona captura esparsa de entradas de vertex shader para draws sem geometry shader e reutiliza essa captura no executor CPU.
+- `47440d9`: exporta a API de captura pelo módulo público `gpu`.
+- `ac78bfc`: adiciona regressões para deduplicação, topologia e rejeição explícita do protocolo de geometry shader.
 
-### Contrato e limites
+### Tradução PICA200 para WGSL
 
-- A API é `PicaVertexShaderProgram::to_wgsl()` / `to_wgsl_shared()`, implementada em `crates/aceris-core/src/gpu/shader_exec.rs`. O código WGSL é um helper `pica_vertex(inputs, constants)`, não um entry point de pipeline.
-- `PicaShaderConstants` contém 96 vetores float e a máscara de uniforms booleanos. O texto traduzido depende somente do código e dos operand descriptors; valores de runtime são recebidos no parâmetro `constants`.
-- O lowering cobre aritmética suportada, MOVA/a0/a1, CMP, IFU/IFC estruturados e aninhados e CALL/CALLC/CALLU quando a árvore de chamadas é acíclica e não excede quatro níveis. O corpo chamado é expandido no ponto da instrução, preservando os registradores e flags compartilhados.
-- Chamadas recursivas retornam `RecursiveCallUnsupported`; uma quinta entrada de chamada retorna `CallDepthExceeded`. Não remover esses guardas sem substituir a expansão estática por um modelo de PC/pilhas que preserve a semântica do interpretador.
-- JMPC/JMPU com destino estritamente à frente são traduzidos como blocos estruturados quando o alvo permanece dentro do mesmo intervalo. JMP para trás, para o próprio endereço, para o fim da região ou cruzando um limite de IF/sub-rotina retorna erro explícito e aguarda o dispatcher dinâmico por PC. LOOP, BREAK/BREAKC, EMIT/SETEMIT e o fluxo completo do GSH ainda não são traduzidos para WGSL. O interpretador CPU executa mais fluxo de controle do que o tradutor WGSL.
-- Os testes chamam Naga para parse/validation, mas a CI associada aos commits de 18/12 ainda precisa concluir. Não declarar os testes aprovados com base apenas na existência dos testes.
-- `aceris-graphics` ainda não consome o shader WGSL como pipeline PICA: não existe entry point `@vertex`, layout de entrada, mapeamento da saída PICA, bind groups, conversão de recursos nem submissão de draw GPU. A apresentação `wgpu` do LCD final permanece separada.
-- Próximo marco real: projetar um IR/dispatcher por PC ou outro modelo de controle que represente chamadas, desvios, laços e os limites das pilhas PICA antes de traduzir JMP/LOOP/BREAK. Em seguida, definir o ABI entre `aceris-core` e `aceris-graphics` sem adicionar dependência `wgpu` ao core.
+- A API `PicaVertexShaderProgram::to_wgsl()` / `to_wgsl_shared()` vive em `crates/aceris-core/src/gpu/shader_exec.rs`. O resultado é o helper `pica_vertex(inputs, constants)`, não um entry point `@vertex` ou `@compute`.
+- `PicaShaderConstants` contém 96 vetores float e a máscara de uniforms booleanos. A fonte é independente dos valores de runtime, que são recebidos pelo parâmetro `constants`.
+- O lowering cobre as operações aritméticas suportadas, MOVA/a0/a1, CMP, IFU/IFC estruturados, CALL/CALLC/CALLU acíclicos limitados a quatro níveis e JMPC/JMPU estritamente para frente dentro da região estruturada.
+- Chamadas recursivas, uma quinta entrada de CALL, saltos para trás/auto-alvo/fora da região, LOOP, BREAK/BREAKC, EMIT/SETEMIT e o fluxo de controle completo do GSH permanecem não suportados pelo lowering WGSL. O interpretador CPU tem cobertura mais ampla e continua sendo a referência.
+- A classificação de NaN do helper é feita por bits IEEE-754; não usar identificadores WGSL inexistentes como `isNan`.
+
+### Contrato de entrada para o futuro backend
+
+- `Pica200::fetch_draw_vertex_shader_inputs(request, memory, resolved_physical_byte_base)` retorna um `PicaDrawVertexInputBatch` backend-neutral para triangle list/strip/fan sem GSH.
+- O lote deduplica índices de vértices, preserva a lista de triângulos e armazena somente os registradores de entrada realmente preenchidos, ordenados por número de registrador. Cada vértice expõe seu `source_index`; `input_registers(index)` recupera seus pares registrador/vec4.
+- Registradores ausentes devem ser reconstruídos como zero. Lanes ausentes dentro de um atributo continuam usando o default PICA `(0, 0, 0, 1)`. Conversões numéricas e fixed attributes são resolvidos antes da captura.
+- A captura genérica retorna `GeometryShaderInputBatchUnsupported` para GeometryPrimitive. O protocolo VSH→GSH — point/fixed/variable primitive, buffers e GSH constants — exige um lote separado; não achatar isso como um draw triangular comum.
+- `shade_draw` usa a mesma captura e executa o shader na CPU, preservando o caminho de referência. O lote não é retido no `PicaRenderDrawPacket`: frontends/backends que precisem dos inputs GPU devem solicitá-lo no momento correto, antes que comandos posteriores alterem os registradores vivos. O endereço físico passado à API já precisa estar resolvido pelo contrato de memória GPU.
+- O contrato detalhado e os critérios de aceitação estão em [PICA_GPU_BACKEND_CONTRACT.md](PICA_GPU_BACKEND_CONTRACT.md).
+
+### Limites de integração e validação
+
+- `aceris-graphics` ainda apresenta o LCD final via wgpu; não consome o shader PICA como pipeline, não faz upload dos registros de entrada PICA para um draw GPU e não submete draws PICA acelerados.
+- Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
+- A execução de CI dos commits de captura de inputs precisa concluir antes de marcar Rustfmt, Clippy, testes, desktop ou Android como aprovados. Builds anteriores de APK e diagnósticos Android não validam automaticamente os novos commits; também não substituem teste em aparelho físico.
+- Próximo marco: criar um wrapper WGSL com ABI de entradas/constantes e saída PICA, validar e compilar um pipeline wgpu headless, executar batches de vértices e comparar todos os registradores de saída com `shade_draw`. Só depois integrar output map, transformações, clipping, rasterização e recursos, mantendo fallback de software.
 
 ---
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)

@@ -1,0 +1,80 @@
+# Contrato para integração do vertex shader PICA200 ao backend GPU
+
+**Estado em 18/12/2026:** contrato de preparação de entradas implementado no core. Pipeline PICA executado em GPU ainda não implementado.
+
+## Objetivo e separação de responsabilidades
+
+O núcleo deve continuar descrevendo hardware convidado e snapshots independentes da API gráfica. O crate `aceris-graphics` é responsável por selecionar dispositivo, criar buffers/pipelines wgpu, submeter trabalho e compor o LCD. Não adicionar dependência `wgpu` a `aceris-core`.
+
+A apresentação atual do frame final pelo wgpu não equivale a rasterização PICA acelerada. O executor CPU continua sendo a referência de compatibilidade e fallback.
+
+## Preparação dos inputs no core
+
+A API atual é:
+
+```rust
+Pica200::fetch_draw_vertex_shader_inputs(
+    request,
+    memory,
+    resolved_physical_byte_base,
+) -> Result<PicaDrawVertexInputBatch, PicaDrawExecError>
+```
+
+O endereço recebido é um endereço físico já resolvido pelo caminho de memória GPU do Aceris. Não é ponteiro host nem deve ser usado diretamente para mapear memória da GPU sem uma cópia/upload controlado.
+
+O lote contém:
+
+- `vertices()`: vértices fonte distintos, com `source_index()` e a faixa interna de registros preenchidos.
+- `input_registers(vertex_index)`: pares `shader_register` + `[f32; 4]` para os registradores efetivamente preenchidos naquele vértice.
+- `triangles()`: índices para a lista deduplicada de vértices; a ordem e a orientação montadas pelo modo PICA são preservadas.
+
+Os registros são apresentados em ordem crescente de número de shader register. Um consumidor reconstrói o vetor de 16 entradas zerando o array primeiro e copiando cada par para seu slot. Não inventar valores para registradores sem binding.
+
+### Regras de conversão
+
+O lote é capturado depois de:
+
+1. buscar índices (quando o draw é indexado) e aplicar o offset de vértice assinado;
+2. buscar e converter os atributos de vertex conforme os formatos PICA;
+3. resolver fixed attributes;
+4. aplicar a permutação de atributos para v0-v15;
+5. expandir componentes não fornecidos pelo formato para `(0, 0, 0, 1)`.
+
+A conversão numérica atual não aplica normalização automática a inteiros. O backend deve consumir os vec4 já resolvidos; não pode reinterpretar os valores como bytes ou repetir a conversão.
+
+Índices repetidos são deduplicados e triângulos apontam para a mesma entrada do lote. Isso é necessário para preservar a semântica do vertex cache modelado pelo executor CPU.
+
+## Escopo atual e exclusões
+
+A captura genérica atende triangle list, triangle strip e triangle fan sem geometry shader. Ela retorna `GeometryShaderInputBatchUnsupported` para GeometryPrimitive.
+
+GeometryPrimitive não pode ser tratado como triângulo comum. Os modos point/fixed/variable do GSH têm regras diferentes para agrupamento de saídas VSH, buffers, marcadores de primitivas e constantes de entrada. Um futuro `PicaGeometryInputBatch` precisa representar essas regras separadamente e conservar a ordem guest.
+
+A chamada lê o layout/permutação de entrada dos registradores vivos no momento da captura. Portanto, o frontend deve capturar antes que a execução de comandos seguintes sobrescreva esses registradores. O request de draw captura apenas os campos de trigger/índice/contagem/offset documentados no próprio tipo.
+
+## Integração WGSL/wgpu ainda pendente
+
+O método `PicaVertexShaderProgram::to_wgsl_shared()` fornece atualmente um helper `pica_vertex(inputs, constants)`, não um entry point de pipeline. A estrutura `PicaShaderConstants` contém a bank de 96 vec4 float e a máscara de uniforms booleanos.
+
+O lowering conhecido suporta operações aritméticas implementadas, MOVA/a0/a1, CMP, IFU/IFC estruturados, CALL/CALLC/CALLU acíclicos até quatro níveis e JMPC/JMPU para frente dentro da região estruturada. Não traduz ainda LOOP, BREAK/BREAKC, saltos para trás, fluxo GSH, EMIT/SETEMIT ou chamadas recursivas. Esses casos devem continuar no caminho CPU; não aceitar silenciosamente um shader parcialmente traduzido.
+
+O próximo wrapper precisa definir e testar:
+
+- layout de entrada para o lote esparso e reconstrução dos 16 registradores;
+- upload de `PicaShaderConstants`, incluindo atualizações de runtime sem recompilar fonte;
+- entry point `@vertex` ou caminho compute explicitamente escolhido e justificado;
+- mapeamento de saída PICA o0-o15, incluindo output mask e semânticas do output map;
+- índices/topologia, viewport, depth, clip, recursos e sincronização;
+- limites de buffers, índices e dispatch para draws grandes.
+
+Não mover objetos wgpu para o core. O backend deve receber snapshots e buffers portáveis; ownership, alinhamento, ciclo de vida e sincronização das alocações GPU ficam no lado gráfico.
+
+## Critérios de aceitação
+
+1. Naga faz parse e valida o WGSL completo gerado, incluindo o wrapper e o layout de recursos.
+2. Uma execução headless do pipeline funciona em um backend de CI sem GPU física.
+3. Para shaders no subconjunto traduzido, os 16 outputs por vértice são comparados contra `Pica200::shade_draw`; diferenças têm testes por opcode, constantes, fluxo e casos de borda.
+4. Output map, transformações e rasterização são integrados em etapas separadas, com imagens de referência produzidas pelo renderer CPU.
+5. O mesmo conjunto de testes de fronteira passa em desktop e Android ARM64; validação em aparelho físico e jogos comerciais deve ser registrada separadamente.
+
+Até que esses critérios sejam cumpridos, a feature deve ser descrita como preparação de dados/experimento WGSL, não como renderização PICA acelerada.
