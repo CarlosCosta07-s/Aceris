@@ -37,7 +37,17 @@ Frontend
 | `aceris-android` | Biblioteca nativa Rust `cdylib` para Android; ainda não constitui um aplicativo Android completo. |
 | `aceris-icongen` | Ferramenta Rust interna para gerar os ícones originais do projeto. |
 
-O produto permanece implementado em Rust e usa somente crates internos do workspace, conforme as regras do repositório.
+O código atual do núcleo e dos frontends é majoritariamente Rust, conforme a implementação existente. A partir de 17/12/2026, a arquitetura deixa de exigir uma única linguagem: novos módulos podem usar a tecnologia mais adequada, sem reescrever o código Rust já existente.
+
+## Política de linguagens e fronteiras
+
+A escolha da linguagem é feita por subsistema. Rust continua mantido nos módulos atuais; C/C++, C#, Java, Kotlin ou outras linguagens podem ser usadas em novos componentes quando trouxerem uma vantagem técnica concreta, por exemplo em renderização, áudio, integração com APIs do sistema operacional, interface ou ferramentas.
+
+As fronteiras entre módulos devem ser explícitas. Conforme o caso, usar FFI/ABI, JNI, bindings ou IPC, com contratos documentados para estruturas compartilhadas, ownership, alocação e liberação de memória, erros, concorrência e ciclo de vida. Não expor internals instáveis de uma linguagem como contrato permanente.
+
+O PC e o Android podem ter implementações de host específicas e escritas em linguagens diferentes, desde que preservem os contratos de emulação e os resultados observáveis esperados. Testes de fronteira e de integração devem acompanhar cada novo componente multilíngue.
+
+A regra detalhada de escolha, integração e proveniência está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md).
 
 O primeiro caminho de execução de homebrew agora passa pelo mesmo contrato do núcleo nos dois frontends: `System::load_executable_file` prepara executáveis 3DSX padrão e NCSD sem criptografia em uma sessão ARM11 compartilhada. O desktop usa esse contrato diretamente; o ABI Android o expõe por `aceris_system_load_executable_file`. A execução 3DSX já tem testes de integração sintéticos; ainda não há comprovação com um homebrew externo real. O desktop registra PC, CPSR e o motivo de parada do primeiro quadro; o ABI Android expõe PC/CPSR e permite recuperar a mensagem original de falhas de carregamento ou execução. Imagens NCSD criptografadas continuam exigindo chaves fornecidas explicitamente pelo host; o Aceris não as procura nem as armazena.
 
