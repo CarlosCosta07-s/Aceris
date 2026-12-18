@@ -3614,8 +3614,9 @@ mod tests {
             })
         );
 
+        // aL is only valid when LOOP state has been lowered.
         let relative_constant =
-            (0x00 << 26) | (O0 << 21) | (3 << 19) | (0x20 << 12) | (V1 << 7); // aL requires LOOP.
+            (0x00 << 26) | (O0 << 21) | (3 << 19) | (0x20 << 12) | (V1 << 7);
         let relative = PicaVertexShaderProgram::from_words(
             &[relative_constant, END],
             &[plain_descriptor(0b1111)],
