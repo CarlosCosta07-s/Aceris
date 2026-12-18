@@ -525,6 +525,10 @@ impl PicaVertexShaderProgram {
     /// registers. Flow control, CMP/MOVA, geometry emission and relative
     /// constant addressing are rejected rather than approximated.
     ///
+    /// MOVA and its a0/a1 relative constant addressing are supported. Flow
+    /// control, CMP, geometry emission and aL-based addressing (which depends
+    /// on LOOP state) are rejected rather than approximated.
+    ///
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
     pub fn to_wgsl(&self) -> Result<String, PicaShaderTranslationError> {
@@ -1030,7 +1034,8 @@ fn pica_to_i32(value: f32) -> i32 {{
     if (isNan(value)) {{
         return 0;
     }}
-    return i32(clamp(trunc(value), -2147483648.0, 2147483520.0));
+    let truncated = clamp(trunc(value), -2147483648.0, 2147483520.0);
+    return i32(truncated);
 }}
 
 fn pica_read_constant(
@@ -3596,7 +3601,9 @@ mod tests {
         assert!(wgsl.contains(
             "pica_read_constant(constants, 0, address_registers[0])"
         ));
-        assert!(wgsl.contains("let bounded_offset = select(0, offset, offset >= -128 && offset <= 127);"));
+        assert!(wgsl.contains(
+            "let bounded_offset = select(0, offset, offset >= -128 && offset <= 127);"
+        ));
     }
 
     #[test]
