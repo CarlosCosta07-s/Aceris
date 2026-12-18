@@ -866,6 +866,8 @@ pub struct Pica200 {
     vertex_shader_program_ready: bool,
     /// Cached decoded instruction stream; runtime constants are refreshed per draw.
     pub(super) vertex_shader_program_cache: std::cell::RefCell<Option<PicaVertexShaderProgram>>,
+    /// Cached decoded geometry-shader instructions; constants are refreshed per draw.
+    pub(super) geometry_shader_program_cache: std::cell::RefCell<Option<PicaVertexShaderProgram>>,
     geometry_shader_code: [u32; GSH_CODE_TRANSFER_WORDS],
     geometry_shader_code_uploaded: [bool; GSH_CODE_TRANSFER_WORDS],
     geometry_shader_operand_descriptors: [u32; GSH_OPDESC_TRANSFER_WORDS],
@@ -922,6 +924,7 @@ impl Default for Pica200 {
             pending_uniform_words: Vec::with_capacity(4),
             vertex_shader_program_ready: false,
             vertex_shader_program_cache: std::cell::RefCell::new(None),
+            geometry_shader_program_cache: std::cell::RefCell::new(None),
             geometry_shader_code: [0; GSH_CODE_TRANSFER_WORDS],
             geometry_shader_code_uploaded: [false; GSH_CODE_TRANSFER_WORDS],
             geometry_shader_operand_descriptors: [0; GSH_OPDESC_TRANSFER_WORDS],
@@ -1918,6 +1921,7 @@ impl Pica200 {
             return;
         }
 
+        self.geometry_shader_program_cache.get_mut().take();
         if is_shared {
             self.mirror_vertex_shader_uploads_to_geometry_shader();
         } else {
@@ -1941,6 +1945,7 @@ impl Pica200 {
             self.vertex_shader_code_uploaded[index] = true;
             self.vertex_shader_program_cache.get_mut().take();
             if self.geometry_shader_uses_shared_configuration() {
+                self.geometry_shader_program_cache.get_mut().take();
                 self.geometry_shader_code[index] = self.vertex_shader_code[index];
                 self.geometry_shader_code_uploaded[index] = true;
                 self.geometry_shader_program_ready = false;
@@ -1971,6 +1976,7 @@ impl Pica200 {
             self.vertex_shader_operand_descriptors_uploaded[index] = true;
             self.vertex_shader_program_cache.get_mut().take();
             if self.geometry_shader_uses_shared_configuration() {
+                self.geometry_shader_program_cache.get_mut().take();
                 self.geometry_shader_operand_descriptors[index] =
                     self.vertex_shader_operand_descriptors[index];
                 self.geometry_shader_operand_descriptors_uploaded[index] = true;
@@ -2046,6 +2052,7 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.geometry_shader_code[index] = self.registers[usize::from(id)];
             self.geometry_shader_code_uploaded[index] = true;
+            self.geometry_shader_program_cache.get_mut().take();
             self.registers[index_register] = ((index + 1) % GSH_CODE_TRANSFER_WORDS) as u32;
             self.geometry_shader_program_ready = false;
             return;
@@ -2067,6 +2074,7 @@ impl Pica200 {
             let index = (self.registers[index_register] & 0x0FFF) as usize;
             self.geometry_shader_operand_descriptors[index] = self.registers[usize::from(id)];
             self.geometry_shader_operand_descriptors_uploaded[index] = true;
+            self.geometry_shader_program_cache.get_mut().take();
             self.registers[index_register] = ((index + 1) % GSH_OPDESC_TRANSFER_WORDS) as u32;
             return;
         }
@@ -2378,6 +2386,7 @@ impl Pica200 {
         self.pending_uniform_words.clear();
         self.vertex_shader_program_ready = false;
         self.vertex_shader_program_cache.get_mut().take();
+        self.geometry_shader_program_cache.get_mut().take();
         self.geometry_shader_code.fill(0);
         self.geometry_shader_code_uploaded.fill(false);
         self.geometry_shader_operand_descriptors.fill(0);
