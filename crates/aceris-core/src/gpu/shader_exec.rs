@@ -1029,7 +1029,7 @@ fn lower_shader_instruction(
                 (
                     usize::from(flow.destination_offset),
                     usize::from(flow.instruction_count),
-                    format!("((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"),
+                    format!("(constants.boolean_uniforms & (1u << {constant}u)) != 0u"),
                 )
             }
             (PicaShaderOpcode::IfC, PicaVertexShaderInstruction::Format2Flow(flow)) => (
@@ -1084,7 +1084,7 @@ fn lower_shader_instruction(
                         constant,
                     });
                 }
-                let base = format!("((constants.boolean_uniforms & (1u << {constant}u)) != 0u)");
+                let base = format!("(constants.boolean_uniforms & (1u << {constant}u)) != 0u");
                 let condition = if flow.instruction_count & 1 != 0 {
                     format!("!({base})")
                 } else {
@@ -4284,6 +4284,7 @@ mod tests {
             NOP,
             format1_unary(0x13, O0, V0),
             NOP,
+            END,
         ];
         let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
