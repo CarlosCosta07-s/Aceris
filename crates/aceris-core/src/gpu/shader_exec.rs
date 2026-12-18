@@ -372,6 +372,7 @@ pub enum PicaShaderTranslationError {
     },
     InvalidBooleanUniform { index: usize, constant: usize },
     InvalidFlowTarget { index: usize, target: usize },
+    NestedCallUnsupported { index: usize },
     MissingEndInstruction,
 }
 
@@ -407,7 +408,11 @@ impl std::fmt::Display for PicaShaderTranslationError {
             ),
             Self::InvalidFlowTarget { index, target } => write!(
                 formatter,
-                "PICA shader IF at instruction {index} has invalid else/resume target {target}"
+                "PICA shader flow instruction at index {index} has invalid target {target}"
+            ),
+            Self::NestedCallUnsupported { index } => write!(
+                formatter,
+                "PICA shader CALL at instruction {index} is nested inside a called subroutine, which this WGSL lowering does not support yet"
             ),
             Self::MissingEndInstruction => {
                 formatter.write_str("PICA shader has no END instruction or implicit final END slot")
@@ -852,6 +857,9 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::Mov
             | PicaShaderOpcode::Mova
             | PicaShaderOpcode::Cmp
+            | PicaShaderOpcode::Call
+            | PicaShaderOpcode::CallC
+            | PicaShaderOpcode::CallU
             | PicaShaderOpcode::IfC
             | PicaShaderOpcode::IfU
             | PicaShaderOpcode::Dphi
@@ -913,10 +921,20 @@ fn lower_shader_range(
     start: usize,
     end: usize,
 ) -> Result<String, PicaShaderTranslationError> {
+    lower_shader_range_with_context(program, start, end, false)
+}
+
+fn lower_shader_range_with_context(
+    program: &PicaVertexShaderProgram,
+    start: usize,
+    end: usize,
+    inside_call: bool,
+) -> Result<String, PicaShaderTranslationError> {
     let mut body = String::new();
     let mut index = start;
     while index < end {
-        let (statement, next_index) = lower_shader_instruction(program, index, end)?;
+        let (statement, next_index) =
+            lower_shader_instruction(program, index, end, inside_call)?;
         if next_index <= index || next_index > end {
             return Err(PicaShaderTranslationError::InvalidFlowTarget {
                 index,
@@ -933,6 +951,7 @@ fn lower_shader_instruction(
     program: &PicaVertexShaderProgram,
     index: usize,
     enclosing_end: usize,
+    inside_call: bool,
 ) -> Result<(String, usize), PicaShaderTranslationError> {
     let Some(word) = program.code.get(index).copied().flatten() else {
         return Err(PicaShaderTranslationError::InstructionNotUploaded { index });
@@ -1006,12 +1025,90 @@ fn lower_shader_instruction(
             });
         }
 
-        let true_body = lower_shader_range(program, index + 1, else_target)?;
-        let false_body = lower_shader_range(program, else_target, resume_target)?;
+        let true_body =
+            lower_shader_range_with_context(program, index + 1, else_target, inside_call)?;
+        let false_body =
+            lower_shader_range_with_context(program, else_target, resume_target, inside_call)?;
         let statement = format!(
             "    if ({condition}) {{\n{true_body}    }} else {{\n{false_body}    }}\n"
         );
         return Ok((statement, resume_target));
+    }
+
+
+    if matches!(
+        opcode,
+        PicaShaderOpcode::Call | PicaShaderOpcode::CallC | PicaShaderOpcode::CallU
+    ) {
+        if inside_call {
+            return Err(PicaShaderTranslationError::NestedCallUnsupported { index });
+        }
+
+        let (target, instruction_count, condition) = match (opcode, instruction) {
+            (PicaShaderOpcode::Call, PicaVertexShaderInstruction::Format2Flow(flow)) => (
+                usize::from(flow.destination_offset),
+                usize::from(flow.instruction_count),
+                None,
+            ),
+            (PicaShaderOpcode::CallC, PicaVertexShaderInstruction::Format2Flow(flow)) => (
+                usize::from(flow.destination_offset),
+                usize::from(flow.instruction_count),
+                Some(format!(
+                    "pica_flow_condition(comparison_flags[0], comparison_flags[1], {}u, {}, {})",
+                    flow.condition_operator,
+                    flow.reference_x,
+                    flow.reference_y
+                )),
+            ),
+            (
+                PicaShaderOpcode::CallU,
+                PicaVertexShaderInstruction::Format3BooleanFlow(flow),
+            ) => {
+                let constant = usize::from(flow.constant_id);
+                if constant >= 16 {
+                    return Err(PicaShaderTranslationError::InvalidBooleanUniform {
+                        index,
+                        constant,
+                    });
+                }
+                (
+                    usize::from(flow.destination_offset),
+                    usize::from(flow.instruction_count),
+                    Some(format!(
+                        "((constants.boolean_uniforms & (1u << {constant}u)) != 0u)"
+                    )),
+                )
+            }
+            _ => {
+                return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+            }
+        };
+
+        let end_target = target.checked_add(instruction_count).ok_or(
+            PicaShaderTranslationError::InvalidFlowTarget {
+                index,
+                target: usize::MAX,
+            },
+        )?;
+        if instruction_count == 0 || target >= program.code.len() || end_target > program.code.len()
+        {
+            return Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index,
+                target: end_target,
+            });
+        }
+
+        // Calls are expanded only for leaf subroutines. The called range still
+        // supports arithmetic, CMP, MOVA and structured IF blocks; another
+        // CALL is rejected instead of silently changing the hardware call stack.
+        let call_body =
+            lower_shader_range_with_context(program, target, end_target, true)?;
+        let statement = if let Some(condition) = condition {
+            format!("    if ({condition}) {{\\n{call_body}    }}\\n")
+        } else {
+            call_body
+        };
+        return Ok((statement, index + 1));
     }
 
     if opcode == PicaShaderOpcode::Cmp {
@@ -1142,7 +1239,7 @@ fn lower_vertex_shader_to_wgsl(
             break;
         }
         let (statement, next_index) =
-            lower_shader_instruction(program, index, program.code.len())?;
+            lower_shader_instruction(program, index, program.code.len(), false)?;
         body.push_str(&statement);
         index = next_index;
     }
@@ -3828,6 +3925,119 @@ mod tests {
         assert!(wgsl.contains("comparison_flags[0] = pica_compare"));
         assert!(wgsl.contains("outputs[0].x = pica_2_result.x;"));
         assert!(wgsl.contains("outputs[1].x = pica_4_result.x;"));
+    }
+
+
+    #[test]
+    fn call_expands_a_leaf_subroutine_and_preserves_return_order() {
+        let code = [
+            format2(0x24, 1, 4, 0, false, false), // CALL pc 4..5
+            format1_unary(0x13, O1, V1),
+            END,
+            NOP,
+            format1_unary(0x13, O0, V0),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains("outputs[0].x = pica_4_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_1_result.x;"));
+
+        let result = program
+            .run(0, &inputs([7.0; 4], [9.0; 4]))
+            .unwrap();
+        assert_eq!(result.outputs[0], [7.0; 4]);
+        assert_eq!(result.outputs[1], [9.0; 4]);
+    }
+
+    #[test]
+    fn callc_uses_comparison_flags_and_lowers_the_subroutine_conditionally() {
+        let code = [
+            format1_compare(V0, V1, 2, 2),
+            format2(0x25, 1, 5, 1, true, true), // CALLC if both flags match true
+            format1_unary(0x13, O1, V1),
+            END,
+            NOP,
+            format1_unary(0x13, O0, V0),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains(
+            "if (pica_flow_condition(comparison_flags[0], comparison_flags[1], 1u, true, true))"
+        ));
+        assert!(wgsl.contains("outputs[0].x = pica_5_result.x;"));
+    }
+
+    #[test]
+    fn callu_uses_the_boolean_uniform_bank() {
+        let code = [
+            format3(0x26, 1, 4, 3), // CALLU b3 -> pc 4..5
+            format1_unary(0x13, O1, V1),
+            END,
+            NOP,
+            format1_unary(0x13, O0, V0),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains(
+            "if (((constants.boolean_uniforms & (1u << 3u)) != 0u))"
+        ));
+        assert!(wgsl.contains("outputs[0].x = pica_4_result.x;"));
+    }
+
+    #[test]
+    fn nested_calls_are_rejected_instead_of_flattening_the_call_stack() {
+        let code = [
+            format2(0x24, 2, 4, 0, false, false), // outer CALL pc 4..6
+            END,
+            NOP,
+            NOP,
+            format2(0x24, 1, 6, 0, false, false), // nested CALL
+            format1_unary(0x13, O0, V0),
+            NOP,
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(&code, &[], &[]);
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::NestedCallUnsupported { index: 4 })
+        );
+    }
+
+    #[test]
+    fn calls_reject_subroutine_ranges_outside_uploaded_program_memory() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[format2(0x24, 2, 2, 0, false, false), END],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index: 0,
+                target: 4,
+            })
+        );
     }
 
     #[test]
