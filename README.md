@@ -5,7 +5,7 @@
 <h1 align="center">Aceris</h1>
 
 <p align="center">
-  Um emulador de um certo console de 2 telas, escrito em Rust, para PC e Android.
+  Um emulador de um certo console de 2 telas para PC e Android, com núcleo atual em Rust e arquitetura multilíngue.
 </p>
 
 > **Teste imediato:** o roteiro do APK Android atual e as próximas transposições priorizadas do Azahar estão em [docs/TESTAR_AGORA.md](docs/TESTAR_AGORA.md).
@@ -20,13 +20,12 @@ O nome vem da **acerola**, a pequena fruta vermelha cheia de energia.
 
 ## Princípios
 
-- **Rust de ponta a ponta.** O mantenedor autorizou transcrever e adaptar código do Azahar para Rust. Todo trecho derivado será identificado no próprio arquivo e registrado em [docs/AZAHAR_PROVENANCE.md](docs/AZAHAR_PROVENANCE.md), com caminho e commit de origem, licença e testes. Consulte as [regras vigentes](docs/REGRAS_PARA_IA.md) e a [política de contribuição](CONTRIBUTING.md).
-- **Rust de ponta a ponta**, com um núcleo independente de plataforma.
-- **Núcleo independente:** `aceris-core` usa Rust e crates internos. A apresentação host em `aceris-graphics` utiliza `wgpu`, `pollster` e `raw-window-handle`; essas dependências não fornecem a lógica de emulação PICA200.
-- **PC e Android** compartilhando o mesmo núcleo.
-- **Sem conteúdo protegido.** O projeto não inclui nem distribui jogos, firmware ou
-  chaves. Você precisa usar arquivos obtidos legalmente dos seus próprios dispositivos.
-
+- **Desenvolvimento multilíngue.** A exigência de implementar 100% do produto em Rust foi revogada em 17/12/2026. Todo o código que já existe em Rust será preservado; não haverá reescrita geral por causa dessa decisão. Novos componentes podem ser desenvolvidos em outras linguagens.
+- **Linguagem adequada para cada subsistema.** Rust continua sendo uma opção e permanece no núcleo atual. C, C++, C#, Java, Kotlin e outras linguagens também podem ser escolhidas quando oferecerem vantagens concretas de desempenho, integração com a plataforma, bibliotecas, ferramentas ou manutenção.
+- **Integração explícita.** Componentes em linguagens diferentes devem se comunicar por contratos bem definidos, como APIs, FFI/ABI, JNI ou IPC, conforme a necessidade. Limites de memória, ownership, erros, threads e ciclo de vida precisam ser documentados e testados.
+- **PC e Android.** O projeto pode compartilhar o núcleo e as regras de emulação existentes, mas não precisa forçar a mesma linguagem nas camadas específicas de cada plataforma.
+- **Referências e licenças.** Código derivado do Azahar ou de qualquer outro projeto deve respeitar a licença do arquivo de origem, preservar os avisos obrigatórios e ter sua proveniência registrada em [docs/AZAHAR_PROVENANCE.md](docs/AZAHAR_PROVENANCE.md).
+- **Sem conteúdo protegido.** O projeto não inclui nem distribui jogos, firmware ou chaves. Você precisa usar arquivos obtidos legalmente dos seus próprios dispositivos.
 ## Estrutura
 
 ```
