@@ -1371,6 +1371,43 @@ mod tests {
     }
 
     #[test]
+    fn indexed_vertex_input_batch_is_sparse_deduplicated_and_topology_preserving() {
+        let mut gpu = gpu_with_byte_vertices();
+        let indices = [0u8, 0, 1, 0, 2, 0, 2, 0, 1, 0, 0, 0];
+        let request = draw_elements(&mut gpu, 6, 0x8000_0010);
+        let memory = memory_with(&[10, 20, 30], Some((0x10, &indices)));
+
+        let batch = gpu
+            .fetch_draw_vertex_shader_inputs(&request, &memory, BASE)
+            .unwrap();
+
+        assert_eq!(batch.vertices().len(), 3);
+        assert_eq!(batch.triangles(), &[[0, 1, 2], [2, 1, 0]]);
+        assert_eq!(batch.vertices()[1].source_index(), 1);
+        assert_eq!(
+            batch.input_registers(1).unwrap(),
+            &[PicaDrawVertexInputRegister {
+                shader_register: 0,
+                value: [20.0, 0.0, 0.0, 1.0],
+            }]
+        );
+        assert!(batch.input_registers(3).is_none());
+    }
+
+    #[test]
+    fn generic_vertex_input_batch_rejects_geometry_protocols_explicitly() {
+        let mut gpu = gpu_with_byte_vertices();
+        gpu.write_register(REG_PRIMITIVE_CONFIG, 3 << 8).unwrap();
+        let request = draw_arrays(&mut gpu, 3);
+        let memory = memory_with(&[10, 20, 30], None);
+
+        assert_eq!(
+            gpu.fetch_draw_vertex_shader_inputs(&request, &memory, BASE),
+            Err(PicaDrawExecError::GeometryShaderInputBatchUnsupported)
+        );
+    }
+
+    #[test]
     fn vertex_offset_shifts_array_draws() {
         let mut gpu = gpu_with_byte_vertices();
         gpu.write_register(REG_VERTEX_OFFSET, 1).unwrap();
