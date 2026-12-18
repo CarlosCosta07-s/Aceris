@@ -841,6 +841,7 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::Rsq
             | PicaShaderOpcode::Mov
             | PicaShaderOpcode::Mova
+            | PicaShaderOpcode::Cmp
             | PicaShaderOpcode::Dphi
             | PicaShaderOpcode::Dsti
             | PicaShaderOpcode::Sgei
@@ -935,6 +936,47 @@ fn lower_vertex_shader_to_wgsl(
         let instruction = decoded
             .instruction
             .ok_or(PicaShaderTranslationError::UnsupportedOpcode { index, opcode })?;
+
+        if opcode == PicaShaderOpcode::Cmp {
+            let PicaVertexShaderInstruction::Format1Compare(compare) = instruction else {
+                return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
+            };
+            let descriptor = decoded
+                .descriptor
+                .ok_or(PicaShaderTranslationError::DescriptorNotUploaded {
+                    index,
+                    descriptor: decoded
+                        .descriptor_index
+                        .unwrap_or(usize::from(compare.descriptor)),
+                })?;
+            let source_a = wgsl_shader_source(
+                Source {
+                    register: compare.source1,
+                    address_index: compare.source1_address_index,
+                },
+                descriptor.source1_selector,
+                descriptor.source1_negate,
+                index,
+            )?;
+            let source_b = wgsl_shader_source(
+                Source {
+                    register: compare.source2,
+                    address_index: 0,
+                },
+                descriptor.source2_selector,
+                descriptor.source2_negate,
+                index,
+            )?;
+            body.push_str(&format!(
+                "    let pica_{index}_cmp_a = {source_a};\\n    let pica_{index}_cmp_b = {source_b};\\n"
+            ));
+            body.push_str(&format!(
+                "    comparison_flags[0] = pica_compare(pica_{index}_cmp_a.x, pica_{index}_cmp_b.x, {}u);\\n    comparison_flags[1] = pica_compare(pica_{index}_cmp_a.y, pica_{index}_cmp_b.y, {}u);\\n",
+                compare.compare_x, compare.compare_y
+            ));
+            continue;
+        }
+
         let (destination, descriptor_index, sources) = operands(instruction);
         let descriptor = decoded
             .descriptor
@@ -1061,6 +1103,28 @@ fn pica_read_constant(
     return constants.values[index];
 }}
 
+fn pica_compare(a: f32, b: f32, operation: u32) -> bool {{
+    if (operation == 0u) {{
+        return a == b;
+    }}
+    if (operation == 1u) {{
+        return a != b;
+    }}
+    if (operation == 2u) {{
+        return a < b;
+    }}
+    if (operation == 3u) {{
+        return a <= b;
+    }}
+    if (operation == 4u) {{
+        return a > b;
+    }}
+    if (operation == 5u) {{
+        return a >= b;
+    }}
+    return operation == 6u || operation == 7u;
+}}
+
 fn pica_dot3(a: vec4<f32>, b: vec4<f32>) -> f32 {{
     return pica_mul(a.x, b.x) + pica_mul(a.y, b.y) + pica_mul(a.z, b.z);
 }}
@@ -1078,6 +1142,7 @@ fn pica_vertex(
 ) -> array<vec4<f32>, 16> {{
     var temporaries: array<vec4<f32>, 16>;
     var address_registers: array<i32, 2> = array<i32, 2>(0, 0);
+    var comparison_flags: array<bool, 2> = array<bool, 2>(false, false);
     var outputs: array<vec4<f32>, 16>;
 {body}    return outputs;
 }}
@@ -3571,6 +3636,27 @@ mod tests {
         assert!(wgsl.contains("constants.values[0]"));
         assert!(wgsl.contains("outputs[0].x = pica_0_result.x;"));
         assert!(wgsl.contains("temporaries"));
+    }
+
+    #[test]
+    fn cmp_lowers_both_comparison_flags_to_valid_wgsl() {
+        let code = [format1_compare(V0, V1, 2, 5), END];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains(
+            "comparison_flags[0] = pica_compare(pica_0_cmp_a.x, pica_0_cmp_b.x, 2u);"
+        ));
+        assert!(wgsl.contains(
+            "comparison_flags[1] = pica_compare(pica_0_cmp_a.y, pica_0_cmp_b.y, 5u);"
+        ));
+        assert!(wgsl.contains("return operation == 6u || operation == 7u;"));
     }
 
     #[test]
