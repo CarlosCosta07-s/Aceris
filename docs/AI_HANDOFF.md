@@ -22,6 +22,7 @@ O trabalho atual está na branch `main`. Commits desta etapa:
 - `bbf0dc7`: cache compartilhada da fonte WGSL entre snapshots; `657a4a4`: teste da cache.
 - `c2c3a79` / `b0ce5be`: CALL/CALLC/CALLU por expansão estática e correção da emissão de blocos WGSL.
 - `2252256` / `29ee265`: chamadas aninhadas acíclicas limitadas à profundidade de quatro e regressão do limite de pilha.
+- `9c16cca`: remove metadado interno não utilizado da expansão estática; `a1d3b74`: adiciona regressão com quatro chamadas aninhadas e retorno de vários frames no mesmo PC.
 
 ### Contrato e limites
 
