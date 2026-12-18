@@ -99,6 +99,9 @@
 
 | Capacidade | Estado | Comportamento observado e limite |
 |---|---|---|
+| Execução PICA200 de vertex/geometry shader | Parcial | O core captura VSH/GSH e executa o subconjunto implementado de instruções, com bancos de saída, output map, clipping e preparação de draw. A regra de índice de uniforms float VSH/GSH foi alinhada ao campo de 7 bits e à rejeição de índices fora do banco de 96 vetores segundo Azahar; a CI desta revisão ainda aguarda execução. Não há conformidade completa da ISA nem comparação integral com hardware. |
+| Rasterização PICA200 em software | Parcial | Há caminho guest-driven de draw para rasterização CPU com texturas ETC, TEV, iluminação, fog, alpha, depth/stencil, blend/logic e shadow-map. A cor de vertex shader agora recebe abs+saturação antes da interpolação conforme Azahar. Ainda faltam GAS volumétrico, multisample, precisão integral de rounding/temporização e validação visual em hardware e jogos comerciais. |
+| Rasterização PICA200 acelerada em GPU host | Não disponível | wgpu/OpenGL/Vulkan apresentam o LCD final, mas ainda não recebem draws PICA como pipelines nativos com sincronização de render targets, texturas, depth/stencil e readback. O rasterizador CPU continua sendo o caminho de referência e fallback. |
 | Presenter de GPU do host | Parcial | aceris-graphics usa wgpu para upload/apresentação do framebuffer LCD já composto; não substitui o rasterizador PICA200 guest. |
 | Fallback CPU de apresentação | Disponível | O desktop mantém caminho CPU quando o presenter não pode ser usado. |
 | Resolução interna ampliada | Não disponível | Não há opção funcional de resolução interna ampliada para PICA200. |
