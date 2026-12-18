@@ -941,10 +941,9 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
         }
         PicaShaderOpcode::Ex2 => format!("vec4<f32>(exp2({a}.x))"),
         PicaShaderOpcode::Lg2 => format!("vec4<f32>(log2({a}.x))"),
-        // LITP's comparison flags are consumed only by flow-control instructions,
-        // which remain explicitly unsupported by this straight-line lowering.
-        // Its four result lanes, including PICA's NaN/equality selection rules,
-        // are lowered exactly like the reference interpreter.
+        // LITP's comparison flags feed the conditional-flow subset supported by
+        // this lowering. Its four result lanes, including PICA's NaN/equality
+        // selection rules, match the reference interpreter.
         PicaShaderOpcode::Litp => format!(
             "vec4<f32>(pica_max({a}.x, 0.0), pica_max(pica_min({a}.y, 127.99609), -127.99609), 0.0, pica_max({a}.w, 0.0))"
         ),
@@ -1099,7 +1098,7 @@ fn lower_shader_instruction(
         if target <= index {
             return Err(PicaShaderTranslationError::BackwardJumpUnsupported { index, target });
         }
-        if target > enclosing_end {
+        if target >= enclosing_end {
             return Err(PicaShaderTranslationError::InvalidFlowTarget { index, target });
         }
 
@@ -4208,6 +4207,27 @@ mod tests {
             Err(PicaShaderTranslationError::InvalidFlowTarget {
                 index: 1,
                 target: 5,
+            })
+        );
+    }
+
+    #[test]
+    fn forward_jump_cannot_land_on_the_boundary_of_its_structured_range() {
+        let code = [
+            format3(0x27, 1, 4, 0), // IFU then body ends at pc 4
+            format2(0x2C, 0, 4, 2, true, false), // would jump to the IF boundary
+            NOP,
+            NOP,
+            NOP,
+            END,
+        ];
+        let program =
+            PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::InvalidFlowTarget {
+                index: 1,
+                target: 4,
             })
         );
     }
