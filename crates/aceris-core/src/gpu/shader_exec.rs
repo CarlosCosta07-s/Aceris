@@ -1588,7 +1588,8 @@ fn compare(a: f32, b: f32, operation: u8) -> bool {
 mod tests {
     use super::*;
     use crate::gpu::{
-        REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_INDEX, REG_VSH_FLOATUNIFORM_DATA0,
+        REG_GSH_CODETRANSFER_DATA0, REG_GSH_CODETRANSFER_INDEX, REG_GSH_FLOATUNIFORM_DATA0,
+        REG_USE_GEOMETRY_SHADER, REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_INDEX,
         REG_VSH_FLOATUNIFORM_INDEX, REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX,
     };
 
@@ -3093,6 +3094,32 @@ mod tests {
 
         assert!(!std::sync::Arc::ptr_eq(&updated.decoded, &changed.decoded));
         assert_ne!(updated.pipeline_key(), changed.pipeline_key());
+    }
+
+    #[test]
+    fn cached_geometry_shader_reuses_decoding_and_invalidates_on_code_change() {
+        let mut gpu = Pica200::new();
+        // Select the independent geometry shader upload bank.
+        gpu.write_register(REG_USE_GEOMETRY_SHADER, 2).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0, END).unwrap();
+
+        let first = gpu.geometry_shader_program();
+        let second = gpu.geometry_shader_program();
+        assert!(std::sync::Arc::ptr_eq(
+            &first.program.decoded,
+            &second.program.decoded
+        ));
+
+        gpu.write_register(REG_GSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_GSH_CODETRANSFER_DATA0, NOP).unwrap();
+        let changed = gpu.geometry_shader_program();
+
+        assert!(!std::sync::Arc::ptr_eq(
+            &second.program.decoded,
+            &changed.program.decoded
+        ));
+        assert_ne!(second.program.pipeline_key(), changed.program.pipeline_key());
     }
 
     #[test]
