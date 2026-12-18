@@ -2356,7 +2356,13 @@ impl Pica200 {
         self.gas_accmax_feedback_max = 0;
         self.gas_accmax_feedback_readback = 0;
         self.fixed_attributes.fill([0; 3]);
+        self.default_vertex_attributes.fill(None);
         self.immediate_mode_attribute.fill(0);
+        self.immediate_attribute_fifo.reset();
+        self.immediate_input_vertex.fill(None);
+        self.immediate_current_attribute = 0;
+        self.pending_immediate_vertices.clear();
+        self.immediate_vertices_dropped = 0;
         self.vertex_shader_code.fill(0);
         self.vertex_shader_code_uploaded.fill(false);
         self.vertex_shader_operand_descriptors.fill(0);
@@ -2576,6 +2582,32 @@ mod tests {
             vertices[0].attribute(1).unwrap().to_numeric().components,
             [2.0, 4.0, 4.0, 8.0]
         );
+    }
+
+    #[test]
+    fn reset_clears_default_attributes_and_pending_immediate_vertices() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, 3).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000).unwrap();
+        assert!(gpu.default_vertex_attribute(3).is_some());
+
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX)).unwrap();
+        for word in [0x4100_0040, 0x0000_4000, 0x003F_0000] {
+            gpu.write_register(REG_FIXEDATTRIB_DATA0, word).unwrap();
+        }
+        assert_eq!(gpu.take_immediate_vertices().len(), 1);
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
+        assert_eq!(gpu.pending_immediate_attribute_words(), 1);
+
+        gpu.reset();
+
+        assert_eq!(gpu.default_vertex_attribute(3), None);
+        assert_eq!(gpu.pending_immediate_attribute_words(), 0);
+        assert_eq!(gpu.immediate_current_attribute(), 0);
+        assert!(gpu.take_immediate_vertices().is_empty());
+        assert_eq!(gpu.immediate_vertices_dropped(), 0);
     }
 
     #[test]
