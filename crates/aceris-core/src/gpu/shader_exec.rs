@@ -575,13 +575,15 @@ impl PicaVertexShaderProgram {
         self
     }
 
-    /// Lowers a straight-line arithmetic vertex shader into a WGSL function.
+    /// Lowers the supported PICA vertex-shader subset into a WGSL function.
     ///
     /// The generated function accepts sixteen vec4 input registers and a
     /// 96-entry float constant bank, and returns the sixteen PICA output
-    /// registers. MOVA, CMP, IFU/IFC and a0/a1 relative constant addressing are
-    /// supported. CALL, JMP, LOOP, BREAK, geometry emission and aL-based
-    /// addressing (which depends on LOOP state) remain unsupported.
+    /// registers. MOVA, CMP, IFU/IFC, bounded acyclic CALL/CALLC/CALLU,
+    /// forward JMPC/JMPU within the enclosing structured region, and a0/a1
+    /// relative constant addressing are supported. Recursive/deep calls,
+    /// backward or out-of-region jumps, LOOP, BREAK/BREAKC, geometry emission,
+    /// and aL-based addressing remain unsupported.
     ///
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
@@ -1329,9 +1331,15 @@ fn lower_vertex_shader_to_wgsl(
     boolean_uniforms: u32,
 }};
 
+fn pica_is_nan(value: f32) -> bool {{
+    let bits = bitcast<u32>(value);
+    return (bits & 0x7f800000u) == 0x7f800000u
+        && (bits & 0x007fffffu) != 0u;
+}}
+
 fn pica_mul(a: f32, b: f32) -> f32 {{
     let product = a * b;
-    if (isNan(product) && !isNan(a) && !isNan(b)) {{
+    if (pica_is_nan(product) && !pica_is_nan(a) && !pica_is_nan(b)) {{
         return 0.0;
     }}
     return product;
@@ -1361,7 +1369,7 @@ fn pica_min(a: f32, b: f32) -> f32 {{
 }}
 
 fn pica_to_i32(value: f32) -> i32 {{
-    if (isNan(value)) {{
+    if (pica_is_nan(value)) {{
         return 0;
     }}
     let truncated = clamp(trunc(value), -2147483648.0, 2147483520.0);
@@ -4377,16 +4385,14 @@ mod tests {
     }
 
     #[test]
-    fn ifu_rejects_boolean_uniforms_outside_hardware_bank() {
+    fn ifu_uses_the_last_boolean_uniform_in_the_hardware_bank() {
+        // Format 3 stores the uniform index in a four-bit field (b0..b15).
         let program =
-            PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 1, 16), END], &[], &[]);
-        assert_eq!(
-            program.to_wgsl(),
-            Err(PicaShaderTranslationError::InvalidBooleanUniform {
-                index: 0,
-                constant: 16,
-            })
-        );
+            PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 1, 15), END], &[], &[]);
+        let wgsl = program.to_wgsl().unwrap();
+
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains("constants.boolean_uniforms & (1u << 15u)"));
     }
 
     #[test]
@@ -4450,13 +4456,13 @@ mod tests {
     }
 
     #[test]
-    fn wgsl_lowering_rejects_control_flow_and_relative_constants() {
-        let flow = PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 0, 0), END], &[], &[]);
+    fn wgsl_lowering_rejects_loop_and_relative_constants() {
+        let flow = PicaVertexShaderProgram::from_words(&[format3(0x29, 0, 1, 0), END], &[], &[]);
         assert_eq!(
             flow.to_wgsl(),
             Err(PicaShaderTranslationError::UnsupportedOpcode {
                 index: 0,
-                opcode: PicaShaderOpcode::IfU,
+                opcode: PicaShaderOpcode::Loop,
             })
         );
 
