@@ -7,6 +7,7 @@
 //! wgpu objects to aceris-core.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 
 use aceris_core::gpu::{
@@ -119,6 +120,110 @@ pub struct PicaVertexComputePipeline {
     bind_group_layout: wgpu::BindGroupLayout,
     program_key: PicaShaderProgramKey,
     shader_entrypoint: usize,
+}
+
+/// Maximum number of compiled PICA vertex pipelines retained by one cache.
+pub const PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PicaVertexComputePipelineCacheKey {
+    program: PicaShaderProgramKey,
+    shader_entrypoint: usize,
+}
+
+impl PicaVertexComputePipelineCacheKey {
+    fn new(program: &PicaVertexShaderProgram, shader_entrypoint: usize) -> Self {
+        Self {
+            program: program.pipeline_key(),
+            shader_entrypoint,
+        }
+    }
+}
+
+/// Bounded FIFO cache for compiled PICA vertex compute pipelines.
+///
+/// Keep one cache per wgpu device. Shader code, operand descriptors and the
+/// entrypoint identify a compiled variant; runtime constants are uploaded for
+/// each draw and intentionally do not create new cache entries.
+#[derive(Default)]
+pub struct PicaVertexComputePipelineCache {
+    pipelines: HashMap<PicaVertexComputePipelineCacheKey, PicaVertexComputePipeline>,
+    insertion_order: VecDeque<PicaVertexComputePipelineCacheKey>,
+}
+
+impl PicaVertexComputePipelineCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.pipelines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pipelines.is_empty()
+    }
+
+    /// Drops all compiled pipelines retained by this cache.
+    pub fn clear(&mut self) {
+        self.pipelines.clear();
+        self.insertion_order.clear();
+    }
+
+    /// Returns an existing compatible pipeline or compiles and caches it.
+    ///
+    /// When the fixed capacity is reached, the oldest inserted entry is
+    /// evicted. A cache is scoped to one host device and must not be shared
+    /// between devices.
+    pub fn get_or_create(
+        &mut self,
+        device: &wgpu::Device,
+        program: &PicaVertexShaderProgram,
+        shader_entrypoint: usize,
+    ) -> Result<&PicaVertexComputePipeline, PicaVertexComputeError> {
+        let key = PicaVertexComputePipelineCacheKey::new(program, shader_entrypoint);
+        if !self.pipelines.contains_key(&key) {
+            let pipeline =
+                PicaVertexComputePipeline::new(device, program, shader_entrypoint)?;
+
+            if self.pipelines.len() >= PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY {
+                if let Some(oldest) = self.insertion_order.pop_front() {
+                    self.pipelines.remove(&oldest);
+                }
+            }
+
+            self.insertion_order.push_back(key.clone());
+            self.pipelines.insert(key.clone(), pipeline);
+        }
+
+        Ok(self
+            .pipelines
+            .get(&key)
+            .expect("newly inserted PICA compute pipeline must exist"))
+    }
+
+    /// Returns a cached pipeline for a captured non-geometry draw packet.
+    pub fn get_or_create_for_packet(
+        &mut self,
+        device: &wgpu::Device,
+        packet: &PicaRenderDrawPacket,
+    ) -> Result<&PicaVertexComputePipeline, PicaVertexComputeError> {
+        if packet.vertex_shader_inputs().is_none() {
+            return Err(PicaVertexComputeError::GeometryShaderDrawUnsupported);
+        }
+        self.get_or_create(device, packet.vertex_shader(), packet.vertex_shader_entrypoint())
+    }
+
+    /// Executes a captured packet, compiling its shader only on a cache miss.
+    pub fn execute_packet(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        packet: &PicaRenderDrawPacket,
+    ) -> Result<PicaVertexComputeReadback, PicaVertexComputeError> {
+        self.get_or_create_for_packet(device, packet)?
+            .execute_packet(device, queue, packet)
+    }
 }
 
 impl PicaVertexComputePipeline {
@@ -684,6 +789,28 @@ mod tests {
     use super::*;
 
     const END: u32 = 0x22 << 26;
+
+    #[test]
+    fn pipeline_cache_identity_includes_entrypoint_but_excludes_runtime_constants() {
+        let program = PicaVertexShaderProgram::from_words(&[END], &[], &[[1.0, 2.0, 3.0, 4.0]; 96]);
+        let runtime_variant = program.clone().with_runtime_state(
+            vec![[9.0, 8.0, 7.0, 6.0]; 96],
+            0x8001,
+            [[1, 2, 3, 4]; 4],
+        );
+
+        let original_key = PicaVertexComputePipelineCacheKey::new(&program, 0);
+        let runtime_key = PicaVertexComputePipelineCacheKey::new(&runtime_variant, 0);
+        let alternate_entrypoint_key = PicaVertexComputePipelineCacheKey::new(&program, 1);
+
+        assert_eq!(original_key, runtime_key);
+        assert_ne!(original_key, alternate_entrypoint_key);
+
+        let mut keys = HashMap::new();
+        keys.insert(original_key, ());
+        assert!(keys.contains_key(&runtime_key));
+        assert!(!keys.contains_key(&alternate_entrypoint_key));
+    }
 
     #[test]
     fn generated_compute_wrapper_validates_as_a_complete_wgsl_module() {
