@@ -3522,7 +3522,10 @@ mod tests {
             &second.program.decoded,
             &changed.program.decoded
         ));
-        assert_ne!(second.program.pipeline_key(), changed.program.pipeline_key());
+        assert_ne!(
+            second.program.pipeline_key(),
+            changed.program.pipeline_key()
+        );
     }
 
     fn validate_generated_wgsl(source: &str) {
@@ -3539,14 +3542,13 @@ mod tests {
     #[test]
     fn linear_vertex_shader_lowers_to_valid_wgsl() {
         let code = [
-            format1(0x00, O0, V0, V1), // ADD o0, v0, v1
+            format1(0x00, O0, V0, V1),   // ADD o0, v0, v1
             format1_unary(0x13, O1, V0), // MOV o1, v0
-            mad(O2, V0, C0, V1), // MAD o2, v0, c0, v1
+            mad(O2, V0, C0, V1),         // MAD o2, v0, c0, v1
             END,
         ];
         let descriptors = [plain_descriptor(0b1111); 3];
-        let program =
-            PicaVertexShaderProgram::from_words(&code, &descriptors, &[[0.0; 4]; 96]);
+        let program = PicaVertexShaderProgram::from_words(&code, &descriptors, &[[0.0; 4]; 96]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
@@ -3561,17 +3563,15 @@ mod tests {
     #[test]
     fn litp_lowers_to_valid_wgsl_with_reference_component_rules() {
         let code = [format1_unary(0x07, O0, V0), END]; // LITP o0, v0
-        let program = PicaVertexShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-        );
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
 
         assert!(wgsl.contains("pica_max(pica_0_a.x, 0.0)"));
-        assert!(wgsl.contains("pica_max(pica_min(pica_0_a.y, 127.99609), -127.99609)"));
+        assert!(wgsl.contains(
+            "pica_max(pica_min(pica_0_a.y, 127.99609), -127.99609)"
+        ));
         assert!(wgsl.contains("0.0, pica_max(pica_0_a.w, 0.0)"));
         assert!(wgsl.contains("fn pica_max(a: f32, b: f32)"));
         assert!(wgsl.contains("fn pica_min(a: f32, b: f32)"));
@@ -3580,7 +3580,7 @@ mod tests {
     #[test]
     fn mova_and_relative_constants_lower_to_valid_wgsl() {
         let code = [
-            format1_unary(0x12, 0, V0), // MOVA a0.xy, v0
+            format1_unary(0x12, 0, V0),               // MOVA a0.xy, v0
             format1_unary(0x13, O0, C0) | (1 << 19), // MOV o0, c0[a0.x]
             END,
         ];
@@ -3605,11 +3605,7 @@ mod tests {
 
     #[test]
     fn wgsl_lowering_rejects_control_flow_and_relative_constants() {
-        let flow = PicaVertexShaderProgram::from_words(
-            &[format3(0x27, 0, 0, 0), END],
-            &[],
-            &[],
-        );
+        let flow = PicaVertexShaderProgram::from_words(&[format3(0x27, 0, 0, 0), END], &[], &[]);
         assert_eq!(
             flow.to_wgsl(),
             Err(PicaShaderTranslationError::UnsupportedOpcode {
@@ -3618,11 +3614,8 @@ mod tests {
             })
         );
 
-        let relative_constant = (0x00 << 26)
-            | (O0 << 21)
-            | (3 << 19) // aL requires LOOP state, not yet translated.
-            | (0x20 << 12)
-            | (V1 << 7);
+        let relative_constant =
+            (0x00 << 26) | (O0 << 21) | (3 << 19) | (0x20 << 12) | (V1 << 7); // aL requires LOOP.
         let relative = PicaVertexShaderProgram::from_words(
             &[relative_constant, END],
             &[plain_descriptor(0b1111)],
@@ -3640,11 +3633,8 @@ mod tests {
 
     #[test]
     fn wgsl_lowering_rejects_missing_descriptors_and_missing_end() {
-        let missing_descriptor = PicaVertexShaderProgram::from_words(
-            &[format1_unary(0x13, O0, V0), END],
-            &[],
-            &[],
-        );
+        let missing_descriptor =
+            PicaVertexShaderProgram::from_words(&[format1_unary(0x13, O0, V0), END], &[], &[]);
         assert_eq!(
             missing_descriptor.to_wgsl(),
             Err(PicaShaderTranslationError::DescriptorNotUploaded {
