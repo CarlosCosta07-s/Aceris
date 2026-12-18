@@ -803,6 +803,7 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::Dp4
             | PicaShaderOpcode::Ex2
             | PicaShaderOpcode::Lg2
+            | PicaShaderOpcode::Litp
             | PicaShaderOpcode::Rcp
             | PicaShaderOpcode::Rsq
             | PicaShaderOpcode::Mov
@@ -844,6 +845,13 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
         }
         PicaShaderOpcode::Ex2 => format!("vec4<f32>(exp2({a}.x))"),
         PicaShaderOpcode::Lg2 => format!("vec4<f32>(log2({a}.x))"),
+        // LITP's comparison flags are consumed only by flow-control instructions,
+        // which remain explicitly unsupported by this straight-line lowering.
+        // Its four result lanes, including PICA's NaN/equality selection rules,
+        // are lowered exactly like the reference interpreter.
+        PicaShaderOpcode::Litp => format!(
+            "vec4<f32>(pica_max({a}.x, 0.0), pica_max(pica_min({a}.y, 127.99609), -127.99609), 0.0, pica_max({a}.w, 0.0))"
+        ),
         PicaShaderOpcode::Rcp => format!("vec4<f32>(1.0 / {a}.x)"),
         PicaShaderOpcode::Rsq => format!("vec4<f32>(1.0 / sqrt({a}.x))"),
         PicaShaderOpcode::Mov => a,
@@ -967,6 +975,20 @@ fn pica_mul4(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {{
         pica_mul(a.z, b.z),
         pica_mul(a.w, b.w),
     );
+}}
+
+fn pica_max(a: f32, b: f32) -> f32 {{
+    if (a > b) {{
+        return a;
+    }}
+    return b;
+}}
+
+fn pica_min(a: f32, b: f32) -> f32 {{
+    if (a < b) {{
+        return a;
+    }}
+    return b;
 }}
 
 fn pica_dot3(a: vec4<f32>, b: vec4<f32>) -> f32 {{
@@ -3476,6 +3498,25 @@ mod tests {
         assert!(wgsl.contains("constants.values[0]"));
         assert!(wgsl.contains("outputs[0].x = pica_0_result.x;"));
         assert!(wgsl.contains("temporaries"));
+    }
+
+    #[test]
+    fn litp_lowers_to_valid_wgsl_with_reference_component_rules() {
+        let code = [format1_unary(0x07, O0, V0), END]; // LITP o0, v0
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains("pica_max(pica_0_a.x, 0.0)"));
+        assert!(wgsl.contains("pica_max(pica_min(pica_0_a.y, 127.99609), -127.99609)"));
+        assert!(wgsl.contains("0.0, pica_max(pica_0_a.w, 0.0)"));
+        assert!(wgsl.contains("fn pica_max(a: f32, b: f32)"));
+        assert!(wgsl.contains("fn pica_min(a: f32, b: f32)"));
     }
 
     #[test]
