@@ -364,7 +364,7 @@ pub struct PicaVertexShaderProgram {
     code: Arc<[Option<u32>]>,
     descriptors: Arc<[Option<u32>]>,
     decoded: Arc<[Option<DecodedShaderInstruction>]>,
-    uniforms: Vec<[f32; 4]>,
+    uniforms: Arc<[[f32; 4]]>,
     boolean_uniforms: u16,
     integer_uniforms: [[u8; 4]; 4],
 }
@@ -405,7 +405,7 @@ impl PicaVertexShaderProgram {
             code: Arc::from(code),
             descriptors: Arc::from(descriptors),
             decoded: Arc::from(decoded),
-            uniforms,
+            uniforms: Arc::from(uniforms),
             boolean_uniforms: 0,
             integer_uniforms: [[0; 4]; 4],
         }
@@ -462,7 +462,7 @@ impl PicaVertexShaderProgram {
         boolean_uniforms: u16,
         integer_uniforms: [[u8; 4]; 4],
     ) -> Self {
-        self.uniforms = uniforms;
+        self.uniforms = Arc::from(uniforms);
         self.boolean_uniforms = boolean_uniforms;
         self.integer_uniforms = integer_uniforms;
         self
@@ -3228,18 +3228,29 @@ impl Pica200 {
                 .unwrap_or(0)
                 .to_le_bytes()
         });
-        let program = PicaVertexShaderProgram::new(
-            (0..GSH_CODE_TRANSFER_WORDS)
-                .map(|index| self.geometry_shader_instruction(index))
-                .collect(),
-            (0..GSH_OPDESC_TRANSFER_WORDS)
-                .map(|index| self.geometry_shader_operand_descriptor(index))
-                .collect(),
-            (0..GSH_FLOAT_UNIFORM_COUNT)
-                .map(|index| self.geometry_shader_uniform(index).unwrap_or([0.0; 4]))
-                .collect(),
-        )
-        .with_special_registers(
+        let static_program = {
+            let mut cache = self.geometry_shader_program_cache.borrow_mut();
+            if cache.is_none() {
+                *cache = Some(PicaVertexShaderProgram::new(
+                    (0..GSH_CODE_TRANSFER_WORDS)
+                        .map(|index| self.geometry_shader_instruction(index))
+                        .collect(),
+                    (0..GSH_OPDESC_TRANSFER_WORDS)
+                        .map(|index| self.geometry_shader_operand_descriptor(index))
+                        .collect(),
+                    vec![[0.0; 4]; GSH_FLOAT_UNIFORM_COUNT],
+                ));
+            }
+            cache
+                .as_ref()
+                .expect("the geometry shader cache was initialized above")
+                .clone()
+        };
+        let uniforms = (0..GSH_FLOAT_UNIFORM_COUNT)
+            .map(|index| self.geometry_shader_uniform(index).unwrap_or([0.0; 4]))
+            .collect();
+        let program = static_program.with_runtime_state(
+            uniforms,
             self.register(boolean_register).unwrap_or(0) as u16,
             integer_uniforms,
         );
