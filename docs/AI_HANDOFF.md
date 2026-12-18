@@ -12,6 +12,29 @@ A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). O A
 
 As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
+## Estado atual — tradução PICA200 para WGSL (18/12/2026)
+
+O trabalho atual está na branch `main`. Commits desta etapa:
+- `61b2f1b`: LITP no lowering WGSL.
+- `9fa7b4b`: MOVA e endereçamento relativo por a0/a1.
+- `ab7340b`: CMP e flags comparativas.
+- `0669321` / `25f0a04`: IFU/IFC estruturados e aninhados.
+- `bbf0dc7`: cache compartilhada da fonte WGSL entre snapshots; `657a4a4`: teste da cache.
+- `c2c3a79` / `b0ce5be`: CALL/CALLC/CALLU por expansão estática e correção da emissão de blocos WGSL.
+- `2252256` / `29ee265`: chamadas aninhadas acíclicas limitadas à profundidade de quatro e regressão do limite de pilha.
+
+### Contrato e limites
+
+- A API é `PicaVertexShaderProgram::to_wgsl()` / `to_wgsl_shared()`, implementada em `crates/aceris-core/src/gpu/shader_exec.rs`. O código WGSL é um helper `pica_vertex(inputs, constants)`, não um entry point de pipeline.
+- `PicaShaderConstants` contém 96 vetores float e a máscara de uniforms booleanos. O texto traduzido depende somente do código e dos operand descriptors; valores de runtime são recebidos no parâmetro `constants`.
+- O lowering cobre aritmética suportada, MOVA/a0/a1, CMP, IFU/IFC estruturados e aninhados e CALL/CALLC/CALLU quando a árvore de chamadas é acíclica e não excede quatro níveis. O corpo chamado é expandido no ponto da instrução, preservando os registradores e flags compartilhados.
+- Chamadas recursivas retornam `RecursiveCallUnsupported`; uma quinta entrada de chamada retorna `CallDepthExceeded`. Não remover esses guardas sem substituir a expansão estática por um modelo de PC/pilhas que preserve a semântica do interpretador.
+- JMP/JMPU, LOOP, BREAK/BREAKC, EMIT/SETEMIT e o fluxo completo do GSH ainda não são traduzidos para WGSL. O interpretador CPU executa mais fluxo de controle do que o tradutor WGSL.
+- Os testes chamam Naga para parse/validation, mas a CI associada aos commits de 18/12 ainda precisa concluir. Não declarar os testes aprovados com base apenas na existência dos testes.
+- `aceris-graphics` ainda não consome o shader WGSL como pipeline PICA: não existe entry point `@vertex`, layout de entrada, mapeamento da saída PICA, bind groups, conversão de recursos nem submissão de draw GPU. A apresentação `wgpu` do LCD final permanece separada.
+- Próximo marco real: projetar um IR/dispatcher por PC ou outro modelo de controle que represente chamadas, desvios, laços e os limites das pilhas PICA antes de traduzir JMP/LOOP/BREAK. Em seguida, definir o ABI entre `aceris-core` e `aceris-graphics` sem adicionar dependência `wgpu` ao core.
+
+---
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)
 
 Em 26/11/2026, Carlos Costa autorizou Claude a desenvolver qualquer parte do código, independentemente da IA autora, para executar a lista: regras, kernel ARM11, PICA200, CSND/áudio, desempenho, Android físico e outros homebrews.
