@@ -160,7 +160,7 @@ Estas referências servem para comparação de comportamento, camadas e critéri
 - [Azahar — core settings](https://github.com/azahar-emu/azahar/blob/master/src/citra_libretro/core_settings.cpp): separação de hardware shaders, shader JIT, cache em disco e resolução interna.
 - [Azahar — Android default settings](https://github.com/azahar-emu/azahar/blob/master/src/android/app/src/main/jni/default_ini.h): persistência da cache de shaders e fator de resolução por configuração.
 
-A implementação do Aceris permanece independente e em Rust. A cache `wgpu::PipelineCache` existente não será apresentada como se fosse a cache de shaders PICA do Azahar.
+A arquitetura do Aceris continua própria e preserva o código existente em Rust. Novos componentes do backend podem usar a linguagem mais adequada. Regras pontuais portadas do Azahar são registradas em `docs/AZAHAR_PROVENANCE.md`; a cache `wgpu::PipelineCache` existente não deve ser apresentada como cache de shaders PICA.
 
 
 ## Thumb — comparação do despacho rápido com o caminho preciso (29/11/2026)
@@ -196,3 +196,30 @@ Esta revisão corrige descrições históricas que ficaram atrás do código:
 5. No PICA, priorizar testes de referência para rasterização, texturas e readback antes de tentar uma tradução host de pipeline.
 
 Nenhum destes pontos declara ganho de desempenho de jogo sem benchmark integrado e repetível.
+
+
+## Integração PICA/renderer — atualização de 18/12/2026
+
+O Aceris já possui um percurso de software guest-driven que captura draw requests, executa VSH/GSH, aplica output map e clipping, executa TEV/texturas/iluminação/fog e rasteriza color/depth/stencil em memória física. Essa implementação continua sendo a referência de correção. Ela não é equivalente ao renderer acelerado de Azahar.
+
+Transposições pequenas já integradas a partir do Azahar na revisão `9103e90217ea1ca7252dd03e2cc73d366fe0c91f`:
+- VSH/GSH float-uniform index: campo de 7 bits e índice inválido não incrementa nem altera o banco de 96 uniforms.
+- VSH output color: valor absoluto e saturação para [0, 1] antes da interpolação; o default externo continua sendo usado quando a semântica está ausente.
+
+Os arquivos e licenças de origem, alterações e testes estão no ledger `docs/AZAHAR_PROVENANCE.md`. A CI das alterações ainda deve ser concluída; não há comparação com hardware PICA real nesta revisão.
+
+### Próximo bloqueio: backend de renderização PICA acelerado
+
+O próximo passo não é copiar isoladamente `gl_rasterizer.cpp` ou `vk_rasterizer.cpp`: esses arquivos dependem de PicaCore, MemorySystem, registros, shader cache e abstrações de GPU do Azahar. A integração Aceris precisa conectar o pacote backend-neutral `PicaRenderDrawPacket` a um executor host com contratos explícitos:
+
+1. Capturar draw/target/state e referências físicas de vértices, índices, texturas e LUTs sem expor ponteiros do guest.
+2. Traduzir VSH/fragment state e montar pipeline/shader host cacheável por chave completa de estado.
+3. Fazer upload versionado de texturas/targets e invalidar após escritas CPU/DMA/GPU.
+4. Sincronizar render targets host com a memória física guest nos pontos em que CPU, display transfer, LCD ou readback os observarem.
+5. Manter fallback automático para o rasterizador software em recursos não traduzidos, drivers sem recursos e falhas de compilação.
+6. Comparar pixels e estados guest em fixtures determinísticas; executar a matriz Windows/Linux/macOS e Android ARM64.
+
+A aceleração não deve ser ativada por padrão enquanto leitura de volta, sincronização de memória e comparações de saída não estiverem estáveis. Resolver esses contratos primeiro reduz o risco de um ganho de FPS aparente acompanhado de corrupção gráfica ou incompatibilidade.
+
+O GAS volumétrico também permanece pendente. O Azahar consultado usa um fallback transparente para esse modo; importar aquele fallback não completaria o efeito e não deve ser descrito como suporte GAS.
+
