@@ -30,6 +30,9 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - O backend expõe `new_for_packet`/`execute_packet` para consumir o snapshot diretamente e `read_shaded_draw` para devolver os outputs GPU mantendo a topologia do desenho de referência; GeometryPrimitive é recusado explicitamente.
 - O teste headless também compara um shader que lê c0; um teste unitário independente confere os 96 vetores, alinhamento do banco e máscara booleana b0-b15 no buffer uniforme.
 - A cobertura headless inclui `IFU b3` nas duas direções; a segunda execução altera somente a máscara booleana e reutiliza o mesmo pipeline.
+- `986667e` amplia a paridade GPU/CPU para `IFU b3`; `6074f3d` corrige os dois pontos de formatação descobertos pela CI.
+- `2f56a86` introduz `PicaVertexComputePipelineCache`, com limite FIFO de 128 variantes por dispositivo; `f67eb9b` elimina a consulta duplicada do caminho de cache hit.
+- `ff46768` exporta a cache pela API pública de `aceris-graphics` e limita o lint estrito ao crate gráfico com `--no-deps`; a auditoria de workspace continua separada.
 
 ### Tradução PICA200 para WGSL
 
@@ -50,10 +53,10 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 
 ### Limites de integração e validação
 
-- `aceris-graphics` continua apresentando o LCD final via wgpu. O backend agora cria um pipeline compute para o subconjunto traduzível do vertex shader PICA, inclui o entrypoint do draw na geração/key do pipeline, empacota lotes esparsos, despacha uma invocação por vértice e permite ler os 16 outputs para comparação. Um teste headless GPU-vs-CPU cobre um shader MOV simples quando um adapter de fallback está disponível. O fluxo ainda não está ligado à sessão de emulação, ao output map, ao GSH, à rasterização ou ao fragment pipeline; isso ainda não acelera jogos em execução.
+- `aceris-graphics` continua apresentando o LCD final via wgpu. O estágio compute PICA agora traduz o subconjunto suportado, empacota o lote esparso, despacha uma invocação por vértice e lê os 16 outputs para comparação com a referência CPU. `PicaVertexComputePipelineCache` mantém até 128 pipelines por dispositivo, com FIFO; a identidade usa código/descritores do shader e entrypoint, enquanto constantes são atualizadas por draw. A cache possui API para obter pipeline a partir de `PicaRenderDrawPacket` e executar o pacote. Esse estágio ainda não está ligado à sessão de emulação, output map, GSH, clipping, rasterização ou fragment pipeline; não acelera jogos em execução.
 - Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
-- A primeira CI do pipeline compute (HEAD `f1a8373`) falhou por incompatibilidades explícitas com a API do `wgpu 30`: limites de buffer usam `u64`, o layout recebe `Option<&BindGroupLayout>` e `immediate_size`, e `get_mapped_range` é fallible. A correção atualiza esses contratos; não marcar desktop ou Android como aprovados até a CI do commit corretivo concluir. Diagnósticos Android dependentes do build também falharam e devem ser repetidos após a compilação.
-- Próximo marco: integrar a execução compute como estágio opcional do `PicaRenderDrawPacket`, comparar o resultado integralmente com `shade_reference` para mais opcodes e constantes, e manter fallback CPU para shaders fora do subconjunto. Só depois ligar output map, clipping, rasterização, texturas e GSH, evitando readback por frame.
+- Validação observada: o build do APK no commit `6074f3d` terminou com sucesso, e os diagnósticos Android API 30, 34 e 36 também terminaram com sucesso nesse commit. A CI geral desse SHA passou pelo build, mas o lint estrito do pacote gráfico acabou analisando o `aceris-core` (dependência de workspace) e falhou com 42 avisos promovidos a erros. Em `ff46768`, o comando estrito foi ajustado com `--no-deps`, mantendo a auditoria geral do workspace em etapa separada. A CI, APK e diagnósticos do SHA `ff46768` ainda estavam na fila na última consulta; portanto não considerar o commit atual validado até os jobs terminarem.
+- Próximo marco: validar cache hit/miss/eviction com adapter real e ampliar a matriz de paridade para mais opcodes e estados de runtime; manter fallback CPU para shaders não traduzíveis. Depois definir o contrato de saída GPU para output map/clipping e integrar geometria/rasterização/fragmentos sem readback por draw ou por frame. Não ligar o backend experimental ao `System` antes de existir uma cadeia GPU coerente e testes determinísticos contra a referência CPU.
 
 ---
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)

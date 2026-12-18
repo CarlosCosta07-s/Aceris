@@ -54,24 +54,25 @@ A chamada lê o layout/permutação de entrada dos registradores vivos no moment
 
 Para draws sem GSH, `PicaRenderDrawPacket::capture` conserva esse lote em `vertex_shader_inputs()` e calcula `shaded_draw` executando `PicaDrawVertexInputBatch::shade_reference` sobre o mesmo snapshot. GeometryPrimitive retorna `None` para o lote genérico; exige o protocolo VSH→GSH separado.
 
-## Integração WGSL/wgpu ainda pendente
+## Estágio compute PICA implementado; integração ao renderer pendente
 
 O método `PicaVertexShaderProgram::to_wgsl_shared()` fornece atualmente um helper `pica_vertex(inputs, constants)`, não um entry point de pipeline. A estrutura `PicaShaderConstants` contém a bank de 96 vec4 float e a máscara de uniforms booleanos.
 
 O lowering conhecido suporta operações aritméticas implementadas, MOVA/a0/a1, CMP, IFU/IFC estruturados, CALL/CALLC/CALLU acíclicos até quatro níveis e JMPC/JMPU para frente dentro da região estruturada. Não traduz ainda LOOP, BREAK/BREAKC, saltos para trás, fluxo GSH, EMIT/SETEMIT ou chamadas recursivas. Esses casos devem continuar no caminho CPU; não aceitar silenciosamente um shader parcialmente traduzido.
 
-O estágio compute inicial está em `crates/aceris-graphics/src/pica_vertex_compute.rs`. `build_pica_vertex_compute_wgsl(program, shader_entrypoint)` compõe o shader a partir do entrypoint capturado no draw com um entry point `@compute`; o core oferece `to_wgsl_at_entrypoint` para lowerings não-zero sem confundir subrotinas anteriores com o começo do programa. Um shader vazio preserva `MissingEndInstruction`, enquanto índices de entrada fora do buffer retornam `InvalidEntrypoint`. `PicaVertexComputePipeline` mantém código/descritores e entrypoint na identidade do pipeline. `execute` serializa os ranges, cinco palavras u32 por input register e os 96 uniforms/boolean mask, cria os buffers, despacha o batch e devolve um readback que expõe 16 vec4 por vértice. Naga valida o WGSL completo; existe teste headless que compara o resultado GPU com a referência CPU quando um adapter fallback está disponível. A primeira compilação CI revelou diferenças de API no wgpu 30 e elas foram corrigidas: `max_*_buffer_binding_size` é tratado como u64, `PipelineLayoutDescriptor` usa `Some(&layout)`/`immediate_size`, e o acesso ao `BufferView` mapeado trata erro. A execução seguinte alcançou `rustfmt` e pediu somente formatação de `pica_vertex_compute.rs`; esse ajuste está no commit `2cf7c83`. Ainda não está conectado à sessão de emulação nem aos estágios seguintes, portanto o renderer dos jogos permanece software.
+O estágio compute está em `crates/aceris-graphics/src/pica_vertex_compute.rs`. `build_pica_vertex_compute_wgsl(program, shader_entrypoint)` compõe o helper traduzido com um entry point `@compute`; o core oferece `to_wgsl_at_entrypoint` para lowerings não-zero sem confundir subrotinas anteriores com o começo do programa. Um shader vazio preserva `MissingEndInstruction`, enquanto índices de entrada fora do buffer retornam `InvalidEntrypoint`. `PicaVertexComputePipeline` mantém código/descritores e entrypoint na identidade do pipeline. `execute` serializa ranges, cinco palavras u32 por input register e os 96 uniforms/boolean mask, despacha o batch e devolve um readback com 16 vec4 por vértice. Naga valida o WGSL completo; os testes comparam GPU/CPU para MOV v0, MOV c0 e IFU b3 verdadeiro/falso quando há adapter fallback. `PicaVertexComputePipelineCache` mantém até 128 variantes por dispositivo com política FIFO; a chave é `PicaShaderProgramKey + shader_entrypoint`, excluindo constantes de runtime. `get_or_create` e `get_or_create_for_packet` reutilizam pipelines, e `execute_packet` despacha a partir de `PicaRenderDrawPacket`. A cache é por dispositivo wgpu; não compartilhar instâncias entre devices. As incompatibilidades do wgpu 30 e a formatação identificada pela CI foram corrigidas. Ainda não há ligação à sessão de emulação nem aos estágios seguintes; o renderer dos jogos permanece software.
 
-A API de alto nível recebe `PicaRenderDrawPacket` diretamente por `new_for_packet`/`execute_packet`. `read_shaded_draw` associa os outputs recuperados à topologia e à contagem de instruções do draw de referência, verificando quantidade e ordem dos vértices. Os testes também verificam o layout de 96 vetores uniformes, máscara booleana e paridade GPU-vs-CPU para MOV v0, MOV c0 e IFU b3 verdadeiro/falso com atualização de máscara sem recompilar o pipeline, quando existe adapter fallback. A execução ainda não é conectada automaticamente à sessão PICA/`System` e o renderer do jogo segue usando CPU.
+A API de alto nível recebe `PicaRenderDrawPacket` por `new_for_packet`/`execute_packet`; a cache recebe o mesmo pacote por `get_or_create_for_packet`/`execute_packet`. `read_shaded_draw` associa os outputs recuperados à topologia e à contagem de instruções do draw de referência, verificando quantidade e ordem dos vértices. Os testes também verificam o layout de 96 vetores uniformes, máscara booleana e paridade GPU-vs-CPU para MOV v0, MOV c0 e IFU b3 verdadeiro/falso com atualização de máscara sem recompilar o pipeline, quando existe adapter fallback. A regressão unitária da cache confirma identidade igual para variantes com constantes diferentes e identidade diferente para entrypoints diferentes; ainda falta testar cache hit/miss/eviction com pipeline real em adapter. A execução ainda não é conectada automaticamente à sessão PICA/`System` e o renderer do jogo segue usando CPU.
 
 O restante do backend ainda precisa definir e testar:
 
-- comparar mais opcodes, branches e combinações de uniformes entre GPU e CPU, além do caso MOV simples;
-- manter constantes de runtime em buffers por draw sem recompilar fonte;
-- entry point `@vertex` ou caminho compute explicitamente escolhido e justificado;
-- mapeamento de saída PICA o0-o15, incluindo output mask e semânticas do output map;
-- índices/topologia, viewport, depth, clip, recursos e sincronização;
-- limites de buffers, índices e dispatch para draws grandes.
+- comparar mais opcodes, branches e combinações de uniformes entre GPU e CPU; o caminho compute foi escolhido para o estágio experimental, mas ainda não produz diretamente vértices de rasterização;
+- testar cache hit/miss/eviction com pipelines reais e adapter disponível, incluindo vários pacotes e atualização de constantes;
+- aplicar o output map PICA o0-o15 e preservar semânticas/mascaras de saída;
+- integrar GSH com seu protocolo próprio, clipping, viewport, depth, topologia e rasterização;
+- ligar fragment/TEV, texturas, LUTs, render targets guest e sincronização com CPU/DMA;
+- validar limites de buffer e de dispatch para draws grandes;
+- manter o resultado na GPU entre estágios e evitar readback por draw/quadro no caminho de produção.
 
 Não mover objetos wgpu para o core. O backend deve receber snapshots e buffers portáveis; ownership, alinhamento, ciclo de vida e sincronização das alocações GPU ficam no lado gráfico.
 
