@@ -23,6 +23,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `6ca5948`: corrige as condições booleanas geradas pelo lowering WGSL e completa o terminador do teste de quatro chamadas aninhadas.
 - `c43848e`: permite executar o interpretador CPU sobre um lote de entradas já capturado e conserva esse lote no `PicaRenderDrawPacket` para draws sem geometry shader.
 - `c76e18e`: corrige a importação pública do tipo de lote no snapshot de draw.
+- `676af78`: adiciona o primeiro pipeline compute PICA no backend gráfico, com wrapper WGSL para reconstruir v0-v15 do lote esparso e escrever o0-o15; a criação do pipeline ainda não inclui packing/dispatch nem rasterização.
 
 ### Tradução PICA200 para WGSL
 
@@ -43,10 +44,10 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 
 ### Limites de integração e validação
 
-- `aceris-graphics` ainda apresenta o LCD final via wgpu; não consome o shader PICA como pipeline, não faz upload dos registros de entrada PICA para um draw GPU e não submete draws PICA acelerados.
+- `aceris-graphics` continua apresentando o LCD final via wgpu. Agora também cria um pipeline compute para o subconjunto traduzível do vertex shader PICA: `build_pica_vertex_compute_wgsl` gera o wrapper e `PicaVertexComputePipeline::new` compila o shader/layout. Ainda não há packing de buffers, bind group por draw, dispatch, readback nem submissão PICA na sessão de emulação; isso não é ainda aceleração de jogos.
 - Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
 - A execução de CI dos commits de captura de inputs precisa concluir antes de marcar Rustfmt, Clippy, testes, desktop ou Android como aprovados. Builds anteriores de APK e diagnósticos Android não validam automaticamente os novos commits; também não substituem teste em aparelho físico.
-- Próximo marco: criar um wrapper WGSL com ABI de entradas/constantes e saída PICA, validar e compilar um pipeline wgpu headless, executar batches de vértices e comparar todos os registradores de saída com `shade_draw`. Só depois integrar output map, transformações, clipping, rasterização e recursos, mantendo fallback de software.
+- Próximo marco: serializar `PicaDrawVertexInputBatch` e a bank de constantes para buffers wgpu, criar bind groups e dispatch de vértices, ler/encadear os 16 outputs para comparar com `shade_reference`, e manter fallback CPU para shaders fora do subconjunto. Só depois integrar output map, transformações, clipping, rasterização, texturas e GSH.
 
 ---
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)

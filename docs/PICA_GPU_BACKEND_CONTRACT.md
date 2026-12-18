@@ -60,7 +60,9 @@ O método `PicaVertexShaderProgram::to_wgsl_shared()` fornece atualmente um help
 
 O lowering conhecido suporta operações aritméticas implementadas, MOVA/a0/a1, CMP, IFU/IFC estruturados, CALL/CALLC/CALLU acíclicos até quatro níveis e JMPC/JMPU para frente dentro da região estruturada. Não traduz ainda LOOP, BREAK/BREAKC, saltos para trás, fluxo GSH, EMIT/SETEMIT ou chamadas recursivas. Esses casos devem continuar no caminho CPU; não aceitar silenciosamente um shader parcialmente traduzido.
 
-O próximo wrapper precisa definir e testar:
+O wrapper compute inicial foi adicionado em `crates/aceris-graphics/src/pica_vertex_compute.rs`. `build_pica_vertex_compute_wgsl` compõe a função PICA com um entry point `@compute`; `PicaVertexComputePipeline::new` cria os bind group layouts e pipeline para uma chave de código/descritores. O ABI declara ranges por vértice, cinco palavras u32 por input register, 16 vec4 de saída por vértice e o banco de constantes. O wrapper é validado por Naga em testes, mas não há ainda upload/packing de buffers, bind group, dispatch nem readback; portanto o caminho de jogo continua usando software.
+
+O restante do backend ainda precisa definir e testar:
 
 - layout de entrada para o lote esparso e reconstrução dos 16 registradores;
 - upload de `PicaShaderConstants`, incluindo atualizações de runtime sem recompilar fonte;

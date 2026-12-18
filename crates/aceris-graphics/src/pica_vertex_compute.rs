@@ -72,7 +72,11 @@ fn pica_vertex_main(@builtin(global_invocation_id) global_id: vec3<u32>) {{
     let range = input_ranges[vertex_index];
     for (var item = 0u; item < range.register_count; item += 1u) {{
         let packed_register_index = range.register_offset + item;
-        if (packed_register_index > (arrayLength(&input_register_words) - 5u) / 5u) {{
+        let input_word_count = arrayLength(&input_register_words);
+        if (input_word_count < 5u) {{
+            break;
+        }}
+        if (packed_register_index > (input_word_count - 5u) / 5u) {{
             break;
         }}
         let word_offset = packed_register_index * 5u;

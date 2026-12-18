@@ -50,6 +50,7 @@ version = "0.0.1"
 name = "aceris-graphics"
 version = "0.0.1"
 dependencies = [
+ "aceris-core",
  "naga",
  "pollster",
  "raw-window-handle",
