@@ -19,3 +19,10 @@ pub use pica_vertex_compute::{
 //! The raw-surface constructor is unsafe because the caller owns the native
 //! display/window lifetime. The presenter must be dropped before those native
 //! objects are destroyed.
+mod pica_vertex_compute;
+
+pub use pica_vertex_compute::{
+    PICA_VERTEX_COMPUTE_WORKGROUP_SIZE, PicaVertexComputeError, PicaVertexComputePipeline,
+    PicaVertexComputeReadback, PicaVertexComputeVertex, build_pica_vertex_compute_wgsl,
+};
+

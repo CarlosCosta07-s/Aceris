@@ -186,7 +186,6 @@ impl PicaVertexComputePipeline {
     pub fn is_compatible_with(&self, program: &PicaVertexShaderProgram) -> bool {
         self.program_key == program.pipeline_key()
     }
-}
 
     /// Uploads one captured sparse batch, dispatches this PICA shader on the host GPU,
     /// and returns a readback handle for its sixteen output registers per vertex.
@@ -353,6 +352,7 @@ impl PicaVertexComputePipeline {
             _bind_group: bind_group,
         })
     }
+}
 
 fn storage_buffer_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -401,51 +401,57 @@ impl PicaVertexComputeReadback {
             .vertex_count
             .checked_mul(16 * 16)
             .ok_or(PicaVertexComputeError::BufferSizeOverflow("readback length"))?;
-        let slice = self.readback.slice(..);
-        let (sender, receiver) = mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(self.submission_index),
-                timeout: None,
-            })
-            .map_err(|error| PicaVertexComputeError::DevicePoll(error.to_string()))?;
-        receiver
-            .recv()
-            .map_err(|_| PicaVertexComputeError::MapCallbackDropped)?
-            .map_err(|error| PicaVertexComputeError::BufferMap(error.to_string()))?;
 
-        let mapped = slice.get_mapped_range();
-        if mapped.len() != expected_bytes {
-            return Err(PicaVertexComputeError::ReadbackSizeMismatch {
-                expected: expected_bytes,
-                actual: mapped.len(),
+        let decoded = (|| {
+            let slice = self.readback.slice(..);
+            let (sender, receiver) = mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
             });
-        }
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(self.submission_index),
+                    timeout: None,
+                })
+                .map_err(|error| PicaVertexComputeError::DevicePoll(error.to_string()))?;
+            receiver
+                .recv()
+                .map_err(|_| PicaVertexComputeError::MapCallbackDropped)?
+                .map_err(|error| PicaVertexComputeError::BufferMap(error.to_string()))?;
 
-        let mut vertices = Vec::with_capacity(self.vertex_count);
-        for vertex_index in 0..self.vertex_count {
-            let vertex_offset = vertex_index * 16 * 16;
-            let mut outputs = [[0.0; 4]; 16];
-            for (register_index, register) in outputs.iter_mut().enumerate() {
-                for (component_index, component) in register.iter_mut().enumerate() {
-                    let offset = vertex_offset + (register_index * 4 + component_index) * 4;
-                    let bytes: [u8; 4] = mapped[offset..offset + 4]
-                        .try_into()
-                        .expect("readback component has four bytes");
-                    *component = f32::from_le_bytes(bytes);
-                }
+            let mapped = slice.get_mapped_range();
+            if mapped.len() != expected_bytes {
+                return Err(PicaVertexComputeError::ReadbackSizeMismatch {
+                    expected: expected_bytes,
+                    actual: mapped.len(),
+                });
             }
-            vertices.push(PicaVertexComputeVertex {
-                source_index: self.source_indices[vertex_index],
-                outputs,
-            });
-        }
-        drop(mapped);
+
+            let mut vertices = Vec::with_capacity(self.vertex_count);
+            for vertex_index in 0..self.vertex_count {
+                let vertex_offset = vertex_index * 16 * 16;
+                let mut outputs = [[0.0; 4]; 16];
+                for (register_index, register) in outputs.iter_mut().enumerate() {
+                    for (component_index, component) in register.iter_mut().enumerate() {
+                        let offset = vertex_offset + (register_index * 4 + component_index) * 4;
+                        let bytes: [u8; 4] = mapped[offset..offset + 4]
+                            .try_into()
+                            .expect("readback component has four bytes");
+                        *component = f32::from_le_bytes(bytes);
+                    }
+                }
+                vertices.push(PicaVertexComputeVertex {
+                    source_index: self.source_indices[vertex_index],
+                    outputs,
+                });
+            }
+            drop(mapped);
+            Ok(vertices)
+        })();
+
+        // Release the map request on both the success and size-mismatch paths.
         self.readback.unmap();
-        Ok(vertices)
+        decoded
     }
 }
 
