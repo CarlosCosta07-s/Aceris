@@ -1881,7 +1881,7 @@ impl Pica200 {
         }
 
         if id == REG_VSH_FLOATUNIFORM_INDEX {
-            self.registers[usize::from(id)] &= 0x8000_00FF;
+            self.registers[usize::from(id)] &= 0x8000_007F; // 7-bit index plus Float32 mode
             self.pending_uniform_words.clear();
             return;
         }
@@ -1896,7 +1896,13 @@ impl Pica200 {
             let words_per_uniform = if float32_mode { 4 } else { 3 };
 
             if self.pending_uniform_words.len() == words_per_uniform {
-                let index = (index_value & 0xFF) as usize;
+                let index = (index_value & 0x7F) as usize;
+                // DERIVED FROM AZAHAR
+                // Upstream: https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/pica/shader_setup.cpp
+                // Upstream commit: 9103e90217ea1ca7252dd03e2cc73d366fe0c91f
+                // Upstream file license: GPL-2.0-or-later
+                // Ported on: 2026-12-18
+                // Aceris changes: preserve the existing register-backed FIFO and shared VSH/GSH bank.
                 if index < VSH_FLOAT_UNIFORM_COUNT {
                     self.vertex_shader_uniforms[index] = if float32_mode {
                         [
@@ -1919,10 +1925,12 @@ impl Pica200 {
                         self.geometry_shader_uniforms[index] = self.vertex_shader_uniforms[index];
                         self.geometry_shader_uniforms_uploaded[index] = true;
                     }
+                    // Azahar's uniform_setup index is a 7-bit field. Invalid
+                    // indices are ignored without advancing the guest-visible index.
+                    self.registers[index_register] =
+                        (index_value & 0x8000_0000) | ((index as u32 + 1) & 0x7F);
                 }
                 self.pending_uniform_words.clear();
-                let next_index = (index_value & 0xFF).saturating_add(1);
-                self.registers[index_register] = (index_value & 0x8000_0000) | next_index;
             }
         }
     }
@@ -1965,7 +1973,7 @@ impl Pica200 {
         }
 
         if id == REG_GSH_FLOATUNIFORM_INDEX {
-            self.registers[usize::from(id)] &= 0x8000_00FF;
+            self.registers[usize::from(id)] &= 0x8000_007F; // 7-bit index plus Float32 mode
             self.pending_geometry_uniform_words.clear();
             return;
         }
@@ -1980,7 +1988,13 @@ impl Pica200 {
             let words_per_uniform = if float32_mode { 4 } else { 3 };
 
             if self.pending_geometry_uniform_words.len() == words_per_uniform {
-                let index = (index_value & 0xFF) as usize;
+                let index = (index_value & 0x7F) as usize;
+                // DERIVED FROM AZAHAR
+                // Upstream: https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/pica/shader_setup.cpp
+                // Upstream commit: 9103e90217ea1ca7252dd03e2cc73d366fe0c91f
+                // Upstream file license: GPL-2.0-or-later
+                // Ported on: 2026-12-18
+                // Aceris changes: preserve the existing independent GSH register bank.
                 if index < GSH_FLOAT_UNIFORM_COUNT {
                     self.geometry_shader_uniforms[index] = if float32_mode {
                         [
@@ -1999,10 +2013,10 @@ impl Pica200 {
                         .components
                     };
                     self.geometry_shader_uniforms_uploaded[index] = true;
+                    self.registers[index_register] =
+                        (index_value & 0x8000_0000) | ((index as u32 + 1) & 0x7F);
                 }
                 self.pending_geometry_uniform_words.clear();
-                let next_index = (index_value & 0xFF).saturating_add(1);
-                self.registers[index_register] = (index_value & 0x8000_0000) | next_index;
             }
         }
     }
@@ -3765,6 +3779,66 @@ mod tests {
             .unwrap();
         assert_eq!(gpu.vertex_shader_uniform(VSH_FLOAT_UNIFORM_COUNT), None);
         assert_eq!(gpu.pending_vertex_shader_uniform_words(), 0);
+        assert_eq!(
+            gpu.register(REG_VSH_FLOATUNIFORM_INDEX),
+            Some(0x8000_0000 | VSH_FLOAT_UNIFORM_COUNT as u32),
+            "out-of-range uniforms must be ignored without advancing the index"
+        );
+    }
+
+    #[test]
+    fn vertex_shader_uniform_index_is_seven_bits_and_invalid_index_does_not_advance() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_VSH_FLOATUNIFORM_INDEX, 0x8000_00FF)
+            .unwrap();
+        assert_eq!(
+            gpu.register(REG_VSH_FLOATUNIFORM_INDEX),
+            Some(0x8000_007F),
+            "reserved index bits must be discarded"
+        );
+
+        for (word, value) in [
+            (0, 4.0f32),
+            (1, 3.0f32),
+            (2, 2.0f32),
+            (3, 1.0f32),
+        ] {
+            gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + word, value.to_bits())
+                .unwrap();
+        }
+        assert_eq!(gpu.vertex_shader_uniform(127), None);
+        assert_eq!(gpu.pending_vertex_shader_uniform_words(), 0);
+        assert_eq!(
+            gpu.register(REG_VSH_FLOATUNIFORM_INDEX),
+            Some(0x8000_007F)
+        );
+    }
+
+    #[test]
+    fn geometry_shader_uniform_index_uses_the_same_seven_bit_bounds() {
+        let mut gpu = Pica200::new();
+        gpu.write_register(REG_GSH_FLOATUNIFORM_INDEX, 0x8000_00FF)
+            .unwrap();
+        assert_eq!(
+            gpu.register(REG_GSH_FLOATUNIFORM_INDEX),
+            Some(0x8000_007F)
+        );
+
+        for (word, value) in [
+            (0, 4.0f32),
+            (1, 3.0f32),
+            (2, 2.0f32),
+            (3, 1.0f32),
+        ] {
+            gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + word, value.to_bits())
+                .unwrap();
+        }
+        assert_eq!(gpu.geometry_shader_uniform(127), None);
+        assert_eq!(gpu.pending_geometry_shader_uniform_words(), 0);
+        assert_eq!(
+            gpu.register(REG_GSH_FLOATUNIFORM_INDEX),
+            Some(0x8000_007F)
+        );
     }
 
     #[test]
