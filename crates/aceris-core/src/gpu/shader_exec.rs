@@ -3011,7 +3011,15 @@ mod tests {
             vec![Some(0x8765_4321), None],
             vec![[1.0, 2.0, 3.0, 4.0]],
         )
-        .with_special_registers(0x8001, [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]);
+        .with_special_registers(
+            0x8001,
+            [
+                [1, 2, 3, 4],
+                [5, 6, 7, 8],
+                [9, 10, 11, 12],
+                [13, 14, 15, 16],
+            ],
+        );
 
         assert_eq!(program.code_words(), &[Some(0x1234_5678), None]);
         assert_eq!(
@@ -3030,7 +3038,15 @@ mod tests {
             vec![Some(0x8765_4321), None],
             vec![[9.0, 8.0, 7.0, 6.0]],
         )
-        .with_special_registers(0x0002, [[16, 15, 14, 13], [12, 11, 10, 9], [8, 7, 6, 5], [4, 3, 2, 1]]);
+        .with_special_registers(
+            0x0002,
+            [
+                [16, 15, 14, 13],
+                [12, 11, 10, 9],
+                [8, 7, 6, 5],
+                [4, 3, 2, 1],
+            ],
+        );
         assert_eq!(program.pipeline_key(), other_constants.pipeline_key());
 
         let changed_code = PicaVertexShaderProgram::new(
