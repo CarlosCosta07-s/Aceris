@@ -20,6 +20,7 @@
 //! vertex format does not supply read as (0, 0, 0, 1).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use super::{
     GSH_FLOAT_UNIFORM_COUNT, GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute, Pica200,
@@ -46,6 +47,58 @@ pub struct PicaShadedDraw {
     pub vertices: Vec<PicaShadedVertex>,
     pub triangles: Vec<[usize; 3]>,
     pub executed_instructions: u64,
+}
+
+/// One populated shader input register captured before PICA vertex execution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PicaDrawVertexInputRegister {
+    pub shader_register: u8,
+    pub value: [f32; 4],
+}
+
+/// One distinct source vertex in a backend-neutral shader-input batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PicaDrawVertexShaderInput {
+    source_index: u32,
+    register_range: Range<usize>,
+}
+
+impl PicaDrawVertexShaderInput {
+    pub const fn source_index(&self) -> u32 {
+        self.source_index
+    }
+}
+
+/// Input-register snapshot for a non-geometry PICA draw.
+///
+/// Register values are stored sparsely and in ascending shader-register order.
+/// Registers not present in a vertex's slice have the PICA input default [0; 4].
+/// Triangle entries index into `vertices`; repeated source indices share one
+/// captured input record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PicaDrawVertexInputBatch {
+    vertices: Vec<PicaDrawVertexShaderInput>,
+    registers: Vec<PicaDrawVertexInputRegister>,
+    triangles: Vec<[usize; 3]>,
+}
+
+impl PicaDrawVertexInputBatch {
+    pub fn vertices(&self) -> &[PicaDrawVertexShaderInput] {
+        &self.vertices
+    }
+
+    pub fn triangles(&self) -> &[[usize; 3]] {
+        &self.triangles
+    }
+
+    /// Returns the populated shader registers for one deduplicated vertex.
+    pub fn input_registers(
+        &self,
+        vertex_index: usize,
+    ) -> Option<&[PicaDrawVertexInputRegister]> {
+        let vertex = self.vertices.get(vertex_index)?;
+        self.registers.get(vertex.register_range.clone())
+    }
 }
 
 /// Failure while shading a draw.
@@ -134,6 +187,8 @@ pub enum PicaDrawExecError {
         required: usize,
         available: usize,
     },
+    /// The generic vertex-input batch path cannot flatten geometry-stage protocols.
+    GeometryShaderInputBatchUnsupported,
     /// The caller attempted to execute the geometry path for another topology.
     GeometryModeRequired,
     /// The attribute-to-register permutation names a register above v15.
@@ -243,6 +298,9 @@ impl std::fmt::Display for PicaDrawExecError {
                 formatter,
                 "variable geometry batch needs {required} GSH uniform registers but only {available} are available"
             ),
+            Self::GeometryShaderInputBatchUnsupported => formatter.write_str(
+                "generic PICA vertex-input capture does not yet model geometry-shader input protocols",
+            ),
             Self::GeometryModeRequired => {
                 formatter.write_str("PICA geometry draw requires geometry primitive mode")
             }
@@ -332,10 +390,62 @@ impl Pica200 {
             );
         }
 
+        let batch = self.fetch_draw_vertex_shader_inputs(
+            request,
+            memory,
+            resolved_physical_byte_base,
+        )?;
+        let mut vertices = Vec::with_capacity(batch.vertices.len());
+        let mut executed_instructions = 0u64;
+
+        for (vertex_index, input_vertex) in batch.vertices.iter().enumerate() {
+            let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
+            for binding in batch.input_registers(vertex_index).unwrap_or(&[]) {
+                inputs[usize::from(binding.shader_register)] = binding.value;
+            }
+
+            let output = program.run(shader_entry, &inputs).map_err(|error| {
+                PicaDrawExecError::Shader {
+                    source_index: input_vertex.source_index(),
+                    error,
+                }
+            })?;
+            executed_instructions += output.executed_instructions as u64;
+            vertices.push(PicaShadedVertex {
+                source_index: input_vertex.source_index(),
+                outputs: output.outputs,
+            });
+        }
+
+        Ok(PicaShadedDraw {
+            vertices,
+            triangles: batch.triangles,
+            executed_instructions,
+        })
+    }
+    /// Captures shader-ready v0-v15 inputs for a non-geometry draw.
+    ///
+    /// Attribute fetch, fixed-attribute resolution, permutation, missing-lane
+    /// defaults, index-offset handling, and vertex deduplication use the same
+    /// path as `shade_draw`. The returned batch is compact: only populated
+    /// input registers are stored. A backend reconstructs the 16-register array
+    /// by zero-initializing it and applying `input_registers(vertex_index)`.
+    ///
+    /// Geometry primitives are rejected because their VSH-to-GSH protocol is
+    /// not equivalent to an ordinary triangle-list/strip/fan batch.
+    pub fn fetch_draw_vertex_shader_inputs(
+        &self,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+    ) -> Result<PicaDrawVertexInputBatch, PicaDrawExecError> {
+        if request.primitive_mode == super::draw::PicaPrimitiveMode::GeometryPrimitive {
+            return Err(PicaDrawExecError::GeometryShaderInputBatchUnsupported);
+        }
+
         let triangles = request.assemble_triangles()?;
         let vertex_count = request.vertex_count as usize;
         let offset = request.raw_vertex_offset as i32;
-
         let raw_indices: Vec<u32> = match request.kind {
             PicaDrawKind::Arrays => (0..request.vertex_count).collect(),
             PicaDrawKind::Elements => request.index_buffer.read_indices(
@@ -354,11 +464,12 @@ impl Pica200 {
             .collect::<Result<Vec<u32>, _>>()?;
 
         let input_layout = self.vertex_shader_input_state()?.layout;
-
         let mut slots: HashMap<u32, usize> = HashMap::new();
-        let mut vertices: Vec<PicaShadedVertex> = Vec::new();
-        let mut executed_instructions = 0u64;
-        let mut shaded_triangles = Vec::with_capacity(triangles.len());
+        let mut batch = PicaDrawVertexInputBatch {
+            vertices: Vec::new(),
+            registers: Vec::new(),
+            triangles: Vec::with_capacity(triangles.len()),
+        };
 
         for triangle in triangles {
             let mut slot_triple = [0usize; 3];
@@ -381,7 +492,7 @@ impl Pica200 {
                     });
                 }
 
-                let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
+                let register_start = batch.registers.len();
                 let mut bound = [false; SHADER_INPUT_REGISTERS];
                 for binding in &bindings.attributes {
                     let register = usize::from(binding.shader_register);
@@ -396,34 +507,28 @@ impl Pica200 {
                         });
                     }
                     bound[register] = true;
-                    inputs[register] = shader_input_vector(&binding.value);
+                    batch.registers.push(PicaDrawVertexInputRegister {
+                        shader_register: binding.shader_register,
+                        value: shader_input_vector(&binding.value),
+                    });
                 }
+                batch.registers[register_start..]
+                    .sort_unstable_by_key(|register| register.shader_register);
 
-                let output = program.run(shader_entry, &inputs).map_err(|error| {
-                    PicaDrawExecError::Shader {
-                        source_index,
-                        error,
-                    }
-                })?;
-                executed_instructions += output.executed_instructions as u64;
-
-                let slot = vertices.len();
-                vertices.push(PicaShadedVertex {
+                let slot = batch.vertices.len();
+                batch.vertices.push(PicaDrawVertexShaderInput {
                     source_index,
-                    outputs: output.outputs,
+                    register_range: register_start..batch.registers.len(),
                 });
                 slots.insert(source_index, slot);
                 slot_triple[corner] = slot;
             }
-            shaded_triangles.push(slot_triple);
+            batch.triangles.push(slot_triple);
         }
 
-        Ok(PicaShadedDraw {
-            vertices,
-            triangles: shaded_triangles,
-            executed_instructions,
-        })
+        Ok(batch)
     }
+
     /// Executes a geometry-shader draw using the current GSH upload state.
     ///
     /// Point, fixed-primitive and variable-primitive input modes are selected
