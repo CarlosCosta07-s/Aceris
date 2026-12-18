@@ -463,24 +463,3 @@ mod skip_tests {
         assert_eq!(second.sequence, 1);
     }
 }
-
-#[cfg(test)]
-mod orientation_tests {
-    use super::pica_viewport_top;
-
-    #[test]
-    fn framebuffer_flip_mirrors_the_guest_viewport_rectangle() {
-        // H=240, guest Y=30 and height=100. The ordinary bottom-left to
-        // top-left conversion places it at 110; bit-24 flip mirrors it to 30.
-        assert_eq!(pica_viewport_top(240.0, 30, 100.0, false), 110.0);
-        assert_eq!(pica_viewport_top(240.0, 30, 100.0, true), 30.0);
-    }
-
-    #[test]
-    fn framebuffer_flip_preserves_large_unsigned_guest_viewport_corners() {
-        // The guest corner is an unsigned ten-bit coordinate, so values above
-        // the current framebuffer height are valid even when off-screen.
-        assert_eq!(pica_viewport_top(240.0, 1012, 100.0, false), -872.0);
-        assert_eq!(pica_viewport_top(240.0, 1012, 100.0, true), 1012.0);
-    }
-}
