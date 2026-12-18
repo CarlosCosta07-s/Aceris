@@ -363,7 +363,7 @@ impl PicaShaderProgramKey {
 pub struct PicaVertexShaderProgram {
     code: Arc<[Option<u32>]>,
     descriptors: Arc<[Option<u32>]>,
-    decoded: Vec<Option<DecodedShaderInstruction>>,
+    decoded: Arc<[Option<DecodedShaderInstruction>]>,
     uniforms: Vec<[f32; 4]>,
     boolean_uniforms: u16,
     integer_uniforms: [[u8; 4]; 4],
@@ -376,7 +376,7 @@ impl PicaVertexShaderProgram {
         descriptors: Vec<Option<u32>>,
         uniforms: Vec<[f32; 4]>,
     ) -> Self {
-        let decoded = code
+        let decoded: Vec<Option<DecodedShaderInstruction>> = code
             .iter()
             .map(|uploaded| {
                 let word = (*uploaded)?;
@@ -404,7 +404,7 @@ impl PicaVertexShaderProgram {
         Self {
             code: Arc::from(code),
             descriptors: Arc::from(descriptors),
-            decoded,
+            decoded: Arc::from(decoded),
             uniforms,
             boolean_uniforms: 0,
             integer_uniforms: [[0; 4]; 4],
@@ -450,6 +450,19 @@ impl PicaVertexShaderProgram {
         boolean_uniforms: u16,
         integer_uniforms: [[u8; 4]; 4],
     ) -> Self {
+        self.boolean_uniforms = boolean_uniforms;
+        self.integer_uniforms = integer_uniforms;
+        self
+    }
+
+    /// Refreshes per-draw constants while retaining the decoded instruction stream.
+    pub fn with_runtime_state(
+        mut self,
+        uniforms: Vec<[f32; 4]>,
+        boolean_uniforms: u16,
+        integer_uniforms: [[u8; 4]; 4],
+    ) -> Self {
+        self.uniforms = uniforms;
         self.boolean_uniforms = boolean_uniforms;
         self.integer_uniforms = integer_uniforms;
         self
@@ -674,25 +687,41 @@ impl PicaVertexShaderProgram {
 }
 
 impl Pica200 {
-    /// Snapshots the uploaded vertex shader code, descriptors and float constants.
+    /// Snapshots the uploaded vertex shader while reusing its decoded instruction stream.
+    ///
+    /// Code and operand descriptors invalidate the cache when written. Float,
+    /// boolean and integer constants remain dynamic and are refreshed for each draw.
     pub fn vertex_shader_program(&self) -> PicaVertexShaderProgram {
+        let static_program = {
+            let mut cache = self.vertex_shader_program_cache.borrow_mut();
+            if cache.is_none() {
+                *cache = Some(PicaVertexShaderProgram::new(
+                    (0..VSH_CODE_TRANSFER_WORDS)
+                        .map(|index| self.vertex_shader_instruction(index))
+                        .collect(),
+                    (0..VSH_OPDESC_TRANSFER_WORDS)
+                        .map(|index| self.vertex_shader_operand_descriptor(index))
+                        .collect(),
+                    vec![[0.0; 4]; VSH_FLOAT_UNIFORM_COUNT],
+                ));
+            }
+            cache
+                .as_ref()
+                .expect("the vertex shader cache was initialized above")
+                .clone()
+        };
+
+        let uniforms = (0..VSH_FLOAT_UNIFORM_COUNT)
+            .map(|index| self.vertex_shader_uniform(index).unwrap_or([0.0; 4]))
+            .collect();
         let integer_uniforms = std::array::from_fn(|index| {
             self.register(REG_VSH_INTUNIFORM_I0 + index as u16)
                 .unwrap_or(0)
                 .to_le_bytes()
         });
-        PicaVertexShaderProgram::new(
-            (0..VSH_CODE_TRANSFER_WORDS)
-                .map(|index| self.vertex_shader_instruction(index))
-                .collect(),
-            (0..VSH_OPDESC_TRANSFER_WORDS)
-                .map(|index| self.vertex_shader_operand_descriptor(index))
-                .collect(),
-            (0..VSH_FLOAT_UNIFORM_COUNT)
-                .map(|index| self.vertex_shader_uniform(index).unwrap_or([0.0; 4]))
-                .collect(),
-        )
-        .with_special_registers(
+
+        static_program.with_runtime_state(
+            uniforms,
             self.register(REG_VSH_BOOLUNIFORM).unwrap_or(0) as u16,
             integer_uniforms,
         )
