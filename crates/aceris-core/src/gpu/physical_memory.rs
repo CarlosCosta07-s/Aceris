@@ -180,9 +180,9 @@ const MAX_EXCLUSIVE_MONITOR_COUNT: usize = (VRAM_SIZE as usize + FCRAM_SIZE as u
 /// Revision token for an exact guest physical byte range.
 ///
 /// A host resource cache must key by both its resource description and this
-/// revision. Writes advance only touched page generations; save-state restore
+/// revision. Writes advance every covered page generation; save-state restore
 /// advances the backing epoch and invalidates all tokens from before restore.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GpuPhysicalMemoryRangeRevision {
     address: u32,
     length: usize,
@@ -190,40 +190,47 @@ pub struct GpuPhysicalMemoryRangeRevision {
     restore_epoch: u64,
     first_page: u32,
     first_page_version: u64,
+    /// Generations of pages strictly between the first and last pages.
+    interior_page_versions: Vec<u64>,
     last_page: u32,
     last_page_version: u64,
 }
 
 impl GpuPhysicalMemoryRangeRevision {
-    pub const fn address(self) -> u32 {
+    pub const fn address(&self) -> u32 {
         self.address
     }
 
-    pub const fn length(self) -> usize {
+    pub const fn length(&self) -> usize {
         self.length
     }
 
-    pub const fn backing_id(self) -> u64 {
+    pub const fn backing_id(&self) -> u64 {
         self.backing_id
     }
 
-    pub const fn restore_epoch(self) -> u64 {
+    pub const fn restore_epoch(&self) -> u64 {
         self.restore_epoch
     }
 
-    pub const fn first_page(self) -> u32 {
+    pub const fn first_page(&self) -> u32 {
         self.first_page
     }
 
-    pub const fn first_page_version(self) -> u64 {
+    pub const fn first_page_version(&self) -> u64 {
         self.first_page_version
     }
 
-    pub const fn last_page(self) -> u32 {
+    /// Returns the generations for pages strictly between the endpoints.
+    pub fn interior_page_versions(&self) -> &[u64] {
+        &self.interior_page_versions
+    }
+
+    pub const fn last_page(&self) -> u32 {
         self.last_page
     }
 
-    pub const fn last_page_version(self) -> u64 {
+    pub const fn last_page_version(&self) -> u64 {
         self.last_page_version
     }
 }
@@ -289,8 +296,8 @@ impl GpuPhysicalMemory {
     ///
     /// The caller must still use the GPU memory model to read the range. The
     /// token is metadata only: it never exposes a host pointer or page storage.
-    /// Unrelated page writes do not change the token; writes touching either
-    /// covered page do. Restoring a save state changes the global epoch.
+    /// Unrelated page writes do not change the token; writes touching any page
+    /// covered by the range do. Restoring a save state changes the global epoch.
     pub fn resource_revision_for_range(
         &self,
         address: u32,
@@ -310,6 +317,19 @@ impl GpuPhysicalMemory {
             .get(&first_page)
             .copied()
             .unwrap_or(0);
+        let interior_page_versions = if first_page < last_page {
+            (first_page + 1..last_page)
+                .map(|page| {
+                    inner
+                        .texture_page_versions
+                        .get(&page)
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let last_page_version = inner
             .texture_page_versions
             .get(&last_page)
@@ -322,6 +342,7 @@ impl GpuPhysicalMemory {
             restore_epoch: inner.texture_cache_epoch,
             first_page,
             first_page_version,
+            interior_page_versions,
             last_page,
             last_page_version,
         })
@@ -1126,6 +1147,52 @@ mod tests {
         let restored = memory.resource_revision_for_range(range, 32).unwrap();
         assert_ne!(restored.restore_epoch(), changed.restore_epoch());
         assert_ne!(restored, changed);
+    }
+
+    #[test]
+    fn resource_revision_tokens_track_every_interior_page() {
+        let mut memory = GpuPhysicalMemory::new();
+        let range = FCRAM_BASE + 0x40_080;
+        let length = PHYSICAL_PAGE_SIZE * 3 + 0x100;
+        let initial = memory.resource_revision_for_range(range, length).unwrap();
+
+        assert_eq!(initial.first_page(), range / PHYSICAL_PAGE_SIZE as u32);
+        assert_eq!(
+            initial.last_page(),
+            ((u64::from(range) + length as u64 - 1) / PHYSICAL_PAGE_SIZE as u64) as u32
+        );
+        assert_eq!(initial.interior_page_versions().len(), 2);
+
+        // The first interior page is not represented by either endpoint.
+        let first_interior_write = range + PHYSICAL_PAGE_SIZE as u32 + 0x20;
+        memory.write(first_interior_write, &[0xA5]).unwrap();
+        let after_first_interior_write =
+            memory.resource_revision_for_range(range, length).unwrap();
+        assert_ne!(after_first_interior_write, initial);
+        assert_eq!(
+            after_first_interior_write.first_page_version(),
+            initial.first_page_version()
+        );
+        assert_eq!(
+            after_first_interior_write.last_page_version(),
+            initial.last_page_version()
+        );
+
+        // A write to the other interior page must also advance the token.
+        let second_interior_write = range + PHYSICAL_PAGE_SIZE as u32 * 2 + 0x20;
+        memory.write(second_interior_write, &[0x5A]).unwrap();
+        let after_second_interior_write =
+            memory.resource_revision_for_range(range, length).unwrap();
+        assert_ne!(after_second_interior_write, after_first_interior_write);
+
+        // A page after the requested range must not invalidate its token.
+        memory
+            .write(range + PHYSICAL_PAGE_SIZE as u32 * 4 + 0x20, &[0x11])
+            .unwrap();
+        assert_eq!(
+            memory.resource_revision_for_range(range, length).unwrap(),
+            after_second_interior_write
+        );
     }
 
     #[test]
