@@ -372,7 +372,8 @@ pub enum PicaShaderTranslationError {
     },
     InvalidBooleanUniform { index: usize, constant: usize },
     InvalidFlowTarget { index: usize, target: usize },
-    NestedCallUnsupported { index: usize },
+    RecursiveCallUnsupported { index: usize, target: usize },
+    CallDepthExceeded { index: usize, depth: usize },
     MissingEndInstruction,
 }
 
@@ -410,9 +411,13 @@ impl std::fmt::Display for PicaShaderTranslationError {
                 formatter,
                 "PICA shader flow instruction at index {index} has invalid target {target}"
             ),
-            Self::NestedCallUnsupported { index } => write!(
+            Self::RecursiveCallUnsupported { index, target } => write!(
                 formatter,
-                "PICA shader CALL at instruction {index} is nested inside a called subroutine, which this WGSL lowering does not support yet"
+                "PICA shader CALL at instruction {index} recursively re-enters subroutine {target}, which cannot be statically expanded"
+            ),
+            Self::CallDepthExceeded { index, depth } => write!(
+                formatter,
+                "PICA shader CALL at instruction {index} exceeds the statically expandable call depth ({depth})"
             ),
             Self::MissingEndInstruction => {
                 formatter.write_str("PICA shader has no END instruction or implicit final END slot")
@@ -916,17 +921,23 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
     Some(expression)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StaticCallRange {
+    start: usize,
+    end: usize,
+}
+
 fn lower_shader_range_with_context(
     program: &PicaVertexShaderProgram,
     start: usize,
     end: usize,
-    inside_call: bool,
+    call_path: &[StaticCallRange],
 ) -> Result<String, PicaShaderTranslationError> {
     let mut body = String::new();
     let mut index = start;
     while index < end {
         let (statement, next_index) =
-            lower_shader_instruction(program, index, end, inside_call)?;
+            lower_shader_instruction(program, index, end, call_path)?;
         if next_index <= index || next_index > end {
             return Err(PicaShaderTranslationError::InvalidFlowTarget {
                 index,
@@ -943,7 +954,7 @@ fn lower_shader_instruction(
     program: &PicaVertexShaderProgram,
     index: usize,
     enclosing_end: usize,
-    inside_call: bool,
+    call_path: &[StaticCallRange],
 ) -> Result<(String, usize), PicaShaderTranslationError> {
     let Some(word) = program.code.get(index).copied().flatten() else {
         return Err(PicaShaderTranslationError::InstructionNotUploaded { index });
@@ -1018,9 +1029,9 @@ fn lower_shader_instruction(
         }
 
         let true_body =
-            lower_shader_range_with_context(program, index + 1, else_target, inside_call)?;
+            lower_shader_range_with_context(program, index + 1, else_target, call_path)?;
         let false_body =
-            lower_shader_range_with_context(program, else_target, resume_target, inside_call)?;
+            lower_shader_range_with_context(program, else_target, resume_target, call_path)?;
         let statement = format!(
             "    if ({condition}) {{\n{true_body}    }} else {{\n{false_body}    }}\n"
         );
@@ -1032,10 +1043,6 @@ fn lower_shader_instruction(
         opcode,
         PicaShaderOpcode::Call | PicaShaderOpcode::CallC | PicaShaderOpcode::CallU
     ) {
-        if inside_call {
-            return Err(PicaShaderTranslationError::NestedCallUnsupported { index });
-        }
-
         let (target, instruction_count, condition) = match (opcode, instruction) {
             (PicaShaderOpcode::Call, PicaVertexShaderInstruction::Format2Flow(flow)) => (
                 usize::from(flow.destination_offset),
@@ -1090,11 +1097,27 @@ fn lower_shader_instruction(
             });
         }
 
-        // Calls are expanded only for leaf subroutines. The called range still
-        // supports arithmetic, CMP, MOVA and structured IF blocks; another
-        // CALL is rejected instead of silently changing the hardware call stack.
+        if call_path.len() >= CALL_STACK_LIMIT {
+            return Err(PicaShaderTranslationError::CallDepthExceeded {
+                index,
+                depth: call_path.len() + 1,
+            });
+        }
+        if call_path.iter().any(|range| range.start == target) {
+            return Err(PicaShaderTranslationError::RecursiveCallUnsupported { index, target });
+        }
+
+        // Expand a bounded, acyclic call graph in place. This preserves register
+        // and comparison-flag sharing without introducing WGSL recursion. Paths
+        // that exceed the PICA call-stack depth or re-enter an active target are
+        // rejected rather than being assigned different return semantics.
+        let mut nested_call_path = call_path.to_vec();
+        nested_call_path.push(StaticCallRange {
+            start: target,
+            end: end_target,
+        });
         let call_body =
-            lower_shader_range_with_context(program, target, end_target, true)?;
+            lower_shader_range_with_context(program, target, end_target, &nested_call_path)?;
         let statement = if let Some(condition) = condition {
             format!("    if ({condition}) {{\n{call_body}    }}\n")
         } else {
@@ -1231,7 +1254,7 @@ fn lower_vertex_shader_to_wgsl(
             break;
         }
         let (statement, next_index) =
-            lower_shader_instruction(program, index, program.code.len(), false)?;
+            lower_shader_instruction(program, index, program.code.len(), &[])?;
         body.push_str(&statement);
         index = next_index;
     }
@@ -3998,21 +4021,100 @@ mod tests {
     }
 
     #[test]
-    fn nested_calls_are_rejected_instead_of_flattening_the_call_stack() {
+    fn nested_non_recursive_calls_expand_within_the_pica_call_stack_limit() {
         let code = [
-            format2(0x24, 2, 4, 0, false, false), // outer CALL pc 4..6
+            format2(0x24, 3, 6, 0, false, false), // outer CALL pc 6..9
+            format1_unary(0x13, 2, V1),
             END,
             NOP,
             NOP,
-            format2(0x24, 1, 6, 0, false, false), // nested CALL
-            format1_unary(0x13, O0, V0),
             NOP,
+            format2(0x24, 1, 10, 0, false, false), // nested CALL pc 10
+            format1_unary(0x13, O1, V1),
+            NOP,
+            NOP,
+            format1_unary(0x13, O0, V0),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains("outputs[0].x = pica_10_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_7_result.x;"));
+        assert!(wgsl.contains("outputs[2].x = pica_1_result.x;"));
+
+        let result = program
+            .run(0, &inputs([7.0; 4], [9.0; 4]))
+            .unwrap();
+        assert_eq!(result.outputs[0], [7.0; 4]);
+        assert_eq!(result.outputs[1], [9.0; 4]);
+        assert_eq!(result.outputs[2], [9.0; 4]);
+    }
+
+    #[test]
+    fn recursive_calls_are_rejected_before_generating_recursive_wgsl() {
+        let code = [
+            format2(0x24, 1, 4, 0, false, false), // CALL pc 4
+            END,
+            NOP,
+            NOP,
+            format2(0x24, 1, 4, 0, false, false), // recursive CALL to pc 4
             END,
         ];
         let program = PicaVertexShaderProgram::from_words(&code, &[], &[]);
         assert_eq!(
             program.to_wgsl(),
-            Err(PicaShaderTranslationError::NestedCallUnsupported { index: 4 })
+            Err(PicaShaderTranslationError::RecursiveCallUnsupported {
+                index: 4,
+                target: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn static_call_expansion_rejects_depth_beyond_the_hardware_stack() {
+        let code = [
+            format2(0x24, 1, 4, 0, false, false), // main -> subroutine 1
+            END,
+            NOP,
+            NOP,
+            format2(0x24, 1, 6, 0, false, false), // subroutine 1 -> 2
+            format2(0x24, 1, 8, 0, false, false), // subroutine 2 -> 3
+            format2(0x24, 1, 10, 0, false, false), // subroutine 3 -> 4
+            format2(0x24, 1, 12, 0, false, false), // subroutine 4 -> 5
+            format2(0x24, 1, 14, 0, false, false), // subroutine 5 -> 6 (depth 6)
+            format2(0x24, 1, 16, 0, false, false), // subroutine 6 -> 7
+            format2(0x24, 1, 18, 0, false, false),
+            format2(0x24, 1, 20, 0, false, false),
+            format2(0x24, 1, 22, 0, false, false),
+            format2(0x24, 1, 24, 0, false, false),
+            format2(0x24, 1, 26, 0, false, false),
+            format2(0x24, 1, 28, 0, false, false),
+            format2(0x24, 1, 30, 0, false, false),
+            format2(0x24, 1, 32, 0, false, false),
+            format2(0x24, 1, 34, 0, false, false),
+            format2(0x24, 1, 36, 0, false, false),
+            format2(0x24, 1, 38, 0, false, false),
+            format2(0x24, 1, 40, 0, false, false),
+            format2(0x24, 1, 42, 0, false, false),
+            format2(0x24, 1, 44, 0, false, false),
+            format2(0x24, 1, 46, 0, false, false),
+            format2(0x24, 1, 48, 0, false, false),
+            format2(0x24, 1, 50, 0, false, false),
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(&code, &[], &[]);
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::CallDepthExceeded {
+                index: 10,
+                depth: 5,
+            })
         );
     }
 
