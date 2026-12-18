@@ -188,7 +188,11 @@ impl PicaVertexComputePipeline {
         if packet.vertex_shader_inputs().is_none() {
             return Err(PicaVertexComputeError::GeometryShaderDrawUnsupported);
         }
-        Self::new(device, packet.vertex_shader(), packet.vertex_shader_entrypoint())
+        Self::new(
+            device,
+            packet.vertex_shader(),
+            packet.vertex_shader_entrypoint(),
+        )
     }
 
     pub fn pipeline(&self) -> &wgpu::ComputePipeline {
@@ -589,8 +593,9 @@ impl std::fmt::Display for PicaVertexComputeError {
             }
             Self::ProgramMismatch => formatter
                 .write_str("PICA compute pipeline does not match the supplied shader program"),
-            Self::GeometryShaderDrawUnsupported => formatter
-                .write_str("PICA geometry-shader draws require a separate input protocol"),
+            Self::GeometryShaderDrawUnsupported => {
+                formatter.write_str("PICA geometry-shader draws require a separate input protocol")
+            }
             Self::EmptyBatch => {
                 formatter.write_str("an empty PICA vertex batch cannot be dispatched")
             }
