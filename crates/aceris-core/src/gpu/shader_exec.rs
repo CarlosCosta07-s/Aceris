@@ -20,7 +20,7 @@ use super::vertex_shader::{
     PicaShaderFormat4Emit, PicaShaderOperandDescriptor, PicaVertexShaderInstruction,
     PicaVertexShaderInstructionFormat,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Number of shader input registers (v0..v15).
 pub const SHADER_INPUT_REGISTERS: usize = 16;
@@ -414,6 +414,8 @@ pub struct PicaVertexShaderProgram {
     code: Arc<[Option<u32>]>,
     descriptors: Arc<[Option<u32>]>,
     decoded: Arc<[Option<DecodedShaderInstruction>]>,
+    /// Translated source is keyed by immutable code/descriptors and shared by runtime snapshots.
+    wgsl_cache: Arc<OnceLock<Result<Arc<str>, PicaShaderTranslationError>>>,
     uniforms: Arc<[[f32; 4]]>,
     boolean_uniforms: u16,
     integer_uniforms: [[u8; 4]; 4],
@@ -455,6 +457,7 @@ impl PicaVertexShaderProgram {
             code: Arc::from(code),
             descriptors: Arc::from(descriptors),
             decoded: Arc::from(decoded),
+            wgsl_cache: Arc::new(OnceLock::new()),
             uniforms: Arc::from(uniforms),
             boolean_uniforms: 0,
             integer_uniforms: [[0; 4]; 4],
@@ -529,7 +532,17 @@ impl PicaVertexShaderProgram {
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
     pub fn to_wgsl(&self) -> Result<String, PicaShaderTranslationError> {
-        lower_vertex_shader_to_wgsl(self)
+        self.to_wgsl_shared().map(|source| source.to_string())
+    }
+
+    /// Returns cached WGSL source shared across clones and runtime-constant snapshots.
+    ///
+    /// The cache is safe to share because generated source depends only on
+    /// uploaded instruction words and operand descriptors, not guest uniforms.
+    pub fn to_wgsl_shared(&self) -> Result<Arc<str>, PicaShaderTranslationError> {
+        self.wgsl_cache
+            .get_or_init(|| lower_vertex_shader_to_wgsl(self).map(Arc::<str>::from))
+            .clone()
     }
 
     /// Returns one of the sixteen PICA200 boolean constants b0-b15.
@@ -3558,6 +3571,25 @@ mod tests {
         assert!(wgsl.contains("constants.values[0]"));
         assert!(wgsl.contains("outputs[0].x = pica_0_result.x;"));
         assert!(wgsl.contains("temporaries"));
+    }
+
+    #[test]
+    fn wgsl_translation_is_cached_across_runtime_snapshots() {
+        let program = PicaVertexShaderProgram::from_words(
+            &[format1_unary(0x13, O0, V0), END],
+            &[plain_descriptor(0b1111)],
+            &[[1.0; 4]; 96],
+        );
+        let first = program.to_wgsl_shared().unwrap();
+        let runtime_snapshot = program.clone().with_runtime_state(
+            vec![[9.0; 4]; 96],
+            0x8001,
+            [[1, 2, 3, 4]; 4],
+        );
+        let second = runtime_snapshot.to_wgsl_shared().unwrap();
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(&*first, runtime_snapshot.to_wgsl().unwrap());
     }
 
     #[test]
