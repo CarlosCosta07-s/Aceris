@@ -4053,6 +4053,39 @@ mod tests {
     }
 
     #[test]
+    fn four_nested_non_recursive_calls_preserve_all_return_boundaries() {
+        let code = [
+            format2(0x24, 1, 4, 0, false, false), // main -> subroutine 1
+            format1_unary(0x13, O1, V1),
+            END,
+            NOP,
+            format2(0x24, 1, 6, 0, false, false), // subroutine 1 -> 2
+            NOP,
+            format2(0x24, 1, 8, 0, false, false), // subroutine 2 -> 3
+            NOP,
+            format2(0x24, 1, 10, 0, false, false), // subroutine 3 -> 4
+            NOP,
+            format1_unary(0x13, O0, V0),
+            NOP,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains("outputs[0].x = pica_10_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_1_result.x;"));
+
+        let result = program
+            .run(0, &inputs([7.0; 4], [9.0; 4]))
+            .unwrap();
+        assert_eq!(result.outputs[0], [7.0; 4]);
+        assert_eq!(result.outputs[1], [9.0; 4]);
+    }
+    #[test]
     fn recursive_calls_are_rejected_before_generating_recursive_wgsl() {
         let code = [
             format2(0x24, 1, 4, 0, false, false), // CALL pc 4
