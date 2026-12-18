@@ -1096,7 +1096,7 @@ fn lower_shader_instruction(
         let fallthrough_body =
             lower_shader_range_with_context(program, index + 1, target, call_path)?;
         let statement = format!(
-            "    if (!({condition})) {{\\n{fallthrough_body}    }}\\n"
+            "    if (!({condition})) {{\n{fallthrough_body}    }}\n"
         );
         return Ok((statement, target));
     }
