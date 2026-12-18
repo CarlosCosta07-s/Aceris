@@ -755,7 +755,9 @@ fn wgsl_shader_source(
     negate: bool,
     instruction_index: usize,
 ) -> Result<String, PicaShaderTranslationError> {
-    if source.register >= 0x20 && source.address_index != 0 {
+    // aL is only changed by LOOP, which is not part of this straight-line
+    // lowering yet. MOVA-driven a0/a1 indexing is supported.
+    if source.register >= 0x20 && source.address_index == 3 {
         return Err(PicaShaderTranslationError::RelativeAddressingUnsupported {
             index: instruction_index,
             register: source.register,
@@ -768,10 +770,27 @@ fn wgsl_shader_source(
         0x10..=0x1F => format!("temporaries[{}]", source.register - 0x10),
         register => {
             let constant_index = (usize::from(register - 0x20)) & 0x7F;
-            if constant_index < VSH_FLOAT_UNIFORM_COUNT {
-                format!("constants.values[{constant_index}]")
-            } else {
-                "vec4<f32>(1.0)".to_string()
+            match source.address_index {
+                0 => {
+                    if constant_index < VSH_FLOAT_UNIFORM_COUNT {
+                        format!("constants.values[{constant_index}]")
+                    } else {
+                        "vec4<f32>(1.0)".to_string()
+                    }
+                }
+                1 => format!(
+                    "pica_read_constant(constants, {constant_index}, address_registers[0])"
+                ),
+                2 => format!(
+                    "pica_read_constant(constants, {constant_index}, address_registers[1])"
+                ),
+                _ => {
+                    return Err(PicaShaderTranslationError::RelativeAddressingUnsupported {
+                        index: instruction_index,
+                        register,
+                        address_index: source.address_index,
+                    });
+                }
             }
         }
     };
@@ -807,6 +826,7 @@ fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
             | PicaShaderOpcode::Rcp
             | PicaShaderOpcode::Rsq
             | PicaShaderOpcode::Mov
+            | PicaShaderOpcode::Mova
             | PicaShaderOpcode::Dphi
             | PicaShaderOpcode::Dsti
             | PicaShaderOpcode::Sgei
@@ -930,6 +950,21 @@ fn lower_vertex_shader_to_wgsl(
             }
         }
 
+        if opcode == PicaShaderOpcode::Mova {
+            let source = format!("pica_{index}_a");
+            if descriptor.destination_lane_enabled(0) {
+                body.push_str(&format!(
+                    "    address_registers[0] = pica_to_i32({source}.x);\n"
+                ));
+            }
+            if descriptor.destination_lane_enabled(1) {
+                body.push_str(&format!(
+                    "    address_registers[1] = pica_to_i32({source}.y);\n"
+                ));
+            }
+            continue;
+        }
+
         let result_expression = wgsl_expression(opcode, index)
             .expect("opcode support was checked before operand lowering");
         body.push_str(&format!(
@@ -991,6 +1026,26 @@ fn pica_min(a: f32, b: f32) -> f32 {{
     return b;
 }}
 
+fn pica_to_i32(value: f32) -> i32 {{
+    if (isNan(value)) {{
+        return 0;
+    }}
+    return i32(clamp(trunc(value), -2147483648.0, 2147483520.0));
+}}
+
+fn pica_read_constant(
+    constants: PicaShaderConstants,
+    base: i32,
+    offset: i32,
+) -> vec4<f32> {{
+    let bounded_offset = select(0, offset, offset >= -128 && offset <= 127);
+    let index = u32((base + bounded_offset) & 127);
+    if (index >= 96u) {{
+        return vec4<f32>(1.0);
+    }}
+    return constants.values[index];
+}}
+
 fn pica_dot3(a: vec4<f32>, b: vec4<f32>) -> f32 {{
     return pica_mul(a.x, b.x) + pica_mul(a.y, b.y) + pica_mul(a.z, b.z);
 }}
@@ -1007,6 +1062,7 @@ fn pica_vertex(
     constants: PicaShaderConstants,
 ) -> array<vec4<f32>, 16> {{
     var temporaries: array<vec4<f32>, 16>;
+    var address_registers: array<i32, 2> = array<i32, 2>(0, 0);
     var outputs: array<vec4<f32>, 16>;
 {body}    return outputs;
 }}
@@ -3520,6 +3576,30 @@ mod tests {
     }
 
     #[test]
+    fn mova_and_relative_constants_lower_to_valid_wgsl() {
+        let code = [
+            format1_unary(0x12, 0, V0), // MOVA a0.xy, v0
+            format1_unary(0x13, O0, C0) | (1 << 19), // MOV o0, c0[a0.x]
+            END,
+        ];
+        let program = PicaVertexShaderProgram::from_words(
+            &code,
+            &[plain_descriptor(0b1111)],
+            &[[0.0; 4]; 96],
+        );
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+
+        assert!(wgsl.contains("address_registers[0] = pica_to_i32(pica_0_a.x);"));
+        assert!(wgsl.contains("address_registers[1] = pica_to_i32(pica_0_a.y);"));
+        assert!(wgsl.contains(
+            "pica_read_constant(constants, 0, address_registers[0])"
+        ));
+        assert!(wgsl.contains("let bounded_offset = select(0, offset, offset >= -128 && offset <= 127);"));
+    }
+
+    #[test]
     fn wgsl_lowering_rejects_control_flow_and_relative_constants() {
         let flow = PicaVertexShaderProgram::from_words(
             &[format3(0x27, 0, 0, 0), END],
@@ -3536,7 +3616,7 @@ mod tests {
 
         let relative_constant = (0x00 << 26)
             | (O0 << 21)
-            | (1 << 19)
+            | (3 << 19) // aL requires LOOP state, not yet translated.
             | (0x20 << 12)
             | (V1 << 7);
         let relative = PicaVertexShaderProgram::from_words(
@@ -3549,7 +3629,7 @@ mod tests {
             Err(PicaShaderTranslationError::RelativeAddressingUnsupported {
                 index: 0,
                 register: 0x20,
-                address_index: 1,
+                address_index: 3,
             })
         );
     }
