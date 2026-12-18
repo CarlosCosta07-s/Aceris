@@ -924,7 +924,6 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StaticCallRange {
     start: usize,
-    end: usize,
 }
 
 fn lower_shader_range_with_context(
@@ -1112,10 +1111,7 @@ fn lower_shader_instruction(
         // that exceed the PICA call-stack depth or re-enter an active target are
         // rejected rather than being assigned different return semantics.
         let mut nested_call_path = call_path.to_vec();
-        nested_call_path.push(StaticCallRange {
-            start: target,
-            end: end_target,
-        });
+        nested_call_path.push(StaticCallRange { start: target });
         let call_body =
             lower_shader_range_with_context(program, target, end_target, &nested_call_path)?;
         let statement = if let Some(condition) = condition {
