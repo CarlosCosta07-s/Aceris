@@ -344,15 +344,6 @@ impl PicaFragmentRenderSession {
     }
 }
 
-fn pica_viewport_top(height: f32, origin_y: u16, viewport_height: f32, flip: bool) -> f32 {
-    let origin_y = f32::from(origin_y);
-    if flip {
-        origin_y
-    } else {
-        height - (origin_y + viewport_height)
-    }
-}
-
 fn render_report(report: PicaFragmentRasterReport) -> PicaRenderReport {
     PicaRenderReport {
         triangles_submitted: report.input_triangles,
