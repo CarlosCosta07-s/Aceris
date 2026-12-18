@@ -285,6 +285,23 @@ pub struct PicaFragmentVertex {
     pub view: [f32; 3],
 }
 
+// DERIVED FROM AZAHAR
+// Upstream: https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/pica/output_vertex.cpp
+// Upstream commit: 9103e90217ea1ca7252dd03e2cc73d366fe0c91f
+// Upstream file license: GPL-2.0-or-later
+// Ported on: 2026-12-18
+// Aceris changes: apply the guest color rule at the vertex-to-varying boundary.
+fn normalize_pica_vertex_color(color: [f32; 4]) -> [f32; 4] {
+    color.map(|channel| {
+        let absolute = channel.abs();
+        if absolute < 1.0 {
+            absolute
+        } else {
+            1.0
+        }
+    })
+}
+
 impl PicaFragmentVertex {
     /// Converts output-map data into fragment varyings with explicit defaults.
     pub fn from_resolved(
@@ -294,7 +311,7 @@ impl PicaFragmentVertex {
     ) -> Self {
         Self {
             clip_position: vertex.position,
-            primary_color: vertex.color.unwrap_or(default_primary_color),
+            primary_color: vertex.color.map(normalize_pica_vertex_color).unwrap_or(default_primary_color),
             fragment_primary_color: [1.0; 4],
             fragment_secondary_color: [0.0; 4],
             texture_coordinates: std::array::from_fn(|index| {
@@ -1776,6 +1793,40 @@ mod tests {
         assert!((output[0] - 4.0 / 9.0).abs() < 1.0e-6);
         assert!((output[1] - 4.0 / 9.0).abs() < 1.0e-6);
         assert!((output[2] - 1.0 / 9.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn pica_vertex_color_is_absolute_and_saturated_before_interpolation() {
+        let resolved = PicaResolvedVertex {
+            position: [0.0, 0.0, 0.0, 1.0],
+            color: Some([-1.5, 0.25, -0.0, f32::NAN]),
+            texcoords: [None; 3],
+            texcoord0_w: 1.0,
+            quaternion: None,
+            view: None,
+        };
+        let vertex = PicaFragmentVertex::from_resolved(
+            &resolved,
+            [0.1, 0.2, 0.3, 0.4],
+            [[0.0; 2]; 3],
+        );
+        assert_eq!(vertex.primary_color, [1.0, 0.25, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn missing_pica_vertex_color_keeps_the_frontend_default() {
+        let resolved = PicaResolvedVertex {
+            position: [0.0, 0.0, 0.0, 1.0],
+            color: None,
+            texcoords: [None; 3],
+            texcoord0_w: 1.0,
+            quaternion: None,
+            view: None,
+        };
+        let fallback = [0.1, 0.2, 0.3, 0.4];
+        let vertex =
+            PicaFragmentVertex::from_resolved(&resolved, fallback, [[0.0; 2]; 3]);
+        assert_eq!(vertex.primary_color, fallback);
     }
 
     #[test]
