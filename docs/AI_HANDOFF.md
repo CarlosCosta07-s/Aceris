@@ -1,14 +1,14 @@
 # Notas de transferência entre IAs — Aceris
 
-> **Política vigente do mantenedor — 08/12/2026:** todo o produto permanece 100% Rust. O mantenedor autorizou transcrever e adaptar código do Azahar para Rust, desde que cada arquivo seja auditado quanto à licença, mantenha os avisos exigidos e seja registrado em `docs/AZAHAR_PROVENANCE.md`. Essa autorização substitui a restrição de cópia anotada em 04/12; [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md) é a fonte normativa. Todo trabalho continua exclusivamente na branch `main`, sem criar branches. Os registros antigos abaixo permanecem históricos.
+> **Política vigente do mantenedor — 17/12/2026:** a exigência de 100% Rust foi revogada. O código existente em Rust permanece como está; novos componentes podem ser desenvolvidos em outras linguagens, escolhidas por subsistema e justificadas tecnicamente. A integração deve usar contratos explícitos e testes de fronteira. Código derivado do Azahar ou de terceiros continua sujeito à auditoria de licença, preservação de avisos e registro em `docs/AZAHAR_PROVENANCE.md`. [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md) é a fonte normativa. Todo trabalho continua exclusivamente na branch `main`, sem criar branches. Os registros antigos abaixo permanecem históricos.
 
 
 > **Leitura obrigatória ao retomar o trabalho.** Esta nota registra alterações autorizadas pelo mantenedor e evita que uma IA restaure ou sobrescreva trabalho de outra.
 
 
-## Política atual — 08/12/2026
+## Política atual — 17/12/2026
 
-A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). Todo o produto deve ser implementado em Rust. O código do Azahar pode ser transcrito/adaptado para Rust nos limites dessa autorização; cada transposição precisa preservar os avisos/licença, fixar o commit upstream, explicar as alterações e atualizar o ledger de proveniência. Azahar é a referência técnica principal. O trabalho ocorre somente na branch existente `main`; não criar branches.
+A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). O Aceris aceita múltiplas linguagens: o código Rust existente é preservado, e novas partes podem usar a linguagem mais adequada ao subsistema. Cada integração multilíngue precisa documentar seu contrato, build e testes. Código derivado do Azahar deve preservar avisos e licenças, fixar o commit upstream, explicar as alterações e atualizar o ledger de proveniência. Azahar continua sendo uma referência técnica importante. O trabalho ocorre somente na branch existente `main`; não criar branches.
 
 As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
