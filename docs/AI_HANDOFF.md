@@ -29,6 +29,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `f1a8373`: a compilação ultrapassou as incompatibilidades de tipos/API de `wgpu 30`; a CI parou em `rustfmt`, com ajustes de formatação aplicados no commit `2cf7c83`.
 - O backend expõe `new_for_packet`/`execute_packet` para consumir o snapshot diretamente e `read_shaded_draw` para devolver os outputs GPU mantendo a topologia do desenho de referência; GeometryPrimitive é recusado explicitamente.
 - O teste headless também compara um shader que lê c0; um teste unitário independente confere os 96 vetores, alinhamento do banco e máscara booleana b0-b15 no buffer uniforme.
+- A cobertura headless inclui `IFU b3` nas duas direções; a segunda execução altera somente a máscara booleana e reutiliza o mesmo pipeline.
 
 ### Tradução PICA200 para WGSL
 

@@ -752,7 +752,9 @@ mod tests {
 
         const BASE: u32 = FCRAM_BASE + 0x1000;
         const MOV_O0_V0: u32 = 0x13 << 26;
+        const MOV_O1_V0: u32 = (0x13 << 26) | (1 << 21);
         const END: u32 = 0x22 << 26;
+        const NOP: u32 = 0x21 << 26;
         const FULL_IDENTITY_DESCRIPTOR: u32 = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -841,6 +843,45 @@ mod tests {
             .read_shaded_draw(&device, &constant_cpu)
             .unwrap();
         assert_eq!(constant_actual, constant_cpu);
+
+        // IFU b3 selects between two structured branches. The same compiled
+        // pipeline must honor the updated boolean uniform without recompilation.
+        let conditional_program = PicaVertexShaderProgram::from_words(
+            &[
+                (0x27 << 26) | (3 << 22) | (4 << 10) | 1,
+                MOV_O0_V0,
+                NOP,
+                NOP,
+                MOV_O1_V0,
+                END,
+            ],
+            &[FULL_IDENTITY_DESCRIPTOR],
+            &[],
+        )
+        .with_special_registers(1 << 3, [[0; 4]; 4]);
+        let conditional_pipeline =
+            PicaVertexComputePipeline::new(&device, &conditional_program, 0).unwrap();
+        let true_cpu = batch.shade_reference(&conditional_program, 0).unwrap();
+        let true_gpu = conditional_pipeline
+            .execute(&device, &queue, &batch, &conditional_program, 0)
+            .unwrap()
+            .read_shaded_draw(&device, &true_cpu)
+            .unwrap();
+        assert_eq!(true_gpu, true_cpu);
+
+        let false_program = conditional_program.clone().with_runtime_state(
+            conditional_program.vector_uniforms().to_vec(),
+            0,
+            *conditional_program.integer_uniforms_raw(),
+        );
+        assert!(conditional_pipeline.is_compatible_with(&false_program, 0));
+        let false_cpu = batch.shade_reference(&false_program, 0).unwrap();
+        let false_gpu = conditional_pipeline
+            .execute(&device, &queue, &batch, &false_program, 0)
+            .unwrap()
+            .read_shaded_draw(&device, &false_cpu)
+            .unwrap();
+        assert_eq!(false_gpu, false_cpu);
     }
 
     #[test]
