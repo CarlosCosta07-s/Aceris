@@ -76,11 +76,33 @@ impl SaveStateFile {
         SaveStatePayload::decode(&self.payload)
     }
 
-    /// Encodes the versioned little-endian header and a CRC32-protected payload.
-    pub fn encode(&self) -> Result<Vec<u8>, SaveStateError> {
+    /// Encodes the fixed-size header without copying the payload.
+    ///
+    /// File-backed writers can emit this header and then stream `payload()`
+    /// directly to their destination, avoiding a second full-size allocation.
+    pub(crate) fn encode_header(&self) -> Result<[u8; SAVE_STATE_HEADER_SIZE], SaveStateError> {
         validate_identity(self.metadata.identity)?;
         validate_payload_size(self.payload.len() as u64)?;
 
+        let mut header = [0u8; SAVE_STATE_HEADER_SIZE];
+        header[0..8].copy_from_slice(MAGIC);
+        header[8..10].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        header[10..12].copy_from_slice(&(SAVE_STATE_HEADER_SIZE as u16).to_le_bytes());
+        header[12..16].copy_from_slice(&0u32.to_le_bytes()); // reserved flags
+        header[16..24]
+            .copy_from_slice(&self.metadata.identity.title_id.unwrap_or(0).to_le_bytes());
+        header[24..56].copy_from_slice(&self.metadata.identity.content_sha256);
+        header[56..64].copy_from_slice(&self.metadata.frame_number.to_le_bytes());
+        header[64..72].copy_from_slice(&self.metadata.virtual_time_ns.to_le_bytes());
+        header[72..80].copy_from_slice(&(self.payload.len() as u64).to_le_bytes());
+        header[80..84].copy_from_slice(&crc32(&self.payload).to_le_bytes());
+        header[84..88].copy_from_slice(&0u32.to_le_bytes()); // reserved header word
+        Ok(header)
+    }
+
+    /// Encodes the versioned little-endian header and a CRC32-protected payload.
+    pub fn encode(&self) -> Result<Vec<u8>, SaveStateError> {
+        let header = self.encode_header()?;
         let capacity = SAVE_STATE_HEADER_SIZE
             .checked_add(self.payload.len())
             .ok_or(SaveStateError::InvalidLength)?;
@@ -88,18 +110,7 @@ impl SaveStateFile {
         bytes
             .try_reserve_exact(capacity)
             .map_err(|_| SaveStateError::AllocationFailed)?;
-
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-        bytes.extend_from_slice(&(SAVE_STATE_HEADER_SIZE as u16).to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // reserved flags
-        bytes.extend_from_slice(&self.metadata.identity.title_id.unwrap_or(0).to_le_bytes());
-        bytes.extend_from_slice(&self.metadata.identity.content_sha256);
-        bytes.extend_from_slice(&self.metadata.frame_number.to_le_bytes());
-        bytes.extend_from_slice(&self.metadata.virtual_time_ns.to_le_bytes());
-        bytes.extend_from_slice(&(self.payload.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&crc32(&self.payload).to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes()); // reserved header word
+        bytes.extend_from_slice(&header);
         bytes.extend_from_slice(&self.payload);
         debug_assert_eq!(bytes.len(), capacity);
         Ok(bytes)
@@ -759,6 +770,16 @@ mod tests {
     #[test]
     fn crc32_matches_the_standard_check_vector() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn header_encoding_matches_the_complete_file_prefix() {
+        let file = sample_file(identity());
+        let header = file.encode_header().unwrap();
+        let encoded = file.encode().unwrap();
+        assert_eq!(&encoded[..SAVE_STATE_HEADER_SIZE], &header);
+        assert_eq!(&header[72..80], &(file.payload().len() as u64).to_le_bytes());
+        assert_eq!(&header[80..84], &crc32(file.payload()).to_le_bytes());
     }
 
     #[test]
