@@ -1,4 +1,11 @@
 //! Native GPU presentation backends shared by the Aceris frontends.
+
+mod pica_vertex_compute;
+
+pub use pica_vertex_compute::{
+    PICA_VERTEX_COMPUTE_WORKGROUP_SIZE, PicaVertexComputePipeline,
+    build_pica_vertex_compute_wgsl,
+};
 //!
 //! This crate deliberately stays outside aceris-core: operating-system
 //! windows, GPU instances, surfaces, swapchains and host API objects are not
