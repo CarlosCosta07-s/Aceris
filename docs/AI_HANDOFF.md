@@ -44,10 +44,10 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 
 ### Limites de integração e validação
 
-- `aceris-graphics` continua apresentando o LCD final via wgpu. Agora também cria um pipeline compute para o subconjunto traduzível do vertex shader PICA: `build_pica_vertex_compute_wgsl` gera o wrapper e `PicaVertexComputePipeline::new` compila o shader/layout. Ainda não há packing de buffers, bind group por draw, dispatch, readback nem submissão PICA na sessão de emulação; isso não é ainda aceleração de jogos.
+- `aceris-graphics` continua apresentando o LCD final via wgpu. O backend agora cria um pipeline compute para o subconjunto traduzível do vertex shader PICA, empacota lotes esparsos, despacha uma invocação por vértice e permite ler os 16 outputs para comparação. Um teste headless GPU-vs-CPU cobre um shader MOV simples quando um adapter de fallback está disponível. O fluxo ainda não está ligado à sessão de emulação, ao output map, ao GSH, à rasterização ou ao fragment pipeline; isso ainda não acelera jogos em execução.
 - Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
 - A execução de CI dos commits de captura de inputs precisa concluir antes de marcar Rustfmt, Clippy, testes, desktop ou Android como aprovados. Builds anteriores de APK e diagnósticos Android não validam automaticamente os novos commits; também não substituem teste em aparelho físico.
-- Próximo marco: serializar `PicaDrawVertexInputBatch` e a bank de constantes para buffers wgpu, criar bind groups e dispatch de vértices, ler/encadear os 16 outputs para comparar com `shade_reference`, e manter fallback CPU para shaders fora do subconjunto. Só depois integrar output map, transformações, clipping, rasterização, texturas e GSH.
+- Próximo marco: integrar a execução compute como estágio opcional do `PicaRenderDrawPacket`, comparar o resultado integralmente com `shade_reference` para mais opcodes e constantes, e manter fallback CPU para shaders fora do subconjunto. Só depois ligar output map, clipping, rasterização, texturas e GSH, evitando readback por frame.
 
 ---
 ## Registro histórico — autorização ao Claude em 26/11/2026 (superada)

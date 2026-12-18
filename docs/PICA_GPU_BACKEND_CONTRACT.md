@@ -60,12 +60,12 @@ O método `PicaVertexShaderProgram::to_wgsl_shared()` fornece atualmente um help
 
 O lowering conhecido suporta operações aritméticas implementadas, MOVA/a0/a1, CMP, IFU/IFC estruturados, CALL/CALLC/CALLU acíclicos até quatro níveis e JMPC/JMPU para frente dentro da região estruturada. Não traduz ainda LOOP, BREAK/BREAKC, saltos para trás, fluxo GSH, EMIT/SETEMIT ou chamadas recursivas. Esses casos devem continuar no caminho CPU; não aceitar silenciosamente um shader parcialmente traduzido.
 
-O wrapper compute inicial foi adicionado em `crates/aceris-graphics/src/pica_vertex_compute.rs`. `build_pica_vertex_compute_wgsl` compõe a função PICA com um entry point `@compute`; `PicaVertexComputePipeline::new` cria os bind group layouts e pipeline para uma chave de código/descritores. O ABI declara ranges por vértice, cinco palavras u32 por input register, 16 vec4 de saída por vértice e o banco de constantes. O wrapper é validado por Naga em testes, mas não há ainda upload/packing de buffers, bind group, dispatch nem readback; portanto o caminho de jogo continua usando software.
+O estágio compute inicial está em `crates/aceris-graphics/src/pica_vertex_compute.rs`. `build_pica_vertex_compute_wgsl` compõe a função PICA com um entry point `@compute`; `PicaVertexComputePipeline::new` cria o bind group layout e pipeline. `execute` serializa os ranges, cinco palavras u32 por input register e os 96 uniforms/boolean mask, cria os buffers, despacha o batch e devolve um readback que expõe 16 vec4 por vértice. Naga valida o WGSL completo; existe teste headless que compara o resultado GPU com a referência CPU quando um adapter fallback está disponível. Ainda não está conectado à sessão de emulação nem aos estágios seguintes, portanto o renderer dos jogos permanece software.
 
 O restante do backend ainda precisa definir e testar:
 
-- layout de entrada para o lote esparso e reconstrução dos 16 registradores;
-- upload de `PicaShaderConstants`, incluindo atualizações de runtime sem recompilar fonte;
+- comparar mais opcodes, branches e combinações de uniformes entre GPU e CPU, além do caso MOV simples;
+- manter constantes de runtime em buffers por draw sem recompilar fonte;
 - entry point `@vertex` ou caminho compute explicitamente escolhido e justificado;
 - mapeamento de saída PICA o0-o15, incluindo output mask e semânticas do output map;
 - índices/topologia, viewport, depth, clip, recursos e sincronização;
