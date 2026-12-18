@@ -525,9 +525,9 @@ impl PicaVertexShaderProgram {
     ///
     /// The generated function accepts sixteen vec4 input registers and a
     /// 96-entry float constant bank, and returns the sixteen PICA output
-    /// registers. MOVA and a0/a1 relative constant addressing are supported.
-    /// Flow control, CMP, geometry emission and aL-based addressing (which
-    /// depends on LOOP state) are rejected rather than approximated.
+    /// registers. MOVA, CMP and a0/a1 relative constant addressing are supported.
+    /// Flow control, geometry emission and aL-based addressing (which depends
+    /// on LOOP state) are rejected rather than approximated.
     ///
     /// This is a backend-neutral lowering step. It does not create a wgpu
     /// pipeline or replace the reference CPU executor.
@@ -968,10 +968,10 @@ fn lower_vertex_shader_to_wgsl(
                 index,
             )?;
             body.push_str(&format!(
-                "    let pica_{index}_cmp_a = {source_a};\\n    let pica_{index}_cmp_b = {source_b};\\n"
+                "    let pica_{index}_cmp_a = {source_a};\n    let pica_{index}_cmp_b = {source_b};\n"
             ));
             body.push_str(&format!(
-                "    comparison_flags[0] = pica_compare(pica_{index}_cmp_a.x, pica_{index}_cmp_b.x, {}u);\\n    comparison_flags[1] = pica_compare(pica_{index}_cmp_a.y, pica_{index}_cmp_b.y, {}u);\\n",
+                "    comparison_flags[0] = pica_compare(pica_{index}_cmp_a.x, pica_{index}_cmp_b.x, {}u);\n    comparison_flags[1] = pica_compare(pica_{index}_cmp_a.y, pica_{index}_cmp_b.y, {}u);\n",
                 compare.compare_x, compare.compare_y
             ));
             continue;
