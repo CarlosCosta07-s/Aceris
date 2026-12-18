@@ -172,7 +172,7 @@ pub use render_target::{
 pub use shader_exec::{
     MAX_SHADER_EXECUTION_INSTRUCTIONS, PicaGeometryEmittedPrimitive, PicaGeometryShaderOutput,
     PicaGeometryShaderProgram, PicaShaderExecError, PicaShaderOpcode, PicaShaderProgramKey,
-    PicaVertexShaderOutput,
+    PicaShaderTranslationError, PicaVertexShaderOutput,
     PicaVertexShaderProgram, SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS,
     SHADER_TEMPORARY_REGISTERS,
 };
