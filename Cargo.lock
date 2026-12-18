@@ -27,6 +27,7 @@ dependencies = [
  "aceris-common",
  "fontdue",
  "image",
+ "naga",
  "symphonia",
 ]
 
