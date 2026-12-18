@@ -4221,8 +4221,7 @@ mod tests {
             NOP,
             END,
         ];
-        let program =
-            PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
         assert_eq!(
             program.to_wgsl(),
             Err(PicaShaderTranslationError::InvalidFlowTarget {
