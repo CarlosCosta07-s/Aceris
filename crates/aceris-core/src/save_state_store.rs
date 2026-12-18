@@ -48,8 +48,8 @@ impl SaveStateStore {
     /// available as recovery points.
     pub fn save(&self, slot: u8, state: &SaveStateFile) -> Result<u64, SaveStateStoreError> {
         validate_slot(slot)?;
-        let encoded = state
-            .encode()
+        let header = state
+            .encode_header()
             .map_err(SaveStateStoreError::InvalidSaveState)?;
         let directory = self.identity_directory(state.metadata().identity);
         fs::create_dir_all(&directory).map_err(map_io_error)?;
@@ -92,7 +92,13 @@ impl SaveStateStore {
                 continue;
             }
 
-            let write_result = output.write_all(&encoded).and_then(|()| output.sync_all());
+            // Write the fixed header and payload separately. This preserves the
+            // file format while avoiding a second allocation proportional to
+            // the (potentially hundreds-of-megabytes) payload size.
+            let write_result = output
+                .write_all(&header)
+                .and_then(|()| output.write_all(state.payload()))
+                .and_then(|()| output.sync_all());
             drop(output);
             if let Err(error) = write_result {
                 let _ = fs::remove_file(&temporary_path);
