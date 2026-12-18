@@ -704,6 +704,42 @@ mod tests {
     }
 
     #[test]
+    fn pica_constant_buffer_preserves_float_bank_and_boolean_mask_layout() {
+        let uniforms: [[f32; 4]; 96] = std::array::from_fn(|index| {
+            let value = index as f32;
+            [value, value + 0.25, value + 0.5, value + 0.75]
+        });
+        let program = PicaVertexShaderProgram::from_words(&[END], &[], &uniforms)
+            .with_special_registers(0xA55A, [[1, 2, 3, 4]; 4]);
+
+        let bytes = pica_constants_bytes(&program);
+        assert_eq!(bytes.len(), 96 * 16 + 16);
+
+        let final_vector_offset = 95 * 16;
+        assert_eq!(
+            f32::from_le_bytes(
+                bytes[final_vector_offset..final_vector_offset + 4]
+                    .try_into()
+                    .unwrap()
+            ),
+            95.0
+        );
+        assert_eq!(
+            f32::from_le_bytes(
+                bytes[final_vector_offset + 12..final_vector_offset + 16]
+                    .try_into()
+                    .unwrap()
+            ),
+            95.75
+        );
+        assert_eq!(
+            u32::from_le_bytes(bytes[96 * 16..96 * 16 + 4].try_into().unwrap()),
+            0xA55A
+        );
+        assert!(bytes[96 * 16 + 4..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
     fn headless_compute_matches_cpu_vertex_shader_when_adapter_is_available() {
         use aceris_core::gpu::{
             FCRAM_BASE, GpuPhysicalMemory, Pica200, REG_ATTRIBBUFFER0_OFFSET,
@@ -787,6 +823,24 @@ mod tests {
             .unwrap();
 
         assert_eq!(actual, cpu);
+
+        const MOV_O0_C0: u32 = (0x13 << 26) | (0x20 << 12);
+        let c0 = [0.125, 0.25, 0.5, 0.75];
+        let constant_program = PicaVertexShaderProgram::from_words(
+            &[MOV_O0_C0, END],
+            &[FULL_IDENTITY_DESCRIPTOR],
+            &[c0; 96],
+        )
+        .with_special_registers(0x8001, [[0; 4]; 4]);
+        let constant_cpu = batch.shade_reference(&constant_program, 0).unwrap();
+        let constant_pipeline =
+            PicaVertexComputePipeline::new(&device, &constant_program, 0).unwrap();
+        let constant_actual = constant_pipeline
+            .execute(&device, &queue, &batch, &constant_program, 0)
+            .unwrap()
+            .read_shaded_draw(&device, &constant_cpu)
+            .unwrap();
+        assert_eq!(constant_actual, constant_cpu);
     }
 
     #[test]
