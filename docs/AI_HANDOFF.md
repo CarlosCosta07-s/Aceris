@@ -20,6 +20,9 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `d618e6d`: adiciona captura esparsa de entradas de vertex shader para draws sem geometry shader e reutiliza essa captura no executor CPU.
 - `47440d9`: exporta a API de captura pelo módulo público `gpu`.
 - `ac78bfc`: adiciona regressões para deduplicação, topologia e rejeição explícita do protocolo de geometry shader.
+- `6ca5948`: corrige as condições booleanas geradas pelo lowering WGSL e completa o terminador do teste de quatro chamadas aninhadas.
+- `c43848e`: permite executar o interpretador CPU sobre um lote de entradas já capturado e conserva esse lote no `PicaRenderDrawPacket` para draws sem geometry shader.
+- `c76e18e`: corrige a importação pública do tipo de lote no snapshot de draw.
 
 ### Tradução PICA200 para WGSL
 
@@ -35,7 +38,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - O lote deduplica índices de vértices, preserva a lista de triângulos e armazena somente os registradores de entrada realmente preenchidos, ordenados por número de registrador. Cada vértice expõe seu `source_index`; `input_registers(index)` recupera seus pares registrador/vec4.
 - Registradores ausentes devem ser reconstruídos como zero. Lanes ausentes dentro de um atributo continuam usando o default PICA `(0, 0, 0, 1)`. Conversões numéricas e fixed attributes são resolvidos antes da captura.
 - A captura genérica retorna `GeometryShaderInputBatchUnsupported` para GeometryPrimitive. O protocolo VSH→GSH — point/fixed/variable primitive, buffers e GSH constants — exige um lote separado; não achatar isso como um draw triangular comum.
-- `shade_draw` usa a mesma captura e executa o shader na CPU, preservando o caminho de referência. O lote não é retido no `PicaRenderDrawPacket`: frontends/backends que precisem dos inputs GPU devem solicitá-lo no momento correto, antes que comandos posteriores alterem os registradores vivos. O endereço físico passado à API já precisa estar resolvido pelo contrato de memória GPU.
+- `shade_draw` usa a mesma captura e executa o shader na CPU, preservando o caminho de referência. Para draws sem GSH, `PicaRenderDrawPacket::capture` conserva o lote em `vertex_shader_inputs()` e executa `shade_reference` sobre esse mesmo snapshot. Assim, o backend não precisa reler índices, atributos ou registradores vivos. GeometryPrimitive continua no protocolo VSH→GSH separado e não produz lote genérico. O endereço físico usado na captura já precisa estar resolvido pelo contrato de memória GPU.
 - O contrato detalhado e os critérios de aceitação estão em [PICA_GPU_BACKEND_CONTRACT.md](PICA_GPU_BACKEND_CONTRACT.md).
 
 ### Limites de integração e validação

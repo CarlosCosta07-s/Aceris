@@ -52,6 +52,8 @@ GeometryPrimitive não pode ser tratado como triângulo comum. Os modos point/fi
 
 A chamada lê o layout/permutação de entrada dos registradores vivos no momento da captura. Portanto, o frontend deve capturar antes que a execução de comandos seguintes sobrescreva esses registradores. O request de draw captura apenas os campos de trigger/índice/contagem/offset documentados no próprio tipo.
 
+Para draws sem GSH, `PicaRenderDrawPacket::capture` conserva esse lote em `vertex_shader_inputs()` e calcula `shaded_draw` executando `PicaDrawVertexInputBatch::shade_reference` sobre o mesmo snapshot. GeometryPrimitive retorna `None` para o lote genérico; exige o protocolo VSH→GSH separado.
+
 ## Integração WGSL/wgpu ainda pendente
 
 O método `PicaVertexShaderProgram::to_wgsl_shared()` fornece atualmente um helper `pica_vertex(inputs, constants)`, não um entry point de pipeline. A estrutura `PicaShaderConstants` contém a bank de 96 vec4 float e a máscara de uniforms booleanos.
