@@ -33,8 +33,9 @@ pub const PICA_VERTEX_COMPUTE_WORKGROUP_SIZE: u32 = 64;
 /// vertex formats or apply numeric normalization again.
 pub fn build_pica_vertex_compute_wgsl(
     program: &PicaVertexShaderProgram,
+    shader_entrypoint: usize,
 ) -> Result<String, PicaShaderTranslationError> {
-    let vertex_shader = program.to_wgsl_shared()?;
+    let vertex_shader = program.to_wgsl_at_entrypoint(shader_entrypoint)?;
     let wrapper = format!(
         r#"
 
@@ -117,6 +118,7 @@ pub struct PicaVertexComputePipeline {
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     program_key: PicaShaderProgramKey,
+    shader_entrypoint: usize,
 }
 
 impl PicaVertexComputePipeline {
@@ -127,8 +129,9 @@ impl PicaVertexComputePipeline {
     pub fn new(
         device: &wgpu::Device,
         program: &PicaVertexShaderProgram,
+        shader_entrypoint: usize,
     ) -> Result<Self, PicaVertexComputeError> {
-        let source = build_pica_vertex_compute_wgsl(program)
+        let source = build_pica_vertex_compute_wgsl(program, shader_entrypoint)
             .map_err(PicaVertexComputeError::ShaderTranslation)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Aceris PICA vertex compute shader"),
@@ -171,6 +174,7 @@ impl PicaVertexComputePipeline {
             pipeline,
             bind_group_layout,
             program_key: program.pipeline_key(),
+            shader_entrypoint,
         })
     }
 
@@ -184,8 +188,17 @@ impl PicaVertexComputePipeline {
 
     /// Returns true when the given program has the exact code and descriptor
     /// identity used to compile this pipeline.
-    pub fn is_compatible_with(&self, program: &PicaVertexShaderProgram) -> bool {
-        self.program_key == program.pipeline_key()
+    pub const fn shader_entrypoint(&self) -> usize {
+        self.shader_entrypoint
+    }
+
+    pub fn is_compatible_with(
+        &self,
+        program: &PicaVertexShaderProgram,
+        shader_entrypoint: usize,
+    ) -> bool {
+        self.shader_entrypoint == shader_entrypoint
+            && self.program_key == program.pipeline_key()
     }
 
     /// Uploads one captured sparse batch, dispatches this PICA shader on the host GPU,
@@ -201,8 +214,9 @@ impl PicaVertexComputePipeline {
         queue: &wgpu::Queue,
         batch: &PicaDrawVertexInputBatch,
         program: &PicaVertexShaderProgram,
+        shader_entrypoint: usize,
     ) -> Result<PicaVertexComputeReadback, PicaVertexComputeError> {
-        if !self.is_compatible_with(program) {
+        if !self.is_compatible_with(program, shader_entrypoint) {
             return Err(PicaVertexComputeError::ProgramMismatch);
         }
         if batch.vertices().is_empty() {
@@ -558,7 +572,7 @@ mod tests {
     #[test]
     fn generated_compute_wrapper_validates_as_a_complete_wgsl_module() {
         let program = PicaVertexShaderProgram::from_words(&[END], &[], &[]);
-        let source = build_pica_vertex_compute_wgsl(&program).unwrap();
+        let source = build_pica_vertex_compute_wgsl(&program, 0).unwrap();
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|error| panic!("PICA compute WGSL did not parse: {error}"));
         naga::valid::Validator::new(
@@ -643,9 +657,9 @@ mod tests {
             .unwrap();
         let cpu = batch.shade_reference(&program, 0).unwrap();
 
-        let pipeline = PicaVertexComputePipeline::new(&device, &program).unwrap();
+        let pipeline = PicaVertexComputePipeline::new(&device, &program, 0).unwrap();
         let actual = pipeline
-            .execute(&device, &queue, &batch, &program)
+            .execute(&device, &queue, &batch, &program, 0)
             .unwrap()
             .read(&device)
             .unwrap();
@@ -658,6 +672,28 @@ mod tests {
     }
 
     #[test]
+    fn compute_wrapper_uses_the_requested_entrypoint() {
+        const MOV_O0_V0: u32 = 0x13 << 26;
+        const END: u32 = 0x22 << 26;
+        const FULL_IDENTITY_DESCRIPTOR: u32 =
+            0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+        let program = PicaVertexShaderProgram::from_words(
+            &[END, MOV_O0_V0, END],
+            &[FULL_IDENTITY_DESCRIPTOR],
+            &[],
+        );
+        let main = build_pica_vertex_compute_wgsl(&program, 0).unwrap();
+        let alternate = build_pica_vertex_compute_wgsl(&program, 1).unwrap();
+        assert_ne!(main, alternate);
+        assert!(!main.contains("pica_1_a"));
+        assert!(alternate.contains("pica_1_a"));
+        assert!(matches!(
+            build_pica_vertex_compute_wgsl(&program, 3),
+            Err(PicaShaderTranslationError::InvalidEntrypoint { entrypoint: 3 })
+        ));
+    }
+
+    #[test]
     fn compute_wrapper_keeps_runtime_constants_out_of_the_shader_source() {
         let program_a =
             PicaVertexShaderProgram::from_words(&[END], &[], &[[1.0, 2.0, 3.0, 4.0]; 96]);
@@ -665,8 +701,8 @@ mod tests {
             .clone()
             .with_runtime_state(vec![[9.0, 8.0, 7.0, 6.0]; 96], 0x8001, [[1, 2, 3, 4]; 4]);
 
-        let first = build_pica_vertex_compute_wgsl(&program_a).unwrap();
-        let second = build_pica_vertex_compute_wgsl(&program_b).unwrap();
+        let first = build_pica_vertex_compute_wgsl(&program_a, 0).unwrap();
+        let second = build_pica_vertex_compute_wgsl(&program_b, 0).unwrap();
 
         assert_eq!(first, second);
         assert_eq!(program_a.pipeline_key(), program_b.pipeline_key());

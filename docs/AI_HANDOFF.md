@@ -24,6 +24,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `c43848e`: permite executar o interpretador CPU sobre um lote de entradas já capturado e conserva esse lote no `PicaRenderDrawPacket` para draws sem geometry shader.
 - `c76e18e`: corrige a importação pública do tipo de lote no snapshot de draw.
 - `676af78`: adiciona o primeiro pipeline compute PICA no backend gráfico, com wrapper WGSL para reconstruir v0-v15 do lote esparso e escrever o0-o15; a criação do pipeline ainda não inclui packing/dispatch nem rasterização.
+- `7f4952d`: restaura o arquivo completo do presenter, adiciona packing/dispatch/readback do vertex compute e um teste headless de paridade GPU-vs-CPU para MOV quando há adapter fallback.
 
 ### Tradução PICA200 para WGSL
 
@@ -44,7 +45,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 
 ### Limites de integração e validação
 
-- `aceris-graphics` continua apresentando o LCD final via wgpu. O backend agora cria um pipeline compute para o subconjunto traduzível do vertex shader PICA, empacota lotes esparsos, despacha uma invocação por vértice e permite ler os 16 outputs para comparação. Um teste headless GPU-vs-CPU cobre um shader MOV simples quando um adapter de fallback está disponível. O fluxo ainda não está ligado à sessão de emulação, ao output map, ao GSH, à rasterização ou ao fragment pipeline; isso ainda não acelera jogos em execução.
+- `aceris-graphics` continua apresentando o LCD final via wgpu. O backend agora cria um pipeline compute para o subconjunto traduzível do vertex shader PICA, inclui o entrypoint do draw na geração/key do pipeline, empacota lotes esparsos, despacha uma invocação por vértice e permite ler os 16 outputs para comparação. Um teste headless GPU-vs-CPU cobre um shader MOV simples quando um adapter de fallback está disponível. O fluxo ainda não está ligado à sessão de emulação, ao output map, ao GSH, à rasterização ou ao fragment pipeline; isso ainda não acelera jogos em execução.
 - Não adicionar dependência `wgpu` ao `aceris-core`. A fronteira deve continuar em tipos/snapshots independentes de API; a montagem do entry point, pipeline, buffers, output map e recursos pertence ao backend/frontend gráfico.
 - A execução de CI dos commits de captura de inputs precisa concluir antes de marcar Rustfmt, Clippy, testes, desktop ou Android como aprovados. Builds anteriores de APK e diagnósticos Android não validam automaticamente os novos commits; também não substituem teste em aparelho físico.
 - Próximo marco: integrar a execução compute como estágio opcional do `PicaRenderDrawPacket`, comparar o resultado integralmente com `shade_reference` para mais opcodes e constantes, e manter fallback CPU para shaders fora do subconjunto. Só depois ligar output map, clipping, rasterização, texturas e GSH, evitando readback por frame.

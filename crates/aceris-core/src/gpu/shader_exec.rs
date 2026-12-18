@@ -401,6 +401,9 @@ pub enum PicaShaderTranslationError {
         index: usize,
         depth: usize,
     },
+    InvalidEntrypoint {
+        entrypoint: usize,
+    },
     MissingEndInstruction,
 }
 
@@ -452,6 +455,10 @@ impl std::fmt::Display for PicaShaderTranslationError {
             Self::CallDepthExceeded { index, depth } => write!(
                 formatter,
                 "PICA shader CALL at instruction {index} exceeds the statically expandable call depth ({depth})"
+            ),
+            Self::InvalidEntrypoint { entrypoint } => write!(
+                formatter,
+                "PICA shader entrypoint {entrypoint} is outside the available instruction buffer"
             ),
             Self::MissingEndInstruction => {
                 formatter.write_str("PICA shader has no END instruction or implicit final END slot")
@@ -597,8 +604,22 @@ impl PicaVertexShaderProgram {
     /// uploaded instruction words and operand descriptors, not guest uniforms.
     pub fn to_wgsl_shared(&self) -> Result<Arc<str>, PicaShaderTranslationError> {
         self.wgsl_cache
-            .get_or_init(|| lower_vertex_shader_to_wgsl(self).map(Arc::<str>::from))
+            .get_or_init(|| lower_vertex_shader_to_wgsl(self, 0).map(Arc::<str>::from))
             .clone()
+    }
+
+    /// Lowers this program starting at one of its uploaded PICA instruction slots.
+    ///
+    /// Entry point zero reuses the shared source cache. Other entrypoints are
+    /// lowered independently because they produce different static shader code.
+    pub fn to_wgsl_at_entrypoint(
+        &self,
+        entrypoint: usize,
+    ) -> Result<String, PicaShaderTranslationError> {
+        if entrypoint == 0 {
+            return self.to_wgsl();
+        }
+        lower_vertex_shader_to_wgsl(self, entrypoint)
     }
 
     /// Returns one of the sixteen PICA200 boolean constants b0-b15.
@@ -1295,9 +1316,14 @@ fn lower_shader_instruction(
 
 fn lower_vertex_shader_to_wgsl(
     program: &PicaVertexShaderProgram,
+    entrypoint: usize,
 ) -> Result<String, PicaShaderTranslationError> {
+    if entrypoint >= program.code.len() {
+        return Err(PicaShaderTranslationError::InvalidEntrypoint { entrypoint });
+    }
+
     let mut body = String::new();
-    let mut index = 0usize;
+    let mut index = entrypoint;
     let mut terminated = false;
 
     while index < program.code.len() {
@@ -2481,6 +2507,26 @@ mod tests {
             output_register_mask: 1,
             program_upload_complete: true,
         }
+    }
+
+    #[test]
+    fn wgsl_lowering_respects_nonzero_vertex_shader_entrypoints() {
+        const END: u32 = 0x22 << 26;
+        const MOV_O0_V0: u32 = 0x13 << 26;
+        const FULL_IDENTITY_DESCRIPTOR: u32 =
+            0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+        let program =
+            PicaVertexShaderProgram::from_words(&[END, MOV_O0_V0, END], &[FULL_IDENTITY_DESCRIPTOR], &[]);
+
+        let entry_zero = program.to_wgsl_at_entrypoint(0).unwrap();
+        let entry_one = program.to_wgsl_at_entrypoint(1).unwrap();
+        assert_ne!(entry_zero, entry_one);
+        assert!(!entry_zero.contains("pica_1_a"));
+        assert!(entry_one.contains("pica_1_a"));
+        assert_eq!(
+            program.to_wgsl_at_entrypoint(3),
+            Err(PicaShaderTranslationError::InvalidEntrypoint { entrypoint: 3 })
+        );
     }
 
     #[test]
