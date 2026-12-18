@@ -235,12 +235,16 @@ impl PicaResolvedVertex {
     /// interpolation. The software geometry buffer stores the result as RGBA8.
     pub fn to_geometry_vertex(&self, default_color: [u8; 4]) -> GeometryVertex {
         let color = match self.color {
+            // DERIVED FROM AZAHAR
+            // Upstream: https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/pica/output_vertex.cpp
+            // Upstream commit: 9103e90217ea1ca7252dd03e2cc73d366fe0c91f
+            // Upstream file license: GPL-2.0-or-later
+            // Ported on: 2026-12-18
+            // Aceris changes: keep the legacy GeometryVertex adapter consistent with the fragment path.
             Some(channels) => channels.map(|channel| {
-                if channel.is_nan() {
-                    0
-                } else {
-                    (channel.abs().min(1.0) * 255.0).round() as u8
-                }
+                let absolute = channel.abs();
+                let saturated = if absolute < 1.0 { absolute } else { 1.0 };
+                (saturated * 255.0).round() as u8
             }),
             None => default_color,
         };
@@ -448,8 +452,9 @@ mod tests {
         };
         let geometry = vertex.to_geometry_vertex([9, 9, 9, 9]);
         // Negative vertex colors are made absolute before saturation.
+        // NaN follows the hardware's comparison path: !(NaN < 1.0), so it saturates to 1.
         // 0.5 * 255 = 127.5, which rounds away from zero to 128.
-        assert_eq!(geometry.color, [255, 128, 128, 0]);
+        assert_eq!(geometry.color, [255, 128, 128, 255]);
         assert_eq!(geometry.position, [0.0, 0.0, 0.0, 1.0]);
 
         let no_color = PicaResolvedVertex {
