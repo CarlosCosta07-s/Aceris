@@ -564,8 +564,8 @@ impl GpuPhysicalMemory {
 
         if !input.is_empty() {
             let first_page = address / PHYSICAL_PAGE_SIZE as u32;
-            let last_page = ((u64::from(address) + input.len() as u64 - 1)
-                / PHYSICAL_PAGE_SIZE as u64) as u32;
+            let last_page =
+                ((u64::from(address) + input.len() as u64 - 1) / PHYSICAL_PAGE_SIZE as u64) as u32;
             for page in first_page..=last_page {
                 let version = inner.texture_page_versions.entry(page).or_default();
                 *version = version.wrapping_add(1);
@@ -1099,13 +1099,19 @@ mod tests {
         assert_eq!(initial.address(), range);
         assert_eq!(initial.length(), 32);
         assert_eq!(initial.first_page(), range / PHYSICAL_PAGE_SIZE as u32);
-        assert_eq!(initial.last_page(), (range + 31) / PHYSICAL_PAGE_SIZE as u32);
+        assert_eq!(
+            initial.last_page(),
+            (range + 31) / PHYSICAL_PAGE_SIZE as u32
+        );
 
         // A write to an unrelated page preserves the exact range revision.
         memory
             .write(base + (PHYSICAL_PAGE_SIZE as u32 * 3), &[1, 2, 3, 4])
             .unwrap();
-        assert_eq!(memory.resource_revision_for_range(range, 32).unwrap(), initial);
+        assert_eq!(
+            memory.resource_revision_for_range(range, 32).unwrap(),
+            initial
+        );
 
         // The range crosses a page boundary; changing either page invalidates it.
         memory.write(range + 20, &[9]).unwrap();
@@ -1130,9 +1136,7 @@ mod tests {
             .unwrap();
         let before = memory.resource_revision_for_range(address, 64).unwrap();
 
-        memory
-            .write(address, &[0x11, 0x22, 0x33, 0x44])
-            .unwrap();
+        memory.write(address, &[0x11, 0x22, 0x33, 0x44]).unwrap();
         let written = memory.resource_revision_for_range(address, 64).unwrap();
         assert_ne!(before, written);
 
@@ -1297,11 +1301,8 @@ mod tests {
 
         // RGB8 tiles are 192 bytes; a tile may straddle a 4 KiB page boundary.
         let crossing_address = VRAM_BASE + 0xF80;
-        let crossing_revision =
-            memory.texture_cache_revision_for_range(crossing_address, 192);
-        memory
-            .write(VRAM_BASE + 0x1000, &[0x9A])
-            .unwrap();
+        let crossing_revision = memory.texture_cache_revision_for_range(crossing_address, 192);
+        memory.write(VRAM_BASE + 0x1000, &[0x9A]).unwrap();
         assert_ne!(
             memory.texture_cache_revision_for_range(crossing_address, 192),
             crossing_revision,
