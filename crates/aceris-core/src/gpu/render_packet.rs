@@ -8,7 +8,7 @@
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaDepthBufferConfig,
     PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthBuffering, PicaDepthMap,
-    PicaDepthMode, PicaDrawExecError, PicaDrawRequest, PicaFragmentDraw,
+    PicaDepthMode, PicaDrawExecError, PicaDrawRequest, PicaDrawVertexInputBatch, PicaFragmentDraw,
     PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
     PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
     PicaOutputMapError, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
