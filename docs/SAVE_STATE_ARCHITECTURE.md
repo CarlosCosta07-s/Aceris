@@ -103,6 +103,8 @@ O módulo `aceris_core::save_state_store` implementa armazenamento em disco inde
 - Após uma gravação bem-sucedida, o armazenamento mantém as três gerações mais recentes do slot. Arquivos de outros títulos e slots não são afetados.
 - O módulo possui testes sintéticos para slots independentes, separação por identidade, recuperação de geração corrompida/interrompida, retenção, slots inválidos e slots vazios.
 
+A gravação do arquivo escreve o cabeçalho fixo e o payload em duas chamadas de escrita, sem montar uma segunda `Vec` contendo o arquivo inteiro. O CRC-32 é calculado sobre o payload antes da publicação; o payload continua residente no `SaveStateFile`, e isso ainda não é um serializer incremental do estado da máquina.
+
 A sincronização do arquivo é obrigatória; a sincronização do diretório é best-effort por diferenças entre sistemas de arquivos/plataformas. O armazenamento ainda não está conectado ao menu nem captura estado da máquina. A API só aceita um `SaveStateFile` já construído, e o agregador de snapshot de `System` continua pendente. O armazenamento por gerações também não substitui validação de identidade nem checksum do formato.
 
 ### Cálculo e vínculo da identidade da imagem
