@@ -787,45 +787,70 @@ fn wgsl_shader_source(
     Ok(format!("({sign}({register_expression})).{swizzle}"))
 }
 
-fn wgsl_expression(
-    opcode: PicaShaderOpcode,
-    a: &str,
-    b: &str,
-    c: &str,
-) -> Option<&'static str> {
-    match opcode {
-        PicaShaderOpcode::Add => Some("a + b"),
-        PicaShaderOpcode::Dst => Some("vec4<f32>(1.0, pica_mul(a.y, b.y), a.z, b.w)"),
-        PicaShaderOpcode::Dsti => Some("vec4<f32>(1.0, pica_mul(b.y, a.y), b.z, a.w)"),
-        PicaShaderOpcode::Mul => Some("pica_mul4(a, b)"),
+fn is_wgsl_opcode_supported(opcode: PicaShaderOpcode) -> bool {
+    matches!(
+        opcode,
+        PicaShaderOpcode::Add
+            | PicaShaderOpcode::Dst
+            | PicaShaderOpcode::Dph
+            | PicaShaderOpcode::Mul
+            | PicaShaderOpcode::Sge
+            | PicaShaderOpcode::Slt
+            | PicaShaderOpcode::Flr
+            | PicaShaderOpcode::Max
+            | PicaShaderOpcode::Min
+            | PicaShaderOpcode::Dp3
+            | PicaShaderOpcode::Dp4
+            | PicaShaderOpcode::Ex2
+            | PicaShaderOpcode::Lg2
+            | PicaShaderOpcode::Rcp
+            | PicaShaderOpcode::Rsq
+            | PicaShaderOpcode::Mov
+            | PicaShaderOpcode::Dphi
+            | PicaShaderOpcode::Dsti
+            | PicaShaderOpcode::Sgei
+            | PicaShaderOpcode::Slti
+            | PicaShaderOpcode::Mad
+            | PicaShaderOpcode::Madi
+    )
+}
+
+fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
+    let a = format!("pica_{index}_a");
+    let b = format!("pica_{index}_b");
+    let c = format!("pica_{index}_c");
+    let expression = match opcode {
+        PicaShaderOpcode::Add => format!("{a} + {b}"),
+        PicaShaderOpcode::Dst => {
+            format!("vec4<f32>(1.0, pica_mul({a}.y, {b}.y), {a}.z, {b}.w)")
+        }
+        PicaShaderOpcode::Dsti => {
+            format!("vec4<f32>(1.0, pica_mul({b}.y, {a}.y), {b}.z, {a}.w)")
+        }
+        PicaShaderOpcode::Mul => format!("pica_mul4({a}, {b})"),
         PicaShaderOpcode::Sge | PicaShaderOpcode::Sgei => {
-            Some("select(vec4<f32>(0.0), vec4<f32>(1.0), a >= b)")
+            format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {a} >= {b})")
         }
         PicaShaderOpcode::Slt | PicaShaderOpcode::Slti => {
-            Some("select(vec4<f32>(0.0), vec4<f32>(1.0), a < b)")
+            format!("select(vec4<f32>(0.0), vec4<f32>(1.0), {a} < {b})")
         }
-        PicaShaderOpcode::Flr => Some("floor(a)"),
-        PicaShaderOpcode::Max => Some("select(b, a, a > b)"),
-        PicaShaderOpcode::Min => Some("select(b, a, a < b)"),
-        PicaShaderOpcode::Dp3 => Some("vec4<f32>(pica_dot3(a, b))"),
-        PicaShaderOpcode::Dp4 => Some("vec4<f32>(pica_dot4(a, b))"),
+        PicaShaderOpcode::Flr => format!("floor({a})"),
+        PicaShaderOpcode::Max => format!("select({b}, {a}, {a} > {b})"),
+        PicaShaderOpcode::Min => format!("select({b}, {a}, {a} < {b})"),
+        PicaShaderOpcode::Dp3 => format!("vec4<f32>(pica_dot3({a}, {b}))"),
+        PicaShaderOpcode::Dp4 => format!("vec4<f32>(pica_dot4({a}, {b}))"),
         PicaShaderOpcode::Dph | PicaShaderOpcode::Dphi => {
-            Some("vec4<f32>(pica_dot4(vec4<f32>(a.xyz, 1.0), b))")
+            format!("vec4<f32>(pica_dot4(vec4<f32>({a}.xyz, 1.0), {b}))")
         }
-        PicaShaderOpcode::Ex2 => Some("vec4<f32>(exp2(a.x))"),
-        PicaShaderOpcode::Lg2 => Some("vec4<f32>(log2(a.x))"),
-        PicaShaderOpcode::Rcp => Some("vec4<f32>(1.0 / a.x)"),
-        PicaShaderOpcode::Rsq => Some("vec4<f32>(1.0 / sqrt(a.x))"),
-        PicaShaderOpcode::Mov => Some("a"),
-        PicaShaderOpcode::Mad | PicaShaderOpcode::Madi => {
-            let _ = c;
-            Some("pica_mul4(a, b) + c")
-        }
-        _ => {
-            let _ = (a, b, c);
-            None
-        }
-    }
+        PicaShaderOpcode::Ex2 => format!("vec4<f32>(exp2({a}.x))"),
+        PicaShaderOpcode::Lg2 => format!("vec4<f32>(log2({a}.x))"),
+        PicaShaderOpcode::Rcp => format!("vec4<f32>(1.0 / {a}.x)"),
+        PicaShaderOpcode::Rsq => format!("vec4<f32>(1.0 / sqrt({a}.x))"),
+        PicaShaderOpcode::Mov => a,
+        PicaShaderOpcode::Mad | PicaShaderOpcode::Madi => format!("pica_mul4({a}, {b}) + {c}"),
+        _ => return None,
+    };
+    Some(expression)
 }
 
 fn lower_vertex_shader_to_wgsl(
@@ -855,7 +880,7 @@ fn lower_vertex_shader_to_wgsl(
         if opcode == PicaShaderOpcode::Nop {
             continue;
         }
-        if wgsl_expression(opcode, "a", "b", "c").is_none() {
+        if !is_wgsl_opcode_supported(opcode) {
             return Err(PicaShaderTranslationError::UnsupportedOpcode { index, opcode });
         }
 
@@ -897,11 +922,8 @@ fn lower_vertex_shader_to_wgsl(
             }
         }
 
-        let result_expression = wgsl_expression(opcode, "a", "b", "c")
-            .expect("opcode support was checked before operand lowering")
-            .replace("a", &format!("pica_{index}_a"))
-            .replace("b", &format!("pica_{index}_b"))
-            .replace("c", &format!("pica_{index}_c"));
+        let result_expression = wgsl_expression(opcode, index)
+            .expect("opcode support was checked before operand lowering");
         body.push_str(&format!(
             "    let pica_{index}_result = {result_expression};\n"
         ));
