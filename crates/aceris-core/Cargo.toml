@@ -14,5 +14,8 @@ fontdue.workspace = true
 symphonia.workspace = true
 image.workspace = true
 
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
 [lints]
 workspace = true
