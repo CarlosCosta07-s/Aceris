@@ -3641,11 +3641,7 @@ mod tests {
     #[test]
     fn cmp_lowers_both_comparison_flags_to_valid_wgsl() {
         let code = [format1_compare(V0, V1, 2, 5), END];
-        let program = PicaVertexShaderProgram::from_words(
-            &code,
-            &[plain_descriptor(0b1111)],
-            &[],
-        );
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
         let wgsl = program.to_wgsl().unwrap();
         validate_generated_wgsl(&wgsl);
