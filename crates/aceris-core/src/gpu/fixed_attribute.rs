@@ -15,6 +15,71 @@ pub const REG_FIXEDATTRIB_DATA2: u16 = 0x235;
 pub const FIXED_ATTRIBUTE_COUNT: usize = 12;
 pub const IMMEDIATE_ATTRIBUTE_INDEX: u8 = 0xF;
 
+/// Maximum number of packed inputs accepted by the PICA vertex shader.
+pub const MAX_IMMEDIATE_INPUT_ATTRIBUTES: usize = 16;
+/// Maximum completed immediate-mode vertices retained before the consumer drains them.
+pub const MAX_PENDING_IMMEDIATE_VERTICES: usize = 4096;
+
+/// One complete immediate-mode vertex after its packed float24 attributes have arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicaImmediateVertex {
+    attributes: [Option<FixedVertexAttribute>; MAX_IMMEDIATE_INPUT_ATTRIBUTES],
+}
+
+impl PicaImmediateVertex {
+    pub(crate) const fn from_attributes(
+        attributes: [Option<FixedVertexAttribute>; MAX_IMMEDIATE_INPUT_ATTRIBUTES],
+    ) -> Self {
+        Self { attributes }
+    }
+
+    /// Returns one captured input attribute, if the guest supplied that slot.
+    pub fn attribute(&self, index: usize) -> Option<FixedVertexAttribute> {
+        self.attributes.get(index).copied().flatten()
+    }
+
+    /// Number of populated input attributes in this vertex.
+    pub fn attribute_count(&self) -> usize {
+        self.attributes.iter().filter(|attribute| attribute.is_some()).count()
+    }
+}
+
+/// Three-word FIFO used by PICA fixed/default attributes and immediate vertices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PicaPackedAttributeFifo {
+    words: [u32; 3],
+    length: u8,
+}
+
+impl PicaPackedAttributeFifo {
+    pub(crate) fn reset(&mut self) {
+        self.words = [0; 3];
+        self.length = 0;
+    }
+
+    /// Pushes one FIFO word and returns the packed vector once all three words exist.
+    pub(crate) fn push_word(&mut self, word: u32) -> Option<[u32; 3]> {
+        let index = usize::from(self.length);
+        if index >= self.words.len() {
+            self.reset();
+            return None;
+        }
+        self.words[index] = word;
+        self.length += 1;
+        if usize::from(self.length) == self.words.len() {
+            let completed = self.words;
+            self.reset();
+            Some(completed)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn pending_words(&self) -> u8 {
+        self.length
+    }
+}
+
 /// Raw PICA200 float1.7.16 scalar, stored in the low 24 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Float24(u32);
@@ -135,6 +200,24 @@ impl Pica200 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_attribute_fifo_emits_only_after_three_words_and_reset_discards_partial_data() {
+        let mut fifo = PicaPackedAttributeFifo::default();
+        assert_eq!(fifo.push_word(0x4100_0040), None);
+        assert_eq!(fifo.pending_words(), 1);
+        assert_eq!(fifo.push_word(0x0000_4000), None);
+        assert_eq!(fifo.pending_words(), 2);
+        fifo.reset();
+        assert_eq!(fifo.pending_words(), 0);
+        assert_eq!(fifo.push_word(0x4100_0040), None);
+        assert_eq!(fifo.push_word(0x0000_4000), None);
+        assert_eq!(
+            fifo.push_word(0x003F_0000),
+            Some([0x4100_0040, 0x0000_4000, 0x003F_0000])
+        );
+        assert_eq!(fifo.pending_words(), 0);
+    }
 
     #[test]
     fn decodes_normal_float24_values_and_sign() {
