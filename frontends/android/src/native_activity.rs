@@ -1315,6 +1315,7 @@ fn android_backend_name(backend: GraphicsBackend) -> &'static str {
         GraphicsBackend::Auto => "auto",
         GraphicsBackend::OpenGl => "opengl",
         GraphicsBackend::Vulkan => "vulkan",
+        GraphicsBackend::DirectX12 => "direct3d12",
         GraphicsBackend::Software => "software",
     }
 }
