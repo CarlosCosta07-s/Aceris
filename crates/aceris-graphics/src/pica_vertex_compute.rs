@@ -137,25 +137,24 @@ impl PicaVertexComputePipeline {
             label: Some("Aceris PICA vertex compute shader"),
             source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
         });
-        let bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Aceris PICA vertex compute bindings"),
-                entries: &[
-                    storage_buffer_layout_entry(0, true),
-                    storage_buffer_layout_entry(1, true),
-                    storage_buffer_layout_entry(2, false),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Aceris PICA vertex compute bindings"),
+            entries: &[
+                storage_buffer_layout_entry(0, true),
+                storage_buffer_layout_entry(1, true),
+                storage_buffer_layout_entry(2, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
-                ],
-            });
+                    count: None,
+                },
+            ],
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Aceris PICA vertex compute pipeline layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
@@ -197,8 +196,7 @@ impl PicaVertexComputePipeline {
         program: &PicaVertexShaderProgram,
         shader_entrypoint: usize,
     ) -> bool {
-        self.shader_entrypoint == shader_entrypoint
-            && self.program_key == program.pipeline_key()
+        self.shader_entrypoint == shader_entrypoint && self.program_key == program.pipeline_key()
     }
 
     /// Uploads one captured sparse batch, dispatches this PICA shader on the host GPU,
@@ -416,10 +414,9 @@ impl PicaVertexComputeReadback {
         self,
         device: &wgpu::Device,
     ) -> Result<Vec<PicaVertexComputeVertex>, PicaVertexComputeError> {
-        let expected_bytes = self
-            .vertex_count
-            .checked_mul(16 * 16)
-            .ok_or(PicaVertexComputeError::BufferSizeOverflow("readback length"))?;
+        let expected_bytes = self.vertex_count.checked_mul(16 * 16).ok_or(
+            PicaVertexComputeError::BufferSizeOverflow("readback length"),
+        )?;
 
         let decoded = (|| {
             let slice = self.readback.slice(..);
@@ -438,11 +435,11 @@ impl PicaVertexComputeReadback {
                 .map_err(|_| PicaVertexComputeError::MapCallbackDropped)?
                 .map_err(|error| PicaVertexComputeError::BufferMap(error.to_string()))?;
 
-            let mapped = slice
-                .get_mapped_range()
-                .map_err(|error| PicaVertexComputeError::BufferMap(format!(
+            let mapped = slice.get_mapped_range().map_err(|error| {
+                PicaVertexComputeError::BufferMap(format!(
                     "could not access mapped output range: {error:?}"
-                )))?;
+                ))
+            })?;
             if mapped.len() != expected_bytes {
                 return Err(PicaVertexComputeError::ReadbackSizeMismatch {
                     expected: expected_bytes,
@@ -508,13 +505,15 @@ impl std::fmt::Display for PicaVertexComputeError {
             Self::ShaderTranslation(error) => {
                 write!(formatter, "PICA shader translation failed: {error}")
             }
-            Self::ProgramMismatch => formatter.write_str(
-                "PICA compute pipeline does not match the supplied shader program",
-            ),
+            Self::ProgramMismatch => formatter
+                .write_str("PICA compute pipeline does not match the supplied shader program"),
             Self::EmptyBatch => {
                 formatter.write_str("an empty PICA vertex batch cannot be dispatched")
             }
-            Self::InvalidShaderRegister { vertex_index, shader_register } => write!(
+            Self::InvalidShaderRegister {
+                vertex_index,
+                shader_register,
+            } => write!(
                 formatter,
                 "vertex {vertex_index} contains invalid PICA input register v{shader_register}"
             ),
@@ -551,11 +550,7 @@ fn check_buffer_binding_limit(
     let buffer_limit = device.limits().max_buffer_size;
     let limit = binding_limit.min(buffer_limit);
     if size > limit {
-        return Err(PicaVertexComputeError::BufferBindingLimitExceeded {
-            label,
-            size,
-            limit,
-        });
+        return Err(PicaVertexComputeError::BufferBindingLimitExceeded { label, size, limit });
     }
     Ok(())
 }
@@ -615,37 +610,35 @@ mod tests {
     #[test]
     fn headless_compute_matches_cpu_vertex_shader_when_adapter_is_available() {
         use aceris_core::gpu::{
-            GpuPhysicalMemory, Pica200, FCRAM_BASE, REG_ATTRIBBUFFER0_OFFSET,
-            REG_ATTRIBBUFFERS_FORMAT_HIGH, REG_ATTRIBBUFFERS_FORMAT_LOW,
-            REG_ATTRIBBUFFERS_LOC, REG_DRAWARRAYS, REG_NUMVERTICES,
-            REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, REG_VSH_ATTRIBUTES_PERMUTATION_LOW,
-            REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_INDEX,
-            REG_VSH_INPUTBUFFER_CONFIG, REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX,
+            FCRAM_BASE, GpuPhysicalMemory, Pica200, REG_ATTRIBBUFFER0_OFFSET,
+            REG_ATTRIBBUFFERS_FORMAT_HIGH, REG_ATTRIBBUFFERS_FORMAT_LOW, REG_ATTRIBBUFFERS_LOC,
+            REG_DRAWARRAYS, REG_NUMVERTICES, REG_VSH_ATTRIBUTES_PERMUTATION_HIGH,
+            REG_VSH_ATTRIBUTES_PERMUTATION_LOW, REG_VSH_CODETRANSFER_DATA0,
+            REG_VSH_CODETRANSFER_INDEX, REG_VSH_INPUTBUFFER_CONFIG, REG_VSH_OPDESCS_DATA0,
+            REG_VSH_OPDESCS_INDEX,
         };
 
         const BASE: u32 = FCRAM_BASE + 0x1000;
         const MOV_O0_V0: u32 = 0x13 << 26;
         const END: u32 = 0x22 << 26;
-        const FULL_IDENTITY_DESCRIPTOR: u32 =
-            0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+        const FULL_IDENTITY_DESCRIPTOR: u32 = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
 
-        let instance = wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_without_display_handle(),
-        );
-        let adapter = match pollster::block_on(instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
                 force_fallback_adapter: true,
                 compatible_surface: None,
                 ..Default::default()
-            },
-        )) {
-            Ok(adapter) => adapter,
-            Err(error) => {
-                eprintln!("Skipping headless PICA GPU parity test: no fallback adapter ({error})");
-                return;
-            }
-        };
+            })) {
+                Ok(adapter) => adapter,
+                Err(error) => {
+                    eprintln!(
+                        "Skipping headless PICA GPU parity test: no fallback adapter ({error})"
+                    );
+                    return;
+                }
+            };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Aceris PICA headless compute test device"),
             required_features: wgpu::Features::empty(),
@@ -655,19 +648,26 @@ mod tests {
         .expect("fallback adapter should create a compute device");
 
         let mut gpu = Pica200::new();
-        gpu.write_register(REG_ATTRIBBUFFERS_LOC, 0x0BAD_F000).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_LOC, 0x0BAD_F000)
+            .unwrap();
         gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_LOW, 1).unwrap();
-        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_HIGH, 0).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFERS_FORMAT_HIGH, 0)
+            .unwrap();
         gpu.write_register(REG_ATTRIBBUFFER0_OFFSET, 0).unwrap();
         gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 1, 0).unwrap();
-        gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 2, (1 << 16) | (1 << 28)).unwrap();
+        gpu.write_register(REG_ATTRIBBUFFER0_OFFSET + 2, (1 << 16) | (1 << 28))
+            .unwrap();
         gpu.write_register(REG_VSH_INPUTBUFFER_CONFIG, 0).unwrap();
-        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 0).unwrap();
-        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, 0).unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 0)
+            .unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, 0)
+            .unwrap();
         gpu.write_register(REG_VSH_OPDESCS_INDEX, 0).unwrap();
-        gpu.write_register(REG_VSH_OPDESCS_DATA0, FULL_IDENTITY_DESCRIPTOR).unwrap();
+        gpu.write_register(REG_VSH_OPDESCS_DATA0, FULL_IDENTITY_DESCRIPTOR)
+            .unwrap();
         gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 0).unwrap();
-        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, MOV_O0_V0).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, MOV_O0_V0)
+            .unwrap();
         gpu.write_register(REG_VSH_CODETRANSFER_DATA0, END).unwrap();
         gpu.write_register(REG_NUMVERTICES, 3).unwrap();
         gpu.write_register(REG_DRAWARRAYS, 1).unwrap();
@@ -699,8 +699,7 @@ mod tests {
     fn compute_wrapper_uses_the_requested_entrypoint() {
         const MOV_O0_V0: u32 = 0x13 << 26;
         const END: u32 = 0x22 << 26;
-        const FULL_IDENTITY_DESCRIPTOR: u32 =
-            0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+        const FULL_IDENTITY_DESCRIPTOR: u32 = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
         let program = PicaVertexShaderProgram::from_words(
             &[END, MOV_O0_V0, END],
             &[FULL_IDENTITY_DESCRIPTOR],
@@ -721,9 +720,11 @@ mod tests {
     fn compute_wrapper_keeps_runtime_constants_out_of_the_shader_source() {
         let program_a =
             PicaVertexShaderProgram::from_words(&[END], &[], &[[1.0, 2.0, 3.0, 4.0]; 96]);
-        let program_b = program_a
-            .clone()
-            .with_runtime_state(vec![[9.0, 8.0, 7.0, 6.0]; 96], 0x8001, [[1, 2, 3, 4]; 4]);
+        let program_b = program_a.clone().with_runtime_state(
+            vec![[9.0, 8.0, 7.0, 6.0]; 96],
+            0x8001,
+            [[1, 2, 3, 4]; 4],
+        );
 
         let first = build_pica_vertex_compute_wgsl(&program_a, 0).unwrap();
         let second = build_pica_vertex_compute_wgsl(&program_b, 0).unwrap();

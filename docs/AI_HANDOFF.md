@@ -26,7 +26,7 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `676af78`: adiciona o primeiro pipeline compute PICA no backend gráfico, com wrapper WGSL para reconstruir v0-v15 do lote esparso e escrever o0-o15; a criação do pipeline ainda não inclui packing/dispatch nem rasterização.
 - `7f4952d`: restaura o arquivo completo do presenter, adiciona packing/dispatch/readback do vertex compute e um teste headless de paridade GPU-vs-CPU para MOV quando há adapter fallback.
 - `69551f5`: faz o lowering WGSL respeitar o entrypoint real do draw e inclui o entrypoint na identidade do pipeline compute, com teste para uma entrada não-zero.
-- `f1a8373`: validação CI detectou incompatibilidades de tipos e assinaturas com `wgpu 30` no pipeline compute; a correção correspondente está sendo aplicada antes de retomar a integração.
+- `f1a8373`: a compilação ultrapassou as incompatibilidades de tipos/API de `wgpu 30`; a CI parou em `rustfmt`, com ajustes de formatação aplicados no commit `2cf7c83`.
 
 ### Tradução PICA200 para WGSL
 
