@@ -4222,7 +4222,7 @@ mod tests {
     #[test]
     fn forward_jump_cannot_land_on_the_boundary_of_its_structured_range() {
         let code = [
-            format3(0x27, 1, 4, 0), // IFU then body ends at pc 4
+            format3(0x27, 1, 4, 0),              // IFU then body ends at pc 4
             format2(0x2C, 0, 4, 2, true, false), // would jump to the IF boundary
             NOP,
             NOP,
