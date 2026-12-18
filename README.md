@@ -28,7 +28,7 @@ A interface reúne biblioteca de jogos e homebrew, favoritos, títulos recentes 
 
 - **Biblioteca de jogos:** reúne títulos e aplicações homebrew encontrados nas pastas selecionadas.
 - **Organização pessoal:** páginas de Jogos, Homebrew, Favoritos e Recentes, com pesquisa, filtros por formato e opções de visualização em grade ou lista.
-- **Duas telas:** apresenta os LCDs superior e inferior e oferece seis layouts: lado a lado, vertical, tela superior ampliada, tela inferior ampliada e exibição de apenas uma das telas.
+- **Duas telas:** apresenta os LCDs superior e inferior e oferece seis layouts: lado a lado, vertical, tela superior ampliada, tela inferior ampliada, somente tela superior e somente tela inferior.
 - **Controles:** entrada por teclado e mouse no PC, suporte básico a gamepads e controles de toque no Android.
 - **Personalização:** ajustes de biblioteca, layout das telas, zona morta dos analógicos e controles virtuais no Android.
 - **Capturas de tela:** permite salvar uma imagem da composição atual das telas durante a partida.
