@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use std::sync::mpsc;
 
 use aceris_core::gpu::{
-    PicaDrawVertexInputBatch, PicaShaderProgramKey, PicaShaderTranslationError,
-    PicaVertexShaderProgram,
+    PicaDrawVertexInputBatch, PicaRenderDrawPacket, PicaShadedDraw, PicaShadedVertex,
+    PicaShaderProgramKey, PicaShaderTranslationError, PicaVertexShaderProgram,
 };
 use wgpu::util::DeviceExt;
 
@@ -175,6 +175,20 @@ impl PicaVertexComputePipeline {
             program_key: program.pipeline_key(),
             shader_entrypoint,
         })
+    }
+
+    /// Creates a compute pipeline for a captured non-geometry draw packet.
+    ///
+    /// Geometry-shader draws use a different VSH-to-GSH input protocol and are
+    /// explicitly rejected instead of being treated as ordinary triangle draws.
+    pub fn new_for_packet(
+        device: &wgpu::Device,
+        packet: &PicaRenderDrawPacket,
+    ) -> Result<Self, PicaVertexComputeError> {
+        if packet.vertex_shader_inputs().is_none() {
+            return Err(PicaVertexComputeError::GeometryShaderDrawUnsupported);
+        }
+        Self::new(device, packet.vertex_shader(), packet.vertex_shader_entrypoint())
     }
 
     pub fn pipeline(&self) -> &wgpu::ComputePipeline {
@@ -369,6 +383,25 @@ impl PicaVertexComputePipeline {
             _bind_group: bind_group,
         })
     }
+
+    /// Dispatches the vertex stage stored in a backend-neutral draw packet.
+    pub fn execute_packet(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        packet: &PicaRenderDrawPacket,
+    ) -> Result<PicaVertexComputeReadback, PicaVertexComputeError> {
+        let batch = packet
+            .vertex_shader_inputs()
+            .ok_or(PicaVertexComputeError::GeometryShaderDrawUnsupported)?;
+        self.execute(
+            device,
+            queue,
+            batch,
+            packet.vertex_shader(),
+            packet.vertex_shader_entrypoint(),
+        )
+    }
 }
 
 fn storage_buffer_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -472,6 +505,45 @@ impl PicaVertexComputeReadback {
         self.readback.unmap();
         decoded
     }
+
+    /// Reads GPU outputs while retaining the topology and instruction count of
+    /// the CPU reference draw. Vertex order must match exactly.
+    pub fn read_shaded_draw(
+        self,
+        device: &wgpu::Device,
+        reference: &PicaShadedDraw,
+    ) -> Result<PicaShadedDraw, PicaVertexComputeError> {
+        let vertices = self.read(device)?;
+        if vertices.len() != reference.vertices.len() {
+            return Err(PicaVertexComputeError::ReadbackVertexCountMismatch {
+                expected: reference.vertices.len(),
+                actual: vertices.len(),
+            });
+        }
+
+        let mut shaded_vertices = Vec::with_capacity(vertices.len());
+        for (vertex_index, (actual, expected)) in
+            vertices.into_iter().zip(&reference.vertices).enumerate()
+        {
+            if actual.source_index != expected.source_index {
+                return Err(PicaVertexComputeError::ReadbackSourceIndexMismatch {
+                    vertex_index,
+                    expected: expected.source_index,
+                    actual: actual.source_index,
+                });
+            }
+            shaded_vertices.push(PicaShadedVertex {
+                source_index: actual.source_index,
+                outputs: actual.outputs,
+            });
+        }
+
+        Ok(PicaShadedDraw {
+            vertices: shaded_vertices,
+            triangles: reference.triangles.clone(),
+            executed_instructions: reference.executed_instructions,
+        })
+    }
 }
 
 /// Errors reported while packing, dispatching or reading a PICA vertex batch.
@@ -479,6 +551,7 @@ impl PicaVertexComputeReadback {
 pub enum PicaVertexComputeError {
     ShaderTranslation(PicaShaderTranslationError),
     ProgramMismatch,
+    GeometryShaderDrawUnsupported,
     EmptyBatch,
     InvalidShaderRegister {
         vertex_index: usize,
@@ -497,6 +570,15 @@ pub enum PicaVertexComputeError {
         expected: usize,
         actual: usize,
     },
+    ReadbackVertexCountMismatch {
+        expected: usize,
+        actual: usize,
+    },
+    ReadbackSourceIndexMismatch {
+        vertex_index: usize,
+        expected: u32,
+        actual: u32,
+    },
 }
 
 impl std::fmt::Display for PicaVertexComputeError {
@@ -507,6 +589,8 @@ impl std::fmt::Display for PicaVertexComputeError {
             }
             Self::ProgramMismatch => formatter
                 .write_str("PICA compute pipeline does not match the supplied shader program"),
+            Self::GeometryShaderDrawUnsupported => formatter
+                .write_str("PICA geometry-shader draws require a separate input protocol"),
             Self::EmptyBatch => {
                 formatter.write_str("an empty PICA vertex batch cannot be dispatched")
             }
@@ -534,6 +618,18 @@ impl std::fmt::Display for PicaVertexComputeError {
             Self::ReadbackSizeMismatch { expected, actual } => write!(
                 formatter,
                 "PICA compute readback has {actual} bytes; expected {expected}"
+            ),
+            Self::ReadbackVertexCountMismatch { expected, actual } => write!(
+                formatter,
+                "PICA compute readback has {actual} vertices; expected {expected}"
+            ),
+            Self::ReadbackSourceIndexMismatch {
+                vertex_index,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "PICA compute vertex {vertex_index} has source index {actual}; expected {expected}"
             ),
         }
     }
@@ -682,17 +778,15 @@ mod tests {
         let cpu = batch.shade_reference(&program, 0).unwrap();
 
         let pipeline = PicaVertexComputePipeline::new(&device, &program, 0).unwrap();
+        assert!(pipeline.is_compatible_with(&program, 0));
+        assert!(!pipeline.is_compatible_with(&program, 1));
         let actual = pipeline
             .execute(&device, &queue, &batch, &program, 0)
             .unwrap()
-            .read(&device)
+            .read_shaded_draw(&device, &cpu)
             .unwrap();
 
-        assert_eq!(actual.len(), cpu.vertices.len());
-        for (gpu_vertex, cpu_vertex) in actual.iter().zip(&cpu.vertices) {
-            assert_eq!(gpu_vertex.source_index, cpu_vertex.source_index);
-            assert_eq!(gpu_vertex.outputs, cpu_vertex.outputs);
-        }
+        assert_eq!(actual, cpu);
     }
 
     #[test]
