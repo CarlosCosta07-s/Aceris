@@ -101,7 +101,7 @@ jobs:
       - name: Test the native graphics backend without a physical GPU
         run: cargo test --locked -p aceris-graphics
       - name: Lint the graphics backend independently
-        run: cargo clippy --locked -p aceris-graphics --all-targets --no-deps -- -D warnings
+        run: cargo clippy --locked -p aceris-graphics --all-targets -- --no-deps -D warnings
       # Audit the whole workspace before tests so lint findings remain
       # visible even if a functional regression makes a later test step fail.
       - name: Audit workspace with Clippy (warnings remain visible)
