@@ -1,15 +1,15 @@
 # Análise de lacunas do Aceris usando Azahar como referência de comportamento
 
-**Data:** 23/11/2026  
+**Auditoria original:** 23/11/2026; política de integração revisada em 18/12/2026  
 **Branch:** `main`  
 **HEAD consultado:** `fcdf202016b08a77d5ddcdcaeb854c777523f631`  
-**Objetivo do projeto:** executar jogos Nintendo 3DS fornecidos legalmente pelo usuário em builds Rust para desktop e Android, sem incorporar código, assets ou dependências de implementação de outros emuladores.
+**Objetivo do projeto:** executar jogos Nintendo 3DS fornecidos legalmente pelo usuário em PC e Android. O núcleo existente em Rust é preservado; novos componentes podem usar a linguagem tecnicamente mais adequada. Código do Azahar pode ser estudado, adaptado ou portado em partes pequenas, com licença por arquivo, revisão upstream fixa, avisos preservados e registro em `docs/AZAHAR_PROVENANCE.md`.
 
 ## 1. Método e limites da comparação
 
-Azahar é usado como referência de resultado observável: um emulador 3DS disponível para PC e Android, com lista pública de compatibilidade e documentação de instalação. Esta análise **não** tenta deduzir detalhes internos não publicados do Azahar e não usa seu código-fonte, testes, shaders, fixtures, assets ou dependências.
+Azahar é a principal referência técnica de comportamento e implementação para esta auditoria. A comparação pode consultar código-fonte quando isso ajudar a preencher uma lacuna concreta, mas cada transposição precisa ser pequena, ter dependências compreendidas, licença e cabeçalho de origem verificados e testes próprios. O hash upstream precisa ser fixado; referências a `master` sem revisão não bastam.
 
-A implementação do Aceris deve ser derivada de especificações ARM/Nintendo 3DS publicamente documentadas, testes próprios e traces de programas/jogos que o usuário tenha direito de executar. O comportamento visível no Azahar pode orientar os critérios de aceitação, mas não é uma especificação de hardware.
+O comportamento visível no Azahar orienta critérios de aceitação, mas não substitui documentação de hardware nem confirmação independente. O Aceris deve preservar seus contratos de CPU, memória física, DMA, GSP, renderização, LCD e serviços. Não importar um subsistema C++ inteiro sem também portar conscientemente suas dependências e adaptar os limites para o núcleo e frontends Aceris.
 
 Referências:
 - Azahar — repositório e README oficiais: https://github.com/azahar-emu/azahar
@@ -120,9 +120,10 @@ Critério de conclusão: matriz de testes independente por classe de descritor, 
 
 ## 5. Regras de implementação
 
-- Tudo em Rust, inclusive frontends e integração de dispositivos.
-- Código, testes e arquitetura próprios; não copiar, adaptar ou traduzir implementação de emulador de terceiros.
-- Nenhum asset, firmware, chave, ROM, save ou dado extraído de jogo no repositório.
+- Preservar em Rust o código existente. Novos componentes podem usar C, C++, C#, Java, Kotlin, Rust ou outra linguagem adequada; integrações multilíngues devem explicitar API/ABI, ownership, ciclo de vida, concorrência, erros, build e testes.
+- O uso de código do Azahar é permitido em partes pequenas e justificadas. Conferir o cabeçalho e a licença de cada arquivo, preservar avisos, fixar o commit upstream e registrar o destino e a validação em `docs/AZAHAR_PROVENANCE.md`. Não assumir que a licença raiz cobre dependências ou todos os arquivos.
+- Não importar um subsistema completo sem mapear e integrar suas dependências, contratos com o core Aceris e comportamento de fallback.
+- Nenhum asset, firmware, chave, ROM, save ou dado extraído de jogo no repositório, CI ou releases.
 - Trabalhar somente na branch `main`; não criar branches ou PRs.
 - Não considerar um teste aprovado sem resultado observável de execução local ou CI.
 - Não declarar compatibilidade jogável com base somente em carregamento, execução de alguns quadros ou saída de comandos GPU.
