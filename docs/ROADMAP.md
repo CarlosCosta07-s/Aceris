@@ -298,10 +298,11 @@ Atualização verificada em 25/11/2026:
 
 ### Regra de implementação
 
-- [x] A implementação do produto permanece exclusivamente em Rust
-- [x] Desktop e Android chamam o mesmo `aceris-core` e usam `System::load_executable_file` para o caminho de execução NCSD sem criptografia (`.3DS`/`.CCI`) e 3DSX; NCSD criptografado continua no contrato de chave explícita
-- [ ] Cada novo marco funcional deve avançar PC e Android em paralelo; nenhum marco é considerado concluído até a validação correspondente nas duas plataformas
-- [ ] Toda integração de plataforma deve continuar como ponte/host, sem deslocar lógica do emulador para Kotlin, Java, C, C++ ou outra linguagem
+- [x] Em 17/12/2026, o mantenedor revogou a exigência de 100% Rust. O código existente em Rust é preservado; novos componentes podem usar a linguagem mais adequada ao subsistema.
+- [x] A escolha da linguagem deve considerar desempenho, integração nativa, portabilidade, ferramentas, dependências e manutenção. Fronteiras entre linguagens precisam de contratos documentados e testes.
+- [x] Desktop e Android chamam atualmente o mesmo `aceris-core` e usam `System::load_executable_file` para o caminho de execução NCSD sem criptografia (`.3DS`/`.CCI`) e 3DSX; NCSD criptografado continua no contrato de chave explícita.
+- [ ] Cada novo marco funcional deve preservar os contratos de emulação compartilhados e validar os alvos PC/Android afetados; implementações de host podem ser específicas por plataforma e linguagem.
+- [ ] Cada novo componente em outra linguagem deve incluir build reproduzível, verificações de CI, testes de integração e documentação de sua interface com os módulos existentes.
 
 ## 7. Testes, compatibilidade e desempenho
 
