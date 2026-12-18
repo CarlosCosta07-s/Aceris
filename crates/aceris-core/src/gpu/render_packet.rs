@@ -57,6 +57,7 @@ pub struct PicaRenderDrawPacket {
     vertex_shader_entrypoint: usize,
     vertex_shader: PicaVertexShaderProgram,
     geometry_shader: Option<PicaGeometryShaderProgram>,
+    vertex_shader_inputs: Option<PicaDrawVertexInputBatch>,
     shaded_draw: PicaShadedDraw,
     output_map: PicaVertexOutputMap,
     fragment_draw: PicaFragmentDraw,
@@ -153,15 +154,34 @@ impl PicaRenderDrawPacket {
             }
         }
 
-        let shaded_draw = pica
-            .shade_draw(
-                request,
-                memory,
-                resolved_physical_byte_base,
-                &vertex_shader,
-                vertex_shader_entrypoint,
+        // Capture the raw shader inputs once, before any later guest command
+        // can overwrite the live vertex registers or memory mappings.
+        let vertex_shader_inputs = if geometry_shader.is_some() {
+            None
+        } else {
+            Some(
+                pica.fetch_draw_vertex_shader_inputs(
+                    request,
+                    memory,
+                    resolved_physical_byte_base,
+                )
+                .map_err(PicaRenderDrawPacketError::Draw)?,
             )
-            .map_err(PicaRenderDrawPacketError::Draw)?;
+        };
+        let shaded_draw = match &vertex_shader_inputs {
+            Some(inputs) => inputs
+                .shade_reference(&vertex_shader, vertex_shader_entrypoint)
+                .map_err(PicaRenderDrawPacketError::Draw)?,
+            None => pica
+                .shade_draw(
+                    request,
+                    memory,
+                    resolved_physical_byte_base,
+                    &vertex_shader,
+                    vertex_shader_entrypoint,
+                )
+                .map_err(PicaRenderDrawPacketError::Draw)?,
+        };
         let vertex_defaults = PicaFragmentVertexDefaults {
             primary_color: settings
                 .default_color
@@ -249,6 +269,7 @@ impl PicaRenderDrawPacket {
             vertex_shader_entrypoint,
             vertex_shader,
             geometry_shader,
+            vertex_shader_inputs,
             shaded_draw,
             output_map,
             fragment_draw,
@@ -292,6 +313,12 @@ impl PicaRenderDrawPacket {
 
     pub fn geometry_shader(&self) -> Option<&PicaGeometryShaderProgram> {
         self.geometry_shader.as_ref()
+    }
+
+    /// Sparse VSH input batch for non-geometry draws; geometry draws use the
+    /// separate VSH-to-GSH protocol and therefore return None here.
+    pub fn vertex_shader_inputs(&self) -> Option<&PicaDrawVertexInputBatch> {
+        self.vertex_shader_inputs.as_ref()
     }
 
     pub fn shaded_draw(&self) -> &PicaShadedDraw {

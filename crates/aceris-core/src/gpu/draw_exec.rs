@@ -99,6 +99,45 @@ impl PicaDrawVertexInputBatch {
         let vertex = self.vertices.get(vertex_index)?;
         self.registers.get(vertex.register_range.clone())
     }
+
+    /// Executes the captured inputs with the reference CPU vertex-shader interpreter.
+    ///
+    /// This can be used after the live PICA registers or guest memory have
+    /// changed: the returned result depends only on this batch and the supplied
+    /// immutable shader snapshot.
+    pub fn shade_reference(
+        &self,
+        program: &PicaVertexShaderProgram,
+        shader_entry: usize,
+    ) -> Result<PicaShadedDraw, PicaDrawExecError> {
+        let mut vertices = Vec::with_capacity(self.vertices.len());
+        let mut executed_instructions = 0u64;
+
+        for (vertex_index, input_vertex) in self.vertices.iter().enumerate() {
+            let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
+            for binding in self.input_registers(vertex_index).unwrap_or(&[]) {
+                inputs[usize::from(binding.shader_register)] = binding.value;
+            }
+
+            let output = program.run(shader_entry, &inputs).map_err(|error| {
+                PicaDrawExecError::Shader {
+                    source_index: input_vertex.source_index(),
+                    error,
+                }
+            })?;
+            executed_instructions += output.executed_instructions as u64;
+            vertices.push(PicaShadedVertex {
+                source_index: input_vertex.source_index(),
+                outputs: output.outputs,
+            });
+        }
+
+        Ok(PicaShadedDraw {
+            vertices,
+            triangles: self.triangles.clone(),
+            executed_instructions,
+        })
+    }
 }
 
 /// Failure while shading a draw.
@@ -395,34 +434,9 @@ impl Pica200 {
             memory,
             resolved_physical_byte_base,
         )?;
-        let mut vertices = Vec::with_capacity(batch.vertices.len());
-        let mut executed_instructions = 0u64;
-
-        for (vertex_index, input_vertex) in batch.vertices.iter().enumerate() {
-            let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
-            for binding in batch.input_registers(vertex_index).unwrap_or(&[]) {
-                inputs[usize::from(binding.shader_register)] = binding.value;
-            }
-
-            let output = program.run(shader_entry, &inputs).map_err(|error| {
-                PicaDrawExecError::Shader {
-                    source_index: input_vertex.source_index(),
-                    error,
-                }
-            })?;
-            executed_instructions += output.executed_instructions as u64;
-            vertices.push(PicaShadedVertex {
-                source_index: input_vertex.source_index(),
-                outputs: output.outputs,
-            });
-        }
-
-        Ok(PicaShadedDraw {
-            vertices,
-            triangles: batch.triangles,
-            executed_instructions,
-        })
+        batch.shade_reference(program, shader_entry)
     }
+
     /// Captures shader-ready v0-v15 inputs for a non-geometry draw.
     ///
     /// Attribute fetch, fixed-attribute resolution, permutation, missing-lane
@@ -1368,6 +1382,25 @@ mod tests {
         assert_eq!(draw.vertices[2].source_index, 2);
         // MOV + END for each of the three vertices.
         assert_eq!(draw.executed_instructions, 6);
+    }
+
+    #[test]
+    fn captured_vertex_inputs_can_be_shaded_without_rereading_guest_memory() {
+        let mut gpu = gpu_with_byte_vertices();
+        let request = draw_arrays(&mut gpu, 3);
+        let memory = memory_with(&[10, 20, 30], None);
+        let program = gpu.vertex_shader_program();
+        let batch = gpu
+            .fetch_draw_vertex_shader_inputs(&request, &memory, BASE)
+            .unwrap();
+        let expected = gpu
+            .shade_draw(&request, &memory, BASE, &program, 0)
+            .unwrap();
+
+        // The batch is self-contained; the CPU reference executor does not
+        // need the original request, physical memory, or live PICA registers.
+        let shaded = batch.shade_reference(&program, 0).unwrap();
+        assert_eq!(shaded, expected);
     }
 
     #[test]
