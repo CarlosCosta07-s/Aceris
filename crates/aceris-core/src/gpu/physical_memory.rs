@@ -319,13 +319,7 @@ impl GpuPhysicalMemory {
             .unwrap_or(0);
         let interior_page_versions = if first_page < last_page {
             (first_page + 1..last_page)
-                .map(|page| {
-                    inner
-                        .texture_page_versions
-                        .get(&page)
-                        .copied()
-                        .unwrap_or(0)
-                })
+                .map(|page| inner.texture_page_versions.get(&page).copied().unwrap_or(0))
                 .collect()
         } else {
             Vec::new()
@@ -1166,8 +1160,7 @@ mod tests {
         // The first interior page is not represented by either endpoint.
         let first_interior_write = range + PHYSICAL_PAGE_SIZE as u32 + 0x20;
         memory.write(first_interior_write, &[0xA5]).unwrap();
-        let after_first_interior_write =
-            memory.resource_revision_for_range(range, length).unwrap();
+        let after_first_interior_write = memory.resource_revision_for_range(range, length).unwrap();
         assert_ne!(after_first_interior_write, initial);
         assert_eq!(
             after_first_interior_write.first_page_version(),
