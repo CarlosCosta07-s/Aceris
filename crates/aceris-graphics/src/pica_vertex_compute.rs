@@ -182,19 +182,19 @@ impl PicaVertexComputePipelineCache {
         shader_entrypoint: usize,
     ) -> Result<&PicaVertexComputePipeline, PicaVertexComputeError> {
         let key = PicaVertexComputePipelineCacheKey::new(program, shader_entrypoint);
-        if !self.pipelines.contains_key(&key) {
-            let pipeline =
-                PicaVertexComputePipeline::new(device, program, shader_entrypoint)?;
-
-            if self.pipelines.len() >= PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY {
-                if let Some(oldest) = self.insertion_order.pop_front() {
-                    self.pipelines.remove(&oldest);
-                }
-            }
-
-            self.insertion_order.push_back(key.clone());
-            self.pipelines.insert(key.clone(), pipeline);
+        if let Some(pipeline) = self.pipelines.get(&key) {
+            return Ok(pipeline);
         }
+
+        let pipeline = PicaVertexComputePipeline::new(device, program, shader_entrypoint)?;
+        if self.pipelines.len() >= PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY {
+            if let Some(oldest) = self.insertion_order.pop_front() {
+                self.pipelines.remove(&oldest);
+            }
+        }
+
+        self.insertion_order.push_back(key.clone());
+        self.pipelines.insert(key.clone(), pipeline);
 
         Ok(self
             .pipelines

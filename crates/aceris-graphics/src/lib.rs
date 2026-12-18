@@ -15,8 +15,7 @@
 mod pica_vertex_compute;
 
 pub use pica_vertex_compute::{
-    PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY, PICA_VERTEX_COMPUTE_WORKGROUP_SIZE,
-    PicaVertexComputeError, PicaVertexComputePipeline, PicaVertexComputePipelineCache,
+    PICA_VERTEX_COMPUTE_WORKGROUP_SIZE, PicaVertexComputeError, PicaVertexComputePipeline,
     PicaVertexComputeReadback, PicaVertexComputeVertex, build_pica_vertex_compute_wgsl,
 };
 
