@@ -3291,3 +3291,5 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - `System::pica_vertex_backend_stats()` e o trace `ACERIS_TRACE_GPU=1` agora mostram, por sessão, quantos draws usaram o backend injetado e quantos recorreram à CPU. O fallback inclui draws GSH.
 - O desktop só instala o executor quando `ACERIS_PICA_VERTEX_COMPUTE=1`; isto evita habilitar por padrão o readback síncrono que pode bloquear a thread guest. Android continua com CPU nesta etapa.
 - Commits de testes/diagnósticos: `e3248714` (validação do contrato), `8bb9da57` (contadores runtime). A CI do HEAD seguinte foi criada, mas permanecia enfileirada na última consulta; os novos testes, Clippy e os builds multiplataforma ainda não foram confirmados.
+
+- O `System` também transfere as razões distintas de fallback do vertex backend para `System::unhandled_requests()` como `PICA vertex compute fallback: ...`; isso torna visíveis shaders não traduzíveis e falhas de dispatch/readback no diagnóstico já existente. Commit `0de6619e`.
