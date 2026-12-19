@@ -10,9 +10,10 @@ use super::texture::{PicaTextureCache, PicaTextureCacheStats};
 use super::{
     GpuPhysicalMemory, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBufferConfig, PicaDepthBufferError, PicaDrawExecError, PicaDrawRequest,
-    PicaFragmentPipelineError, PicaFragmentRasterError, PicaFragmentRasterReport,
-    PicaFragmentRasterizer, PicaOutputMapError, PicaRenderDrawPacket, PicaRenderDrawPacketError,
-    PicaRenderReport, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
+    PicaFragmentDraw, PicaFragmentPipelineError, PicaFragmentRasterError,
+    PicaFragmentRasterReport, PicaFragmentRasterizer, PicaOutputMapError,
+    PicaRenderDrawPacket, PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings,
+    PicaRenderTargetConfig, PicaRenderTargetError,
 };
 
 /// Failure while drawing through the PICA fragment-stage backend.
@@ -163,6 +164,28 @@ impl PicaFragmentRenderSession {
             vertex_base.ok_or(PicaFragmentRenderSessionError::UnresolvedVertexBase)?;
         let packet =
             PicaRenderDrawPacket::capture(pica, request, memory, vertex_base, self.settings)?;
+        let executed_instructions = packet.shaded_draw().executed_instructions;
+        self.draw_packet_with_fragment_draw(
+            &packet,
+            packet.fragment_draw(),
+            executed_instructions,
+            memory,
+        )
+    }
+
+    /// Renders a captured draw packet using the supplied fragment-stage vertices.
+    ///
+    /// Host backends can provide vertices produced by another vertex executor,
+    /// while this session continues to own clipping, rasterization, textures,
+    /// TEV, depth, blending and render-target persistence. No host graphics API
+    /// dependency is introduced into the emulation core.
+    pub fn draw_packet_with_fragment_draw(
+        &mut self,
+        packet: &PicaRenderDrawPacket,
+        fragment_draw: &PicaFragmentDraw,
+        executed_instructions: u64,
+        memory: &mut GpuPhysicalMemory,
+    ) -> Result<PicaRenderReport, PicaFragmentRenderSessionError> {
         let config = packet.render_target();
         let depth_config = packet.depth_target();
         let target_changed = self.select_target(config, depth_config, memory)?;
@@ -184,14 +207,14 @@ impl PicaFragmentRenderSession {
         self.dirty = true;
         let mut fragment_report = rasterizer
             .draw_with_texture_cache(
-                packet.fragment_draw(),
+                fragment_draw,
                 packet.fragment_pipeline(),
                 memory,
                 packet.raster_state(),
                 &mut self.texture_cache,
             )
             .map_err(PicaFragmentRenderSessionError::Rasterizer)?;
-        fragment_report.executed_instructions = packet.shaded_draw().executed_instructions;
+        fragment_report.executed_instructions = executed_instructions;
 
         let report = render_report(fragment_report);
         self.draws_rendered = self.draws_rendered.saturating_add(1);
