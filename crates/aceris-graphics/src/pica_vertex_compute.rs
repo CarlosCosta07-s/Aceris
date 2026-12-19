@@ -592,7 +592,9 @@ impl PicaVertexComputeReadback {
             }
 
             let mut vertices = Vec::with_capacity(self.vertex_count);
-            for vertex_index in 0..self.vertex_count {
+            for (vertex_index, &source_index) in
+                self.source_indices.iter().enumerate().take(self.vertex_count)
+            {
                 let vertex_offset = vertex_index * 16 * 16;
                 let mut outputs = [[0.0; 4]; 16];
                 for (register_index, register) in outputs.iter_mut().enumerate() {
@@ -605,7 +607,7 @@ impl PicaVertexComputeReadback {
                     }
                 }
                 vertices.push(PicaVertexComputeVertex {
-                    source_index: self.source_indices[vertex_index],
+                    source_index,
                     outputs,
                 });
             }
