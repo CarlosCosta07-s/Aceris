@@ -231,29 +231,17 @@ impl PicaFragmentRenderSession {
                 PicaDrawExecError::GeometryShaderInputBatchUnsupported,
             ))?;
 
+        let expected_source_indices = inputs
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.source_index())
+            .collect::<Vec<_>>();
         let backend_result = executor.execute(&packet).and_then(|shaded| {
-            if shaded.vertices.len() != inputs.vertices().len() {
-                return Err(format!(
-                    "vertex backend returned {} vertices; expected {}",
-                    shaded.vertices.len(),
-                    inputs.vertices().len()
-                ));
-            }
-            if shaded.triangles.as_slice() != inputs.triangles() {
-                return Err("vertex backend changed the captured triangle topology".to_string());
-            }
-            for (vertex_index, (actual, expected)) in
-                shaded.vertices.iter().zip(inputs.vertices()).enumerate()
-            {
-                if actual.source_index != expected.source_index() {
-                    return Err(format!(
-                        "vertex backend changed source index at vertex {vertex_index}: {} != {}",
-                        actual.source_index,
-                        expected.source_index()
-                    ));
-                }
-            }
-            Ok(shaded)
+            validate_vertex_backend_output(
+                &expected_source_indices,
+                inputs.triangles(),
+                shaded,
+            )
         });
 
         let (shaded, used_backend) = match backend_result {
@@ -558,6 +546,34 @@ impl PicaFragmentRenderSession {
     }
 }
 
+fn validate_vertex_backend_output(
+    expected_source_indices: &[u32],
+    expected_triangles: &[[usize; 3]],
+    shaded: super::PicaShadedDraw,
+) -> Result<super::PicaShadedDraw, String> {
+    if shaded.vertices.len() != expected_source_indices.len() {
+        return Err(format!(
+            "vertex backend returned {} vertices; expected {}",
+            shaded.vertices.len(),
+            expected_source_indices.len()
+        ));
+    }
+    if shaded.triangles.as_slice() != expected_triangles {
+        return Err("vertex backend changed the captured triangle topology".to_string());
+    }
+    for (vertex_index, (actual, &expected_source_index)) in
+        shaded.vertices.iter().zip(expected_source_indices).enumerate()
+    {
+        if actual.source_index != expected_source_index {
+            return Err(format!(
+                "vertex backend changed source index at vertex {vertex_index}: {} != {}",
+                actual.source_index, expected_source_index
+            ));
+        }
+    }
+    Ok(shaded)
+}
+
 fn render_report(report: PicaFragmentRasterReport) -> PicaRenderReport {
     PicaRenderReport {
         triangles_submitted: report.input_triangles,
@@ -675,5 +691,90 @@ mod skip_tests {
         );
         assert_eq!(second.trigger_value, 1);
         assert_eq!(second.sequence, 1);
+    }
+}
+
+
+#[cfg(test)]
+mod vertex_backend_contract_tests {
+    use super::*;
+    use crate::gpu::{PicaShadedDraw, PicaShadedVertex};
+
+    fn draw(source_indices: &[u32], triangles: &[[usize; 3]]) -> PicaShadedDraw {
+        PicaShadedDraw {
+            vertices: source_indices
+                .iter()
+                .map(|&source_index| PicaShadedVertex {
+                    source_index,
+                    outputs: [[source_index as f32; 4]; 16],
+                })
+                .collect(),
+            triangles: triangles.to_vec(),
+            executed_instructions: 17,
+        }
+    }
+
+    #[test]
+    fn vertex_backend_accepts_matching_vertex_order_and_topology() {
+        let expected_sources = [4, 9, 12];
+        let expected_triangles = [[0, 1, 2]];
+        let shaded = draw(&expected_sources, &expected_triangles);
+
+        let accepted =
+            validate_vertex_backend_output(&expected_sources, &expected_triangles, shaded)
+                .expect("matching backend output should be accepted");
+
+        assert_eq!(
+            accepted
+                .vertices
+                .iter()
+                .map(|vertex| vertex.source_index)
+                .collect::<Vec<_>>(),
+            expected_sources
+        );
+        assert_eq!(accepted.triangles, expected_triangles);
+        assert_eq!(accepted.executed_instructions, 17);
+    }
+
+    #[test]
+    fn vertex_backend_rejects_a_different_vertex_count() {
+        let expected_sources = [4, 9, 12];
+        let expected_triangles = [[0, 1, 2]];
+        let error = validate_vertex_backend_output(
+            &expected_sources,
+            &expected_triangles,
+            draw(&[4, 9], &[]),
+        )
+        .expect_err("a shorter output batch must be rejected");
+
+        assert!(error.contains("returned 2 vertices; expected 3"));
+    }
+
+    #[test]
+    fn vertex_backend_rejects_changed_triangle_topology() {
+        let expected_sources = [4, 9, 12];
+        let expected_triangles = [[0, 1, 2]];
+        let error = validate_vertex_backend_output(
+            &expected_sources,
+            &expected_triangles,
+            draw(&expected_sources, &[[2, 1, 0]]),
+        )
+        .expect_err("changed winding/topology must be rejected");
+
+        assert!(error.contains("changed the captured triangle topology"));
+    }
+
+    #[test]
+    fn vertex_backend_rejects_reordered_source_vertices() {
+        let expected_sources = [4, 9, 12];
+        let expected_triangles = [[0, 1, 2]];
+        let error = validate_vertex_backend_output(
+            &expected_sources,
+            &expected_triangles,
+            draw(&[4, 12, 9], &expected_triangles),
+        )
+        .expect_err("reordered source vertices must be rejected");
+
+        assert!(error.contains("changed source index at vertex 1"));
     }
 }
