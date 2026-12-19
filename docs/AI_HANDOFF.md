@@ -3271,3 +3271,16 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 
 
 - Rustfmt detectou apenas a quebra de linha da cadeia `source_indices.iter().enumerate().take(...)` na nova API; corrigido em `7eb6bf41` conforme diff de CI. A validação final deve usar a execução disparada pelo HEAD após esse commit.
+
+
+## Integração inicial do vertex shader PICA ao dispatcher GSP (19/12/2026)
+
+- O core adicionou o contrato neutro `PicaVertexShaderExecutor`. A implementação host não depende de `wgpu` dentro de `aceris-core`; recebe um `PicaRenderDrawPacket` e devolve `PicaShadedDraw`.
+- `PicaRenderDrawPacket::capture_for_vertex_compute` captura entradas esparsas e topologia sem executar previamente o VSH na CPU. O draw CPU normal segue usando `capture` e `shade_reference`.
+- `PicaFragmentRenderSession::draw_with_vertex_shader_executor` valida contagem, índices fonte e triângulos retornados pelo backend. Se a execução, tradução, readback ou contrato falhar, executa `shade_reference` e segue pelo fragment renderer existente. GeometryPrimitive/GSH continua explicitamente na CPU.
+- `PicaFragmentRenderSession::execute_command_list_with_vertex_shader_executor` aplica o backend por draw na callback de `execute_command_list_with_draws`; o `System` usa essa API no caminho guest GSP `ProcessCommandList` quando há executor injetado. Sem injeção, o caminho existente permanece inalterado.
+- `PicaVertexComputeExecutor` implementa o contrato usando a cache wgpu por dispositivo. O desktop clona Device/Queue do mesmo `GraphicsPresenter` e injeta o executor em `System`; não cria dispositivo host separado. A execução é opt-in por `ACERIS_PICA_VERTEX_COMPUTE=1`, porque o readback atual chama map/poll síncrono por draw e pode bloquear. Sem presenter, permanece CPU.
+- Android mantém compilação do mesmo backend e fallback CPU, mas não injeta o executor nesta etapa. Nenhuma validação em aparelho físico ou compatibilidade de jogos foi inferida.
+- O caminho ainda devolve os 16 outputs do VSH via readback CPU e executa output-map/fragment/TEV/rasterização no software. Isto não é rasterização PICA completa nem prova de ganho de desempenho. Próxima prioridade: GPU-resident vertex outputs, remoção dos readbacks por draw, testes visuais e medição comparativa.
+- Commits principais: `7b361353` (captura sem VSH CPU), `fabf7dea` / `38d35c55` (sessão de fragmento reutilizável), `a424187d` / `acd54530` (contrato neutro), `593626f3` (dispatcher/fallback), `03140d94` (GSP/System injection), `f5019e21` / `3112ae4e` (executor wgpu), `d581cdec` / `16fcfff2` / `ce1d0f8d` (reuso do presenter e opt-in desktop). Todos diretamente em `main`.
+- A validação automatizada deve ser consultada no HEAD mais recente; os workflows anteriores estavam enfileirados/em execução durante esta alteração. Não marcar CI completa como verde até Clippy, workspace tests, desktop e Android terminarem.
