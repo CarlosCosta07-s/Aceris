@@ -349,6 +349,10 @@ impl PicaVertexComputePipeline {
 
         let vertex_count = u32::try_from(batch.vertices().len())
             .map_err(|_| PicaVertexComputeError::BufferSizeOverflow("vertex count"))?;
+        let workgroup_count = required_compute_workgroups(
+            vertex_count,
+            device.limits().max_compute_workgroups_per_dimension,
+        )?;
         let mut range_words = Vec::with_capacity(batch.vertices().len() * 2);
         let mut register_words = Vec::new();
         let mut source_indices = Vec::with_capacity(batch.vertices().len());
@@ -474,11 +478,7 @@ impl PicaVertexComputePipeline {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(
-                vertex_count.div_ceil(PICA_VERTEX_COMPUTE_WORKGROUP_SIZE),
-                1,
-                1,
-            );
+            pass.dispatch_workgroups(workgroup_count, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_byte_len);
         let submission_index = queue.submit(Some(encoder.finish()));
@@ -514,6 +514,20 @@ impl PicaVertexComputePipeline {
             packet.vertex_shader_entrypoint(),
         )
     }
+}
+
+fn required_compute_workgroups(
+    vertex_count: u32,
+    workgroup_limit: u32,
+) -> Result<u32, PicaVertexComputeError> {
+    let required_workgroups = vertex_count.div_ceil(PICA_VERTEX_COMPUTE_WORKGROUP_SIZE);
+    if required_workgroups > workgroup_limit {
+        return Err(PicaVertexComputeError::DispatchWorkgroupLimitExceeded {
+            required_workgroups,
+            limit: workgroup_limit,
+        });
+    }
+    Ok(required_workgroups)
 }
 
 fn storage_buffer_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -704,6 +718,10 @@ pub enum PicaVertexComputeError {
         size: u64,
         limit: u64,
     },
+    DispatchWorkgroupLimitExceeded {
+        required_workgroups: u32,
+        limit: u32,
+    },
     DevicePoll(String),
     BufferMap(String),
     MapCallbackDropped,
@@ -750,6 +768,13 @@ impl std::fmt::Display for PicaVertexComputeError {
             Self::BufferBindingLimitExceeded { label, size, limit } => write!(
                 formatter,
                 "{label} buffer requires {size} bytes but the device binding limit is {limit}"
+            ),
+            Self::DispatchWorkgroupLimitExceeded {
+                required_workgroups,
+                limit,
+            } => write!(
+                formatter,
+                "PICA compute dispatch requires {required_workgroups} workgroups but the device limit is {limit}"
             ),
             Self::DevicePoll(error) => {
                 write!(formatter, "PICA compute submission polling failed: {error}")
@@ -845,6 +870,17 @@ mod tests {
         keys.insert(original_key, ());
         assert!(keys.contains_key(&runtime_key));
         assert!(!keys.contains_key(&alternate_entrypoint_key));
+    }
+
+    #[test]
+    fn dispatch_workgroup_count_respects_device_dimension_limit() {
+        assert_eq!(required_compute_workgroups(1, 1).unwrap(), 1);
+        assert_eq!(required_compute_workgroups(64, 1).unwrap(), 1);
+        assert_eq!(required_compute_workgroups(65, 2).unwrap(), 2);
+        assert_eq!(
+            required_compute_workgroups(65, 1).unwrap_err().to_string(),
+            "PICA compute dispatch requires 2 workgroups but the device limit is 1"
+        );
     }
 
     #[test]
