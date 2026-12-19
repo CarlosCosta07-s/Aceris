@@ -651,3 +651,7 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 ## Atualização incremental — 19/12/2026
 
 O vertex shader compute experimental deixou de ser apenas uma API de teste: há um contrato host-neutro `PicaVertexShaderExecutor`, um caminho de captura sem execução VSH CPU, fallback de CPU e integração opcional à callback GSP `ProcessCommandList` do `System`. O desktop pode injetar `PicaVertexComputeExecutor` usando o mesmo Device/Queue do presenter; por segurança de frame pacing, a opção exige `ACERIS_PICA_VERTEX_COMPUTE=1`. Geometry shader continua na CPU. A saída GPU ainda passa por readback síncrono por draw e o estágio fragment/TEV/rasterização continua CPU, portanto isto comprova integração inicial de estágio VSH, não aceleração completa ou ganho de FPS. Android continua com fallback CPU e ainda não injeta o executor. CI para a revisão de integração precisa concluir antes de qualquer status de validação; não há confirmação de aparelho físico nem compatibilidade com jogos comerciais.
+
+## Atualização incremental — integração PICA (19/12/2026)
+
+A camada de integração ganhou validação explícita do contrato do executor (contagem, source indices e topologia) e contadores de draws GPU/CPU exibidos pelo tracing `ACERIS_TRACE_GPU=1`. Quatro testes sintéticos cobrem aceitação e rejeição de resultados inconsistentes. O compute desktop permanece opt-in por `ACERIS_PICA_VERTEX_COMPUTE=1` devido ao readback síncrono; não o habilitar por padrão até que o fluxo evite stalls. A CI dessas mudanças permanece pendente na última consulta.
