@@ -13,7 +13,7 @@ use super::{
     PicaFragmentDraw, PicaFragmentPipelineError, PicaFragmentRasterError,
     PicaFragmentRasterReport, PicaFragmentRasterizer, PicaOutputMapError,
     PicaRenderDrawPacket, PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings,
-    PicaRenderTargetConfig, PicaRenderTargetError,
+    PicaRenderTargetConfig, PicaRenderTargetError, PicaVertexShaderExecutor,
 };
 
 /// Failure while drawing through the PICA fragment-stage backend.
@@ -101,6 +101,9 @@ pub struct PicaFragmentRenderSession {
     skip_failed_draws: bool,
     skipped_draws: u64,
     skipped_reasons: std::collections::BTreeSet<String>,
+    vertex_backend_draws: u64,
+    vertex_backend_fallbacks: u64,
+    vertex_backend_failure_reasons: std::collections::BTreeSet<String>,
 }
 
 /// Distinct skip reasons kept for diagnostics.
@@ -119,6 +122,9 @@ impl PicaFragmentRenderSession {
             skip_failed_draws: false,
             skipped_draws: 0,
             skipped_reasons: std::collections::BTreeSet::new(),
+            vertex_backend_draws: 0,
+            vertex_backend_fallbacks: 0,
+            vertex_backend_failure_reasons: std::collections::BTreeSet::new(),
         }
     }
 
@@ -152,6 +158,23 @@ impl PicaFragmentRenderSession {
         self.texture_cache.stats()
     }
 
+    /// Number of draws successfully executed by an injected vertex backend.
+    pub fn vertex_backend_draws(&self) -> u64 {
+        self.vertex_backend_draws
+    }
+
+    /// Number of draws that used the CPU vertex interpreter after backend failure.
+    pub fn vertex_backend_fallbacks(&self) -> u64 {
+        self.vertex_backend_fallbacks
+    }
+
+    /// Takes distinct reasons why the injected vertex backend fell back to CPU.
+    pub fn take_vertex_backend_failure_reasons(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.vertex_backend_failure_reasons)
+            .into_iter()
+            .collect()
+    }
+
     /// Executes one guest draw using the live PICA register state.
     pub fn draw(
         &mut self,
@@ -171,6 +194,103 @@ impl PicaFragmentRenderSession {
             executed_instructions,
             memory,
         )
+    }
+
+    /// Executes a draw through an injected programmable vertex backend.
+    ///
+    /// Geometry-shader draws retain the CPU path. For other topologies, this
+    /// captures inputs without running the CPU vertex interpreter, validates
+    /// the backend's returned vertex order/topology, and falls back to the CPU
+    /// interpreter if the backend rejects or fails the shader.
+    pub fn draw_with_vertex_shader_executor(
+        &mut self,
+        pica: &Pica200,
+        request: &PicaDrawRequest,
+        memory: &mut GpuPhysicalMemory,
+        vertex_base: Option<u32>,
+        executor: &mut dyn PicaVertexShaderExecutor,
+    ) -> Result<PicaRenderReport, PicaFragmentRenderSessionError> {
+        let vertex_base =
+            vertex_base.ok_or(PicaFragmentRenderSessionError::UnresolvedVertexBase)?;
+        if request.primitive_mode == super::PicaPrimitiveMode::GeometryPrimitive {
+            let report = self.draw(pica, request, memory, Some(vertex_base))?;
+            self.vertex_backend_fallbacks = self.vertex_backend_fallbacks.saturating_add(1);
+            return Ok(report);
+        }
+
+        let packet = PicaRenderDrawPacket::capture_for_vertex_compute(
+            pica,
+            request,
+            memory,
+            vertex_base,
+            self.settings,
+        )?;
+        let inputs = packet
+            .vertex_shader_inputs()
+            .ok_or_else(|| PicaFragmentRenderSessionError::Draw(
+                PicaDrawExecError::GeometryShaderInputBatchUnsupported,
+            ))?;
+
+        let backend_result = executor.execute(&packet).and_then(|shaded| {
+            if shaded.vertices.len() != inputs.vertices().len() {
+                return Err(format!(
+                    "vertex backend returned {} vertices; expected {}",
+                    shaded.vertices.len(),
+                    inputs.vertices().len()
+                ));
+            }
+            if shaded.triangles.as_slice() != inputs.triangles() {
+                return Err("vertex backend changed the captured triangle topology".to_string());
+            }
+            for (vertex_index, (actual, expected)) in
+                shaded.vertices.iter().zip(inputs.vertices()).enumerate()
+            {
+                if actual.source_index != expected.source_index() {
+                    return Err(format!(
+                        "vertex backend changed source index at vertex {vertex_index}: {} != {}",
+                        actual.source_index,
+                        expected.source_index()
+                    ));
+                }
+            }
+            Ok(shaded)
+        });
+
+        let (shaded, used_backend) = match backend_result {
+            Ok(shaded) => (shaded, true),
+            Err(reason) => {
+                if self.vertex_backend_failure_reasons.len() < MAX_SKIPPED_REASONS {
+                    self.vertex_backend_failure_reasons.insert(reason);
+                }
+                (
+                    inputs
+                        .shade_reference(packet.vertex_shader(), packet.vertex_shader_entrypoint())
+                        .map_err(PicaFragmentRenderSessionError::Draw)?,
+                    false,
+                )
+            }
+        };
+        let fragment_draw = PicaFragmentDraw::from_shaded_draw(
+            &shaded,
+            packet.output_map(),
+            packet.vertex_defaults().primary_color,
+            packet.vertex_defaults().texture_coordinates,
+        )
+        .map_err(|error| {
+            PicaFragmentRenderSessionError::Rasterizer(PicaFragmentRasterError::Draw(error))
+        })?;
+        let report = self.draw_packet_with_fragment_draw(
+            &packet,
+            &fragment_draw,
+            shaded.executed_instructions,
+            memory,
+        )?;
+        if used_backend {
+            self.vertex_backend_draws = self.vertex_backend_draws.saturating_add(1);
+        } else {
+            self.vertex_backend_fallbacks = self.vertex_backend_fallbacks.saturating_add(1);
+        }
+        Ok(report)
     }
 
     /// Renders a captured draw packet using the supplied fragment-stage vertices.
@@ -247,6 +367,66 @@ impl PicaFragmentRenderSession {
             .executed_instructions
             .saturating_add(report.executed_instructions);
         Ok(report)
+    }
+
+    /// Executes a command list using an injected vertex backend when possible.
+    pub fn execute_command_list_with_vertex_shader_executor(
+        &mut self,
+        pica: &mut Pica200,
+        words: &[u32],
+        memory: &mut GpuPhysicalMemory,
+        mut resolve_vertex_base: impl FnMut(&Pica200, &PicaDrawRequest) -> Option<u32>,
+        executor: &mut dyn PicaVertexShaderExecutor,
+    ) -> Result<
+        (PicaCommandListReport, PicaRenderReport),
+        PicaCommandListRunError<PicaFragmentRenderSessionError>,
+    > {
+        self.begin_command_list(memory)
+            .map_err(PicaCommandListRunError::Draw)?;
+        let before = self.totals;
+        let command_report = pica.execute_command_list_with_draws(words, |pica, request| {
+            let vertex_base = resolve_vertex_base(pica, request);
+            match self.draw_with_vertex_shader_executor(
+                pica,
+                request,
+                memory,
+                vertex_base,
+                executor,
+            ) {
+                Ok(_) => Ok(()),
+                Err(error) if self.skip_failed_draws => {
+                    self.skipped_draws = self.skipped_draws.saturating_add(1);
+                    if self.skipped_reasons.len() < MAX_SKIPPED_REASONS {
+                        self.skipped_reasons.insert(error.to_string());
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        })?;
+        let after = self.totals;
+        let render_delta = PicaRenderReport {
+            triangles_submitted: after
+                .triangles_submitted
+                .saturating_sub(before.triangles_submitted),
+            output_triangles: after
+                .output_triangles
+                .saturating_sub(before.output_triangles),
+            pixels_written: after.pixels_written.saturating_sub(before.pixels_written),
+            alpha_rejected_pixels: after
+                .alpha_rejected_pixels
+                .saturating_sub(before.alpha_rejected_pixels),
+            depth_rejected_pixels: after
+                .depth_rejected_pixels
+                .saturating_sub(before.depth_rejected_pixels),
+            stencil_rejected_pixels: after
+                .stencil_rejected_pixels
+                .saturating_sub(before.stencil_rejected_pixels),
+            executed_instructions: after
+                .executed_instructions
+                .saturating_sub(before.executed_instructions),
+        };
+        Ok((command_report, render_delta))
     }
 
     /// Flushes pending target data and marks the next draw as a new command-list
