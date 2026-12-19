@@ -786,6 +786,16 @@ impl GraphicsPresenter {
         &self.adapter_info
     }
 
+    /// Clones the device handle so emulation compute work can share this adapter.
+    pub fn device_handle(&self) -> wgpu::Device {
+        self.device.clone()
+    }
+
+    /// Clones the queue handle shared by presentation and guest compute work.
+    pub fn queue_handle(&self) -> wgpu::Queue {
+        self.queue.clone()
+    }
+
     /// Reconfigures the swapchain after a native window resize.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
         if width == 0 || height == 0 {
