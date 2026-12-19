@@ -182,19 +182,17 @@ impl PicaVertexComputePipelineCache {
         shader_entrypoint: usize,
     ) -> Result<&PicaVertexComputePipeline, PicaVertexComputeError> {
         let key = PicaVertexComputePipelineCacheKey::new(program, shader_entrypoint);
-        if let Some(pipeline) = self.pipelines.get(&key) {
-            return Ok(pipeline);
-        }
-
-        let pipeline = PicaVertexComputePipeline::new(device, program, shader_entrypoint)?;
-        if self.pipelines.len() >= PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY {
-            if let Some(oldest) = self.insertion_order.pop_front() {
-                self.pipelines.remove(&oldest);
+        if !self.pipelines.contains_key(&key) {
+            let pipeline = PicaVertexComputePipeline::new(device, program, shader_entrypoint)?;
+            if self.pipelines.len() >= PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY {
+                if let Some(oldest) = self.insertion_order.pop_front() {
+                    self.pipelines.remove(&oldest);
+                }
             }
-        }
 
-        self.insertion_order.push_back(key.clone());
-        self.pipelines.insert(key.clone(), pipeline);
+            self.insertion_order.push_back(key.clone());
+            self.pipelines.insert(key.clone(), pipeline);
+        }
 
         Ok(self
             .pipelines
@@ -942,6 +940,30 @@ mod tests {
         let mut memory = GpuPhysicalMemory::new();
         memory.write(BASE, &[10, 20, 30]).unwrap();
         let program = gpu.vertex_shader_program();
+
+        // Exercise the cache against a real adapter-created pipeline. A cache
+        // hit must return the same compiled object, including when only runtime
+        // uniform values change.
+        let mut cache = PicaVertexComputePipelineCache::new();
+        let first_cached_pipeline = cache
+            .get_or_create(&device, &program, 0)
+            .unwrap() as *const PicaVertexComputePipeline;
+        let cache_hit = cache
+            .get_or_create(&device, &program, 0)
+            .unwrap() as *const PicaVertexComputePipeline;
+        assert_eq!(first_cached_pipeline, cache_hit);
+
+        let runtime_variant = program.clone().with_runtime_state(
+            program.vector_uniforms().to_vec(),
+            0x8001,
+            *program.integer_uniforms_raw(),
+        );
+        let runtime_cache_hit = cache
+            .get_or_create(&device, &runtime_variant, 0)
+            .unwrap() as *const PicaVertexComputePipeline;
+        assert_eq!(first_cached_pipeline, runtime_cache_hit);
+        assert_eq!(cache.len(), 1);
+
         let batch = gpu
             .fetch_draw_vertex_shader_inputs(&request, &memory, BASE)
             .unwrap();
