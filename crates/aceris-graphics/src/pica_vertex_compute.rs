@@ -11,8 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 
 use aceris_core::gpu::{
-    PicaDrawVertexInputBatch, PicaRenderDrawPacket, PicaShadedDraw, PicaShadedVertex,
-    PicaShaderProgramKey, PicaShaderTranslationError, PicaVertexShaderProgram,
+    PicaDrawVertexInputBatch, PicaFragmentDraw, PicaFragmentDrawError, PicaFragmentVertexDefaults,
+    PicaRenderDrawPacket, PicaShadedDraw, PicaShadedVertex, PicaShaderProgramKey,
+    PicaShaderTranslationError, PicaVertexOutputMap, PicaVertexShaderProgram,
 };
 use wgpu::util::DeviceExt;
 
@@ -657,12 +658,36 @@ impl PicaVertexComputeReadback {
             executed_instructions: reference.executed_instructions,
         })
     }
+
+    /// Resolves GPU vertex outputs through the captured PICA output map and
+    /// produces the fragment-stage draw consumed by the software rasterizer.
+    ///
+    /// This is an intentional hybrid path: the vertex shader may run on the
+    /// host GPU, while clipping, interpolation, texture/TEV, depth and blending
+    /// remain on the existing CPU fragment backend.
+    pub fn read_fragment_draw(
+        self,
+        device: &wgpu::Device,
+        reference: &PicaShadedDraw,
+        output_map: &PicaVertexOutputMap,
+        defaults: PicaFragmentVertexDefaults,
+    ) -> Result<PicaFragmentDraw, PicaVertexComputeError> {
+        let shaded = self.read_shaded_draw(device, reference)?;
+        PicaFragmentDraw::from_shaded_draw(
+            &shaded,
+            output_map,
+            defaults.primary_color,
+            defaults.texture_coordinates,
+        )
+        .map_err(PicaVertexComputeError::FragmentDraw)
+    }
 }
 
 /// Errors reported while packing, dispatching or reading a PICA vertex batch.
 #[derive(Debug)]
 pub enum PicaVertexComputeError {
     ShaderTranslation(PicaShaderTranslationError),
+    FragmentDraw(PicaFragmentDrawError),
     ProgramMismatch,
     GeometryShaderDrawUnsupported,
     EmptyBatch,
@@ -699,6 +724,9 @@ impl std::fmt::Display for PicaVertexComputeError {
         match self {
             Self::ShaderTranslation(error) => {
                 write!(formatter, "PICA shader translation failed: {error}")
+            }
+            Self::FragmentDraw(error) => {
+                write!(formatter, "PICA compute fragment-draw conversion failed: {error}")
             }
             Self::ProgramMismatch => formatter
                 .write_str("PICA compute pipeline does not match the supplied shader program"),
@@ -982,6 +1010,36 @@ mod tests {
             .unwrap();
 
         assert_eq!(actual, cpu);
+
+        // Verify that the GPU readback can cross the PICA semantic output map
+        // and become the fragment-stage vertex stream used by the CPU renderer.
+        let unused_row = 0x1F1F_1F1F;
+        let output_map = PicaVertexOutputMap::from_registers([
+            0x0302_0100,
+            unused_row,
+            unused_row,
+            unused_row,
+            unused_row,
+            unused_row,
+            unused_row,
+        ])
+        .unwrap();
+        let defaults = PicaFragmentVertexDefaults::default();
+        let expected_fragment = PicaFragmentDraw::from_shaded_draw(
+            &cpu,
+            &output_map,
+            defaults.primary_color,
+            defaults.texture_coordinates,
+        )
+        .unwrap();
+        let actual_fragment = pipeline
+            .execute(&device, &queue, &batch, &program, 0)
+            .unwrap()
+            .read_fragment_draw(&device, &cpu, &output_map, defaults)
+            .unwrap();
+        assert_eq!(actual_fragment, expected_fragment);
+        assert_eq!(actual_fragment.triangles(), expected_fragment.triangles());
+        assert_eq!(actual_fragment.source_indices(), expected_fragment.source_indices());
 
         const MOV_O0_C0: u32 = (0x13 << 26) | (0x20 << 12);
         let c0 = [0.125, 0.25, 0.5, 0.75];
