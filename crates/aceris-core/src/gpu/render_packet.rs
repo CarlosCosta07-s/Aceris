@@ -12,8 +12,9 @@ use super::{
     PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
     PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
     PicaOutputMapError, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
-    PicaShadedDraw, PicaVertexInputState, PicaVertexOutputMap, PicaVertexShaderInputState,
-    PicaVertexShaderProgram, VertexInputError, VertexShaderInputError, Viewport,
+    PicaShadedDraw, PicaShadedVertex, PicaVertexInputState, PicaVertexOutputMap,
+    PicaVertexShaderInputState, PicaVertexShaderProgram, VertexInputError,
+    VertexShaderInputError, Viewport, SHADER_OUTPUT_REGISTERS,
 };
 
 /// Guest-memory resource descriptors for a native texture uploader.
@@ -59,6 +60,7 @@ pub struct PicaRenderDrawPacket {
     geometry_shader: Option<PicaGeometryShaderProgram>,
     vertex_shader_inputs: Option<PicaDrawVertexInputBatch>,
     shaded_draw: PicaShadedDraw,
+    vertex_shader_reference_executed: bool,
     output_map: PicaVertexOutputMap,
     fragment_draw: PicaFragmentDraw,
     fragment_pipeline: PicaFragmentPipeline,
@@ -115,6 +117,53 @@ impl PicaRenderDrawPacket {
         resolved_physical_byte_base: u32,
         settings: PicaRenderSettings,
     ) -> Result<Self, PicaRenderDrawPacketError> {
+        Self::capture_internal(
+            pica,
+            request,
+            memory,
+            resolved_physical_byte_base,
+            settings,
+            true,
+        )
+    }
+
+    /// Captures a non-geometry draw without executing its vertex shader on the
+    /// CPU. The packet retains the raw input batch and a topology-only
+    /// placeholder; a host backend must replace the placeholder with actual
+    /// vertex outputs before rasterization.
+    ///
+    /// This keeps the core independent from host GPU APIs. Unsupported shaders
+    /// should be executed by the CPU using `vertex_shader_inputs()`.
+    pub fn capture_for_vertex_compute(
+        pica: &Pica200,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+        settings: PicaRenderSettings,
+    ) -> Result<Self, PicaRenderDrawPacketError> {
+        if request.primitive_mode == super::PicaPrimitiveMode::GeometryPrimitive {
+            return Err(PicaRenderDrawPacketError::Draw(
+                PicaDrawExecError::GeometryShaderInputBatchUnsupported,
+            ));
+        }
+        Self::capture_internal(
+            pica,
+            request,
+            memory,
+            resolved_physical_byte_base,
+            settings,
+            false,
+        )
+    }
+
+    fn capture_internal(
+        pica: &Pica200,
+        request: &PicaDrawRequest,
+        memory: &GpuPhysicalMemory,
+        resolved_physical_byte_base: u32,
+        settings: PicaRenderSettings,
+        execute_reference_shader: bool,
+    ) -> Result<Self, PicaRenderDrawPacketError> {
         let render_target = pica
             .render_target_config()
             .map_err(PicaRenderDrawPacketError::Target)?;
@@ -168,19 +217,40 @@ impl PicaRenderDrawPacket {
                 .map_err(PicaRenderDrawPacketError::Draw)?,
             )
         };
-        let shaded_draw = match &vertex_shader_inputs {
-            Some(inputs) => inputs
-                .shade_reference(&vertex_shader, vertex_shader_entrypoint)
-                .map_err(PicaRenderDrawPacketError::Draw)?,
-            None => pica
-                .shade_draw(
-                    request,
-                    memory,
-                    resolved_physical_byte_base,
-                    &vertex_shader,
-                    vertex_shader_entrypoint,
-                )
-                .map_err(PicaRenderDrawPacketError::Draw)?,
+        let (shaded_draw, vertex_shader_reference_executed) = match &vertex_shader_inputs {
+            Some(inputs) if execute_reference_shader => (
+                inputs
+                    .shade_reference(&vertex_shader, vertex_shader_entrypoint)
+                    .map_err(PicaRenderDrawPacketError::Draw)?,
+                true,
+            ),
+            Some(inputs) => (
+                PicaShadedDraw {
+                    vertices: inputs
+                        .vertices()
+                        .iter()
+                        .map(|vertex| PicaShadedVertex {
+                            source_index: vertex.source_index(),
+                            outputs: [[0.0; 4]; SHADER_OUTPUT_REGISTERS],
+                        })
+                        .collect(),
+                    triangles: inputs.triangles().to_vec(),
+                    executed_instructions: 0,
+                },
+                false,
+            ),
+            None => (
+                pica
+                    .shade_draw(
+                        request,
+                        memory,
+                        resolved_physical_byte_base,
+                        &vertex_shader,
+                        vertex_shader_entrypoint,
+                    )
+                    .map_err(PicaRenderDrawPacketError::Draw)?,
+                true,
+            ),
         };
         let vertex_defaults = PicaFragmentVertexDefaults {
             primary_color: settings
@@ -271,6 +341,7 @@ impl PicaRenderDrawPacket {
             geometry_shader,
             vertex_shader_inputs,
             shaded_draw,
+            vertex_shader_reference_executed,
             output_map,
             fragment_draw,
             fragment_pipeline,
@@ -323,6 +394,13 @@ impl PicaRenderDrawPacket {
 
     pub fn shaded_draw(&self) -> &PicaShadedDraw {
         &self.shaded_draw
+    }
+
+    /// Whether the packet's vertex outputs came from the CPU reference shader.
+    /// A packet captured for host compute exposes topology-only placeholder
+    /// outputs until its backend supplies a replacement fragment draw.
+    pub const fn vertex_shader_reference_executed(&self) -> bool {
+        self.vertex_shader_reference_executed
     }
 
     pub fn output_map(&self) -> &PicaVertexOutputMap {
