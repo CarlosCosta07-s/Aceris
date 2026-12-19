@@ -603,14 +603,24 @@ fn run_windowed(
         &gpu_pipeline_cache_directory,
         &settings_directory,
     );
-    // Reuse the presenter's device/queue for PICA vertex compute. If GPU
-    // presentation is unavailable, System keeps its CPU vertex interpreter.
-    let vertex_executor = presenter.as_ref().map(|presenter| {
-        Box::new(PicaVertexComputeExecutor::new(
-            presenter.device_handle(),
-            presenter.queue_handle(),
-        )) as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
-    });
+    // PICA compute still requires a synchronous GPU readback per draw.
+    // Keep it opt-in until the renderer can consume vertex outputs on-GPU.
+    let vertex_compute_enabled =
+        env::var("ACERIS_PICA_VERTEX_COMPUTE").is_ok_and(|value| value == "1");
+    let vertex_executor = if vertex_compute_enabled {
+        presenter.as_ref().map(|presenter| {
+            println!("Experimental PICA vertex compute enabled (synchronous readback)");
+            Box::new(PicaVertexComputeExecutor::new(
+                presenter.device_handle(),
+                presenter.queue_handle(),
+            )) as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+        })
+    } else {
+        None
+    };
+    if vertex_compute_enabled && vertex_executor.is_none() {
+        eprintln!("PICA vertex compute requested, but no host GPU presenter is available; using CPU");
+    }
     system.set_pica_vertex_shader_executor(vertex_executor);
     if !skip_intro && !play_intro(&mut window, &mut presenter, scale, &mut performance)? {
         return Ok(());
