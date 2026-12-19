@@ -3268,3 +3268,6 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - A regressão headless compara o `PicaFragmentDraw` do readback com a conversão do draw CPU de referência, preservando topologia e índices fonte. Isso valida a ponte entre estágios, não a integração automática ao `PicaFragmentRenderSession` e nem aceleração de jogo.
 - O commit `1c6a5f78` corrige o lint `needless_range_loop` encontrado na CI de `b321fe56`; as execuções de CI dos commits subsequentes devem ser consultadas antes de marcar Clippy/workspace como verdes.
 - Commits: `4449a6db` (API de conversão e teste); `51953ab6` (contrato GPU atualizado). Todos diretamente em `main`.
+
+
+- Rustfmt detectou apenas a quebra de linha da cadeia `source_indices.iter().enumerate().take(...)` na nova API; corrigido em `7eb6bf41` conforme diff de CI. A validação final deve usar a execução disparada pelo HEAD após esse commit.
