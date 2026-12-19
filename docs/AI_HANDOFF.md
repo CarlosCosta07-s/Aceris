@@ -3284,3 +3284,10 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - O caminho ainda devolve os 16 outputs do VSH via readback CPU e executa output-map/fragment/TEV/rasterização no software. Isto não é rasterização PICA completa nem prova de ganho de desempenho. Próxima prioridade: GPU-resident vertex outputs, remoção dos readbacks por draw, testes visuais e medição comparativa.
 - Commits principais: `7b361353` (captura sem VSH CPU), `fabf7dea` / `38d35c55` (sessão de fragmento reutilizável), `a424187d` / `acd54530` (contrato neutro), `593626f3` (dispatcher/fallback), `03140d94` (GSP/System injection), `f5019e21` / `3112ae4e` (executor wgpu), `d581cdec` / `16fcfff2` / `ce1d0f8d` (reuso do presenter e opt-in desktop). Todos diretamente em `main`.
 - A validação automatizada deve ser consultada no HEAD mais recente; os workflows anteriores estavam enfileirados/em execução durante esta alteração. Não marcar CI completa como verde até Clippy, workspace tests, desktop e Android terminarem.
+
+## Contrato de executor PICA — testes e diagnóstico (19/12/2026)
+
+- O contrato de backend recebeu quatro regressões unitárias em `fragment_render.rs`: aceita a ordem/topologia original; rejeita contagem de vértices diferente; rejeita triângulos com winding/topologia alterados; rejeita source indices reordenados. A validação foi extraída para função pura para que essas invariantes possam ser testadas sem criar um dispositivo wgpu.
+- `System::pica_vertex_backend_stats()` e o trace `ACERIS_TRACE_GPU=1` agora mostram, por sessão, quantos draws usaram o backend injetado e quantos recorreram à CPU. O fallback inclui draws GSH.
+- O desktop só instala o executor quando `ACERIS_PICA_VERTEX_COMPUTE=1`; isto evita habilitar por padrão o readback síncrono que pode bloquear a thread guest. Android continua com CPU nesta etapa.
+- Commits de testes/diagnósticos: `e3248714` (validação do contrato), `8bb9da57` (contadores runtime). A CI do HEAD seguinte foi criada, mas permanecia enfileirada na última consulta; os novos testes, Clippy e os builds multiplataforma ainda não foram confirmados.
