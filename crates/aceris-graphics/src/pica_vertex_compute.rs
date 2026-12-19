@@ -209,7 +209,11 @@ impl PicaVertexComputePipelineCache {
         if packet.vertex_shader_inputs().is_none() {
             return Err(PicaVertexComputeError::GeometryShaderDrawUnsupported);
         }
-        self.get_or_create(device, packet.vertex_shader(), packet.vertex_shader_entrypoint())
+        self.get_or_create(
+            device,
+            packet.vertex_shader(),
+            packet.vertex_shader_entrypoint(),
+        )
     }
 
     /// Executes a captured packet, compiling its shader only on a cache miss.
@@ -945,12 +949,10 @@ mod tests {
         // hit must return the same compiled object, including when only runtime
         // uniform values change.
         let mut cache = PicaVertexComputePipelineCache::new();
-        let first_cached_pipeline = cache
-            .get_or_create(&device, &program, 0)
-            .unwrap() as *const PicaVertexComputePipeline;
-        let cache_hit = cache
-            .get_or_create(&device, &program, 0)
-            .unwrap() as *const PicaVertexComputePipeline;
+        let first_cached_pipeline =
+            cache.get_or_create(&device, &program, 0).unwrap() as *const PicaVertexComputePipeline;
+        let cache_hit =
+            cache.get_or_create(&device, &program, 0).unwrap() as *const PicaVertexComputePipeline;
         assert_eq!(first_cached_pipeline, cache_hit);
 
         let runtime_variant = program.clone().with_runtime_state(
@@ -958,9 +960,8 @@ mod tests {
             0x8001,
             *program.integer_uniforms_raw(),
         );
-        let runtime_cache_hit = cache
-            .get_or_create(&device, &runtime_variant, 0)
-            .unwrap() as *const PicaVertexComputePipeline;
+        let runtime_cache_hit = cache.get_or_create(&device, &runtime_variant, 0).unwrap()
+            as *const PicaVertexComputePipeline;
         assert_eq!(first_cached_pipeline, runtime_cache_hit);
         assert_eq!(cache.len(), 1);
 
