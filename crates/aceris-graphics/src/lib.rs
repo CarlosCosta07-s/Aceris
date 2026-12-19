@@ -16,7 +16,7 @@ mod pica_compute_session;
 mod pica_vertex_compute;
 
 pub use pica_compute_session::{
-    PicaVertexComputeRenderSession, PicaVertexComputeRenderStats,
+    PicaVertexComputeExecutor, PicaVertexComputeExecutorStats,
 };
 pub use pica_vertex_compute::{
     PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY, PICA_VERTEX_COMPUTE_WORKGROUP_SIZE,
