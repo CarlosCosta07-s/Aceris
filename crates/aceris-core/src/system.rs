@@ -7424,8 +7424,9 @@ impl System {
             })?;
             if std::env::var_os("ACERIS_TRACE_GPU").is_some() {
                 eprintln!(
-                    "gpu list: {report:?} render: {render:?} texture_cache: {:?}",
-                    self.pica_texture_cache_stats()
+                    "gpu list: {report:?} render: {render:?} texture_cache: {:?} vertex_compute: {:?}",
+                    self.pica_texture_cache_stats(),
+                    self.pica_vertex_backend_stats()
                 );
             }
             self.last_pica_render_report = Some(render);
@@ -7552,6 +7553,17 @@ impl System {
         self.pica_fragment_render_session
             .as_ref()
             .map(PicaFragmentRenderSession::texture_cache_stats)
+    }
+
+    /// Per-session counts of guest draws processed by an injected vertex backend.
+    /// The second value counts CPU fallbacks, including geometry-shader draws.
+    pub fn pica_vertex_backend_stats(&self) -> Option<(u64, u64)> {
+        self.pica_fragment_render_session.as_ref().map(|session| {
+            (
+                session.vertex_backend_draws(),
+                session.vertex_backend_fallbacks(),
+            )
+        })
     }
 
     /// Resolves a process-linear command-list address through the registered DMA map.
