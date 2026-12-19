@@ -3259,3 +3259,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - A correção em `1c6a5f78` itera `source_indices` com `enumerate().take(vertex_count)`, mantendo o índice de vértice para calcular o offset do buffer e usando diretamente o índice de origem iterado.
 - A execução completa do workspace havia sido pulada após a falha do Clippy; não considerar a validação encerrada até a CI do novo commit passar, incluindo Clippy, testes do workspace e perfis de benchmark.
 - A execução de APK Android terminou com sucesso; isso comprova empacotamento, não validação em aparelho físico, controles, áudio ou compatibilidade com jogos.
+
+
+## PICA — readback para o estágio de fragmentos (19/12/2026)
+
+- O backend gráfico adicionou `PicaVertexComputeReadback::read_fragment_draw`: depois de validar quantidade/ordem dos vértices via `read_shaded_draw`, ele aplica o `PicaVertexOutputMap` e constrói um `PicaFragmentDraw` com os defaults de cor e coordenadas capturados.
+- O caminho resultante é híbrido e explícito: vertex shader no compute host quando o shader pertence ao subconjunto suportado; output-map + preparação dos varyings; clipping, rasterização, texture fetch/TEV, depth e blending permanecem no backend CPU.
+- A regressão headless compara o `PicaFragmentDraw` do readback com a conversão do draw CPU de referência, preservando topologia e índices fonte. Isso valida a ponte entre estágios, não a integração automática ao `PicaFragmentRenderSession` e nem aceleração de jogo.
+- O commit `1c6a5f78` corrige o lint `needless_range_loop` encontrado na CI de `b321fe56`; as execuções de CI dos commits subsequentes devem ser consultadas antes de marcar Clippy/workspace como verdes.
+- Commits: `4449a6db` (API de conversão e teste); `51953ab6` (contrato GPU atualizado). Todos diretamente em `main`.
