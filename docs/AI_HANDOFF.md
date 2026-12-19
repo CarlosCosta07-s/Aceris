@@ -33,6 +33,10 @@ O desenvolvimento continua exclusivamente na branch `main`. Commits recentes:
 - `986667e` amplia a paridade GPU/CPU para `IFU b3`; `6074f3d` corrige os dois pontos de formatação descobertos pela CI.
 - `2f56a86` introduz `PicaVertexComputePipelineCache`, com limite FIFO de 128 variantes por dispositivo; `f67eb9b` elimina a consulta duplicada do caminho de cache hit.
 - `ff46768` exporta a cache pela API pública de `aceris-graphics` e limita o lint estrito ao crate gráfico com `--no-deps`; a auditoria de workspace continua separada.
+- `8d48b76` corrige o conflito de empréstimos E0502 em `PicaVertexComputePipelineCache::get_or_create`: a presença é verificada antes de qualquer mutação e a referência é obtida somente após o caminho de inserção/eviction. O teste headless com adapter fallback também verifica reutilização do mesmo pipeline em cache hit, inclusive quando mudam apenas as constantes de runtime.
+- `f9408e4` corrige o comando de Clippy da CI: `--no-deps` é passado ao cargo-clippy antes do separador `--`, enquanto `-D warnings` continua como argumento do Clippy.
+- `decec04` atualiza o contrato PICA para diferenciar o estágio compute experimental executável da integração ainda ausente com `System`, output map, GSH e rasterização GPU.
+- Não considerar o HEAD validado apenas por essas correções de fonte/documentação: é necessário aguardar os workflows do novo HEAD e confirmar build, testes, Clippy, Windows/macOS/Linux e APK Android ARM64.
 
 ### Tradução PICA200 para WGSL
 
