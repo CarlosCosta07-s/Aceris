@@ -7376,7 +7376,7 @@ impl System {
             // pipeline before returning to GSP. This makes an immediately
             // following DisplayTransfer observe the completed color target.
             let skip_failed_draws = self.lenient_unimplemented;
-            let (result, flushed, skipped) = {
+            let (result, flushed, skipped, vertex_backend_failures) = {
                 let executor = self.pica_vertex_shader_executor.as_deref_mut();
                 let session = self
                     .pica_fragment_render_session
@@ -7402,12 +7402,21 @@ impl System {
                     ),
                 };
                 let flushed = session.flush(&mut self.physical_memory);
-                (result, flushed, session.take_skipped_reasons())
+                (
+                    result,
+                    flushed,
+                    session.take_skipped_reasons(),
+                    session.take_vertex_backend_failure_reasons(),
+                )
             };
             self.dispatch_pending_pica_interrupts()?;
             for reason in skipped {
                 self.unhandled
                     .insert(format!("PICA200 draw skipped: {reason}"));
+            }
+            for reason in vertex_backend_failures {
+                self.unhandled
+                    .insert(format!("PICA vertex compute fallback: {reason}"));
             }
 
             let (report, render) = result.map_err(|error| {
