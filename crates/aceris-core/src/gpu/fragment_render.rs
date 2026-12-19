@@ -249,6 +249,17 @@ impl PicaFragmentRenderSession {
         Ok(report)
     }
 
+    /// Flushes pending target data and marks the next draw as a new command-list
+    /// boundary. Backend wrappers use this before dispatching draws themselves.
+    pub fn begin_command_list(
+        &mut self,
+        memory: &mut GpuPhysicalMemory,
+    ) -> Result<(), PicaFragmentRenderSessionError> {
+        self.flush(memory)?;
+        self.reload_on_next_draw = true;
+        Ok(())
+    }
+
     /// Executes a complete guest command list, rendering each draw at its trigger.
     pub fn execute_command_list(
         &mut self,
@@ -260,8 +271,8 @@ impl PicaFragmentRenderSession {
         (PicaCommandListReport, PicaRenderReport),
         PicaCommandListRunError<PicaFragmentRenderSessionError>,
     > {
-        self.flush(memory).map_err(PicaCommandListRunError::Draw)?;
-        self.reload_on_next_draw = true;
+        self.begin_command_list(memory)
+            .map_err(PicaCommandListRunError::Draw)?;
         let before = self.totals;
         let command_report = pica.execute_command_list_with_draws(words, |pica, request| {
             let vertex_base = resolve_vertex_base(pica, request);
