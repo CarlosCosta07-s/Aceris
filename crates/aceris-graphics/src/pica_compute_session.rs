@@ -11,13 +11,11 @@ use std::collections::BTreeSet;
 use aceris_core::gpu::{
     GpuPhysicalMemory, PicaCommandListReport, PicaCommandListRunError, PicaDrawExecError,
     PicaDrawRequest, PicaFragmentDraw, PicaFragmentRasterError, PicaFragmentRenderSession,
-    PicaFragmentRenderSessionError, PicaFragmentRenderSettings, Pica200, PicaPrimitiveMode,
-    PicaRenderDrawPacket, PicaRenderReport, PicaRenderSettings,
+    PicaFragmentRenderSessionError, Pica200, PicaPrimitiveMode, PicaRenderDrawPacket,
+    PicaRenderReport, PicaRenderSettings,
 };
 
-use crate::{
-    PicaVertexComputePipelineCache, PicaVertexComputeReadback, PicaVertexComputeError,
-};
+use crate::PicaVertexComputePipelineCache;
 
 /// Counters for the experimental hybrid PICA vertex path.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +38,7 @@ pub struct PicaVertexComputeRenderSession<'a> {
     queue: &'a wgpu::Queue,
     pipeline_cache: PicaVertexComputePipelineCache,
     fragment_session: PicaFragmentRenderSession,
+    settings: PicaRenderSettings,
     stats: PicaVertexComputeRenderStats,
     fallback_reasons: BTreeSet<String>,
     skip_failed_draws: bool,
@@ -59,6 +58,7 @@ impl<'a> PicaVertexComputeRenderSession<'a> {
             queue,
             pipeline_cache: PicaVertexComputePipelineCache::new(),
             fragment_session: PicaFragmentRenderSession::new(settings),
+            settings,
             stats: PicaVertexComputeRenderStats::default(),
             fallback_reasons: BTreeSet::new(),
             skip_failed_draws: false,
@@ -125,10 +125,7 @@ impl<'a> PicaVertexComputeRenderSession<'a> {
             request,
             memory,
             vertex_base,
-            PicaRenderSettings {
-                clip_depth_range: Default::default(),
-                default_color: [255; 4],
-            },
+            self.settings,
         )
         .map_err(PicaFragmentRenderSessionError::from)?;
 
