@@ -646,3 +646,8 @@ O layout de duas telas agora permite overrides por Title ID, separados para retr
 - [ ] Reexecutar o homebrew que apresenta a falha `Sound.init` com tracing SVC/DSP. Os testes sintéticos validam o contrato HLE, mas **não provam** que a falha desse título foi resolvida.
 - [ ] Confirmar em hardware os tempos e os estados de interrupção/sono; o DSP HLE continua sem executar o firmware DSP1.
 - [ ] Só implementar outros comandos/registradores quando um trace do guest ou documentação confiável demonstrar que são necessários. `SendFifoEx` e `RecvFifoEx` também não têm handlers no HLE do Azahar.
+
+
+## Atualização incremental — 19/12/2026
+
+O vertex shader compute experimental deixou de ser apenas uma API de teste: há um contrato host-neutro `PicaVertexShaderExecutor`, um caminho de captura sem execução VSH CPU, fallback de CPU e integração opcional à callback GSP `ProcessCommandList` do `System`. O desktop pode injetar `PicaVertexComputeExecutor` usando o mesmo Device/Queue do presenter; por segurança de frame pacing, a opção exige `ACERIS_PICA_VERTEX_COMPUTE=1`. Geometry shader continua na CPU. A saída GPU ainda passa por readback síncrono por draw e o estágio fragment/TEV/rasterização continua CPU, portanto isto comprova integração inicial de estágio VSH, não aceleração completa ou ganho de FPS. Android continua com fallback CPU e ainda não injeta o executor. CI para a revisão de integração precisa concluir antes de qualquer status de validação; não há confirmação de aparelho físico nem compatibilidade com jogos comerciais.
