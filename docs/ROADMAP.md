@@ -1,5 +1,10 @@
 # Roadmap do Aceris
 
+## Atualização incremental — proteção de dispatch PICA (19/12/2026)
+
+O executor compute de vertex shader agora calcula a quantidade de workgroups antes de montar/submeter o dispatch e compara o valor com `device.limits().max_compute_workgroups_per_dimension`. Draws que excedem o limite retornam `DispatchWorkgroupLimitExceeded` com quantidade requerida e limite do dispositivo, em vez de chegar a uma validação tardia da API gráfica. Testes unitários cobrem 1, 64 e 65 vértices e o caso de limite insuficiente. Isso não altera a cobertura de opcodes, não remove o readback síncrono por draw e não constitui aceleração completa do renderer. A CI desta atualização ainda precisa concluir.
+
+
 ## Atualização incremental — 18/12/2026
 
 O lowering de vertex shader PICA200 para WGSL recebeu uma correção de compatibilidade: classificação de NaN agora usa `bitcast<u32>` e máscaras IEEE-754, evitando a chamada a `isNan` não reconhecida pelo Naga usado no projeto. Também foram corrigidas expectativas de testes que tratavam IFU como não suportado apesar do lowering existente e tentavam endereçar b16 em um campo de quatro bits. A revisão anterior ainda falhou no Rustfmt por alinhamento de comentário; o ajuste foi aplicado em `d3e88fa`. A CI da revisão consolidada ainda precisa concluir para que testes e builds sejam considerados aprovados.
