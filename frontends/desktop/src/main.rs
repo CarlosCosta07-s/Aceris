@@ -26,7 +26,9 @@ use aceris_core::{
         quick_menu::{self, PixelFormat as MenuPixelFormat},
     },
 };
-use aceris_graphics::{GraphicsBackend, GraphicsPresenter, PresentationOptions};
+use aceris_graphics::{
+    GraphicsBackend, GraphicsPresenter, PicaVertexComputeExecutor, PresentationOptions,
+};
 use gamepad::{
     GamepadAxisProfileScope, GamepadManager, LIBRARY_NAV_CANCEL, LIBRARY_NAV_CONFIRM,
     LIBRARY_NAV_DOWN, LIBRARY_NAV_LEFT, LIBRARY_NAV_RIGHT, LIBRARY_NAV_UP,
@@ -601,6 +603,15 @@ fn run_windowed(
         &gpu_pipeline_cache_directory,
         &settings_directory,
     );
+    // Reuse the presenter's device/queue for PICA vertex compute. If GPU
+    // presentation is unavailable, System keeps its CPU vertex interpreter.
+    let vertex_executor = presenter.as_ref().map(|presenter| {
+        Box::new(PicaVertexComputeExecutor::new(
+            presenter.device_handle(),
+            presenter.queue_handle(),
+        )) as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+    });
+    system.set_pica_vertex_shader_executor(vertex_executor);
     if !skip_intro && !play_intro(&mut window, &mut presenter, scale, &mut performance)? {
         return Ok(());
     }
