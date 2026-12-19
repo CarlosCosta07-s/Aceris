@@ -7382,7 +7382,7 @@ impl System {
                     .pica_fragment_render_session
                     .get_or_insert_with(|| PicaFragmentRenderSession::new(settings));
                 session.set_skip_failed_draws(skip_failed_draws);
-                let mut resolve_vertex_base = |pica: &Pica200, _| {
+                let mut resolve_vertex_base = |pica: &Pica200, _: &PicaDrawRequest| {
                     pica.register(REG_ATTRIBBUFFERS_LOC)
                         .map(|raw| (raw & 0x0FFF_FFFF) << 3)
                 };
