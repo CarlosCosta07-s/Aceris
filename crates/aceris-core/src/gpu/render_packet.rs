@@ -108,6 +108,16 @@ impl std::fmt::Display for PicaRenderDrawPacketError {
 
 impl std::error::Error for PicaRenderDrawPacketError {}
 
+/// Backend-neutral contract for executing the programmable PICA vertex stage.
+///
+/// Implementations receive an immutable draw snapshot and must return exactly
+/// one output record for every captured source vertex, preserving source order
+/// and triangle topology. The core validates that contract before accepting the
+/// result and always retains its CPU interpreter as a fallback.
+pub trait PicaVertexShaderExecutor: std::fmt::Debug {
+    fn execute(&mut self, packet: &PicaRenderDrawPacket) -> Result<PicaShadedDraw, String>;
+}
+
 impl PicaRenderDrawPacket {
     /// Captures all state for one DRAW trigger without retaining mutable guest references.
     pub fn capture(
