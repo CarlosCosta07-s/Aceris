@@ -11,6 +11,7 @@ use crate::gpu::{
     GspInterruptQueuePushResult, GspInterruptRelayQueue, GspMemoryFill, GspMemoryFillBuffer,
     GspProcessCommandList, GspTextureCopy, MAX_GSP_DMA_BYTES, Pica200, PicaFragmentRenderSession,
     PicaRenderReport, PicaRenderSession, PicaRenderSettings, PicaTextureCacheStats,
+    PicaVertexShaderExecutor,
     REG_ATTRIBBUFFERS_LOC, TextureCopyError, TextureCopyRequest, VRAM_BASE, VRAM_SIZE,
     display_transfer_buffer_sizes, display_transfer_signals_ppf, execute_display_transfer,
     execute_texture_copy,
@@ -462,6 +463,8 @@ pub struct System {
     /// Persistent state for the PICA fixed-function fragment renderer.
     pica_fragment_render_settings: Option<PicaRenderSettings>,
     pica_fragment_render_session: Option<PicaFragmentRenderSession>,
+    /// Optional host vertex executor injected by a frontend; the core stays API-neutral.
+    pica_vertex_shader_executor: Option<Box<dyn PicaVertexShaderExecutor>>,
     last_pica_render_report: Option<PicaRenderReport>,
     physical_memory: GpuPhysicalMemory,
     gpu_address_space: GpuDmaAddressSpace,
@@ -7374,19 +7377,30 @@ impl System {
             // following DisplayTransfer observe the completed color target.
             let skip_failed_draws = self.lenient_unimplemented;
             let (result, flushed, skipped) = {
+                let executor = self.pica_vertex_shader_executor.as_deref_mut();
                 let session = self
                     .pica_fragment_render_session
                     .get_or_insert_with(|| PicaFragmentRenderSession::new(settings));
                 session.set_skip_failed_draws(skip_failed_draws);
-                let result = session.execute_command_list(
-                    &mut self.gpu,
-                    &words,
-                    &mut self.physical_memory,
-                    |pica, _| {
-                        pica.register(REG_ATTRIBBUFFERS_LOC)
-                            .map(|raw| (raw & 0x0FFF_FFFF) << 3)
-                    },
-                );
+                let mut resolve_vertex_base = |pica: &Pica200, _| {
+                    pica.register(REG_ATTRIBBUFFERS_LOC)
+                        .map(|raw| (raw & 0x0FFF_FFFF) << 3)
+                };
+                let result = match executor {
+                    Some(executor) => session.execute_command_list_with_vertex_shader_executor(
+                        &mut self.gpu,
+                        &words,
+                        &mut self.physical_memory,
+                        &mut resolve_vertex_base,
+                        executor,
+                    ),
+                    None => session.execute_command_list(
+                        &mut self.gpu,
+                        &words,
+                        &mut self.physical_memory,
+                        &mut resolve_vertex_base,
+                    ),
+                };
                 let flushed = session.flush(&mut self.physical_memory);
                 (result, flushed, session.take_skipped_reasons())
             };
@@ -7494,6 +7508,17 @@ impl System {
         self.pica_render_settings = None;
         self.pica_render_session = None;
         self.last_pica_render_report = None;
+    }
+
+    /// Installs or removes a host vertex-shader executor.
+    ///
+    /// The executor is called only by the guest PICA fragment renderer. When
+    /// absent, the existing CPU vertex interpreter remains the active path.
+    pub fn set_pica_vertex_shader_executor(
+        &mut self,
+        executor: Option<Box<dyn PicaVertexShaderExecutor>>,
+    ) {
+        self.pica_vertex_shader_executor = executor;
     }
 
     /// Turns on guest-driven GPU rendering with the defaults a frontend needs.
