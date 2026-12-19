@@ -3250,3 +3250,12 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - O cabeçalho de `dsp.rs` foi alinhado ao comportamento real do método `Dsp::load_component` e ao HLE do Azahar: validação estrutural e SHA-256 do DSP1, sem autenticar RSA, executar instruções DSP ou copiar segmentos para DSP RAM.
 - O teste `fs_user_opens_and_reads_dsp_firmware_from_sdmc` agora cobre também `GetSize` entre `OpenFileDirectly` e `Read`, refletindo a sequência estática do Cookie Clicker.
 - A fixture segue sintética; isso não é uma validação do firmware do usuário nem de áudio real.
+
+
+## CI — cache PICA e correção Clippy (19/12/2026)
+
+- A execução da CI para `b321fe56` confirmou que Rustfmt, compilação do workspace e os testes do backend gráfico passaram em Linux, Windows e macOS; a compilação Android ARM64 e os diagnósticos de inicialização Android também passaram.
+- O Clippy isolado de `aceris-graphics` falhou nas três plataformas pelo lint `clippy::needless_range_loop` em `PicaVertexComputeReadback::read_vertices`: o loop indexava `source_indices` por um intervalo numérico.
+- A correção em `1c6a5f78` itera `source_indices` com `enumerate().take(vertex_count)`, mantendo o índice de vértice para calcular o offset do buffer e usando diretamente o índice de origem iterado.
+- A execução completa do workspace havia sido pulada após a falha do Clippy; não considerar a validação encerrada até a CI do novo commit passar, incluindo Clippy, testes do workspace e perfis de benchmark.
+- A execução de APK Android terminou com sucesso; isso comprova empacotamento, não validação em aparelho físico, controles, áudio ou compatibilidade com jogos.
