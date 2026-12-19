@@ -166,6 +166,7 @@ pub use render::{
 };
 pub use render_packet::{
     PicaDrawResourceBindings, PicaRenderDrawPacket, PicaRenderDrawPacketError,
+    PicaVertexShaderExecutor,
 };
 pub use render_target::{
     PicaColorBufferFormat, PicaColorBufferFormatSelector, PicaRenderBlockMode,
