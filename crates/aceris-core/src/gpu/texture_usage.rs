@@ -1,5 +1,9 @@
 //! Selects PICA texture units that a draw actually reads.
 //!
+//! Behavior reference: Azahar-RF commit
+//! 1fcb439caad6d51df6940893b5ad76e83f435228
+//! (video_core/pica/texture_usage_policy.h). This is an independent Rust
+//! implementation of the policy; no upstream C++ source is copied.
 //! The policy keeps enabled-but-unreferenced guest texture state out of the
 //! fragment sampler path. This avoids decoding stale/invalid descriptors and
 //! false framebuffer self-read dependencies when TEV and lighting do not use
