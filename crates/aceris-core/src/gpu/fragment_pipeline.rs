@@ -16,8 +16,8 @@ use super::{
     FOG_LUT_ENTRY_COUNT, GpuPhysicalMemory, Pica200, PicaFragmentInputs, PicaFragmentOutputError,
     PicaFragmentOutputState, PicaOutputMapError, PicaProceduralTextureError,
     PicaProceduralTextureSampler, PicaResolvedVertex, PicaShadedDraw, PicaTevError,
-    PicaTextureEnvironment, PicaTextureError, PicaTextureUnit, PicaVertexOutputMap,
-    REG_TEXUNIT_CONFIG,
+    PicaTextureEnvironment, PicaTextureError, PicaTextureUnit, PicaTextureUsage,
+    PicaVertexOutputMap, REG_TEXUNIT_CONFIG,
 };
 
 /// GPUREG_TEXENV_UPDATE_BUFFER: fog mode and depth-flip control.
@@ -454,6 +454,7 @@ impl std::error::Error for PicaFragmentInterpolationError {}
 pub struct PicaFragmentPipeline {
     texture_environment: PicaTextureEnvironment,
     texture_units: [PicaTextureUnit; 3],
+    texture_usage: PicaTextureUsage,
     procedural_texture: Option<PicaProceduralTextureSampler>,
     output_state: PicaFragmentOutputState,
     linear_fog: Option<PicaLinearFog>,
@@ -479,9 +480,39 @@ pub struct PicaFragmentPipeline {
 }
 
 impl PicaFragmentPipeline {
-    /// Captures TEV and texture-unit registers before a draw is executed.
+    /// Captures TEV, lighting and only the texture units consumed by this draw.
     pub fn from_pica(pica: &Pica200) -> Result<Self, PicaFragmentPipelineError> {
         let config = pica.register(REG_TEXUNIT_CONFIG).unwrap_or(0);
+        let update_buffer = pica.register(REG_TEXENV_UPDATE_BUFFER).unwrap_or(0);
+        let fog_mode = PicaFogMode::from_register(update_buffer);
+        let texture0_type = PicaTextureType::from_register(
+            pica.register(TEXTURE0_PARAM_REGISTER).unwrap_or(0) >> 28,
+        );
+        let texture0_projection = texture0_type == PicaTextureType::Projection2D;
+        let (linear_fog, fog_lut, gas_mode) = decode_fog_state(pica)?;
+
+        let texture_environment = pica
+            .texture_environment()
+            .map_err(PicaFragmentPipelineError::Tev)?;
+        let lighting =
+            PicaLightingState::from_pica(pica).map_err(PicaFragmentPipelineError::Lighting)?;
+
+        let mut enabled_units = (config & 0x7) as u8;
+        if texture0_type == PicaTextureType::Disabled {
+            enabled_units &= !1;
+        }
+        let texture_usage =
+            PicaTextureUsage::for_draw(&texture_environment.stages, lighting.as_ref(), enabled_units);
+
+        let texture_units = [
+            PicaTextureUnit::from_pica_if_sampled(pica, 0, texture_usage.samples_unit(0))
+                .map_err(PicaFragmentPipelineError::Texture)?,
+            PicaTextureUnit::from_pica_if_sampled(pica, 1, texture_usage.samples_unit(1))
+                .map_err(PicaFragmentPipelineError::Texture)?,
+            PicaTextureUnit::from_pica_if_sampled(pica, 2, texture_usage.samples_unit(2))
+                .map_err(PicaFragmentPipelineError::Texture)?,
+        ];
+
         let procedural_texture = if config & (1 << 10) != 0 {
             Some(
                 PicaProceduralTextureSampler::from_pica(pica)
@@ -491,23 +522,10 @@ impl PicaFragmentPipeline {
             None
         };
 
-        let update_buffer = pica.register(REG_TEXENV_UPDATE_BUFFER).unwrap_or(0);
-        let fog_mode = PicaFogMode::from_register(update_buffer);
-        let texture0_type = PicaTextureType::from_register(
-            pica.register(TEXTURE0_PARAM_REGISTER).unwrap_or(0) >> 28,
-        );
-        let (linear_fog, fog_lut, gas_mode) = decode_fog_state(pica)?;
-        let texture0_projection = texture0_type == PicaTextureType::Projection2D;
-
         Ok(Self {
-            texture_environment: pica
-                .texture_environment()
-                .map_err(PicaFragmentPipelineError::Tev)?,
-            texture_units: [
-                PicaTextureUnit::from_pica(pica, 0).map_err(PicaFragmentPipelineError::Texture)?,
-                PicaTextureUnit::from_pica(pica, 1).map_err(PicaFragmentPipelineError::Texture)?,
-                PicaTextureUnit::from_pica(pica, 2).map_err(PicaFragmentPipelineError::Texture)?,
-            ],
+            texture_environment,
+            texture_units,
+            texture_usage,
             procedural_texture,
             output_state: pica
                 .fragment_output_state()
@@ -519,10 +537,15 @@ impl PicaFragmentPipeline {
             texture0_type,
             texture2_coordinate_index: if config & (1 << 13) != 0 { 1 } else { 2 },
             texture0_projection,
-            cube_faces: super::texture::unit0_cube_faces(pica),
-            lighting: PicaLightingState::from_pica(pica)
-                .map_err(PicaFragmentPipelineError::Lighting)?,
-            shadow_texture: super::texture::unit0_shadow_texture(pica),
+            cube_faces: texture_usage
+                .samples_unit(0)
+                .then(|| super::texture::unit0_cube_faces(pica))
+                .flatten(),
+            lighting,
+            shadow_texture: texture_usage
+                .samples_unit(0)
+                .then(|| super::texture::unit0_shadow_texture(pica))
+                .flatten(),
             shadow_write: (pica.register(REG_COLOR_OPERATION_SHADOW).unwrap_or(0) & 0x3 == 3).then(
                 || {
                     let raw = pica.register(REG_FRAGOP_SHADOW).unwrap_or(0);
@@ -565,7 +588,7 @@ impl PicaFragmentPipeline {
         };
 
         for (index, unit) in self.texture_units.iter().enumerate() {
-            if !unit.enabled {
+            if !unit.enabled || !self.texture_usage.samples_unit(index) {
                 continue;
             }
             let coordinate_index = if index == 2 {
@@ -736,7 +759,7 @@ impl PicaFragmentPipeline {
         );
         if let (Ok(dx), Ok(dy)) = neighbours {
             for (index, unit) in self.texture_units.iter().enumerate() {
-                if !unit.enabled {
+                if !unit.enabled || !self.texture_usage.samples_unit(index) {
                     continue;
                 }
                 let coordinate = if index == 2 {
@@ -896,6 +919,11 @@ impl PicaFragmentPipeline {
 
     pub const fn cube_face_addresses(&self) -> Option<[u32; 6]> {
         self.cube_faces
+    }
+
+    /// Hardware-enabled ordinary texture units actually read by this draw.
+    pub const fn sampled_texture_units(&self) -> u8 {
+        self.texture_usage.sampled_units()
     }
 
     pub const fn shadow_texture(&self) -> Option<PicaShadowTexture> {
