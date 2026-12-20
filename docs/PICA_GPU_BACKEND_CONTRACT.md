@@ -1,5 +1,14 @@
 # Contrato para integração do vertex shader PICA200 ao backend GPU
 
+**Atualização em 20/12/2026:** o executor PICA VSH também pode ser habilitado experimentalmente no Android. Durante uma sessão de jogo, o frontend lê `.aceris/pica_vertex_compute.cfg`; somente a configuração `enabled=true` instala o executor criado a partir do mesmo `Device/Queue` do presenter Android. O padrão continua sendo CPU. O template mantém os handles wgpu e cria um executor/cache novo por sessão; pausa, troca/perda de janela, fechamento do jogo ou perda do presenter removem a injeção. Se o presenter não existir ou a configuração estiver ausente/inválida, o caminho CPU permanece ativo. O primeiro frame que inicializa o presenter ainda é executado pela CPU, e o compute continua fazendo readback síncrono por draw. Isto não acelera a rasterização de fragmentos nem representa um backend GPU completo.
+
+Exemplo de configuração explícita (criar manualmente em `.aceris/pica_vertex_compute.cfg`):
+
+```ini
+enabled=true
+```
+
+
 **Estado em 19/12/2026:** contrato de preparação de entradas implementado no core e estágio compute PICA experimental executável no backend gráfico. O readback já pode ser convertido, por API explícita, em `PicaFragmentDraw` usando o output map capturado. A execução ainda não está ligada automaticamente à sessão principal; clipping, rasterização, texturas/TEV, depth e blending continuam no backend CPU.
 
 ## Objetivo e separação de responsabilidades

@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use aceris_common::brand;
+#[cfg(target_os = "android")]
+use aceris_graphics::PicaVertexComputeExecutor;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aceris_core::cheat_store::CheatStore;
@@ -43,6 +45,19 @@ use aceris_core::video::{
     quick_menu::{self, PixelFormat as MenuPixelFormat},
 };
 use aceris_core::{System, loaded_image::LoadedImageIdentity};
+
+/// Reads the opt-in setting used by the Android PICA compute experiment.
+/// Missing or malformed values always keep the CPU vertex path enabled.
+pub(crate) fn pica_vertex_compute_enabled_from_config(contents: &str) -> bool {
+    contents.lines().any(|line| {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        let Some((key, value)) = line.split_once('=') else {
+            return false;
+        };
+        key.trim().eq_ignore_ascii_case("enabled")
+            && value.trim().eq_ignore_ascii_case("true")
+    })
+}
 
 const MAX_FOLDER_PICKER_DIRECTORIES: usize = 1024;
 const MAX_FOLDER_PICKER_ENTRIES: usize = 8192;
@@ -1558,6 +1573,9 @@ pub struct App {
     wallpaper_picker_load_generation: u64,
     wallpaper_frame: u64,
     system: Option<System>,
+    /// Template cloned into each Android game System when experimental PICA compute is enabled.
+    #[cfg(target_os = "android")]
+    pica_vertex_compute_template: Option<PicaVertexComputeExecutor>,
     current_game_path: Option<PathBuf>,
     active_image_identity: Option<LoadedImageIdentity>,
     quick_menu_selected: usize,
@@ -1654,6 +1672,35 @@ impl App {
         app
     }
 
+    /// Stores the optional Android GPU executor template and updates the active game.
+    ///
+    /// The template retains cheap wgpu device/queue handles so restarts can create a
+    /// fresh executor and pipeline cache without depending on the old System.
+    #[cfg(target_os = "android")]
+    pub fn set_pica_vertex_compute_template(
+        &mut self,
+        template: Option<PicaVertexComputeExecutor>,
+    ) {
+        self.pica_vertex_compute_template = template;
+        let executor = self.pica_vertex_compute_template.as_ref().map(|template| {
+            Box::new(template.clone())
+                as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+        });
+        if let Some(system) = self.system.as_mut() {
+            system.set_pica_vertex_shader_executor(executor);
+        }
+    }
+
+    /// Installs a fresh executor for a newly created or restarted game System.
+    #[cfg(target_os = "android")]
+    fn install_pica_vertex_compute_template(&self, system: &mut System) {
+        let executor = self.pica_vertex_compute_template.as_ref().map(|template| {
+            Box::new(template.clone())
+                as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+        });
+        system.set_pica_vertex_shader_executor(executor);
+    }
+
     fn with_library(
         games_dir: &Path,
         mut library: Library,
@@ -1703,6 +1750,8 @@ impl App {
             wallpaper_picker_load_generation: 0,
             wallpaper_frame: 0,
             system: None,
+            #[cfg(target_os = "android")]
+            pica_vertex_compute_template: None,
             current_game_path: None,
             active_image_identity: None,
             quick_menu_selected: 0,
@@ -4044,6 +4093,8 @@ impl App {
             return;
         };
         let mut system = System::new();
+        #[cfg(target_os = "android")]
+        self.install_pica_vertex_compute_template(&mut system);
         system.enable_guest_gpu_rendering();
         system.set_lenient_unimplemented_commands(true);
         system.set_simulate_headphones_plugged(self.library.simulate_headphones_plugged());
@@ -4601,6 +4652,8 @@ impl App {
         let system_started = Instant::now();
         app_log_info("GAME_LOAD_SYSTEM_BEGIN");
         let mut system = System::new();
+        #[cfg(target_os = "android")]
+        self.install_pica_vertex_compute_template(&mut system);
         app_log_info(&format!(
             "GAME_LOAD_SYSTEM_READY elapsed_ms={}",
             system_started.elapsed().as_millis()
@@ -5251,6 +5304,14 @@ fn overlay_virtual_pad(frame: &mut [u8], width: u32, height: u32, pressed_mask: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pica_vertex_compute_config_is_explicitly_opt_in() {
+        assert!(!pica_vertex_compute_enabled_from_config(""));
+        assert!(!pica_vertex_compute_enabled_from_config("enabled=false\n"));
+        assert!(pica_vertex_compute_enabled_from_config("# test\nenabled = true # experimental\n"));
+        assert!(!pica_vertex_compute_enabled_from_config("enabled=trueish\n"));
+    }
+
     use super::*;
     use aceris_core::video::ScreenTarget;
     use std::fs;

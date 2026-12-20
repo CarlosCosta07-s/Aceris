@@ -1,5 +1,12 @@
 # Roadmap do Aceris
 
+## Atualização incremental — executor PICA experimental no Android (20/12/2026)
+
+O frontend Android agora pode injetar o executor compute PICA200 no fluxo guest GSP, reutilizando o `GraphicsPresenter` já criado para a janela nativa. A ativação é deliberadamente manual por `.aceris/pica_vertex_compute.cfg` com `enabled=true`; arquivo ausente, conteúdo inválido ou presenter indisponível mantêm a execução VSH na CPU. O frontend retém apenas um template com handles wgpu e instala um executor/cache novo em cada `System`, inclusive após reinício do jogo. A injeção é removida ao pausar, sair do jogo, trocar a janela nativa ou perder o presenter. Foi acrescentado teste unitário para o parser da configuração.
+
+**Limite:** a implementação compute ainda lê os outputs de volta para a CPU de forma síncrona a cada draw. O benefício de desempenho no Android não está demonstrado e pode ser negativo; por isso, a função permanece desativada por padrão. GSH, clipping/rasterização/fragmentos, texturas/TEV, depth e blending continuam no caminho CPU. É necessário validar build/APK, testes, estabilidade e comparação CPU/GPU em dispositivo ARM64 real antes de ampliar sua disponibilidade.
+
+
 ## Atualização incremental — proteção de dispatch PICA (19/12/2026)
 
 O executor compute de vertex shader agora calcula a quantidade de workgroups antes de montar/submeter o dispatch e compara o valor com `device.limits().max_compute_workgroups_per_dimension`. Draws que excedem o limite retornam `DispatchWorkgroupLimitExceeded` com quantidade requerida e limite do dispositivo, em vez de chegar a uma validação tardia da API gráfica. Testes unitários cobrem 1, 64 e 65 vértices e o caso de limite insuficiente. Isso não altera a cobertura de opcodes, não remove o readback síncrono por draw e não constitui aceleração completa do renderer. A CI desta atualização ainda precisa concluir.

@@ -15,7 +15,9 @@ use crate::aaudio::AAudioOutput;
 use crate::app::{App, Pointer, Screen};
 use crate::performance::FramePerformanceMonitor;
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadMapping, gamepad_model_uuid};
-use aceris_graphics::{GraphicsBackend, GraphicsPresenter, PresentationOptions};
+use aceris_graphics::{
+    GraphicsBackend, GraphicsPresenter, PicaVertexComputeExecutor, PresentationOptions,
+};
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -1638,6 +1640,7 @@ fn reset_after_activity_pause(
     *cpu_geometry_size = (0, 0);
     pointer_scratch.clear();
     gamepads.clear();
+    app.set_pica_vertex_compute_template(None);
     app.on_pause();
     *next_frame = Instant::now() + FRAME_INTERVAL;
 }
@@ -2750,6 +2753,7 @@ fn render(
     let window = shared.window;
     let window_generation = shared.window_generation;
     if !shared.resumed || window.is_null() {
+        app.set_pica_vertex_compute_template(None);
         *gpu_window_generation = window_generation;
         gpu_presenter.take();
         *gpu_window = Raw::default();
@@ -2766,6 +2770,7 @@ fn render(
     ) {
         // A new generation can reuse the same raw pointer, so pointer equality
         // alone is not enough to establish that the WGPU surface is still valid.
+        app.set_pica_vertex_compute_template(None);
         gpu_presenter.take();
         *gpu_window = window;
         *gpu_window_generation = window_generation;
@@ -2816,10 +2821,12 @@ fn render(
             Screen::Game | Screen::GameMenu | Screen::GameMenuConfirm { .. }
         );
         if !game_session_active {
+            app.set_pica_vertex_compute_template(None);
             gpu_presenter.take();
             *attempted_gpu_window = Raw::default();
         } else if gpu_presenter.is_none() && *attempted_gpu_window != window {
             *attempted_gpu_window = window;
+            app.set_pica_vertex_compute_template(None);
             *gpu_presenter = create_android_gpu_presenter(
                 window.get(),
                 width,
@@ -2828,6 +2835,32 @@ fn render(
                 cache_directory,
                 recovery_file,
             );
+
+            // Opt-in only: the current PICA compute path still performs a synchronous
+            // readback for every draw, so CPU remains the default on Android.
+            let settings_directory = recovery_file.parent().unwrap_or_else(|| Path::new("."));
+            let compute_config = std::fs::read_to_string(
+                settings_directory.join("pica_vertex_compute.cfg"),
+            )
+            .unwrap_or_default();
+            if crate::app::pica_vertex_compute_enabled_from_config(&compute_config) {
+                if let Some(presenter) = gpu_presenter
+                    .as_ref()
+                    .and_then(|gpu| gpu.presenter.as_ref())
+                {
+                    app.set_pica_vertex_compute_template(Some(PicaVertexComputeExecutor::new(
+                        presenter.device_handle(),
+                        presenter.queue_handle(),
+                    )));
+                    eprintln!(
+                        "Experimental Android PICA vertex compute enabled (synchronous readback)"
+                    );
+                } else {
+                    eprintln!(
+                        "Android PICA vertex compute requested, but no GPU presenter is available; using CPU"
+                    );
+                }
+            }
         }
 
         let gpu_result = if game_session_active {
@@ -2871,6 +2904,7 @@ fn render(
             Some(Err(error)) => {
                 eprintln!("Android GPU surface lost; switching to CPU presentation: {error}");
                 gpu_presenter.take();
+                app.set_pica_vertex_compute_template(None);
             }
             None => {}
         }

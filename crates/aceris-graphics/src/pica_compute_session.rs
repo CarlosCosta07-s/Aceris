@@ -58,6 +58,13 @@ impl PicaVertexComputeExecutor {
     }
 }
 
+impl Clone for PicaVertexComputeExecutor {
+    fn clone(&self) -> Self {
+        // Clones intentionally start with an empty per-System pipeline cache.
+        Self::new(self.device.clone(), self.queue.clone())
+    }
+}
+
 impl PicaVertexShaderExecutor for PicaVertexComputeExecutor {
     fn execute(&mut self, packet: &PicaRenderDrawPacket) -> Result<PicaShadedDraw, String> {
         let result = self
