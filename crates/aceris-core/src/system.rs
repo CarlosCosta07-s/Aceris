@@ -14576,7 +14576,7 @@ mod tests {
         hasher.finalize()
     }
 
-    fn dsp_firmware_fixture() -> Vec<u8> {
+    fn dsp_component_fixture() -> Vec<u8> {
         // HLE treats this buffer as opaque and does not parse a DSP1 header.
         b"opaque DSP component used by the HLE service fixture".to_vec()
     }
@@ -18453,7 +18453,7 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
-        let firmware = dsp_firmware_fixture();
+        let firmware = dsp_component_fixture();
         system
             .ncsd_session
             .as_mut()
@@ -19004,7 +19004,7 @@ mod tests {
             read_tls_ipc_response(&mut system, reply, 2),
             [0x0015_0040, 0]
         );
-        let firmware = dsp_firmware_fixture();
+        let firmware = dsp_component_fixture();
         system
             .ncsd_session
             .as_mut()
