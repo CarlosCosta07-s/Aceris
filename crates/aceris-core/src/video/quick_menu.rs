@@ -716,6 +716,7 @@ pub fn render_diagnostics_overlay(
     unhandled_requests: usize,
     first_unhandled: Option<&str>,
     host_performance: Option<&str>,
+    host_audio: Option<&str>,
     pica_texture_cache: Option<crate::gpu::PicaTextureCacheStats>,
 ) -> bool {
     if width < 160 || height < 100 || width > 4096 || height > 4096 {
@@ -748,6 +749,12 @@ pub fn render_diagnostics_overlay(
             .map(|summary| truncate_text(summary, max_chars.saturating_sub(6)))
             .unwrap_or_else(|| "METRICAS DESLIGADAS".to_owned())
     ));
+    if let Some(audio) = host_audio {
+        lines.push(format!(
+            "AUDIO: {}",
+            truncate_text(audio, max_chars.saturating_sub(7))
+        ));
+    }
     lines.extend(
         pica_texture_cache_diagnostic_lines(pica_texture_cache)
             .into_iter()
@@ -2904,6 +2911,7 @@ mod tests {
                 2,
                 Some("srv:GetServiceHandle(dsp::DSP)"),
                 Some("presented_fps=58.5, frame_ms_p95=19.3"),
+                Some("S4 W:4800/4800 D:0 P:0 E:0"),
                 Some(crate::gpu::PicaTextureCacheStats {
                     hits: 100,
                     misses: 25,
@@ -2931,6 +2939,7 @@ mod tests {
             PixelFormat::Rgba8,
             0,
             0,
+            None,
             None,
             None,
             None,
