@@ -703,6 +703,24 @@ impl PicaTextureUnit {
         }
     }
 
+    /// Returns a neutral disabled unit when this draw does not reference it.
+    ///
+    /// Skipping descriptor decoding is intentional: games may leave stale or
+    /// invalid registers in enabled units that are not consumed by TEV/lighting.
+    pub(crate) fn from_pica_if_sampled(
+        pica: &Pica200,
+        unit: usize,
+        sampled: bool,
+    ) -> Result<Self, PicaTextureError> {
+        if sampled {
+            return Self::from_pica(pica, unit);
+        }
+        if unit >= PICA_TEXTURE_UNIT_COUNT {
+            return Err(PicaTextureError::InvalidUnit { unit });
+        }
+        Ok(Self::disabled(unit, [0; 4]))
+    }
+
     /// Decodes one of the three guest-configured 2D texture units.
     ///
     /// The address register stores the physical base in 8-byte units. Width
