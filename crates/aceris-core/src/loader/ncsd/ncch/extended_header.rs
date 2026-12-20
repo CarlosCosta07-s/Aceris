@@ -29,10 +29,27 @@ const IDEAL_PROCESSOR_MASK: u8 = 0b0000_0011;
 const AFFINITY_MASK_MASK: u8 = 0b0000_1100;
 const AFFINITY_MASK_SHIFT: u32 = 2;
 const ARM11_KERNEL_CAPABILITIES_OFFSET: usize = 0x170;
-const ARM11_KERNEL_CAPABILITIES_SIZE: usize = 0x80;
-const OTHER_CAPABILITIES_DESCRIPTOR_MASK: u32 = 0xFF00_0000;
-const OTHER_CAPABILITIES_DESCRIPTOR: u32 = 0xFF00_0000;
-const MEMORY_TYPE_MASK: u32 = 0x0000_0F00;
+const ARM11_KERNEL_DESCRIPTOR_COUNT: usize = 28;
+const ARM11_KERNEL_DESCRIPTOR_BYTES: usize = ARM11_KERNEL_DESCRIPTOR_COUNT * 4;
+const SVC_MASK_TABLE_COUNT: usize = 8;
+const SVCS_PER_MASK_TABLE: u32 = 24;
+const INTERRUPT_DESCRIPTOR_MASK: u32 = 0xF000_0000;
+const INTERRUPT_DESCRIPTOR: u32 = 0xE000_0000;
+const SVC_MASK_DESCRIPTOR_MASK: u32 = 0xF800_0000;
+const SVC_MASK_DESCRIPTOR: u32 = 0xF000_0000;
+const KERNEL_VERSION_DESCRIPTOR_MASK: u32 = 0xFE00_0000;
+const KERNEL_VERSION_DESCRIPTOR: u32 = 0xFC00_0000;
+const HANDLE_TABLE_DESCRIPTOR_MASK: u32 = 0xFF00_0000;
+const HANDLE_TABLE_DESCRIPTOR: u32 = 0xFE00_0000;
+const KERNEL_FLAGS_DESCRIPTOR_MASK: u32 = 0xFF80_0000;
+const KERNEL_FLAGS_DESCRIPTOR: u32 = 0xFF00_0000;
+const IO_STATIC_RANGE_DESCRIPTOR_MASK: u32 = 0xFFE0_0000;
+const IO_STATIC_RANGE_DESCRIPTOR: u32 = 0xFF80_0000;
+const IO_PAGE_DESCRIPTOR_MASK: u32 = 0xFFF0_0000;
+const IO_PAGE_DESCRIPTOR: u32 = 0xFFE0_0000;
+const HANDLE_TABLE_SIZE_MASK: u32 = 0x0007_FFFF;
+const KERNEL_FLAGS_MASK: u32 = 0x0000_3FFF;
+const MEMORY_TYPE_MASK: u16 = 0x0F00;
 const MEMORY_TYPE_SHIFT: u32 = 8;
 
 /// One ARM11 code-set descriptor from the System Control Info.
@@ -86,6 +103,130 @@ pub enum Arm11MemoryType {
     Base,
     /// A memory type value not yet modeled by Aceris.
     Unknown(u8),
+}
+
+/// One parsed ARM11 kernel capability descriptor from an NCCH Access Control Info.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arm11KernelCapabilityDescriptor {
+    InterruptInfo { raw: u32 },
+    SystemCallMask { table_index: u8, mask: u32 },
+    KernelReleaseVersion { major: u8, minor: u8 },
+    HandleTableSize { entries: u32 },
+    KernelFlags { flags: u16 },
+    IoStaticAddressRange { raw: u32, bit20: bool },
+    IoMemoryPage { page_index: u32, read_only: bool },
+    Unknown { raw: u32 },
+}
+
+/// Typed view of the 28 ARM11 kernel capability words stored in the NCCH ACI.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Arm11KernelCapabilities {
+    descriptors: Vec<Arm11KernelCapabilityDescriptor>,
+    syscall_masks: [Option<u32>; SVC_MASK_TABLE_COUNT],
+    duplicate_syscall_masks: [bool; SVC_MASK_TABLE_COUNT],
+    kernel_release_version: Option<(u8, u8)>,
+    handle_table_size: Option<u32>,
+    duplicate_handle_table_size: bool,
+    kernel_flags: Option<u16>,
+    duplicate_kernel_flags: bool,
+}
+
+impl Arm11KernelCapabilities {
+    /// Parses the 28 little-endian ARM11 kernel capability descriptors.
+    pub fn parse(access_control_info: &[u8; ACCESS_CONTROL_INFO_SIZE]) -> Self {
+        let start = ARM11_KERNEL_CAPABILITIES_OFFSET;
+        let end = start + ARM11_KERNEL_DESCRIPTOR_BYTES;
+        let mut parsed = Self::default();
+
+        for bytes in access_control_info[start..end].chunks_exact(4) {
+            let raw = u32::from_le_bytes(
+                bytes.try_into().expect("kernel capability descriptor is four bytes"),
+            );
+            if raw == 0 {
+                continue;
+            }
+
+            let descriptor = if raw & INTERRUPT_DESCRIPTOR_MASK == INTERRUPT_DESCRIPTOR {
+                Arm11KernelCapabilityDescriptor::InterruptInfo { raw }
+            } else if raw & SVC_MASK_DESCRIPTOR_MASK == SVC_MASK_DESCRIPTOR {
+                let table_index = ((raw >> 24) & 0x7) as u8;
+                let mask = raw & 0x00FF_FFFF;
+                let index = usize::from(table_index);
+                if parsed.syscall_masks[index].is_some() {
+                    parsed.duplicate_syscall_masks[index] = true;
+                } else {
+                    parsed.syscall_masks[index] = Some(mask);
+                }
+                Arm11KernelCapabilityDescriptor::SystemCallMask { table_index, mask }
+            } else if raw & KERNEL_VERSION_DESCRIPTOR_MASK == KERNEL_VERSION_DESCRIPTOR {
+                let major = ((raw >> 8) & 0xFF) as u8;
+                let minor = (raw & 0xFF) as u8;
+                parsed.kernel_release_version = Some((major, minor));
+                Arm11KernelCapabilityDescriptor::KernelReleaseVersion { major, minor }
+            } else if raw & HANDLE_TABLE_DESCRIPTOR_MASK == HANDLE_TABLE_DESCRIPTOR {
+                let entries = raw & HANDLE_TABLE_SIZE_MASK;
+                if parsed.handle_table_size.is_some() {
+                    parsed.duplicate_handle_table_size = true;
+                } else {
+                    parsed.handle_table_size = Some(entries);
+                }
+                Arm11KernelCapabilityDescriptor::HandleTableSize { entries }
+            } else if raw & KERNEL_FLAGS_DESCRIPTOR_MASK == KERNEL_FLAGS_DESCRIPTOR {
+                let flags = (raw & KERNEL_FLAGS_MASK) as u16;
+                if parsed.kernel_flags.is_some() {
+                    parsed.duplicate_kernel_flags = true;
+                } else {
+                    parsed.kernel_flags = Some(flags);
+                }
+                Arm11KernelCapabilityDescriptor::KernelFlags { flags }
+            } else if raw & IO_STATIC_RANGE_DESCRIPTOR_MASK == IO_STATIC_RANGE_DESCRIPTOR {
+                Arm11KernelCapabilityDescriptor::IoStaticAddressRange {
+                    raw,
+                    bit20: raw & (1 << 20) != 0,
+                }
+            } else if raw & IO_PAGE_DESCRIPTOR_MASK == IO_PAGE_DESCRIPTOR {
+                Arm11KernelCapabilityDescriptor::IoMemoryPage {
+                    page_index: raw & 0x000F_FFFF,
+                    read_only: raw & (1 << 20) != 0,
+                }
+            } else {
+                Arm11KernelCapabilityDescriptor::Unknown { raw }
+            };
+            parsed.descriptors.push(descriptor);
+        }
+        parsed
+    }
+
+    pub fn descriptors(&self) -> &[Arm11KernelCapabilityDescriptor] {
+        &self.descriptors
+    }
+
+    /// Checks the process' explicit SVC mask. Missing/duplicate tables fail closed.
+    pub fn allows_svc(&self, number: u32) -> bool {
+        if number >= SVC_MASK_TABLE_COUNT as u32 * SVCS_PER_MASK_TABLE {
+            return false;
+        }
+        let table = (number / SVCS_PER_MASK_TABLE) as usize;
+        let bit = number % SVCS_PER_MASK_TABLE;
+        !self.duplicate_syscall_masks[table]
+            && self.syscall_masks[table].is_some_and(|mask| mask & (1 << bit) != 0)
+    }
+
+    pub const fn syscall_masks(&self) -> &[Option<u32>; SVC_MASK_TABLE_COUNT] {
+        &self.syscall_masks
+    }
+
+    pub const fn kernel_release_version(&self) -> Option<(u8, u8)> {
+        self.kernel_release_version
+    }
+
+    pub const fn handle_table_size(&self) -> Option<u32> {
+        if self.duplicate_handle_table_size { None } else { self.handle_table_size }
+    }
+
+    pub const fn kernel_flags(&self) -> Option<u16> {
+        if self.duplicate_kernel_flags { None } else { self.kernel_flags }
+    }
 }
 
 /// Parsed System Control Info and raw Access Control Info from an NCCH exheader.
@@ -234,34 +375,24 @@ impl NcchExtendedHeader {
         self.flags & 0x01 != 0
     }
 
-    /// Returns the ARM11 process memory region from the OtherCapabilities descriptor.
-    ///
-    /// ACI stores 32-bit ARM11 kernel capability descriptors at offset 0x170.
-    /// If no OtherCapabilities descriptor is present, the conservative default
-    /// is APPLICATION. Unknown encoded values are preserved instead of guessed.
+    /// Returns parsed ARM11 kernel capabilities from the ACI.
+    pub fn arm11_kernel_capabilities(&self) -> Arm11KernelCapabilities {
+        Arm11KernelCapabilities::parse(&self.access_control_info)
+    }
+
+    /// Returns the ARM11 process memory region from its kernel flags descriptor.
+    /// Missing or ambiguous flags use the conservative APPLICATION default.
     pub fn arm11_memory_type(&self) -> Arm11MemoryType {
-        let descriptors = &self.access_control_info[ARM11_KERNEL_CAPABILITIES_OFFSET
-            ..ARM11_KERNEL_CAPABILITIES_OFFSET + ARM11_KERNEL_CAPABILITIES_SIZE];
-        for descriptor in descriptors.chunks_exact(4) {
-            let descriptor = u32::from_le_bytes(
-                descriptor
-                    .try_into()
-                    .expect("kernel capability descriptor is exactly four bytes"),
-            );
-            if descriptor & OTHER_CAPABILITIES_DESCRIPTOR_MASK != OTHER_CAPABILITIES_DESCRIPTOR {
-                continue;
-            }
-
-            let value = ((descriptor & MEMORY_TYPE_MASK) >> MEMORY_TYPE_SHIFT) as u8;
-            return match value {
-                0 | 1 => Arm11MemoryType::Application,
-                2 => Arm11MemoryType::System,
-                3 => Arm11MemoryType::Base,
-                other => Arm11MemoryType::Unknown(other),
-            };
+        let Some(flags) = self.arm11_kernel_capabilities().kernel_flags() else {
+            return Arm11MemoryType::Application;
+        };
+        let value = ((flags & MEMORY_TYPE_MASK) >> MEMORY_TYPE_SHIFT) as u8;
+        match value {
+            0 | 1 => Arm11MemoryType::Application,
+            2 => Arm11MemoryType::System,
+            3 => Arm11MemoryType::Base,
+            other => Arm11MemoryType::Unknown(other),
         }
-
-        Arm11MemoryType::Application
     }
 
     /// Returns true when the title is marked as an SD application.
