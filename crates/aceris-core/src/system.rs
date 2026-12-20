@@ -9463,6 +9463,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ncch_process_cannot_invoke_an_svc_missing_from_its_kernel_mask() {
+        const PARTITION_OFFSET: usize = 0x4000;
+        const EXTENDED_HEADER_OFFSET: usize = 0x200;
+        const ACI_OFFSET: usize = 0x200;
+        const KERNEL_CAPABILITIES_OFFSET: usize = 0x170;
+        const SVC_NUMBER: u32 = 0x7C;
+        const SVC_TABLE_INDEX: u32 = SVC_NUMBER / 24;
+        const SVC_TABLE_BIT: u32 = SVC_NUMBER % 24;
+
+        let mut image = ipc_program_ncsd_cartridge_fixture(&[0xEF00_007C]);
+        let aci = PARTITION_OFFSET + EXTENDED_HEADER_OFFSET + ACI_OFFSET;
+        let descriptor_offset =
+            aci + KERNEL_CAPABILITIES_OFFSET + SVC_TABLE_INDEX as usize * 4;
+        let restricted_mask = 0x00FF_FFFF & !(1 << SVC_TABLE_BIT);
+        let descriptor =
+            0xF000_0000 | (SVC_TABLE_INDEX << 24) | restricted_mask;
+        image[descriptor_offset..descriptor_offset + 4]
+            .copy_from_slice(&descriptor.to_le_bytes());
+
+        let extended_header_start = PARTITION_OFFSET + EXTENDED_HEADER_OFFSET;
+        let extended_header_hash =
+            sha256_digest(&image[extended_header_start..extended_header_start + 0x400]);
+        image[PARTITION_OFFSET + 0x160..PARTITION_OFFSET + 0x180]
+            .copy_from_slice(&extended_header_hash);
+
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(image),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+
+        let report = system.run_instructions(1).unwrap();
+        assert_eq!(
+            report.stop_reason,
+            Arm11RunStopReason::KernelServiceError {
+                number: SVC_NUMBER,
+                result: crate::loader::ncsd::session::RESULT_NOT_AUTHORIZED,
+            }
+        );
+    }
+
     fn test_gsp_command_queue(
         command_id: u8,
         fail_if_busy: bool,
