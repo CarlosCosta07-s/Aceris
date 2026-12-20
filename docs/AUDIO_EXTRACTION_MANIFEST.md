@@ -118,5 +118,14 @@ A diferença em `SetSemaphore` e no callback do evento é a primeira lacuna do s
 
 - **Candidato pequeno:** semântica `SetSemaphore` e ligação do evento ao valor preset, após validar o contrato do Event do Aceris.
 - **Não importar integralmente:** `dsp_dsp.cpp/.h`, pois a classe depende de objetos kernel, sessões IPC e DSP state do Azahar.
-- **Preservar:** pipe 2/3, espera de leitores, validação do componente, mixer e buffers de áudio já pertencentes ao Aceris.
+- **Preservar:** pipe 2/3, espera de leitores, validação do buffer mapeado (tamanho/endereço), mixer e buffers de áudio já pertencentes ao Aceris.
 - **Não declarar corrigido:** `Sound.init` continua sem causa confirmada e sem correção nesta revisão.
+
+
+## 7. Correção de compatibilidade — DSP `LoadComponent`
+
+A revisão do HLE completo no RF mostrou que `DspHle::LoadComponent` **não analisa** o componente DSP1: apenas registra hashes para diagnóstico. O handler IPC `DSP_DSP::LoadComponent` devolve sucesso e encaminha o buffer ao backend. A validação do cabeçalho, tabela de segmentos e hashes implementada anteriormente no Aceris era mais restritiva que o HLE upstream, apesar de o Aceris também não executar nem mapear o firmware.
+
+A implementação foi ajustada para tratar o conteúdo como **opaco no HLE**, preservando os limites de segurança do Aceris sobre tamanho máximo, capacidade do mapped buffer e leitura do endereço guest. A rotina não interpreta o DSP1, não copia segmentos para DSP RAM e não autentica assinatura. O teste de regressão cobre um payload que não possui sequer cabeçalho DSP1 e confirma que a RAM DSP não é modificada.
+
+Isso é uma correção de compatibilidade no caminho HLE, não a implementação de DSP LLE. O firmware ainda não é executado; o teste não demonstra que `Sound.init` já funciona nem que existe saída audível. A falha original de inicialização precisa de um teste guest real para ser considerada resolvida.
