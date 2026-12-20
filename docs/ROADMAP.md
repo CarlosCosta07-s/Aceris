@@ -1,5 +1,11 @@
 # Roadmap do Aceris
 
+## Correção incremental — validação do SVC SetResourceLimitLimitValues (20/12/2026)
+
+O SVC agora rejeita contagens acima dos dez tipos definidos antes de acessar memória guest, trata contagem zero como operação vazia e lê previamente os vetores completos de tipos e valores de 64 bits. A validação também rejeita IDs fora do enum, valores cujo bit de sinal excede a faixa aceita e intervalos guest ilegíveis. Foram adicionadas regressões para contagem excessiva com ponteiros inválidos, contagem zero, entrada válida, vetor de valores ilegível, valor fora da faixa e tipo desconhecido.
+
+**Limite preservado:** o perfil atual mantém os limites de recursos fixos; o SVC ainda valida a solicitação sem persistir alterações. A CI e os testes dessa revisão precisam concluir antes de considerar a correção validada.
+
 ## Atualização incremental — orçamento agregado de shaders PICA por draw (20/12/2026)
 
 O executor CPU agora limita o trabalho total de VSH + GSH acumulado em cada draw a 16.000.000 instruções executadas. O orçamento é compartilhado entre todas as invocações de vértice e de geometria, nos caminhos point/fixed/variable, immediate e nos batches já capturados; não reinicia a cada vértice. Ao exceder o limite, retorna `DrawShaderInstructionBudgetExceeded` antes de aceitar mais trabalho. A soma usa operações checked e preserva o contador no erro. Esse valor é uma proteção de recursos do host, não uma característica documentada do hardware PICA200; não altera limites por invocação nem declara suporte adicional de shaders. Foi adicionada regressão para o limite exato, rejeição acima do limite e overflow.
