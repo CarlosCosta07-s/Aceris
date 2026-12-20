@@ -271,6 +271,8 @@ pub struct Arm11KernelObjectTable {
     wait_all_refs: BTreeMap<ThreadId, Vec<(u32, u32)>>,
     /// Highest simultaneous count of open guest-visible handles in this process.
     high_water_handle_count: usize,
+    /// Exheader-declared guest-visible handle-table capacity, when present.
+    handle_table_limit: Option<usize>,
     next_handle: u32,
     /// Handle that most recently handed an object to a blocked thread, so a
     /// WaitSynchronizationN waiter can report which handle released it.
@@ -287,6 +289,7 @@ impl Default for Arm11KernelObjectTable {
             waiter_handles: BTreeMap::new(),
             wait_all_refs: BTreeMap::new(),
             high_water_handle_count: 0,
+            handle_table_limit: None,
             next_handle: FIRST_HANDLE,
             handoffs: BTreeMap::new(),
         }
@@ -294,6 +297,18 @@ impl Default for Arm11KernelObjectTable {
 }
 
 impl Arm11KernelObjectTable {
+    /// Applies the capacity declared by the process' NCCH kernel capabilities.
+    ///
+    /// None keeps the table unbounded for 3DSX homebrew, which has no exheader.
+    pub(crate) fn set_handle_table_limit(&mut self, limit: Option<usize>) {
+        self.handle_table_limit = limit;
+    }
+
+    /// Returns the declared handle-table capacity, if one was supplied.
+    pub const fn handle_table_limit(&self) -> Option<usize> {
+        self.handle_table_limit
+    }
+
     /// Adds every live or retired memory-block backing to the machine catalog.
     #[cfg(test)]
     pub(crate) fn collect_shared_backings(
@@ -1773,6 +1788,12 @@ impl Arm11KernelObjectTable {
     }
 
     fn allocate_handle(&mut self) -> Result<u32, KernelHandleError> {
+        if self
+            .handle_table_limit
+            .is_some_and(|limit| self.handle_count() >= limit)
+        {
+            return Err(KernelHandleError::Exhausted);
+        }
         let mut handle = self.next_handle;
         while self.objects.contains_key(&handle)
             || self.retired_objects.contains_key(&handle)
