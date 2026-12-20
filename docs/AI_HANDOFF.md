@@ -3317,3 +3317,24 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - `cargo fmt --all` aplicado ao workspace (commit só de formatação).
 - Launcher e menu rápido redesenhados (ver `IDENTIDADE_VISUAL.md`); testes de pixel do menu rápido atualizados.
 - Não verificado aqui: execução em Android/desktop (falta `libudev`) e boot de jogo comercial.
+
+
+## Decisão de arquitetura — consolidação em núcleo único Azahar-RF (20/12/2026)
+
+O mantenedor definiu que Aceris deve ter um único núcleo de emulação, unindo implementações próprias com o código Azahar/Azahar-RF. A base canônica escolhida é o repositório completo Azahar-RF em `vendor/azahar-rf`, commit `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`. O fork já contém o núcleo Azahar e suas alterações específicas; não clonar/importar novamente o Azahar upstream como uma segunda implementação duplicada.
+
+A meta é um só proprietário do estado guest: `Core::System` (Azahar-RF) para ARM11, memória/kernel, IPC, serviços, loaders, PICA/GPU, áudio e saves. As implementações Rust Aceris são inventário de código próprio, testes e diferenciais a portar para os subsistemas C++ correspondentes. Não permitir dois CPUs, schedulers, MMUs, estados PICA ou mixers guest ativos para o mesmo jogo. A interface Aceris e recursos host podem permanecer em Rust.
+
+O crate `aceris-azahar-bridge`/Libretro criado no commit `6f091946986c575aafbbbf652c21c8a5cd2b431b` é uma ponte transitória e sonda de compatibilidade; NÃO é a fusão final nem deve virar seletor de dois motores. O runtime normal e os diferenciais Aceris ainda precisam ser consolidados. Ler `docs/UNIFIED_CORE_ARCHITECTURE.md` e `docs/AZAHAR_RF_INTEGRATION.md` antes de alterar o fluxo de boot/sessão.
+
+### Mapa mínimo de portagem
+
+- `crates/aceris-core/src/cpu` -> `vendor/azahar-rf/src/core/arm`
+- `crates/aceris-core/src/memory` -> `src/core/memory` e `src/core/hle/kernel`
+- `crates/aceris-core/src/loader` -> `src/core/loader` e `src/core/file_sys`
+- `crates/aceris-core/src/services` / `fs` / `hid` -> `src/core/hle/service`, `src/core/file_sys`
+- `crates/aceris-core/src/gpu` -> `src/video_core`
+- `crates/aceris-core/src/dsp` / `csnd` / `dsp_aac` -> `src/audio_core`
+- `cheat_store`, identidade, saves, layout e mapeamento de controle -> adaptadores host dentro da sessão unificada, usando o mesmo Title ID/processo guest.
+
+Esse mapa é uma correspondência de investigação, não uma afirmação de que os arquivos Rust já foram portados. Auditar o cabeçalho/licença de cada arquivo Azahar antes de transpor código, atualizar o ledger de proveniência e transformar as regressões Aceris em testes para o runtime unificado. A política vigente continua sendo somente branch `main`, múltiplas linguagens quando justificadas, build/teste real e sem alegações de compatibilidade não verificadas.

@@ -90,3 +90,10 @@ As linhas abaixo registram transposições pontuais para alinhar os contratos gu
 A revisão fixada foi a ponta da branch experimental consultada em 20/12/2026. O README do upstream declara o fork experimental e direcionado a dispositivos Android com GPU Qualcomm Adreno. A primeira integração Aceris solicita o renderer de software ao desativar OpenGL e Vulkan no build; isso permite testar a fronteira Libretro sem depender de contexto gráfico compartilhado. Não representa a integração final de renderização acelerada, nem demonstra suporte a GPUs não-Adreno.
 
 A árvore C++ permanece separada da árvore Rust. A ponte troca somente caminhos, entrada, quadros de vídeo, áudio e mensagens pelo contrato C Libretro. O núcleo C++ mantém Core::System como singleton; portanto, há apenas uma instância Azahar ativa por processo. A inclusão do submódulo não comprova compilação, compatibilidade de jogos ou conclusão do produto. O executável de sondagem desktop é a primeira ferramenta de validação; seleção do backend na interface normal, empacotamento Android, CI e testes em hardware físico continuam pendentes.
+
+
+## Runtime unificado — decisão de fonte canônica (20/12/2026)
+
+O mantenedor definiu uma única implementação guest ativa. `vendor/azahar-rf` (commit `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`) passa a ser a fonte canônica do núcleo em execução, pois esse fork contém o código Azahar mais suas alterações. Não adicionar uma segunda cópia completa de `azahar-emu/azahar` em paralelo. Os componentes Aceris serão portados individualmente ao núcleo canônico após comparação, preservando cabeçalhos/licenças e os testes de regressão.
+
+O pacote Rust `aceris-core` permanece no repositório durante a migração, mas não deve coexistir como segundo executor de estado guest na arquitetura final. A ponte Libretro inicialmente adicionada é transitória; seu estado não deve ser descrito como fusão concluída. Cada portagem de arquivos exige auditoria de licença por arquivo e anotação abaixo.
