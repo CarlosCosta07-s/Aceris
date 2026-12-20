@@ -54,8 +54,7 @@ pub(crate) fn pica_vertex_compute_enabled_from_config(contents: &str) -> bool {
         let Some((key, value)) = line.split_once('=') else {
             return false;
         };
-        key.trim().eq_ignore_ascii_case("enabled")
-            && value.trim().eq_ignore_ascii_case("true")
+        key.trim().eq_ignore_ascii_case("enabled") && value.trim().eq_ignore_ascii_case("true")
     })
 }
 
@@ -1683,8 +1682,7 @@ impl App {
     ) {
         self.pica_vertex_compute_template = template;
         let executor = self.pica_vertex_compute_template.as_ref().map(|template| {
-            Box::new(template.clone())
-                as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+            Box::new(template.clone()) as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
         });
         if let Some(system) = self.system.as_mut() {
             system.set_pica_vertex_shader_executor(executor);
@@ -1695,8 +1693,7 @@ impl App {
     #[cfg(target_os = "android")]
     fn install_pica_vertex_compute_template(&self, system: &mut System) {
         let executor = self.pica_vertex_compute_template.as_ref().map(|template| {
-            Box::new(template.clone())
-                as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
+            Box::new(template.clone()) as Box<dyn aceris_core::gpu::PicaVertexShaderExecutor>
         });
         system.set_pica_vertex_shader_executor(executor);
     }
@@ -5308,8 +5305,12 @@ mod tests {
     fn pica_vertex_compute_config_is_explicitly_opt_in() {
         assert!(!pica_vertex_compute_enabled_from_config(""));
         assert!(!pica_vertex_compute_enabled_from_config("enabled=false\n"));
-        assert!(pica_vertex_compute_enabled_from_config("# test\nenabled = true # experimental\n"));
-        assert!(!pica_vertex_compute_enabled_from_config("enabled=trueish\n"));
+        assert!(pica_vertex_compute_enabled_from_config(
+            "# test\nenabled = true # experimental\n"
+        ));
+        assert!(!pica_vertex_compute_enabled_from_config(
+            "enabled=trueish\n"
+        ));
     }
 
     use super::*;
