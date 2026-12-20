@@ -137,3 +137,23 @@ Isso é uma correção de compatibilidade no caminho HLE, não a implementação
 O teste de integração `dsp_ndsp_style_startup_maps_ram_and_mixes_a_guest_voice` foi alinhado à sequência de inicialização documentada no libctru: `LoadComponent` opaco, evento de pipe Sticky, `RegisterInterruptEvents(PIPE, 2)`, obtenção do evento de semáforo, `SetSemaphoreMask(0x2000)`, comando de inicialização no pipe 2, chamadas HLE no-op de `SetSemaphore(0x4000)`, espera/limpeza/re-sinalização do IRQ, leitura dos 15 descritores e sinalização do evento de semáforo. O teste continua usando um cliente sintético via IPC do Aceris; não é a execução do binário libctru nem um teste em aparelho físico.
 
 O workflow Android de diagnóstico do repositório inicializa o launcher e verifica o primeiro frame/permissões de armazenamento. Ele não inicia um jogo nem executa `Sound.init`, portanto seu sucesso isolado não valida a correção de áudio.
+
+
+## 8. Rota de amostras do core até o dispositivo host
+
+A verificação estática dos frontends não mostrou uma chamada de saída ausente:
+
+- O core publica samples estéreo `i16` em `System::take_audio_samples`, na taxa nativa de aproximadamente 32,7 kHz, já misturando os frames DSP e CSND.
+- O Android coleta esses samples após `run_frame_with_budget` em `app.rs`; `native_activity.rs` abre AAudio depois do primeiro frame de jogo apresentado e encaminha o buffer ao `AAudioOutput::feed`.
+- `AAudioOutput::feed` reamostra para 48 kHz estéreo e chama `AAudioStream_write` com timeout zero.
+- O desktop usa `AudioOutput::feed` para drenar `System::take_audio_samples`, reamostrar para 48 kHz e enviar ao sink ALSA, WinMM ou AudioQueue/CoreAudio.
+
+**Limite encontrado:** o retorno de `AAudioStream_write` é ignorado. Escritas parciais ou retornos negativos não são contados nem apresentados no painel de diagnóstico; isso pode esconder perda de frames no host. Não prova que a causa atual de `Sound.init` esteja no AAudio, porque essa falha acontece na inicialização guest e ainda não foi reproduzida depois da alteração de `LoadComponent`.
+
+**Limite de validação:** o workflow Android de diagnóstico usa um emulador sem áudio (`-noaudio`) e verifica launcher, primeiro frame e acesso ao diretório de jogos. Não executa um título nem mede o áudio do DSP. O caminho host está conectado por código, mas a entrega audível continua sem validação.
+
+### Próxima ação da trilha de áudio
+
+1. Executar novamente o homebrew que falhava em `Sound.init` com a nova resposta HLE de `LoadComponent` e coletar a primeira falha IPC, se houver.
+2. Separar a quantidade de samples produzidos pelo core da quantidade de frames aceitos pelo sink AAudio; registrar falhas/curtas escritas de forma agregada, sem log por frame.
+3. Só depois decidir se é necessário alterar a fila/resampler Android ou investigar outro comando guest. Não substituir o sink nem importar a camada de áudio host do RF sem evidência de que o backend atual seja a causa.
