@@ -79,6 +79,71 @@ O caminho `ptm:sysm` do Aceris fornece respostas determinísticas para consultas
 4. **NDM/PTM:** sem importação ampla; completar apenas o comportamento funcional que realmente não esteja no dispatcher Aceris.
 5. **GSP_LCD e GAS:** continuam fora da lista de componentes prontos confirmados nesta revisão.
 
+## Auditoria por função — GSP_GPU e PTM
+
+Esta seção registra a comparação direta entre os handlers da revisão Azahar RF fixada e os caminhos equivalentes do Aceris em `main`. O status é funcional: nomes de comando iguais não provam equivalência, e um handler que só responde sucesso não conta como recurso implementado.
+
+### GSP_GPU — diferenças confirmadas
+
+| Comando / função | Azahar RF na revisão fixada | Aceris em `main` | Decisão para a fase de extração |
+|---|---|---|---|
+| `WriteHWRegs`, `WriteHWRegsWithMask`, `WriteHWRegRepeat`, `ReadHWRegs` (0x01–0x04) | Implementados com validação de faixa, leitura/escrita de registradores e efeitos no GPU. | O Aceris possui caminho próprio para os quatro comandos, incluindo validação de registradores e acesso à sessão ARM11. | Equivalentes existentes. Não trazer um segundo modelo de registradores. |
+| `SetBufferSwap` (0x05) | Publica a configuração de framebuffer no GPU. | Há tratamento IPC e atualização do framebuffer/LCD no núcleo atual. | Não importar o handler completo. |
+| `SetCommandList` e `RequestDma` (0x06–0x07) | Os handlers IPC do upstream são stubs que apenas retornam sucesso. | O Aceris executa command lists e DMA pelo caminho GX da memória compartilhada. | Não são fontes de implementação pronta; preservar o caminho Aceris. |
+| `FlushDataCache` e `InvalidateDataCache` (0x08–0x09) | O helper do upstream não emula cache de CPU. | O Aceris já encaminha manutenção de cache para a memória/CPU guest. | Não importar um no-op sobre o caminho já implementado. |
+| `RegisterInterruptEvents` (0x0A) | O handler chama `Unsupported`. | O Aceris usa relay queue, event handles e despacho de IRQ próprios. | Não elegível como componente pronto. |
+| `SetLcdForceBlack` (0x0B) | Verifica o direito de GPU e aplica preenchimento preto no estado de cor do GPU. | O Aceris aceita o comando, mas ainda não aplica o efeito na saída LCD. | Lacuna confirmada. Candidato para uma unidade complementar; dependência explícita: contrato de color-fill do GPU/LCD Aceris. |
+| `TriggerCmdReqQueue` (0x0C) | Processa a fila GX do cliente com direito de GPU. | O Aceris já despacha a fila GX, verifica direitos e executa os comandos suportados. | Equivalente existente. |
+| `SetDisplayTransfer`, `SetTextureCopy`, `SetMemoryFill` (0x0D–0x0F, interface IPC GSP) | Os três handlers IPC do upstream chamam `Unsupported`. | O Aceris implementa essas operações no formato de comandos da fila GX: transferência, cópia de textura e preenchimento de memória. | Não copiar os handlers IPC upstream; eles não contêm a implementação procurada. |
+| `SetAxiConfigQoSMode` (0x10) | Apenas aceita o parâmetro e registra que o recurso está stubbed. | O Aceris também aceita sem modelar registradores AXI/QoS. | Sem componente pronto para importar. |
+| `SetPerfLogMode` / `GetPerfLog` (0x11–0x12) | Implementados por um registrador que acumula tempo por tipo de interrupção. | Não há comando ou estrutura equivalente no dispatcher GSP atual. | Candidato confirmado e relativamente isolável: registrador de desempenho + ligação aos pontos de emissão de IRQ. É diagnóstico, não prioridade para compatibilidade de jogos. |
+| `RegisterInterruptRelayQueue`, `UnregisterInterruptRelayQueue` e direitos (0x13–0x17) | Implementados com estado por sessão e gerenciamento de clientes. | O Aceris já tem registro de cliente, relay queue, aquisição, espera, transferência e liberação de direitos. | Não importar uma segunda implementação de sessão/concorrência. |
+| `ImportDisplayCaptureInfo` (0x18) | Retorna os descritores atuais dos framebuffers superior e inferior, incluindo endereços, formato e stride. | O Aceris responde com oito palavras zeradas; portanto, ainda não fornece os metadados reais de captura. | Lacuna confirmada. Candidato funcional; dependências: metadados de framebuffer por cliente e estado LCD já mantidos pelo Aceris. |
+| `SaveVramSysArea` / `RestoreVramSysArea` (0x19–0x1A) | Implementados com verificação de permissão e rotina de backup/restauração de regiões de VRAM e framebuffers. | O Aceris aceita os dois comandos sem salvar nem restaurar estado. | Lacuna confirmada. Candidato de prioridade média; precisa de uma unidade de backup de VRAM e de limites de memória validados. |
+| `ResetGpuCore` (0x1B) | Implementação parcial: exige direito de GPU e ativa o estado de tela preta; o próprio upstream ainda deixa os detalhes de reset de baixo nível como TODO. | Não há tratamento equivalente completo no dispatcher do Aceris. | Candidato parcial, não deve ser anunciado como reset de hardware completo. |
+| `SetLedForceOff` (0x1C) | Stub que retorna sucesso. | Aceitação sem estado de LED. | Não elegível como código funcional pronto. |
+| `SetTestCommand` (0x1D) | Chama `Unsupported`. | Sem handler equivalente. | Não elegível. |
+| `SetInternalPriorities` (0x1E) | Valida prioridades, mas o efeito de prioridade permanece stubbed. | O Aceris aceita o comando sem aplicar prioridades. | Diferença pequena de validação; registrar para compatibilidade, não tratar como subsistema pronto. |
+| `StoreDataCache` (0x1F) | No-op documentado no upstream. | Aceito como no-op. | Nenhum ganho de extração. |
+
+**Prioridade GSP resultante:** primeiro preservar o caminho GX e os estados já implementados; em seguida catalogar, como unidades distintas, (1) metadados de captura de framebuffer, (2) backup/restauração da área de VRAM, (3) color-fill de LCD e reset parcial do GPU e (4) registro de desempenho. A ordem de integração será decidida somente após encerrar o inventário. Os auxiliares que dependem de memória guest, GPU, LCD, sessões e permissões não são módulos autônomos só porque estão em um único arquivo C++.
+
+### PTM — funções prontas e ausentes
+
+| Função / comando | Azahar RF na revisão fixada | Aceris em `main` | Decisão |
+|---|---|---|---|
+| `GetAdapterState`, `GetShellState`, `GetBatteryLevel`, `GetBatteryChargeState` (0x05–0x08) | Implementados como consultas do estado do módulo PTM. | O perfil determinístico Aceris já responde a essas consultas básicas. | Sem importação necessária. |
+| `GetPedometerState` (0x09) | O nome aparece na tabela, mas o handler está nulo. | Não implementado. | O upstream não fornece função pronta para importar. |
+| `GetStepHistoryEntry` (0x0A) | Handler nulo. | Não implementado. | Não elegível. |
+| `GetStepHistory` (0x0B) | Implementado: preenche o buffer mapeado com a contagem configurada por hora e devolve o descritor do buffer. | O dispatcher Aceris não atende o comando 0x0B. | Candidato confirmado. Dependências: leitura dos parâmetros IPC, buffer mapeado e política de passos configurável/determinística. |
+| `GetTotalStepCount` (0x0C) | Implementado, devolvendo a contagem total (zero na configuração padrão upstream). | Aceris já responde zero. | Equivalente suficiente para o perfil atual. |
+| `SetPedometerRecordingMode`, `GetPedometerRecordingMode`, `GetStepHistoryAll` (0x0D–0x0F) | Handlers nulos na tabela consultada. | Não implementados. | Não elegíveis como código pronto. |
+| `CheckNew3DS` (0x040A) | Implementado com base no perfil/configuração de modelo do console. | Aceris responde atualmente com perfil Old-3DS fixo. | Diferença de configuração; útil quando o Aceris expuser perfil O3DS/N3DS, mas não exige importar o módulo PTM inteiro. |
+| `SetInfoLEDPattern`, `SetInfoLEDPatternHeader`, `GetInfoLEDStatus`, `SetBatteryEmptyLEDPattern` (0x0801–0x0804) | Implementados e encaminhados ao estado MCU RTC/LED. | O Aceris não mantém estado equivalente nem atende os quatro comandos. | Candidatos confirmados, condicionados à existência de um contrato MCU/RTC e de tipos de padrão de LED no Aceris. |
+| `GetSoftwareClosedFlag` (0x080F) | Implementado; retorna o sinalizador de encerramento. | Aceris responde falso/zero. | Mesmo comportamento padrão; sem importação necessária. |
+
+O ponto de entrada de `ptm:sysm` está em `ptm_sysm.cpp`, mas várias operações compartilhadas são implementadas em `ptm.cpp`. Portanto, qualquer unidade candidata deve registrar os dois arquivos e suas dependências, e não copiar apenas a tabela de registro de comandos. A família PTM não deve ser importada integralmente: há handlers nulos e vários comportamentos que o Aceris já fornece.
+
+### NDM — comparação e decisão
+
+O dispatcher `ndm:u` do Aceris já cobre o mesmo conjunto principal de operações stateful que aparece implementado em `ndm_u.cpp`: exclusividade, lock/unlock, suspensão e retomada de daemons, consulta de status, contadores, intervalos e máscaras padrão. No Azahar RF, esses handlers também são marcados como stubbed e não iniciam serviços de rede. Os comandos de estado corrente/alvo e outros slots nulos na tabela upstream não são candidatos de extração. **Decisão:** não importar `NDM_U` completo nem duplicar o dispatcher Aceris; manter apenas comparação pontual de códigos de retorno e regras de estado.
+
+### Licença por arquivo e proveniência
+
+Não inferir a licença de todos os componentes a partir de um único arquivo ou apenas da licença raiz. Os cabeçalhos da revisão fixada mostram, entre outros:
+
+| Arquivo upstream | Cabeçalho do próprio arquivo |
+|---|---|
+| `src/core/hle/service/gsp/gsp_gpu.h` | GPL-3.0-or-later |
+| `src/core/hle/service/gsp/gsp_gpu.cpp` | GPL-3.0-or-later |
+| `src/core/hle/service/ndm/ndm_u.h` | GPL-2.0-or-later |
+| `src/core/hle/service/ndm/ndm_u.cpp` | GPL-2.0-or-later |
+| `src/core/hle/service/ptm/ptm_sysm.h` | GPL-2.0-or-later |
+| `src/core/hle/service/ptm/ptm_sysm.cpp` | GPL-3.0-or-later |
+| `src/core/hle/service/ptm/ptm.cpp` | GPL-3.0-or-later |
+
+Cada componente futuro exige proveniência por arquivo, preservação do aviso de copyright e confirmação da licença aplicável antes de qualquer distribuição. A auditoria acima registra funcionalidades e dependências; não é uma autorização para omitir os cabeçalhos ou consolidar licenças diferentes sem revisão.
+
 ## Dependências e riscos
 
 ### Serviço GSP_GPU
