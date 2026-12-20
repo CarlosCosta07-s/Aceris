@@ -1247,6 +1247,21 @@ mod tests {
     }
 
     #[test]
+    fn ignores_enabled_texture_unit_when_tev_and_lighting_do_not_reference_it() {
+        let mut pica = Pica200::new();
+        // Unit 1 is enabled, but its zeroed descriptor has invalid dimensions.
+        pica.write_register(REG_TEXUNIT_CONFIG, 1 << 1).unwrap();
+        configure_tev(&mut pica, PicaTevSource::PrimaryColor);
+
+        let pipeline = pica.fragment_pipeline().unwrap();
+        assert_eq!(pipeline.sampled_texture_units(), 0);
+        let output = pipeline
+            .shade_fragment(&GpuPhysicalMemory::new(), &PicaFragmentVaryings::default())
+            .unwrap();
+        assert_eq!(output, [0.0; 4]);
+    }
+
+    #[test]
     fn texture_fetch_flows_through_all_six_tev_stages() {
         let mut pica = Pica200::new();
         pica.write_register(REG_TEXUNIT_CONFIG, 1).unwrap();
@@ -1418,6 +1433,7 @@ mod tests {
         memory.write(VRAM_BASE, &shadow_map).unwrap();
 
         let pipeline = pica.fragment_pipeline().unwrap();
+        assert_eq!(pipeline.sampled_texture_units(), 1);
         let output = pipeline
             .shade_fragment(
                 &memory,
