@@ -1247,6 +1247,21 @@ mod tests {
     }
 
     #[test]
+    fn bump_mapping_keeps_its_selected_texture_unit_active() {
+        let mut pica = Pica200::new();
+        pica.write_register(REG_TEXUNIT_CONFIG, 1 << 1).unwrap();
+        configure_texture(&mut pica, 1, VRAM_BASE, 8, 8);
+        configure_tev(&mut pica, PicaTevSource::PrimaryColor);
+
+        // Enable lighting and select texture unit 1 for normal-map bump mapping.
+        pica.write_register(0x08F, 1).unwrap();
+        pica.write_register(0x1C3, (1 << 28) | (1 << 22)).unwrap();
+
+        let pipeline = pica.fragment_pipeline().unwrap();
+        assert_eq!(pipeline.sampled_texture_units(), 0b010);
+    }
+
+    #[test]
     fn ignores_enabled_texture_unit_when_tev_and_lighting_do_not_reference_it() {
         let mut pica = Pica200::new();
         // Unit 1 is enabled, but its zeroed descriptor has invalid dimensions.
