@@ -43,6 +43,42 @@ O ledger `docs/AZAHAR_PROVENANCE.md` registra outras funções e algoritmos já 
 | Não elegível nesta revisão | `src/core/hle/service/gsp/gsp_lcd.h/.cpp` | A matriz Aceris marca `gsp::Lcd` como não implementado. Entretanto, no commit RF auditado, o `gsp_lcd.cpp` tem apenas 963 bytes e não expõe handlers funcionais identificáveis. | Não classificar como componente pronto. Procurar outra fonte/revisão ou implementar o comportamento de forma independente depois de especificar os comandos. |
 | Não confirmado | Caminho GAS do PICA200 | A matriz Aceris marca GAS volumétrico como ausente. | A triagem dos arquivos de rasterização consultados não confirmou uma implementação GAS pronta. Não declarar que o Azahar RF resolve essa lacuna sem localizar e validar a implementação completa. |
 
+## Comparação funcional inicial — GSP e HLE
+
+A leitura dos símbolos do serviço upstream e do `system.rs` atual permite um recorte mais preciso:
+
+### GSP_GPU
+
+O Aceris já possui, com nomes próprios, os seguintes caminhos guest: fila GSP, registro e remoção de clientes, direitos de renderização, entrega de interrupções, leitura e resolução de framebuffer, submissão de command lists PICA, DMA, display transfer, texture copy, memory fill e operações de cache. Também há testes para coerência CPU/GPU, interrupções, filas, memória física e apresentação dos LCDs.
+
+No serviço upstream, os símbolos correspondentes incluem `SetCommandList`, `SetBufferSwap`, `RequestDma`, `SetDisplayTransfer`, `SetTextureCopy`, `SetMemoryFill`, operações de cache, registro de relay queue e direitos de GPU. Portanto, importar o serviço inteiro duplicaria grande parte do comportamento que já existe no Aceris.
+
+Os seguintes grupos upstream merecem comparação específica com os comandos e efeitos atuais do Aceris, mas **ainda não estão confirmados como ausentes** apenas pela diferença de nomes:
+
+- captura/consulta de atualização de framebuffer e obtenção de command buffer;
+- gravação/armazenamento de cache e reset do núcleo GPU;
+- captura de informações de display;
+- persistência da área de sistema da VRAM;
+- configurações por programa e prioridades internas;
+- logs de desempenho e comandos de diagnóstico;
+- controle de LED, comando de teste e configuração AXI/QoS.
+
+Alguns itens podem ser opcionais, diagnósticos ou equivalentes a funções Aceris com outro nome. Eles só entram no inventário de extração depois de uma comparação de parâmetros, resultados, efeitos colaterais e uso por software guest.
+
+### NDM e PTM
+
+O dispatcher `dispatch_ndm_request` do Aceris já cobre uma faixa ampla de comandos `ndm:u`, incluindo exclusividade, bloqueio, suspensão/retomada, consulta de status, intervalos e máscaras de daemons. Isso é coerente com a classificação parcial da matriz: a limitação principal descrita é não executar networking nem daemons online. Copiar o serviço `NDM_U` completo não resolveria essa lacuna automaticamente.
+
+O caminho `ptm:sysm` do Aceris fornece respostas determinísticas para consultas básicas de bateria, tampa, passos e modelo. O arquivo upstream `ptm_sysm.cpp` é pequeno; ainda é necessário comparar cada comando antes de concluir que há implementação adicional pronta para extrair.
+
+### Resultado de prioridade
+
+1. **GSP_GPU:** continuar a comparação semântica dos grupos listados acima. A maior parte do caminho de renderização comum já tem equivalente Aceris; procurar só comandos/efeitos faltantes.
+2. **PICA200:** focar nas instruções VSH/GSH, efeitos de registradores e casos de rasterização ausentes, não no subsistema inteiro.
+3. **Áudio:** manter em espera até o diff funcional do `dsp.rs` com source/mixer/effects, porque há sobreposição substancial.
+4. **NDM/PTM:** sem importação ampla; completar apenas o comportamento funcional que realmente não esteja no dispatcher Aceris.
+5. **GSP_LCD e GAS:** continuam fora da lista de componentes prontos confirmados nesta revisão.
+
 ## Dependências e riscos
 
 ### Serviço GSP_GPU
