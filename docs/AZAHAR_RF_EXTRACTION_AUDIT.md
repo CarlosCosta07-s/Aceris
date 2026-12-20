@@ -238,3 +238,39 @@ O README do Azahar RF declara suporte direcionado a GPUs Adreno. Otimizações l
 Esta é uma triagem inicial dos caminhos citados, não uma prova de que todos os diretórios de Azahar RF foram examinados. Nenhuma funcionalidade foi marcada como integrada apenas por existir no upstream. Cada candidato ainda precisa de comparação semântica, revisão de licença por arquivo e testes específicos.
 
 **Nenhum código guest do Aceris foi substituído nesta etapa.** O objetivo aqui é evitar importação duplicada ou falsa compatibilidade antes de começar a unificação.
+
+
+## Inventário ampliado — endpoints HLE sem implementação no Aceris
+
+**Snapshot conferido:** `d5e4d769694929c64b9e290a318701eb1b00549b` na branch `main`; Azahar RF `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`.
+
+A inspeção da tabela `STUB_SERVICES` em `crates/aceris-core/src/system.rs` encontrou 40 endpoints registrados. Desses, 15 usam `StubKind::Unsupported`. Isso é um inventário de endpoints, não uma contagem de 15 subsistemas completamente ausentes: há aliases de serviço e vários comandos parcialmente tratados em dispatchers compartilhados.
+
+### Candidatos com implementação upstream real
+
+| Grupo | Endpoints Aceris | Arquivos Azahar RF a inventariar | Dependências que impedem tratar o grupo como drop-in | Prioridade de extração |
+|---|---|---|---|---|
+| PTM e MCU | `ptm:play`, `ptm:gets`, `ptm:sets` (os caminhos `ptm:sysm` e `ptm:u` já têm atendimento parcial no Aceris) | `src/core/hle/service/ptm/ptm.cpp/.h`, `ptm_play.cpp/.h`, `ptm_gets.cpp/.h`, `ptm_sets.cpp/.h`, `ptm_u.cpp/.h`, `ptm_sysm.cpp/.h`; `src/core/hle/service/mcu/mcu_hwc.cpp/.h`, `mcu_rtc.cpp/.h` e módulos-base MCU | Estado comum do PTM, relógio/RTC, bateria, padrões de LED, eventos e compartilhamento de memória. Os três arquivos de interface PTM são pequenos, mas delegam o comportamento comum a `ptm.cpp`; importar só os dispatchers não fornece a função completa. | **Alta para fechar a família local PTM**, após análise de licença por arquivo e dependências MCU. |
+| Infravermelho | `ir:u` (Aceris também mantém `ir:USER` em perfil sem periférico) | `src/core/hle/service/ir/ir_u.cpp/.h`, `ir_user.cpp/.h`, `ir_rst.cpp/.h` e, se necessário, `extra_hid.cpp/.h` | Buffer compartilhado, filas de pacotes, eventos, estado de conexão e backend de entrada/periférico. `ir_u.cpp` isolado é apenas a entrada de serviço; a lógica está em outros arquivos. | **Média**; separar primeiro as funções sem dependência física. |
+| Wireless UDS e Download Play | `nwm::UDS`, `dlp:SRVR`, `dlp:CLNT`, `dlp:FKCL` | `src/core/hle/service/nwm/nwm_uds.cpp/.h`, `uds_beacon.cpp/.h`, `uds_connection.cpp/.h`, `uds_data.cpp/.h`; diretório `src/core/hle/service/dlp/` completo | Camada `network/`, pacotes Wi-Fi, salas/membros, CFG, FS, memória compartilhada, eventos e temporização. Não é uma unidade autônoma e não deve ser ligada ao runtime antes do inventário de rede. | **Média/baixa para o primeiro teste de jogo**; alta somente quando multiplayer local for prioridade. |
+| HTTP | `http:C` | `src/core/hle/service/http/http_c.cpp/.h` e certificados correspondentes em `src/core/hle/service/http/` | Sockets, TLS/SSL, certificados, armazenamento de sessão e bibliotecas externas. O Aceris ainda opera sem uma pilha de rede guest completa. | **Baixa para boot e renderização**; manter como grupo separado de rede. |
+
+### Endpoints que não devem ser tratados como módulos prontos apenas por existirem
+
+| Endpoint | Fonte consultada | Resultado da triagem |
+|---|---|---|
+| `gsp::Lcd` | `src/core/hle/service/gsp/gsp_lcd.cpp/.h` | O arquivo de implementação tem apenas 963 bytes; não foi confirmada lógica funcional de serviço LCD que preencha a lacuna Aceris. |
+| `qtm:u` | Diretório `src/core/hle/service/qtm/` | Os arquivos de endpoint são apenas dispatchers muito pequenos; ainda não há implementação de tracking pronta identificada para importar. |
+| `mvd:STD` | `src/core/hle/service/mvd/mvd_std.cpp/.h` | O dispatcher é pequeno e não comprova a existência do decoder completo no serviço. Não classificar como decoder de vídeo pronto. |
+| `pxi:dev` | `src/core/hle/service/pxi/dev.cpp/.h` | A implementação de endpoint é pequena; não foi validada como um conjunto funcional independente. |
+| `nim:aoc` | `src/core/hle/service/nim/nim_aoc.cpp/.h` | Não classificar como módulo de conteúdo adicional completo sem confirmar dependências e handlers. |
+| `ssl:C` | `src/core/hle/service/ssl/ssl_c.cpp/.h` | Não importar separadamente de HTTP/TLS; confirmar primeiro o alcance real dos handlers e a pilha criptográfica. |
+
+### Ordem de trabalho da extração
+
+1. Fechar o pacote de dependências PTM/MCU por arquivo e por licença; a interface PTM isolada não contém toda a implementação.
+2. Mapear a parte de IR que pode funcionar sem periférico físico, distinguindo `ir:u`, `ir:USER` e `ir:rst`.
+3. Manter NWM/UDS e DLP em uma trilha de rede separada; não acrescentar uma segunda pilha de rede ao núcleo comum sem contrato e testes.
+4. Só depois comparar os comandos HLE individualmente e decidir quais unidades podem entrar no Aceris-Core sem substituir estados, eventos, memória ou dispatchers existentes.
+
+**Regra de aceitação:** um arquivo pequeno que apenas registra nomes de comandos, retorna sucesso ou encaminha a outra classe não conta como componente pronto. A unidade só pode avançar no inventário quando sua lógica efetiva, dependências, licença por arquivo e comportamento de erro estiverem identificados.
