@@ -737,7 +737,7 @@ pub fn render_diagnostics_overlay(
         .checked_div(6 * scale)
         .unwrap_or(1)
         .max(1);
-    let mut lines = Vec::with_capacity(7);
+    let mut lines = Vec::with_capacity(8);
     lines.push(format!("ARM11 PC: 0x{guest_pc:08X}"));
     lines.push(format!("IPC PENDENTE: {unhandled_requests}"));
     if let Some(request) = first_unhandled {
