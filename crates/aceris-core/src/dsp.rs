@@ -499,7 +499,7 @@ impl Dsp {
         &self.ram
     }
 
-        /// Accepts the guest component as opaque data in HLE mode.
+    /// Accepts the guest component as opaque data in HLE mode.
     ///
     /// The DSP firmware loader is only meaningful when the DSP program is
     /// actually executed. HLE does not parse the component, map its segments,
