@@ -89,12 +89,20 @@ def main() -> int:
 
     # NCE is an Android/ARM64-only feature in this build. Keep the optional
     # check behind the same feature macro as its declaration and headers.
-    replace_exact(
-        root / "src/core/core.cpp",
-        "        !Core::NCE::NativeExecutionWanted() &&",
-        "#ifdef CITRA_NCE\n        !Core::NCE::NativeExecutionWanted() &&\n#endif",
-        "guard optional native-code-execution query",
-    )
+    core_cpp = root / "src/core/core.cpp"
+    nce_call = "        !Core::NCE::NativeExecutionWanted() &&"
+    guarded_nce_call = "#ifdef CITRA_NCE\\n" + nce_call + "\\n#endif"
+    core_text = core_cpp.read_text(encoding="utf-8")
+    if guarded_nce_call in core_text:
+        print("already patched: guard optional native-code-execution query")
+    elif core_text.count(nce_call) == 1:
+        core_cpp.write_text(core_text.replace(nce_call, guarded_nce_call), encoding="utf-8")
+        print("patched: guard optional native-code-execution query")
+    else:
+        raise SystemExit(
+            "cannot guard NativeExecutionWanted: expected one unguarded call "
+            "or one already-guarded call in " + str(core_cpp)
+        )
 
     return 0
 
