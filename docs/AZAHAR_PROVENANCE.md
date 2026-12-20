@@ -92,11 +92,13 @@ A revisão fixada foi a ponta da branch experimental consultada em 20/12/2026. O
 A árvore C++ permanece separada da árvore Rust. A ponte troca somente caminhos, entrada, quadros de vídeo, áudio e mensagens pelo contrato C Libretro. O núcleo C++ mantém Core::System como singleton; portanto, há apenas uma instância Azahar ativa por processo. A inclusão do submódulo não comprova compilação, compatibilidade de jogos ou conclusão do produto. O executável de sondagem desktop é a primeira ferramenta de validação; seleção do backend na interface normal, empacotamento Android, CI e testes em hardware físico continuam pendentes.
 
 
-## Runtime unificado — decisão de fonte canônica (20/12/2026)
+## Diretriz de integração aditiva (20/12/2026)
 
-O mantenedor definiu uma única implementação guest ativa. `vendor/azahar-rf` (commit `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`) passa a ser a fonte canônica do núcleo em execução, pois esse fork contém o código Azahar mais suas alterações. Não adicionar uma segunda cópia completa de `azahar-emu/azahar` em paralelo. Os componentes Aceris serão portados individualmente ao núcleo canônico após comparação, preservando cabeçalhos/licenças e os testes de regressão.
+Diretriz atual do mantenedor: o código e a arquitetura existentes do Aceris devem ser preservados. O Azahar-RF é a referência para identificar e acrescentar funcionalidades que ainda faltam; não é autorização para substituir o executor Rust, reescrever módulos existentes ou remover implementações próprias que já funcionam.
 
-O pacote Rust `aceris-core` permanece no repositório durante a migração, mas não deve coexistir como segundo executor de estado guest na arquitetura final. A ponte Libretro inicialmente adicionada é transitória; seu estado não deve ser descrito como fusão concluída. Cada portagem de arquivos exige auditoria de licença por arquivo e anotação abaixo.
+A integração pode ser feita na linguagem mais adequada ao componente. Quando fizer sentido portar comportamento para Rust, a implementação deve ser independente e manter os contratos atuais. Quando um subsistema C++ precisar permanecer em C++, a integração deve ocorrer por uma interface estável, como a ABI/ponte já existente. O submódulo `vendor/azahar-rf` continua fixado em `c6b535df8e9e157a91fa0f82ff7ab5872749cd73` como fonte de referência/build, e a ponte Libretro continua sendo uma integração disponível, não uma fusão concluída do runtime.
+
+Cada acréscimo deve ser isolado, testado contra os caminhos já existentes e registrado nesta auditoria com commit de referência, arquivos envolvidos e licença aplicável. Nenhuma implementação existente deve ser apagada apenas para fazer o novo componente caber.
 
 
 ## Patches de compilação locais (20/12/2026)
@@ -107,3 +109,12 @@ O submódulo permanece fixado em `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`. `to
 ## Segunda rodada de patches locais (20/12/2026)
 
 Além dos ajustes anteriores, `tools/patch_azahar_rf.py` renomeia o membro de página do run-ahead para evitar a macro Bionic `PAGE_SIZE` e protege a chamada NCE em `core.cpp` com `CITRA_NCE`. A compilação de ambos os alvos deve ser repetida para validar as alterações.
+
+
+## Política de unidades de textura PICA (20/12/2026)
+
+**Referência funcional:** `rfandango/azahar-rf`, commit `1fcb439caad6d51df6940893b5ad76e83f435228`, alteração `video_core/pica/texture_usage_policy.h` e usos associados no renderer.
+
+**Implementação Aceris:** `crates/aceris-core/src/gpu/texture_usage.rs`, `texture.rs` e `fragment_pipeline.rs`. A política foi reimplementada em Rust, sem copiar o fonte C++. Ela determina o conjunto de unidades 0–2 lidas por TEV e pelos seletores de bump/shadow da iluminação; considera somente os operandos efetivamente consumidos por cada operação; intersecta as referências com o enable mask do hardware; e evita decodificar descritores habilitados, mas não utilizados. A unidade 0 com tipo Disabled também é excluída. O gerador procedural Texture3 mantém seu caminho separado.
+
+**Regressão coberta:** operandos excedentes de operações Replace/Modulate não ativam falsamente uma unidade; operações de três operandos consultam o terceiro source; unidades desabilitadas não são amostradas; e um descritor habilitado com dimensões inválidas não interrompe um draw quando não é referenciado. O teste de iluminação também verifica o uso da unidade selecionada para shadow.
