@@ -1,5 +1,10 @@
 # Roadmap do Aceris
 
+## Atualização incremental — orçamento agregado de shaders PICA por draw (20/12/2026)
+
+O executor CPU agora limita o trabalho total de VSH + GSH acumulado em cada draw a 16.000.000 instruções executadas. O orçamento é compartilhado entre todas as invocações de vértice e de geometria, nos caminhos point/fixed/variable, immediate e nos batches já capturados; não reinicia a cada vértice. Ao exceder o limite, retorna `DrawShaderInstructionBudgetExceeded` antes de aceitar mais trabalho. A soma usa operações checked e preserva o contador no erro. Esse valor é uma proteção de recursos do host, não uma característica documentada do hardware PICA200; não altera limites por invocação nem declara suporte adicional de shaders. Foi adicionada regressão para o limite exato, rejeição acima do limite e overflow.
+
+
 ## Atualização incremental — executor PICA experimental no Android (20/12/2026)
 
 O frontend Android agora pode injetar o executor compute PICA200 no fluxo guest GSP, reutilizando o `GraphicsPresenter` já criado para a janela nativa. A ativação é deliberadamente manual por `.aceris/pica_vertex_compute.cfg` com `enabled=true`; arquivo ausente, conteúdo inválido ou presenter indisponível mantêm a execução VSH na CPU. O frontend retém apenas um template com handles wgpu e instala um executor/cache novo em cada `System`, inclusive após reinício do jogo. A injeção é removida ao pausar, sair do jogo, trocar a janela nativa ou perder o presenter. Foi acrescentado teste unitário para o parser da configuração.

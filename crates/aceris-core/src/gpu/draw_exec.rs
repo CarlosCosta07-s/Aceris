@@ -33,6 +33,25 @@ use super::{
 /// Value of an attribute component that the vertex format does not supply.
 const MISSING_COMPONENT_DEFAULTS: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const MAX_GEOMETRY_DRAW_PRIMITIVES: usize = 16_384;
+/// Aggregate VSH + GSH instructions permitted for one captured draw.
+/// This is a host-side safety budget, not a PICA200 hardware limit.
+pub const MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS: u64 = 16_000_000;
+
+/// Adds one shader invocation to the aggregate draw budget without wrapping.
+fn account_draw_shader_instructions(
+    total: &mut u64,
+    executed: usize,
+) -> Result<(), PicaDrawExecError> {
+    let executed = u64::try_from(executed).unwrap_or(u64::MAX);
+    let next_total = (*total).checked_add(executed).unwrap_or(u64::MAX);
+    if next_total > MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS {
+        return Err(PicaDrawExecError::DrawShaderInstructionBudgetExceeded {
+            budget: MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS,
+        });
+    }
+    *total = next_total;
+    Ok(())
+}
 
 /// One vertex after the vertex shader, with its raw o0-o15 outputs.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +143,7 @@ impl PicaDrawVertexInputBatch {
                         source_index: input_vertex.source_index(),
                         error,
                     })?;
-            executed_instructions += output.executed_instructions as u64;
+            account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
             vertices.push(PicaShadedVertex {
                 source_index: input_vertex.source_index(),
                 outputs: output.outputs,
@@ -188,6 +207,10 @@ pub enum PicaDrawExecError {
     /// The draw exceeded the aggregate geometry-emission safety limit.
     GeometryDrawPrimitiveBudgetExceeded {
         budget: usize,
+    },
+    /// The accumulated VSH + GSH work for this draw exceeded the host safety budget.
+    DrawShaderInstructionBudgetExceeded {
+        budget: u64,
     },
     /// The GS input mode uses an unsupported/reserved encoding.
     GeometryInputModeUnsupported {
@@ -285,6 +308,10 @@ impl std::fmt::Display for PicaDrawExecError {
             Self::GeometryDrawPrimitiveBudgetExceeded { budget } => write!(
                 formatter,
                 "geometry draw exceeded the {budget}-primitive safety limit"
+            ),
+            Self::DrawShaderInstructionBudgetExceeded { budget } => write!(
+                formatter,
+                "draw shader execution exceeded the {budget}-instruction aggregate safety budget"
             ),
             Self::GeometryInputModeUnsupported { mode } => write!(
                 formatter,
@@ -611,7 +638,7 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-            executed_instructions += output.executed_instructions as u64;
+            account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
             shaded_vertices.push(PicaShadedVertex {
                 source_index,
                 outputs: output.outputs,
@@ -833,7 +860,7 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-                executed_instructions += output.executed_instructions as u64;
+                account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
                 cached_outputs.insert(source_index, output.outputs);
                 output.outputs
             };
@@ -854,7 +881,7 @@ impl Pica200 {
                         error,
                     }
                 })?;
-                executed_instructions += geometry_output.executed_instructions as u64;
+                account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
 
                 for primitive in geometry_output.emitted_primitives {
                     if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1072,7 +1099,7 @@ impl Pica200 {
                                 source_index,
                                 error,
                             })?;
-                    executed_instructions += output.executed_instructions as u64;
+                    account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
                     cached_outputs.insert(source_index, output.outputs);
                     output.outputs
                 };
@@ -1105,7 +1132,7 @@ impl Pica200 {
                         source_index: batch_source_index,
                         error,
                     })?;
-            executed_instructions += geometry_output.executed_instructions as u64;
+            account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
 
             for primitive in geometry_output.emitted_primitives {
                 if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1295,7 +1322,7 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-                executed_instructions += output.executed_instructions as u64;
+                account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
                 cached_outputs.insert(source_index, output.outputs);
                 output.outputs
             };
@@ -1323,7 +1350,7 @@ impl Pica200 {
                             source_index: input_batch_source,
                             error,
                         })?;
-                executed_instructions += geometry_output.executed_instructions as u64;
+                account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
 
                 for primitive in geometry_output.emitted_primitives {
                     if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1451,6 +1478,35 @@ mod tests {
             .map(|vertex| vertex.outputs[0][0])
             .collect()
     }
+
+    #[test]
+    fn aggregate_draw_shader_budget_accepts_limit_and_rejects_excess_without_wrapping() {
+        let mut total = MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS - 3;
+        account_draw_shader_instructions(&mut total, 3).unwrap();
+        assert_eq!(total, MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS);
+
+        let previous_total = total;
+        assert_eq!(
+            account_draw_shader_instructions(&mut total, 1),
+            Err(PicaDrawExecError::DrawShaderInstructionBudgetExceeded {
+                budget: MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS,
+            })
+        );
+        assert_eq!(
+            total, previous_total,
+            "a rejected invocation must not alter the accumulated count"
+        );
+
+        let mut overflow = u64::MAX;
+        assert_eq!(
+            account_draw_shader_instructions(&mut overflow, 1),
+            Err(PicaDrawExecError::DrawShaderInstructionBudgetExceeded {
+                budget: MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS,
+            })
+        );
+        assert_eq!(overflow, u64::MAX);
+    }
+
 
     #[test]
     fn array_draw_shades_each_vertex_once_and_pads_missing_components() {

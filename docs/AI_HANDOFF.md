@@ -12,6 +12,10 @@ A política normativa atual está em [REGRAS_PARA_IA.md](REGRAS_PARA_IA.md). O A
 
 As anotações abaixo registram decisões e estados históricos. Quando uma anotação antiga conflitar com a política atual, deve ser lida apenas como histórico, não como uma exigência vigente.
 
+## Estado atual — orçamento agregado de shader por draw no núcleo PICA (20/12/2026)
+
+O core limita agora a soma das instruções VSH + GSH de cada draw a `MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS = 16_000_000`. O acumulador é partilhado entre as invocações de vértice e geometria nos caminhos point, fixed, variable, immediate e nos batches capturados; usa soma com verificação de overflow e retorna `PicaDrawExecError::DrawShaderInstructionBudgetExceeded` sem alterar o total quando recusa o excesso. Trata-se de proteção de recursos do host, não de uma especificação de PICA200. Teste unitário cobre o limite, excesso e overflow. Ver `docs/ROADMAP.md` e `docs/CAPABILITY_MATRIX.md`.
+
 ## Estado atual — executor PICA experimental também no Android (20/12/2026)
 
 O frontend Android agora pode injetar o `PicaVertexComputeExecutor` no caminho guest GSP `ProcessCommandList`, usando o `Device/Queue` do presenter nativo já existente. A ativação é manual por `.aceris/pica_vertex_compute.cfg` com `enabled=true`; ausente/inválido mantém CPU. O template de handles é clonado para criar cache separado em cada `System` e é removido em pausa, troca/perda da janela, saída do jogo e perda do presenter. O caminho continua experimental: readback síncrono por draw, GSH e etapas de rasterização/fragmento ainda em CPU, sem ganho de desempenho confirmado. Não ativar por padrão nem declarar compatibilidade adicional antes de CI e validação em aparelho ARM64 real. Ver `docs/PICA_GPU_BACKEND_CONTRACT.md` e `docs/ROADMAP.md`.

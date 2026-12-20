@@ -1,6 +1,6 @@
 # Matriz de capacidades reais do Aceris
 
-> Auditoria de produto e código — revisão 18/12/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
+> Auditoria de produto e código — revisão 20/12/2026. Complementa o [plano de implementação](PRODUCT_IMPLEMENTATION_PLAN.md) e a [especificação de experiência](USER_EXPERIENCE.md). Retrata o código observado nesta revisão e deve ser atualizada junto às funcionalidades.
 
 **Regra de leitura:** suporte no core, capacidade na ABI e opção disponível na interface são três níveis diferentes. Um tipo, registrador, parser, sink de áudio, helper ou função exportada não significa por si só que o usuário tenha uma opção funcional.
 
@@ -100,6 +100,7 @@
 | Capacidade | Estado | Comportamento observado e limite |
 |---|---|---|
 | Execução PICA200 de vertex/geometry shader | Parcial | O core captura VSH/GSH e executa o subconjunto implementado de instruções, com bancos de saída, output map, clipping e preparação de draw. A regra de índice de uniforms float VSH/GSH foi alinhada ao campo de 7 bits e à rejeição de índices fora do banco de 96 vetores segundo Azahar; a CI desta revisão ainda aguarda execução. Não há conformidade completa da ISA nem comparação integral com hardware. |
+| Proteção de custo do VSH/GSH por draw | Disponível no core | O executor acumula as instruções de todas as invocações VSH/GSH de um draw e recusa o trabalho acima de 16 milhões de instruções. É um limite defensivo do host, não um limite de hardware; não amplia a cobertura da ISA nem comprova desempenho/compatibilidade. |
 | Tradução experimental de vertex shaders para WGSL | Parcial — experimental | `PicaVertexShaderProgram::to_wgsl` gera um helper WGSL backend-neutral para o subconjunto aritmético implementado, MOVA/endereçamento relativo, CMP, IFU/IFC aninhados e CALL/CALLC/CALLU com chamadas acíclicas limitadas a quatro níveis. Há testes que submetem a fonte ao parser/validator Naga, mas a execução desses testes ainda aguarda CI. Recursão, profundidade acima do limite, JMPC/JMPU para trás ou que cruzem limites estruturados, LOOP, BREAK e emissão geométrica ainda são recusados. O helper não possui `@vertex`, ABI de atributos/output map nem integração com `wgpu`; portanto não executa shaders na GPU host. CI da revisão pendente. |
 | Rasterização PICA200 em software | Parcial | Há caminho guest-driven de draw para rasterização CPU com texturas ETC, TEV, iluminação, fog, alpha, depth/stencil, blend/logic e shadow-map. A cor de vertex shader agora recebe abs+saturação antes da interpolação conforme Azahar. Ainda faltam GAS volumétrico, multisample, precisão integral de rounding/temporização e validação visual em hardware e jogos comerciais. |
 | Rasterização PICA200 acelerada em GPU host | Não disponível | wgpu/OpenGL/Vulkan apresentam o LCD final, mas ainda não recebem draws PICA como pipelines nativos com sincronização de render targets, texturas, depth/stencil e readback. O rasterizador CPU continua sendo o caminho de referência e fallback. |

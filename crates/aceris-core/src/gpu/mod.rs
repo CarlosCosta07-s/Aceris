@@ -44,8 +44,8 @@ pub use draw::{
     REG_PRIMITIVE_CONFIG,
 };
 pub use draw_exec::{
-    PicaDrawExecError, PicaDrawVertexInputBatch, PicaDrawVertexInputRegister,
-    PicaDrawVertexShaderInput, PicaShadedDraw, PicaShadedVertex,
+    MAX_DRAW_SHADER_EXECUTION_INSTRUCTIONS, PicaDrawExecError, PicaDrawVertexInputBatch,
+    PicaDrawVertexInputRegister, PicaDrawVertexShaderInput, PicaShadedDraw, PicaShadedVertex,
 };
 pub use fixed_attribute::{
     FIXED_ATTRIBUTE_COUNT, FixedVertexAttribute, Float24, IMMEDIATE_ATTRIBUTE_INDEX,
