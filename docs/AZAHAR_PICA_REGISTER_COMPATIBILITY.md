@@ -1,6 +1,6 @@
 # Compatibilidade de tabelas PICA200 — Aceris
 
-Atualizado em 26/11/2026. Esta especificação descreve tabelas de registradores e seletores adicionados ou explicitados nesta revisão. Não afirma compatibilidade completa com a GPU física.
+Atualizado em 20/12/2026. Esta especificação descreve tabelas de registradores e seletores adicionados ou explicitados nesta revisão. Não afirma compatibilidade completa com a GPU física.
 
 ## Proveniência
 
@@ -223,3 +223,12 @@ O Aceris expõe os campos tipados em `PicaGeometryStageState` e `PicaGeometrySha
 **Limites atuais:** os caminhos ponto, fixo e variável estão integrados ao pipeline de desenho e ao mapa de saída compartilhado. O modo variável trata o marcador de contagem e limita o buffer a `c1–c95`; os modos fixo/variável usam constantes dinâmicas em f32, não uma reprodução bit a bit do float24 físico. A subdivisão do Geometry Shader, os demais formatos de entrada incomuns e a equivalência comprovada em hardware ainda não estão concluídos.
 
 A arquitetura de referência do Azahar separa o buffer de entrada do GS, a configuração do banco de saída e a emissão dos vértices ao primitive assembler. O Aceris utilizará esse comportamento como referência, com implementação própria em Rust; nenhum fonte C++ do Azahar foi incorporado. <Cite refs={["turn905236search6","turn905236search3"]}/>
+
+
+## Unidades de textura realmente utilizadas (20/12/2026)
+
+A política do Azahar-RF no commit `1fcb439caad6d51df6940893b5ad76e83f435228` identifica as unidades PICA 0–2 referenciadas pelos operandos ativos do TEV e pelos seletores de bump/shadow da iluminação. O Aceris agora possui uma implementação Rust independente dessa política em `gpu/texture_usage.rs`, integrada ao pipeline de fragmentos. O pipeline decodifica somente as unidades efetivamente amostradas e trata as demais como desabilitadas para aquele draw, ainda que seus bits de enable permaneçam ligados.
+
+A contagem respeita a operação: Replace consome um source; Modulate, Add, AddSigned, Subtract e Dot3 consomem dois; Interpolate, MultiplyThenAdd e AddThenMultiply consomem três. A unidade procedural 3 permanece no caminho específico de ProcTex. Isso evita leituras falsas de framebuffer, erros por descritores obsoletos e trabalho de amostragem que não altera o resultado do TEV.
+
+**Limite:** essa alteração otimiza e corrige a seleção das fontes de textura no caminho de software atual; ela não implementa, por si só, o renderer Vulkan/OpenGL completo do Azahar nem garante compatibilidade geral de jogos.
