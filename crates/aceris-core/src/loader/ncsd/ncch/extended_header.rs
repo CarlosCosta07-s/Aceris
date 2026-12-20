@@ -604,7 +604,7 @@ mod tests {
         let base = ARM11_KERNEL_CAPABILITIES_OFFSET;
         write_u32(&mut aci, base, 0xF000_0001);
         write_u32(&mut aci, base + 4, 0xF100_0001);
-        write_u32(&mut aci, base + 8, 0xF700_8000);
+        write_u32(&mut aci, base + 8, 0xF780_0000);
 
         let parsed = Arm11KernelCapabilities::parse(&aci);
         assert!(parsed.allows_svc(0));
@@ -615,7 +615,7 @@ mod tests {
         assert!(!parsed.allows_svc(192));
         assert_eq!(parsed.syscall_masks()[0], Some(1));
         assert_eq!(parsed.syscall_masks()[1], Some(1));
-        assert_eq!(parsed.syscall_masks()[7], Some(0x8000));
+        assert_eq!(parsed.syscall_masks()[7], Some(0x0080_0000));
     }
 
     #[test]
