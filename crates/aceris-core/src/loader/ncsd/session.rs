@@ -4506,9 +4506,12 @@ impl Arm11ProcessSession {
     }
 
     /// Handles SetResourceLimitLimitValues: r0 = resource limit handle,
-    /// r1 = names, r2 = 64-bit values, r3 = count. Arguments are validated
-    /// but the modelled limits are fixed, so values are not stored.
+    /// r1 = names, r2 = 64-bit values, r3 = count. The current profile keeps
+    /// its resource limits fixed, so this validates the complete request but
+    /// does not persist new values.
     fn svc_set_resource_limit_values(&mut self, caller: ThreadId) -> SvcRunDisposition {
+        const MAX_RESOURCE_TYPES: u32 = 10;
+
         let registers = self
             .scheduler
             .core(caller)
@@ -4517,26 +4520,41 @@ impl Arm11ProcessSession {
         if !self.kernel_objects.is_resource_limit_handle(registers[0]) {
             return self.write_svc_result(caller, RESULT_INVALID_HANDLE);
         }
-        for index in 0..registers[3] {
-            let Ok(name) = self
-                .address_space
-                .read32(registers[1].wrapping_add(index * 4))
-            else {
-                return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
-            };
-            if name >= 10 {
+
+        // The 3DS ResourceLimitType enum has ten entries. Reject an oversized
+        // request before reading guest memory or doing guest-controlled work.
+        let count = registers[3];
+        if count > MAX_RESOURCE_TYPES {
+            return self.write_svc_result(caller, RESULT_INVALID_ENUM);
+        }
+        if count == 0 {
+            return self.write_svc_result(caller, 0);
+        }
+
+        let names_len = count as usize * std::mem::size_of::<u32>();
+        let values_len = count as usize * std::mem::size_of::<u64>();
+        let mut names = vec![0; names_len];
+        let mut values = vec![0; values_len];
+        if self.read_memory_bytes(registers[1], &mut names).is_err()
+            || self.read_memory_bytes(registers[2], &mut values).is_err()
+        {
+            return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
+        }
+
+        for (name_bytes, value_bytes) in names.chunks_exact(4).zip(values.chunks_exact(8)) {
+            let name =
+                u32::from_le_bytes(name_bytes.try_into().expect("four-byte resource type"));
+            if name >= MAX_RESOURCE_TYPES {
                 return self.write_svc_result(caller, RESULT_INVALID_ENUM);
             }
-            let Ok(high) = self
-                .address_space
-                .read32(registers[2].wrapping_add(index * 8 + 4))
-            else {
-                return self.write_svc_result(caller, RESULT_INVALID_ADDRESS);
-            };
-            if (high as i32) < 0 {
+
+            let value =
+                u64::from_le_bytes(value_bytes.try_into().expect("eight-byte resource limit"));
+            if value > i64::MAX as u64 {
                 return self.write_svc_result(caller, RESULT_OUT_OF_RANGE);
             }
         }
+
         self.write_svc_result(caller, 0)
     }
 
@@ -5445,6 +5463,70 @@ mod tests {
         let mut unchanged = [0; 8];
         session.read_memory_bytes(VALUES, &mut unchanged).unwrap();
         assert_eq!(u64::from_le_bytes(unchanged), 0xA5A5_A5A5_A5A5_A5A5);
+    }
+
+    #[test]
+    fn set_resource_limit_rejects_oversized_and_invalid_requests() {
+        let mut session = test_session();
+        const TYPES: u32 = 0x0020_0020;
+        const VALUES: u32 = 0x0020_0080;
+        let handle = session.kernel_objects.insert_resource_limit().unwrap();
+
+        // A count above the ten defined resource types is rejected before
+        // the deliberately invalid guest pointers are dereferenced.
+        session.set_current_register(0, handle);
+        session.set_current_register(1, u32::MAX - 3);
+        session.set_current_register(2, u32::MAX - 7);
+        session.set_current_register(3, 11);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ENUM);
+
+        // Zero entries are a valid no-op and do not require array pointers.
+        session.set_current_register(0, handle);
+        session.set_current_register(1, u32::MAX);
+        session.set_current_register(2, u32::MAX);
+        session.set_current_register(3, 0);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+
+        // A complete, readable entry using a defined type is accepted.
+        session.write_memory_u32(TYPES, 1).unwrap(); // RESLIMIT_COMMIT
+        session
+            .write_memory_bytes(VALUES, &0x0400_0000u64.to_le_bytes())
+            .unwrap();
+        session.set_current_register(0, handle);
+        session.set_current_register(1, TYPES);
+        session.set_current_register(2, VALUES);
+        session.set_current_register(3, 1);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], 0);
+
+        // The complete 64-bit value range must be readable, not only its high
+        // word, and unknown resource IDs must be rejected.
+        session.set_current_register(0, handle);
+        session.set_current_register(1, TYPES);
+        session.set_current_register(2, u32::MAX - 3);
+        session.set_current_register(3, 1);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ADDRESS);
+
+        session
+            .write_memory_bytes(VALUES, &0x8000_0000_0000_0000u64.to_le_bytes())
+            .unwrap();
+        session.set_current_register(0, handle);
+        session.set_current_register(1, TYPES);
+        session.set_current_register(2, VALUES);
+        session.set_current_register(3, 1);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_OUT_OF_RANGE);
+
+        session.write_memory_u32(TYPES, 10).unwrap();
+        session.set_current_register(0, handle);
+        session.set_current_register(1, TYPES);
+        session.set_current_register(2, VALUES);
+        session.set_current_register(3, 1);
+        session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
+        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ENUM);
     }
 
     #[test]
