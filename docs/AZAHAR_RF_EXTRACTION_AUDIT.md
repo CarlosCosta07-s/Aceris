@@ -382,3 +382,68 @@ A implementação Aceris existente em `ir_rst.rs` tem proveniência registrada e
 5. Dependências de kernel, memória compartilhada, eventos, HID e CoreTiming impedem uma transposição direta de arquivos inteiros.
 
 **Resultado desta revisão:** nenhum código executável foi copiado, substituído ou conectado. A fase continua sendo inventário, com PTM/MCU e IR delimitados por unidades, dependências e licenças.
+
+
+## Auditoria dos endpoints restantes — HLE e conectividade (20/12/2026)
+
+A lista abaixo fecha a triagem dos endpoints `Unsupported` que ainda não tinham comparação por handler. A presença de um endpoint no serviço upstream não foi tratada como prova de implementação.
+
+### Serviços sem código operacional pronto na revisão RF
+
+| Endpoint Aceris | Fonte Azahar RF | Evidência do estado upstream | Decisão |
+|---|---|---|---|
+| `gsp::Lcd` | `src/core/hle/service/gsp/gsp_lcd.cpp/.h` | Todos os comandos listados — brilho, backlight, LED e vendor — estão com handler nulo. | Não há função pronta para extrair. |
+| `nim:aoc` | `src/core/hle/service/nim/nim_aoc.cpp/.h` | Os oito comandos registrados estão com handler nulo. | Não há implementação de AOC pronta para importar. |
+| `qtm:u` | `src/core/hle/service/qtm/qtm_u.cpp/.h` | Os dois handlers são nulos. `qtm:s` tem uma função que apenas devolve um bloco zerado e é explicitamente marcada como stubbed. | Não há rastreamento de cabeça funcional pronto. |
+| `mvd:STD` | `src/core/hle/service/mvd/mvd_std.cpp/.h` | Todos os comandos registrados, inclusive inicialização e processamento de NAL units, têm handlers nulos. | Não há decoder de vídeo pronto nesse endpoint. |
+| `pxi:dev` | `src/core/hle/service/pxi/dev.cpp/.h` | Todos os comandos de Host I/O, MIDI e SPI estão com handlers nulos. | Não há implementação de host I/O/MIDI/SPI pronta. |
+
+Esses grupos não devem consumir tempo de extração nesta revisão: não contêm funções operacionais que preencham as lacunas do Aceris.
+
+### SSL: somente inicialização e geração aleatória
+
+A implementação `src/core/hle/service/ssl/ssl_c.cpp` contém handlers para `Initialize` (sucesso de inicialização sem contexto TLS) e `GenerateRandomData` (preenchimento de buffer mapeado por OpenSSL RAND). Os comandos de criação de contexto, cadeia de certificados, conexão, leitura e escrita TLS estão nulos.
+
+**Decisão:** registrar geração aleatória como função auxiliar isolada, caso o núcleo venha a precisar de um contrato de RNG guest. Não importar o serviço SSL como se fornecesse TLS: ele não fornece.
+
+### HTTP: implementação real, mas não módulo autônomo
+
+`src/core/hle/service/http/http_c.cpp/.h` contém código operacional para ciclo de vida de requisições, contexto, cabeçalhos, POST, espera/recepção de resposta, status HTTP, certificados e substituição de URL. Parte dos comandos ainda está marcada como nula (por exemplo, configurações de proxy/autorização e partes da cadeia de certificados).
+
+As dependências incluem cliente HTTP externo, tratamento SSL, Crypto++, sistema de arquivos/configuração, contexto do sistema, memória mapeada, eventos e execução assíncrona. O serviço pressupõe um runtime de rede e TLS que o Aceris ainda não expõe como infraestrutura guest completa.
+
+**Decisão:** candidato de grande porte para uma fase futura de conectividade, não para o primeiro fechamento do núcleo local. Não deve ser adicionado isoladamente nem confundido com a existência de um stack TCP/IP guest.
+
+### NWM/UDS: implementação funcional de multiplayer local
+
+`src/core/hle/service/nwm/nwm_uds.cpp/.h` possui handlers reais para inicialização, criação/encerramento de rede, conexão, desconexão, status, informações de nós, beacons, envio/recepção de pacotes, bind/unbind e dados de aplicação. Alguns comandos continuam nulos.
+
+A implementação depende de `network/` (pacotes, salas/membros, sockets e transporte), CFG, memória compartilhada, kernel/eventos, CoreTiming, criptografia e estado de rede por sessão. É um subsistema completo e acoplado, não uma pequena função HLE.
+
+**Decisão:** manter como pacote de extração próprio, com dependências fechadas antes de qualquer movimentação. A prioridade de compatibilidade é posterior à execução offline básica; não ligar sockets ou salas ao núcleo durante a fase de inventário.
+
+### DLP: implementação real com dependência direta de UDS
+
+Os caminhos `dlp:SRVR`, `dlp:CLNT` e `dlp:FKCL` têm lógica operacional distribuída por `dlp_base.cpp`, `dlp_srvr.cpp`, `dlp_clt_base.cpp`, `dlp_clnt.cpp`, `dlp_fkcl.cpp` e seus headers. A lógica abrange anúncio, descoberta, estados de servidor/cliente, envio de dados, fragmentação, verificação/criptografia e distribuição de conteúdo.
+
+As dependências incluem NWM/UDS, CFG, AM, FS, RomFS, AES, memória compartilhada, eventos, CoreTiming e tarefas/threads. Isso confirma uma unidade completa de comunicação local, mas não uma peça independente que possa ser conectada antes do subsistema NWM.
+
+**Decisão:** manter DLP junto da trilha de multiplayer local, e não extrair cada endpoint como um módulo separado.
+
+### Resultado consolidado dos endpoints originalmente classificados como Unsupported
+
+| Grupo | Situação na fonte RF | Próxima ação |
+|---|---|---|
+| PTM `play/gets/sets` | Rotas comuns reutilizam handlers já existentes; `sets` tem handler nulo; PTM LED em `sysm` é funcional. | Preservar para futura fase de roteamento e unidade LED/MCU. |
+| `ir:u` | Todos os handlers nulos. | Nenhuma extração funcional. |
+| `nim:aoc` | Todos os handlers nulos. | Nenhuma extração funcional. |
+| `gsp::Lcd` | Todos os handlers nulos. | Nenhuma extração funcional. |
+| `qtm:u` | Todos os handlers nulos. | Nenhuma extração funcional; QTM:S é apenas stub. |
+| `mvd:STD` | Todos os handlers nulos. | Nenhuma extração funcional. |
+| `pxi:dev` | Todos os handlers nulos. | Nenhuma extração funcional. |
+| `ssl:C` | Inicialização e RNG; TLS não implementado. | Só considerar RNG como utilitário. |
+| `http:C` | Serviço HTTP operacional parcial/majoritário, com dependências de rede e TLS. | Pacote futuro de conectividade. |
+| `nwm::UDS` | Multiplayer local operacional com alguns comandos nulos. | Pacote próprio, depende de rede/kernel/CFG. |
+| `dlp:SRVR/CLNT/FKCL` | Distribuição local funcional em conjunto com UDS, com alguns recursos não implementados. | Pacote próprio subordinado a NWM/UDS. |
+
+**Conclusão da varredura:** dos endpoints `Unsupported`, há três famílias maiores com lógica operacional de interesse (HTTP, NWM/UDS e DLP), uma unidade local PTM LED/MCU e um utilitário SSL de geração aleatória. Os demais endpoints auditados não fornecem código funcional pronto na revisão selecionada. Essa classificação encerra a triagem inicial dos 15 endpoints; ainda não é uma declaração de que todas as dependências de cada pacote foram auditadas em profundidade.
