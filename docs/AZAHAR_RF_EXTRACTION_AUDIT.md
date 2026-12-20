@@ -323,3 +323,62 @@ Os avisos de autoria/licença não podem ser removidos caso algum arquivo seja l
 A família PTM não deve bloquear o restante do inventário. Depois de registrar a unidade LED/RTC como candidata e as rotas `ptm:play`/`ptm:gets` como lacunas de serviço, a próxima comparação é `ir:u`. A análise deve começar por `ir_u.cpp/.h` e seguir para `ir_user.cpp/.h`, separando a lógica de buffer/eventos de qualquer backend físico de periférico. `ir_rst` e `extra_hid` são componentes relacionados, mas não devem ser presumidos equivalentes.
 
 **Resultado desta revisão:** nenhum código executável do Aceris foi substituído ou conectado. A fase permanece extração/inventário; a unidade PTM/MCU candidata está delimitada por funções, arquivos, dependências e avisos de licença.
+
+
+## Auditoria detalhada — IR e entradas auxiliares (20/12/2026)
+
+A família IR foi comparada em três caminhos separados. Os resultados não justificam importar um serviço IR inteiro.
+
+### `ir:u`: a fonte upstream também está vazia
+
+Em `src/core/hle/service/ir/ir_u.cpp`, a revisão RF registra comandos como Initialize, Shutdown, envio/recepção de transferência, taxa de bits, estado do LED IR e eventos. Contudo, **todos os handlers da tabela consultada são nulos**. O arquivo registra a interface, mas não fornece a implementação operacional que falta no Aceris.
+
+**Decisão:** não elegível como componente funcional pronto. Não contar os 18 nomes de comandos como 18 funções disponíveis.
+
+### `ir:USER`: implementação parcial e sobreposição com o Aceris
+
+A revisão RF possui lógica real em `src/core/hle/service/ir/ir_user.cpp`, além de `extra_hid.cpp/.h`. Os handlers funcionais identificados no endpoint incluem finalização, solicitação de conexão, desconexão, obtenção dos três eventos, inicialização do bloco compartilhado, envio de dados e liberação dos dados recebidos. A própria tabela RF ainda mantém diversos comandos como handlers nulos.
+
+O Aceris já implementa no dispatcher `dispatch_ir_user_request`:
+- `InitializeIrNopShared` (0x18), inicializando o cabeçalho do bloco compartilhado;
+- `FinalizeIrNop` (0x02);
+- `RequireConnection` (0x06) e `Disconnect` (0x09), mantendo o perfil sem periférico conectado;
+- `GetReceiveEvent`, `GetSendEvent` e `GetConnectionStatusEvent` (0x0A–0x0C), com eventos próprios do núcleo.
+
+As diferenças a investigar são `InitializeIrNop` (0x01), `SendIrNop` (0x0D) e `ReleaseReceivedData` (0x19), além dos comandos de consulta de estado/tamanho que permanecem nulos na tabela upstream. Antes de qualquer integração, comparar o protocolo de buffer, a resposta quando nenhum dispositivo está conectado e o ciclo de vida dos handles. O arquivo `ir_user.cpp` também depende do caminho `ExtraHID` e dos objetos de memória/evento do kernel upstream; não é um arquivo autocontido.
+
+**Decisão:** candidato de comparação funcional, mas não importar o endpoint completo. Só os métodos confirmados como ausentes e úteis ao perfil sem periférico devem permanecer na lista de integração.
+
+### `ir:rst`: componente já existente no Aceris
+
+O Aceris já possui `crates/aceris-core/src/ir_rst.rs`, com cabeçalho e anel de oito entradas de 0x98 bytes, botões ZL/ZR, direções do C-stick, acréscimos/remoções e timestamps. O dispatcher já cria a memória compartilhada e o evento, implementa GetHandles/Initialize/Shutdown e publica amostras usando o estado de entrada.
+
+Esse módulo registra proveniência anterior do Azahar e informa que o caminho de callbacks de temporização, serialização e hooks de movie não foi portado. O upstream RF `ir_rst.cpp` acrescenta atualização periódica por CoreTiming e recarga de dispositivos de entrada, mas depende do kernel, HID, configurações globais, estado de movie e escalonador de tempo.
+
+**Decisão:** não importar outro IR_RST. O próximo trabalho, depois do inventário, deve ser comparar as regras temporais e os casos de borda do ring existente. A implementação Aceris é a proprietária atual do buffer e do estado guest.
+
+### ExtraHID / Circle Pad Pro
+
+`src/core/hle/service/ir/extra_hid.cpp/.h` contém tratamento de pedidos de polling de HID e leitura de calibração, com atualizações periódicas e entrada analógica/botões. Não foi identificado no núcleo Aceris um módulo ExtraHID equivalente separado. A unidade, porém, é opcional para compatibilidade com acessórios e depende de entrada, temporização e transporte IR; não é requisito para a inicialização básica da maioria dos jogos.
+
+**Decisão:** registrar como candidato de prioridade baixa e manter separado do caminho principal de IR. Não tratar `ir_user.cpp` como prova de que o Circle Pad Pro está completo sem a dependência ExtraHID.
+
+### Proveniência e licenças dos arquivos IR
+
+Cabeçalhos consultados na revisão RF:
+
+| Arquivos | Licença observada |
+|---|---|
+| `ir_u.cpp/.h`, `ir_user.cpp/.h`, `ir_rst.cpp/.h`, `extra_hid.cpp/.h` | GPLv2-or-later |
+
+A implementação Aceris existente em `ir_rst.rs` tem proveniência registrada em `docs/AZAHAR_PROVENANCE.md`; ela não deve ser substituída por uma segunda cópia upstream. Qualquer contribuição futura deve manter sua autoria e proveniência próprias.
+
+### Resultado da trilha IR
+
+1. `ir:u`: sem handlers funcionais prontos na revisão RF.
+2. `ir:USER`: parcial nos dois projetos; três métodos funcionais são candidatos a comparação adicional, sem importar todo o serviço.
+3. `ir:rst`: já implementado no Aceris; comparar temporização e recarga de dispositivos, sem duplicar o buffer.
+4. ExtraHID: componente separado e opcional, prioridade baixa.
+5. Dependências de kernel, memória compartilhada, eventos, HID e CoreTiming impedem uma transposição direta de arquivos inteiros.
+
+**Resultado desta revisão:** nenhum código executável foi copiado, substituído ou conectado. A fase continua sendo inventário, com PTM/MCU e IR delimitados por unidades, dependências e licenças.
