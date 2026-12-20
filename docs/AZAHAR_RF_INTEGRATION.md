@@ -24,6 +24,20 @@ As implementações originais Aceris não serão descartadas. Elas serão compar
 
 Consulte [UNIFIED_CORE_ARCHITECTURE.md](UNIFIED_CORE_ARCHITECTURE.md) para o mapa de módulos e critérios de aceitação.
 
+## Negociação de opções e callbacks de áudio
+
+A ponte declara compatibilidade com Libretro Core Options V0, captura o array
+`retro_variable` enviado por `RETRO_ENVIRONMENT_SET_VARIABLES` e conserva
+cópias próprias dos valores padrão. Consultas `GET_VARIABLE` recebem ponteiros
+para essas cópias estáveis. Não anuncia suporte V1/V2 enquanto não implementar
+os respectivos contratos de estruturas. O callback de áudio de amostra única
+e o callback de lote são ambos acumulados em PCM estéreo, com limite de memória.
+
+Isso corrige o comportamento anterior em que a ponte dizia suportar Options V2,
+mas descartava as definições e falhava em todas as consultas `GET_VARIABLE`.
+Ainda não há controles da interface Aceris para sobrescrever dinamicamente essas
+opções.
+
 ## Ponte adicionada anteriormente
 
 O crate `aceris-azahar-bridge` e o alvo `azahar_libretro` são uma primeira fronteira de validação C++/Rust. Eles carregam uma instância do `Core::System` do Azahar por Libretro. Essa ponte não funde os subsistemas próprios Aceris e não deve ser confundida com a arquitetura final.

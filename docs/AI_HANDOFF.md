@@ -3338,3 +3338,10 @@ O crate `aceris-azahar-bridge`/Libretro criado no commit `6f091946986c575aafbbbf
 - `cheat_store`, identidade, saves, layout e mapeamento de controle -> adaptadores host dentro da sessão unificada, usando o mesmo Title ID/processo guest.
 
 Esse mapa é uma correspondência de investigação, não uma afirmação de que os arquivos Rust já foram portados. Auditar o cabeçalho/licença de cada arquivo Azahar antes de transpor código, atualizar o ledger de proveniência e transformar as regressões Aceris em testes para o runtime unificado. A política vigente continua sendo somente branch `main`, múltiplas linguagens quando justificadas, build/teste real e sem alegações de compatibilidade não verificadas.
+
+
+### Correção da ponte Libretro — opções V0 e áudio mono-sample (20/12/2026)
+
+O callback de ambiente da ponte implementa agora o contrato real que anuncia: `GET_CORE_OPTIONS_VERSION=0`, captura até 512 `retro_variable` através de `SET_VARIABLES`, extrai a opção padrão antes do primeiro separador `|` e responde a `GET_VARIABLE` com armazenamento `CString` mantido no estado compartilhado. Opções V1/V2 são recusadas, em vez de retornar sucesso com implementação vazia. O callback de áudio individual agora também armazena o par estéreo; antes ele descartava amostras, dependendo do caminho em lote.
+
+Teste unitário cobre parsing dos valores padrão. Esta correção não fornece ainda UI para mudar opções, nem integra a sessão à aplicação. A validação deve ser confirmada no CI do commit correspondente e no build C++ nativo em Linux/Android.

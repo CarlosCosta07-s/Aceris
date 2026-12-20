@@ -7,6 +7,7 @@
 
 use libloading::Library;
 use std::{
+    collections::HashMap,
     ffi::{CStr, CString, c_char, c_void},
     fmt,
     path::Path,
@@ -50,6 +51,7 @@ const RETRO_DEVICE_ID_JOYPAD_MASK: u32 = 256;
 const MAX_FRAME_DIMENSION: u32 = 8192;
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_AUDIO_SAMPLES: usize = 4 * 1024 * 1024;
+const MAX_CORE_VARIABLES: usize = 512;
 
 type EnvironmentCallback = unsafe extern "C" fn(u32, *mut c_void) -> bool;
 type VideoRefreshCallback = unsafe extern "C" fn(*const c_void, u32, u32, usize);
@@ -108,6 +110,13 @@ struct RetroSystemAvInfo {
 struct RetroMessage {
     msg: *const c_char,
     frames: u32,
+}
+
+/// Legacy Libretro option descriptor (RETRO_ENVIRONMENT_SET_VARIABLES).
+#[repr(C)]
+struct RetroVariable {
+    key: *const c_char,
+    value: *const c_char,
 }
 
 #[derive(Debug)]
@@ -232,6 +241,9 @@ struct FrontendState {
     audio_samples: Vec<i16>,
     last_message: Option<String>,
     shutdown_requested: bool,
+    /// Stable copies of the default values advertised through SET_VARIABLES.
+    /// Keeping CString allocations here keeps GET_VARIABLE pointers valid.
+    variables: HashMap<String, CString>,
 }
 
 impl FrontendState {
@@ -244,6 +256,7 @@ impl FrontendState {
             audio_samples: Vec::new(),
             last_message: None,
             shutdown_requested: false,
+            variables: HashMap::new(),
         })
     }
 }
@@ -281,6 +294,45 @@ fn checked_frame_layout(width: u32, height: u32, pitch: usize) -> Option<(usize,
         return None;
     }
     Some((row_bytes, total_bytes))
+}
+
+fn legacy_option_default(value: &str) -> &str {
+    let choices = value
+        .split_once(';')
+        .map(|(_, choices)| choices)
+        .unwrap_or(value);
+    choices.split('|').next().unwrap_or("").trim()
+}
+
+/// Copies a null-terminated Libretro V0 option array into host-owned storage.
+unsafe fn register_legacy_variables(state: &mut FrontendState, data: *mut c_void) -> bool {
+    if data.is_null() {
+        return false;
+    }
+
+    let variables = data.cast::<RetroVariable>();
+    for index in 0..MAX_CORE_VARIABLES {
+        let variable = unsafe { &*variables.add(index) };
+        if variable.key.is_null() {
+            return true;
+        }
+        if variable.value.is_null() {
+            continue;
+        }
+
+        let key = unsafe { CStr::from_ptr(variable.key) }
+            .to_string_lossy()
+            .into_owned();
+        let raw_value = unsafe { CStr::from_ptr(variable.value) }.to_string_lossy();
+        let default_value = legacy_option_default(&raw_value);
+        let Ok(default_value) = CString::new(default_value) else {
+            return false;
+        };
+        state.variables.insert(key, default_value);
+    }
+
+    // No terminator was found within the defensive option-count limit.
+    false
 }
 
 fn bool_i16(value: bool) -> i16 {
@@ -346,11 +398,33 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
             unsafe { *data.cast::<bool>() = false; }
             true
         }
+        // We implement Libretro's V0 option contract below. Reporting version 0
+        // makes Azahar register its legacy variables instead of assuming V1/V2
+        // option storage that this bridge does not implement.
         RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION => {
             if data.is_null() { return false; }
-            unsafe { *data.cast::<u32>() = 2; }
+            unsafe { *data.cast::<u32>() = 0; }
             true
         }
+        RETRO_ENVIRONMENT_GET_VARIABLE => {
+            if data.is_null() { return false; }
+            let variable = unsafe { &mut *data.cast::<RetroVariable>() };
+            variable.value = ptr::null();
+            if variable.key.is_null() {
+                return false;
+            }
+            let key = unsafe { CStr::from_ptr(variable.key) }.to_string_lossy();
+            match state.variables.get(key.as_ref()) {
+                Some(value) => {
+                    variable.value = value.as_ptr();
+                    true
+                }
+                None => false,
+            }
+        }
+        RETRO_ENVIRONMENT_SET_VARIABLES => unsafe {
+            register_legacy_variables(&mut state, data)
+        },
         RETRO_ENVIRONMENT_GET_CAN_DUPE => {
             if data.is_null() { return false; }
             unsafe { *data.cast::<bool>() = false; }
@@ -376,7 +450,6 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
             true
         }
         RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS
-        | RETRO_ENVIRONMENT_SET_VARIABLES
         | RETRO_ENVIRONMENT_SET_CONTROLLER_INFO
         | RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO
         | RETRO_ENVIRONMENT_SET_GEOMETRY
@@ -386,9 +459,8 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
         | RETRO_ENVIRONMENT_SET_CORE_OPTIONS
         | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL
         | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2
-        | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL => true,
-        RETRO_ENVIRONMENT_GET_VARIABLE
-        | RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER => false,
+        | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL => false,
+        RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER => false,
         _ => false,
     }
 }
@@ -428,7 +500,14 @@ unsafe extern "C" fn video_refresh_callback(
     }
 }
 
-unsafe extern "C" fn audio_sample_callback(_left: i16, _right: i16) {}
+unsafe extern "C" fn audio_sample_callback(left: i16, right: i16) {
+    if let Some(shared) = active_state() {
+        let mut state = lock(&shared);
+        if state.audio_samples.len().saturating_add(2) <= MAX_AUDIO_SAMPLES {
+            state.audio_samples.extend_from_slice(&[left, right]);
+        }
+    }
+}
 
 unsafe extern "C" fn audio_sample_batch_callback(data: *const i16, frames: usize) -> usize {
     if data.is_null() || frames == 0 {
@@ -676,6 +755,20 @@ mod tests {
         assert_eq!(checked_frame_layout(400, 240, 1599), None);
         assert_eq!(checked_frame_layout(0, 240, 1600), None);
         assert_eq!(checked_frame_layout(MAX_FRAME_DIMENSION + 1, 1, 1), None);
+    }
+
+    #[test]
+    fn legacy_option_default_uses_the_advertised_default_choice() {
+        assert_eq!(
+            legacy_option_default("CPU JIT; enabled|disabled"),
+            "enabled"
+        );
+        assert_eq!(
+            legacy_option_default("Graphics API; auto|Software|Vulkan"),
+            "auto"
+        );
+        assert_eq!(legacy_option_default("Audio mode; hle"), "hle");
+        assert_eq!(legacy_option_default("No separator"), "No separator");
     }
 
     #[test]
