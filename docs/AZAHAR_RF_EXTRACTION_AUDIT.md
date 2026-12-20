@@ -274,3 +274,52 @@ A inspeção da tabela `STUB_SERVICES` em `crates/aceris-core/src/system.rs` enc
 4. Só depois comparar os comandos HLE individualmente e decidir quais unidades podem entrar no Aceris-Core sem substituir estados, eventos, memória ou dispatchers existentes.
 
 **Regra de aceitação:** um arquivo pequeno que apenas registra nomes de comandos, retorna sucesso ou encaminha a outra classe não conta como componente pronto. A unidade só pode avançar no inventário quando sua lógica efetiva, dependências, licença por arquivo e comportamento de erro estiverem identificados.
+
+
+## Auditoria detalhada — PTM/MCU (revisão de 20/12/2026)
+
+Esta seção refina a triagem da família PTM a partir das tabelas de comandos e dos métodos presentes nos arquivos da revisão RF fixada. A classificação distingue lógica efetiva, comandos com handler nulo e endpoints que só precisam ser roteados para uma lógica Aceris já existente.
+
+### Matriz de comandos por endpoint
+
+| Endpoint | Azahar RF: comandos com handler funcional identificado | Situação atual no Aceris | Decisão |
+|---|---|---|---|
+| `ptm:play` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`. O grupo de histórico de uso `0x0807–0x080B` está registrado com handlers nulos; vários comandos comuns de alarme e pedômetro também são nulos. | O endpoint está `StubKind::Unsupported`. As respostas comuns de bateria/tampa e histórico vazio existem em `dispatch_ptm_request`, mas não estão expostas por esse endpoint. | **Lacuna de roteamento**, não uma razão para importar o módulo PTM inteiro. Preservar a lógica Aceris e, na fase de unificação, ligar o endpoint ao dispatcher comum. |
+| `ptm:gets` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`, além de `GetSystemTime` (`0x0401`). | O endpoint está `StubKind::Unsupported`. `dispatch_ptm_request` já implementa as consultas comuns, histórico zerado e `GetSystemTime` usando o tick da sessão ARM11. | **Lacuna de roteamento**. A lógica equivalente já está no núcleo; não duplicar o cálculo do relógio. |
+| `ptm:sets` | `SetSystemTime` (`0x0001`) consta na tabela RF, mas o handler está nulo. | Endpoint não suportado. | **Não elegível para extração funcional** desta revisão, porque a fonte RF também não implementa o handler. |
+| `ptm:sysm` / `ptm:s` | Consultas comuns, `CheckNew3DS` (`0x040A`), sinalizadores do sistema e os quatro handlers funcionais de LED `0x0801–0x0804`. Os comandos de suspensão, reinício, wakeup e alguns itens de histórico permanecem com handler nulo na tabela consultada. | `ptm:sysm` atende consultas determinísticas e `CheckNew3DS`; os comandos `0x0801–0x0804` não têm implementação Aceris. | **Lacuna funcional confirmada** para padrões de LED e consulta do estado de LED. Candidato real de complemento, condicionado ao estado MCU/RTC. |
+
+### Unidade funcional de LED e suas dependências
+
+Os quatro comandos confirmados na tabela do serviço PTM são:
+
+| Comando | Nome | Implementação RF identificada | Dependência |
+|---|---|---|---|
+| `0x0801` | `SetInfoLEDPattern` | `Module::Interface::SetInfoLEDPattern` em `ptm.cpp` | Parser do padrão e serviço MCU RTC. |
+| `0x0802` | `SetInfoLEDPatternHeader` | `Module::Interface::SetInfoLEDPatternHeader` em `ptm.cpp` | Cabeçalho de temporização/repetição e serviço MCU RTC. |
+| `0x0803` | `GetInfoLEDStatus` | `Module::Interface::GetInfoLEDStatus` em `ptm.cpp` | Estado corrente e conclusão do padrão mantidos pelo RTC. |
+| `0x0804` | `SetBatteryEmptyLEDPattern` | `Module::Interface::SetBatteryEmptyLEDPattern` em `ptm.cpp` | Estado de padrão de bateria crítica no RTC. |
+
+O comportamento animado não está completo apenas com os quatro handlers IPC: `mcu_rtc.cpp` contém a estrutura de padrão RGB, estado de interpolação/repetição e atualização periódica do estado de LED. Esse módulo utiliza o escalonador de tempo do upstream. Portanto, a unidade lógica a inventariar é **PTM LED + estado MCU RTC + atualização por tempo**, e não somente `ptm.cpp`.
+
+A classe `mcu_hwc.cpp` é outro serviço e contém consultas funcionais de voltagem/nível de bateria e encaminhamento do padrão de LED. Ela possui handlers nulos para várias operações de registradores, LEDs e firmware. Não deve ser classificada como implementação completa de hardware MCU.
+
+### Proveniência e licença dos arquivos PTM/MCU consultados
+
+Os cabeçalhos foram verificados individualmente no commit RF fixado:
+
+| Arquivos | Cabeçalho de licença observado |
+|---|---|
+| `ptm.cpp`, `ptm.h` | GPLv3-or-later |
+| `ptm_sysm.cpp` | GPLv3-or-later |
+| `ptm_sysm.h` | GPLv2-or-later |
+| `ptm_play.cpp/.h`, `ptm_gets.cpp/.h`, `ptm_sets.cpp/.h` | GPLv2-or-later |
+| `mcu_hwc.cpp/.h`, `mcu_rtc.cpp/.h` | GPLv3-or-later |
+
+Os avisos de autoria/licença não podem ser removidos caso algum arquivo seja licitamente incorporado no futuro. O repositório Aceris declara GPL-3.0-or-later; mesmo assim, cada arquivo importado precisa manter o aviso exato e sua proveniência. Este inventário não realiza cópia de código upstream.
+
+### Próxima unidade a analisar: IR
+
+A família PTM não deve bloquear o restante do inventário. Depois de registrar a unidade LED/RTC como candidata e as rotas `ptm:play`/`ptm:gets` como lacunas de serviço, a próxima comparação é `ir:u`. A análise deve começar por `ir_u.cpp/.h` e seguir para `ir_user.cpp/.h`, separando a lógica de buffer/eventos de qualquer backend físico de periférico. `ir_rst` e `extra_hid` são componentes relacionados, mas não devem ser presumidos equivalentes.
+
+**Resultado desta revisão:** nenhum código executável do Aceris foi substituído ou conectado. A fase permanece extração/inventário; a unidade PTM/MCU candidata está delimitada por funções, arquivos, dependências e avisos de licença.
