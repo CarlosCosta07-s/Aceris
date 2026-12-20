@@ -1851,6 +1851,30 @@ mod tests {
     }
 
     #[test]
+    fn declared_handle_table_capacity_limits_objects_and_aliases() {
+        let mut table = Arm11KernelObjectTable::default();
+        table.set_handle_table_limit(Some(1));
+
+        let event = table.insert_event(EventResetType::Sticky).unwrap();
+        assert_eq!(table.handle_count(), 1);
+        assert_eq!(table.handle_table_limit(), Some(1));
+        assert_eq!(
+            table.duplicate_handle(event),
+            Err(KernelHandleError::Exhausted)
+        );
+        assert_eq!(
+            table.insert_timer(EventResetType::OneShot),
+            Err(KernelHandleError::Exhausted)
+        );
+
+        table.close_handle(event).unwrap();
+        let timer = table.insert_timer(EventResetType::OneShot).unwrap();
+        assert_eq!(table.handle_count(), 1);
+        table.close_handle(timer).unwrap();
+        assert_eq!(table.handle_count(), 0);
+    }
+
+    #[test]
     fn thread_handles_are_counted_until_closed() {
         let mut table = Arm11KernelObjectTable::default();
         let target = thread_id(2);
