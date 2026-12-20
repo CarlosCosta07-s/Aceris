@@ -146,8 +146,6 @@ fn inspect_ncsd_game_identity<R: Read + Seek>(reader: &mut R) -> Result<Option<G
     Ok(identity)
 }
 
-/// DSP:LoadComponent invalid component (NotAuthorized, DSP module, InvalidArgument, Permanent).
-const RESULT_DSP_INVALID_COMPONENT: u32 = (27 << 27) | (7 << 21) | (41 << 10) | 1002;
 /// DSP RegisterInterruptEvents: all six kernel event slots are occupied.
 const RESULT_DSP_TOO_MANY_EVENTS: u32 = (25 << 27) | (3 << 21) | (41 << 10) | 1023;
 
@@ -5401,10 +5399,10 @@ impl System {
 
     /// Handles `dsp::DSP` requests.
     ///
-    /// Command IDs and request/response words follow public DSP service
-    /// documentation. LoadComponent validates the caller-supplied DSP1 image
-    /// but the HLE neither executes its firmware nor maps its segments into
-    /// DSP RAM. The RSA signature is not authenticated.
+    /// Command IDs and request/response words follow the DSP service contract.
+    /// LoadComponent accepts an opaque caller-supplied component, matching the
+    /// upstream HLE: firmware is not parsed, executed, authenticated or mapped
+    /// into DSP RAM. Mapped-buffer bounds remain enforced by this service.
     fn dispatch_dsp_request(
         &mut self,
         request_thread: ThreadId,
@@ -5618,7 +5616,7 @@ impl System {
                 let Some((capacity, address)) = mapped_buffer(&message) else {
                     return Ok(vec![0x0011_0082, RESULT_INVALID_ENUM, 0]);
                 };
-                if size == 0 || size > MAX_DSP_FIRMWARE_SIZE_BYTES || size > capacity {
+                if size > MAX_DSP_FIRMWARE_SIZE_BYTES || size > capacity {
                     let result = if size > capacity {
                         RESULT_INVALID_ADDRESS
                     } else {
@@ -5649,17 +5647,11 @@ impl System {
                 }
 
                 self.ensure_dsp_engine()?;
-                let load_result = self
-                    .dsp
+                self.dsp
                     .engine
                     .as_mut()
                     .ok_or(Error::Unimplemented("DSP engine is unavailable"))?
                     .load_component(&firmware, param(1) as u16, param(2) as u16);
-                if load_result.is_err() {
-                    let mut response = vec![0x0011_0082, RESULT_DSP_INVALID_COMPONENT, 0];
-                    response.extend_from_slice(message.translation_words());
-                    return Ok(response);
-                }
 
                 self.dsp.component_loaded = true;
                 let mut response = vec![0x0011_0082, 0, 1];
@@ -14585,21 +14577,8 @@ mod tests {
     }
 
     fn dsp_firmware_fixture() -> Vec<u8> {
-        const PAYLOAD: [u8; 8] = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80];
-        let size = 0x300 + PAYLOAD.len();
-        let mut image = vec![0u8; size];
-        image[0x100..0x104].copy_from_slice(b"DSP1");
-        write_u32(&mut image, 0x104, size as u32);
-        image[0x108..0x10A].copy_from_slice(&0x00FFu16.to_le_bytes());
-        image[0x10E] = 1;
-        let record = 0x120;
-        write_u32(&mut image, record, 0x300);
-        write_u32(&mut image, record + 4, 0x20);
-        write_u32(&mut image, record + 8, PAYLOAD.len() as u32);
-        image[record + 15] = 0;
-        image[record + 16..record + 48].copy_from_slice(&sha256_digest(&PAYLOAD));
-        image[0x300..].copy_from_slice(&PAYLOAD);
-        image
+        // HLE treats this buffer as opaque and does not parse a DSP1 header.
+        b"opaque DSP component used by the HLE service fixture".to_vec()
     }
 
     fn clear_ncsd_cartridge_fixture() -> Vec<u8> {
@@ -18440,7 +18419,7 @@ mod tests {
     }
 
     #[test]
-    fn dsp_handshake_validates_component_without_mapping_firmware_or_signaling_semaphore() {
+    fn dsp_handshake_accepts_opaque_component_without_mapping_firmware_or_signaling_semaphore() {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
@@ -18750,7 +18729,7 @@ mod tests {
     }
 
     #[test]
-    fn dsp_load_component_rejects_bad_firmware_without_partial_dsp_ram_write() {
+    fn dsp_load_component_accepts_opaque_bytes_without_touching_dsp_ram() {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
@@ -18772,8 +18751,7 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
-        let mut firmware = dsp_firmware_fixture();
-        firmware[0x300] ^= 0xFF; // Corrupt segment 0 without changing its recorded digest.
+        let firmware = b"not a parsed DSP1 image".to_vec();
         system
             .ncsd_session
             .as_mut()
@@ -18789,11 +18767,8 @@ mod tests {
         );
         run_one_ipc_svc(&mut system);
         let response = read_tls_ipc_response(&mut system, reply, 5);
-        assert_eq!(
-            &response[..3],
-            &[0x0011_0082, RESULT_DSP_INVALID_COMPONENT, 0]
-        );
-        assert!(!system.dsp.component_loaded);
+        assert_eq!(&response[..3], &[0x0011_0082, 0, 1]);
+        assert!(system.dsp.component_loaded);
 
         let engine = system.dsp.engine.as_ref().unwrap();
         let mut preserved = [0u8; 8];
@@ -19022,7 +18997,7 @@ mod tests {
             .create_event_handle(EventResetType::OneShot)
             .unwrap();
 
-        // RegisterInterruptEvents(PIPE, 2) and LoadComponent (maps DSP RAM).
+        // RegisterInterruptEvents(PIPE, 2) and accepts an opaque HLE component (without mapping firmware).
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 2, 0, irq]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
