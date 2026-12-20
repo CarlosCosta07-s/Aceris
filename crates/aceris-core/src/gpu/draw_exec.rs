@@ -143,7 +143,10 @@ impl PicaDrawVertexInputBatch {
                         source_index: input_vertex.source_index(),
                         error,
                     })?;
-            account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
+            account_draw_shader_instructions(
+                &mut executed_instructions,
+                output.executed_instructions,
+            )?;
             vertices.push(PicaShadedVertex {
                 source_index: input_vertex.source_index(),
                 outputs: output.outputs,
@@ -638,7 +641,10 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-            account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
+            account_draw_shader_instructions(
+                &mut executed_instructions,
+                output.executed_instructions,
+            )?;
             shaded_vertices.push(PicaShadedVertex {
                 source_index,
                 outputs: output.outputs,
@@ -860,7 +866,10 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-                account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
+                account_draw_shader_instructions(
+                    &mut executed_instructions,
+                    output.executed_instructions,
+                )?;
                 cached_outputs.insert(source_index, output.outputs);
                 output.outputs
             };
@@ -881,7 +890,10 @@ impl Pica200 {
                         error,
                     }
                 })?;
-                account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
+                account_draw_shader_instructions(
+                    &mut executed_instructions,
+                    geometry_output.executed_instructions,
+                )?;
 
                 for primitive in geometry_output.emitted_primitives {
                     if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1099,7 +1111,10 @@ impl Pica200 {
                                 source_index,
                                 error,
                             })?;
-                    account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
+                    account_draw_shader_instructions(
+                        &mut executed_instructions,
+                        output.executed_instructions,
+                    )?;
                     cached_outputs.insert(source_index, output.outputs);
                     output.outputs
                 };
@@ -1132,7 +1147,10 @@ impl Pica200 {
                         source_index: batch_source_index,
                         error,
                     })?;
-            account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
+            account_draw_shader_instructions(
+                &mut executed_instructions,
+                geometry_output.executed_instructions,
+            )?;
 
             for primitive in geometry_output.emitted_primitives {
                 if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1322,7 +1340,10 @@ impl Pica200 {
                         source_index,
                         error,
                     })?;
-                account_draw_shader_instructions(&mut executed_instructions, output.executed_instructions)?;
+                account_draw_shader_instructions(
+                    &mut executed_instructions,
+                    output.executed_instructions,
+                )?;
                 cached_outputs.insert(source_index, output.outputs);
                 output.outputs
             };
@@ -1350,7 +1371,10 @@ impl Pica200 {
                             source_index: input_batch_source,
                             error,
                         })?;
-                account_draw_shader_instructions(&mut executed_instructions, geometry_output.executed_instructions)?;
+                account_draw_shader_instructions(
+                    &mut executed_instructions,
+                    geometry_output.executed_instructions,
+                )?;
 
                 for primitive in geometry_output.emitted_primitives {
                     if triangles.len() >= MAX_GEOMETRY_DRAW_PRIMITIVES {
@@ -1506,7 +1530,6 @@ mod tests {
         );
         assert_eq!(overflow, u64::MAX);
     }
-
 
     #[test]
     fn array_draw_shades_each_vertex_once_and_pads_missing_components() {
