@@ -29,6 +29,7 @@ mod shader_exec;
 mod shader_input;
 mod texture;
 mod texture_copy;
+mod texture_usage;
 mod transfer;
 mod vertex;
 mod vertex_shader;
@@ -190,6 +191,7 @@ pub use texture::{
     PicaTextureCacheStats, PicaTextureError, PicaTextureFilter, PicaTextureFormat, PicaTextureType,
     PicaTextureUnit, PicaTextureWrap, REG_TEXUNIT_CONFIG,
 };
+pub use texture_usage::PicaTextureUsage;
 pub use texture_copy::{
     MAX_TEXTURE_COPY_BYTES, TextureCopyError, TextureCopyReport, TextureCopyRequest,
     execute_texture_copy,
