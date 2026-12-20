@@ -91,7 +91,7 @@ def main() -> int:
     # check behind the same feature macro as its declaration and headers.
     core_cpp = root / "src/core/core.cpp"
     nce_call = "        !Core::NCE::NativeExecutionWanted() &&"
-    guarded_nce_call = "#ifdef CITRA_NCE\\n" + nce_call + "\\n#endif"
+    guarded_nce_call = "#ifdef CITRA_NCE\n" + nce_call + "\n#endif"
     core_text = core_cpp.read_text(encoding="utf-8")
     if guarded_nce_call in core_text:
         print("already patched: guard optional native-code-execution query")
