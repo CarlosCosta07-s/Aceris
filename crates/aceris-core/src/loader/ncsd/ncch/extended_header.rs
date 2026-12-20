@@ -221,8 +221,13 @@ impl Arm11KernelCapabilities {
         self.kernel_release_version
     }
 
+    /// Returns zero for duplicate descriptors so ambiguous limits fail closed.
     pub const fn handle_table_size(&self) -> Option<u32> {
-        if self.duplicate_handle_table_size { None } else { self.handle_table_size }
+        if self.duplicate_handle_table_size {
+            Some(0)
+        } else {
+            self.handle_table_size
+        }
     }
 
     pub const fn kernel_flags(&self) -> Option<u16> {
