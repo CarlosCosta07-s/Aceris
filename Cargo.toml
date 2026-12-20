@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/aceris-azahar-bridge",
     "crates/aceris-common",
     "crates/aceris-core",
     "crates/aceris-graphics",
@@ -26,7 +27,9 @@ repository = "https://github.com/CarlosCosta07-s/Aceris"
 authors = ["Aceris contributors"]
 
 [workspace.dependencies]
+aceris-azahar-bridge = { path = "crates/aceris-azahar-bridge" }
 aceris-common = { path = "crates/aceris-common" }
+libloading = "0.8.9"
 aceris-core = { path = "crates/aceris-core" }
 aceris-graphics = { path = "crates/aceris-graphics" }
 raw-window-handle = "0.6.2"

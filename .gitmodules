@@ -1,0 +1,3 @@
+[submodule "vendor/azahar-rf"]
+	path = vendor/azahar-rf
+	url = https://github.com/rfandango/azahar-rf.git

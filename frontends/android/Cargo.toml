@@ -20,6 +20,7 @@ name = "aceris-benchmark"
 path = "src/bin/benchmark.rs"
 
 [dependencies]
+aceris-azahar-bridge.workspace = true
 aceris-common.workspace = true
 aceris-core.workspace = true
 
