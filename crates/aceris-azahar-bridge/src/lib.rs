@@ -262,6 +262,9 @@ struct FrontendState {
     /// Host-owned values and allowed choices advertised through SET_VARIABLES.
     /// Keeping CString allocations here keeps GET_VARIABLE pointers valid.
     variables: HashMap<String, CoreOption>,
+    /// Retains old allocations so Libretro pointers returned by GET_VARIABLE
+    /// remain valid even when the frontend changes an option concurrently.
+    retired_option_values: Vec<CString>,
     variable_update: bool,
 }
 
@@ -276,6 +279,7 @@ impl FrontendState {
             last_message: None,
             shutdown_requested: false,
             variables: HashMap::new(),
+            retired_option_values: Vec::new(),
             variable_update: false,
         })
     }
@@ -358,7 +362,9 @@ unsafe fn register_legacy_variables(state: &mut FrontendState, data: *mut c_void
         let Ok(value) = CString::new(default_value.as_str()) else {
             return false;
         };
-        state.variables.insert(key, CoreOption { value, choices });
+        if let Some(previous) = state.variables.insert(key, CoreOption { value, choices }) {
+            state.retired_option_values.push(previous.value);
+        }
     }
 
     // No terminator was found within the defensive option-count limit.
@@ -735,17 +741,20 @@ impl AzaharRuntime {
     /// malformed strings cannot reach C++ settings parsers.
     pub fn set_option(&self, key: &str, value: &str) -> Result<(), Error> {
         let mut state = lock(&self.shared);
-        let Some(option) = state.variables.get_mut(key) else {
-            return Err(Error::UnknownCoreOption(key.to_owned()));
+        let previous = {
+            let Some(option) = state.variables.get_mut(key) else {
+                return Err(Error::UnknownCoreOption(key.to_owned()));
+            };
+            if !option.choices.iter().any(|choice| choice == value) {
+                return Err(Error::InvalidCoreOptionValue {
+                    key: key.to_owned(),
+                    value: value.to_owned(),
+                });
+            }
+            let replacement = CString::new(value).map_err(|_| Error::PathContainsNul)?;
+            std::mem::replace(&mut option.value, replacement)
         };
-        if !option.choices.iter().any(|choice| choice == value) {
-            return Err(Error::InvalidCoreOptionValue {
-                key: key.to_owned(),
-                value: value.to_owned(),
-            });
-        }
-        let replacement = CString::new(value).map_err(|_| Error::PathContainsNul)?;
-        option.value = replacement;
+        state.retired_option_values.push(previous);
         state.variable_update = true;
         Ok(())
     }
