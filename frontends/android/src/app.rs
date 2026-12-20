@@ -1587,6 +1587,7 @@ pub struct App {
     gamepad_mapping_game_scope: bool,
     diagnostics_visible: bool,
     performance_summary: Option<String>,
+    audio_summary: Option<String>,
     fps_counter_value: u32,
     fps_frame_time_ms_tenths: Option<u32>,
     quick_menu_notice: Option<&'static str>,
@@ -1761,6 +1762,7 @@ impl App {
             gamepad_mapping_game_scope: false,
             diagnostics_visible: false,
             performance_summary: None,
+            audio_summary: None,
             fps_counter_value: 0,
             fps_frame_time_ms_tenths: None,
             quick_menu_notice: None,
@@ -2129,6 +2131,12 @@ impl App {
     /// This is not guest FPS or emulated-clock time.
     pub fn set_performance_summary(&mut self, summary: String) {
         self.performance_summary = Some(summary);
+    }
+
+    /// Updates AAudio write counters shown by the Android diagnostics overlay.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_audio_summary(&mut self, summary: String) {
+        self.audio_summary = Some(summary);
     }
 
     /// Updates the latest count of successfully presented host frames per second.
@@ -3182,6 +3190,7 @@ impl App {
                     unhandled.len(),
                     unhandled.first().map(String::as_str),
                     self.performance_summary.as_deref(),
+                    self.audio_summary.as_deref(),
                     system.pica_texture_cache_stats(),
                 );
             }
