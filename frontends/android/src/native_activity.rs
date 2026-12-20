@@ -1691,6 +1691,9 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
     let mut loaded_gamepad_profile_identity = app.gamepad_profile_identity();
     let mut audio_pause_state = None;
     let mut last_audio_pause_error: Option<String> = None;
+    let mut last_audio_diagnostic_update = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
     let mut attached_queue = Raw::default();
     let mut attached_queue_generation = 0u64;
     // Reuse touch-event storage across motion callbacks instead of allocating
@@ -2093,10 +2096,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 eprintln!("Aceris Android: opening optional AAudio output after first game frame");
                 audio = AAudioOutput::open();
                 if audio.is_none() {
+                    app.set_audio_summary("AAudio indisponível".to_owned());
                     eprintln!(
                         "Aceris Android: AAudio unavailable; game audio remains disabled, UI/emulation continue"
                     );
                 } else {
+                    app.set_audio_summary("AAudio ativo; aguardando escrita".to_owned());
                     if media_monitor.is_none() {
                         media_monitor = AttachedMediaMonitor::attach(
                             host.java_vm,
@@ -2116,6 +2121,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             let samples = app.take_audio();
             if let Some(audio) = audio.as_mut() {
                 audio.feed(&samples);
+                if last_audio_diagnostic_update.elapsed() >= Duration::from_secs(1) {
+                    let summary = audio.take_diagnostic_summary();
+                    app.set_audio_summary(summary.clone());
+                    eprintln!("Aceris Android audio: {summary}");
+                    last_audio_diagnostic_update = Instant::now();
+                }
             }
             app.recycle_audio_buffer(samples);
         }
