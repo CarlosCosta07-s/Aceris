@@ -40,16 +40,38 @@ struct Rect {
     height: usize,
 }
 
+impl Rect {
+    const EMPTY: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    };
+}
+
 #[derive(Clone, Copy)]
 struct Geometry {
     panel: Rect,
     rows: [Rect; ACTION_COUNT],
     action_count: usize,
     scale: usize,
+    /// Grouped containers behind the rows (landscape layout only).
+    groups: [Rect; 3],
+    group_count: usize,
+    /// Left information card (landscape layout only).
+    info: Option<Rect>,
 }
 
-fn columns_for_surface(width: u32, height: u32) -> usize {
+/// Columns of the classic centred panel, still used by the confirmation
+/// dialog and the editors that share `geometry`.
+fn classic_columns(width: u32, height: u32) -> usize {
     if width >= 560 && width > height { 2 } else { 1 }
+}
+
+/// True when the main menu uses the landscape console layout: an information
+/// card on the left and grouped actions in a single column on the right.
+fn is_landscape_layout(width: u32, height: u32) -> bool {
+    width >= 560 && width > height
 }
 
 /// Moves the highlighted action through the same grid used by rendering and touch.
@@ -57,8 +79,8 @@ fn columns_for_surface(width: u32, height: u32) -> usize {
 /// Vertical movement preserves the column; horizontal movement stays within the
 /// current row. Missing cells on the final row do not wrap into another column.
 pub fn move_selection(
-    width: u32,
-    height: u32,
+    _width: u32,
+    _height: u32,
     selected: usize,
     horizontal: i32,
     vertical: i32,
@@ -68,7 +90,8 @@ pub fn move_selection(
         return 0;
     }
     let selected = selected.min(action_count - 1);
-    let columns = columns_for_surface(width, height);
+    // Both layouts navigate a single column of actions.
+    let columns = 1;
     let row = selected / columns;
     let column = selected % columns;
 
@@ -110,7 +133,7 @@ fn geometry(width: u32, height: u32, action_count: usize) -> Option<Geometry> {
     let width = width as usize;
     let height = height as usize;
     let scale = (width.min(height) / 240).clamp(1, 8);
-    let columns = columns_for_surface(width as u32, height as u32);
+    let columns = classic_columns(width as u32, height as u32);
     let row_count = action_count.div_ceil(columns);
     let margin = 8 * scale;
     let base_panel_width = if columns == 2 { 520 } else { 420 };
@@ -165,6 +188,89 @@ fn geometry(width: u32, height: u32, action_count: usize) -> Option<Geometry> {
         rows,
         action_count,
         scale,
+        groups: [Rect::EMPTY; 3],
+        group_count: 0,
+        info: None,
+    })
+}
+
+/// Layout of the main quick menu. Landscape surfaces get the console layout
+/// (information card plus grouped single column); portrait keeps the classic
+/// centred panel. Action indices and their order are identical in both.
+fn menu_layout(width: u32, height: u32, action_count: usize) -> Option<Geometry> {
+    let classic = geometry(width, height, action_count)?;
+    if !is_landscape_layout(width, height) {
+        return Some(classic);
+    }
+    let scale = classic.scale;
+    let (w, h) = (width as usize, height as usize);
+    let margin = 10 * scale;
+    let column_width = (w * 46 / 100).min(w.saturating_sub(margin * 2));
+    let column_x = w - margin - column_width;
+    let area_h = h.saturating_sub(margin * 2);
+    let info_width = column_x.saturating_sub(margin * 2);
+    if info_width < 80 * scale {
+        return Some(classic);
+    }
+    // Continue / session actions / settings, in index order.
+    let first = 1.min(action_count);
+    let second = 3.min(action_count);
+    let bounds = [(0, first), (first, second), (second, action_count)];
+    let groups_used: Vec<(usize, usize)> = bounds.into_iter().filter(|(a, b)| b > a).collect();
+    let group_count = groups_used.len();
+    let pad = 4 * scale;
+    let gap = 6 * scale;
+    let chrome = group_count * 2 * pad + group_count.saturating_sub(1) * gap;
+    let row_height = area_h
+        .saturating_sub(chrome)
+        .checked_div(action_count)?
+        .min(32 * scale);
+    if row_height < 9 * scale {
+        return Some(classic);
+    }
+    let used = row_height * action_count + chrome;
+    let mut y = margin + area_h.saturating_sub(used) / 2;
+    let mut rows = [Rect::EMPTY; ACTION_COUNT];
+    let mut groups = [Rect::EMPTY; 3];
+    for (slot, (from, to)) in groups_used.iter().enumerate() {
+        let top = y;
+        y += pad;
+        for index in *from..*to {
+            rows[index] = Rect {
+                x: column_x + pad,
+                y,
+                width: column_width.saturating_sub(pad * 2),
+                height: row_height,
+            };
+            y += row_height;
+        }
+        y += pad;
+        groups[slot] = Rect {
+            x: column_x,
+            y: top,
+            width: column_width,
+            height: y - top,
+        };
+        y += gap;
+    }
+    Some(Geometry {
+        panel: Rect {
+            x: margin,
+            y: margin,
+            width: w - margin * 2,
+            height: area_h,
+        },
+        rows,
+        action_count,
+        scale,
+        groups,
+        group_count,
+        info: Some(Rect {
+            x: margin,
+            y: margin,
+            width: info_width,
+            height: area_h,
+        }),
     })
 }
 
@@ -296,7 +402,7 @@ fn hit_test_with_action_count(
     y: i32,
     action_count: usize,
 ) -> Option<usize> {
-    let geometry = geometry(width, height, action_count)?;
+    let geometry = menu_layout(width, height, action_count)?;
     if x < 0 || y < 0 {
         return None;
     }
@@ -1794,7 +1900,7 @@ fn render_overlay_with_action_count(
     control_scope_label: &str,
     turbo_label: &str,
 ) -> bool {
-    let Some(geometry) = geometry(width, height, action_count) else {
+    let Some(geometry) = menu_layout(width, height, action_count) else {
         return false;
     };
     let expected = (width as usize)
@@ -1843,81 +1949,111 @@ fn render_overlay_with_action_count(
         164,
         format,
     );
-    draw_panel_chrome(frame, width as usize, geometry.panel, scale, format);
-
-    let title_x = geometry.panel.x + 18 * scale;
-    let title_y = geometry.panel.y + 12 * scale;
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        title_x,
-        title_y,
-        title_text_scale,
-        "MENU DO JOGO",
-        brand::rgb(brand::TEXT),
-        format,
-    );
-    // The profile label sits on the title row, right-aligned, so the two never
-    // overlap; on very narrow panels it falls back to the line below.
-    let title_width = font::measure_text_with_weight(
-        "MENU DO JOGO",
-        title_text_scale,
-        font::TextWeight::Semibold,
-    );
-    let label_width =
-        font::measure_text_with_weight(profile_label, scale, font::TextWeight::Regular);
-    let panel_right = geometry.panel.x + geometry.panel.width;
-    let right_aligned_x = panel_right.saturating_sub(18 * scale + label_width);
-    let (label_x, label_y) = if right_aligned_x >= title_x + title_width + 12 * scale {
-        (right_aligned_x, title_y + 10 * scale)
-    } else {
-        (title_x, geometry.panel.y + 28 * scale)
-    };
-    draw_text_for_format(
-        frame,
-        width as usize,
-        height as usize,
-        label_x,
-        label_y,
-        scale,
-        profile_label,
-        brand::rgb(brand::ACCENT_GREEN_LIGHT),
-        format,
-    );
-    for (index, row) in geometry.rows.iter().take(geometry.action_count).enumerate() {
-        let is_selected = index == selected.min(action_count - 1);
-        if is_selected {
-            // Light outline so the focused row reads without a coloured tick.
-            let outline = Rect {
-                x: row.x.saturating_sub(2 * scale),
-                y: row.y.saturating_sub(2 * scale),
-                width: row.width + 4 * scale,
-                height: row.height + 4 * scale,
+    if let Some(info) = geometry.info {
+        draw_landscape_info_card(
+            frame,
+            width as usize,
+            height as usize,
+            info,
+            scale,
+            profile_label,
+            format,
+        );
+        for group in geometry.groups.iter().take(geometry.group_count) {
+            let outer = Rect {
+                x: group.x.saturating_sub(scale),
+                y: group.y.saturating_sub(scale),
+                width: group.width + 2 * scale,
+                height: group.height + 2 * scale,
             };
             blend_rounded_rect(
                 frame,
                 width as usize,
-                outline,
-                brand::rgb(brand::TEXT),
-                235,
-                row.height / 2 + 2 * scale,
+                outer,
+                brand::rgb(brand::BORDER),
+                200,
+                15 * scale,
+                format,
+            );
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                *group,
+                brand::rgb(brand::SURFACE_PANEL),
+                245,
+                14 * scale,
                 format,
             );
         }
-        blend_rounded_rect(
+    } else {
+        draw_panel_chrome(frame, width as usize, geometry.panel, scale, format);
+
+        let title_x = geometry.panel.x + 18 * scale;
+        let title_y = geometry.panel.y + 12 * scale;
+        draw_text_for_format(
             frame,
             width as usize,
-            *row,
-            if is_selected {
-                brand::rgb(brand::SURFACE_SELECTED)
-            } else {
-                brand::rgb(brand::SURFACE_CARD)
-            },
-            if is_selected { 255 } else { 230 },
-            row.height / 2,
+            height as usize,
+            title_x,
+            title_y,
+            title_text_scale,
+            "MENU DO JOGO",
+            brand::rgb(brand::TEXT),
             format,
         );
+        // The profile label sits on the title row, right-aligned, so the two never
+        // overlap; on very narrow panels it falls back to the line below.
+        let title_width = font::measure_text_with_weight(
+            "MENU DO JOGO",
+            title_text_scale,
+            font::TextWeight::Semibold,
+        );
+        let label_width =
+            font::measure_text_with_weight(profile_label, scale, font::TextWeight::Regular);
+        let panel_right = geometry.panel.x + geometry.panel.width;
+        let right_aligned_x = panel_right.saturating_sub(18 * scale + label_width);
+        let (label_x, label_y) = if right_aligned_x >= title_x + title_width + 12 * scale {
+            (right_aligned_x, title_y + 10 * scale)
+        } else {
+            (title_x, geometry.panel.y + 28 * scale)
+        };
+        draw_text_for_format(
+            frame,
+            width as usize,
+            height as usize,
+            label_x,
+            label_y,
+            scale,
+            profile_label,
+            brand::rgb(brand::ACCENT_GREEN_LIGHT),
+            format,
+        );
+    }
+    for (index, row) in geometry.rows.iter().take(geometry.action_count).enumerate() {
+        let is_selected = index == selected.min(action_count - 1);
+        // Light pill with dark text for the focused row; the rest stay flat on
+        // the group container, like a console system menu.
+        if is_selected {
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                *row,
+                brand::rgb(brand::TEXT),
+                255,
+                row.height / 2,
+                format,
+            );
+        } else if geometry.info.is_none() {
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                *row,
+                brand::rgb(brand::SURFACE_CARD),
+                230,
+                row.height / 2,
+                format,
+            );
+        }
         let text_y = font::centered_text_y(row.y, row.height, row_text_scale);
         let label = match index {
             6 => control_reset_label,
@@ -1933,7 +2069,11 @@ fn render_overlay_with_action_count(
             text_y,
             row_text_scale,
             label,
-            brand::rgb(brand::TEXT),
+            if is_selected {
+                brand::rgb(brand::SURFACE_BASE)
+            } else {
+                brand::rgb(brand::TEXT)
+            },
             format,
         );
     }
@@ -2210,7 +2350,7 @@ mod tests {
     #[test]
     fn hit_testing_matches_the_drawn_action_rows_on_phone_and_desktop() {
         for (width, height) in [(736, 240), (2400, 1080), (800, 960), (400, 800), (320, 240)] {
-            let geometry = geometry(width, height, ACTION_COUNT).unwrap();
+            let geometry = menu_layout(width, height, ACTION_COUNT).unwrap();
             for (index, row) in geometry.rows.iter().take(geometry.action_count).enumerate() {
                 let x = (row.x + row.width / 2) as i32;
                 let y = (row.y + row.height / 2) as i32;
@@ -2646,13 +2786,28 @@ mod tests {
     }
 
     #[test]
-    fn landscape_quick_menu_uses_two_columns_and_preserves_action_indices() {
+    fn landscape_quick_menu_groups_actions_in_one_column_and_preserves_indices() {
         let (width, height) = (800u32, 480u32);
-        let layout = geometry(width, height, ACTION_COUNT).unwrap();
-        assert_eq!(layout.rows[0].y, layout.rows[1].y);
-        assert!(layout.rows[0].x < layout.rows[1].x);
-        assert_eq!(layout.rows[0].x, layout.rows[2].x);
-        assert!(layout.rows[2].y > layout.rows[0].y);
+        let layout = menu_layout(width, height, ACTION_COUNT).unwrap();
+        // Information card on the left, a single column of actions on the right.
+        let info = layout.info.expect("landscape has an information card");
+        assert!(info.x + info.width < layout.rows[0].x);
+        assert_eq!(layout.group_count, 3);
+        for index in 1..ACTION_COUNT {
+            assert_eq!(layout.rows[index].x, layout.rows[0].x);
+            assert!(layout.rows[index].y > layout.rows[index - 1].y);
+        }
+        // Every row sits inside its group container, and groups do not overlap.
+        for (slot, window) in [(0usize, 0..1), (1, 1..3), (2, 3..ACTION_COUNT)] {
+            let group = layout.groups[slot];
+            for index in window {
+                let row = layout.rows[index];
+                assert!(row.x >= group.x && row.x + row.width <= group.x + group.width);
+                assert!(row.y >= group.y && row.y + row.height <= group.y + group.height);
+            }
+        }
+        assert!(layout.groups[0].y + layout.groups[0].height <= layout.groups[1].y);
+        assert!(layout.groups[1].y + layout.groups[1].height <= layout.groups[2].y);
 
         for (index, row) in layout.rows.iter().take(ACTION_COUNT).enumerate() {
             assert_eq!(
@@ -2666,24 +2821,30 @@ mod tests {
                 "action {index} must keep its existing hit-test index",
             );
         }
+        // The info card is not an action.
+        assert_eq!(
+            hit_test(width, height, (info.x + 20) as i32, (info.y + 20) as i32),
+            None
+        );
 
-        let portrait = geometry(400, 800, ACTION_COUNT).unwrap();
+        let portrait = menu_layout(400, 800, ACTION_COUNT).unwrap();
+        assert!(portrait.info.is_none());
         assert_eq!(portrait.rows[0].x, portrait.rows[1].x);
         assert!(portrait.rows[1].y > portrait.rows[0].y);
     }
 
     #[test]
-    fn quick_menu_directional_navigation_tracks_columns_without_wrapping() {
+    fn quick_menu_directional_navigation_is_a_single_column_without_wrapping() {
         let (width, height) = (800u32, 480u32);
-        assert_eq!(move_selection(width, height, 0, 1, 0, ACTION_COUNT), 1);
-        assert_eq!(move_selection(width, height, 0, 0, 1, ACTION_COUNT), 2);
-        assert_eq!(move_selection(width, height, 2, 0, -1, ACTION_COUNT), 0);
-        assert_eq!(move_selection(width, height, 1, -1, 0, ACTION_COUNT), 0);
+        assert_eq!(move_selection(width, height, 0, 0, 1, ACTION_COUNT), 1);
+        assert_eq!(move_selection(width, height, 1, 0, 1, ACTION_COUNT), 2);
+        assert_eq!(move_selection(width, height, 2, 0, -1, ACTION_COUNT), 1);
+        assert_eq!(move_selection(width, height, 0, 0, -1, ACTION_COUNT), 0);
+        assert_eq!(move_selection(width, height, 12, 0, 1, ACTION_COUNT), 12);
         assert_eq!(move_selection(width, height, 1, 1, 0, ACTION_COUNT), 1);
-        assert_eq!(move_selection(width, height, 12, 1, 0, ACTION_COUNT), 12);
-        assert_eq!(move_selection(width, height, 12, 0, -1, ACTION_COUNT), 10);
-        assert_eq!(move_selection(width, height, 11, 0, 1, ACTION_COUNT), 11);
-        assert_eq!(move_selection(width, height, 7, 0, 1, 9), 7);
+        assert_eq!(move_selection(width, height, 1, -1, 0, ACTION_COUNT), 1);
+        assert_eq!(move_selection(width, height, 7, 0, 1, 9), 8);
+        assert_eq!(move_selection(width, height, 8, 0, 1, 9), 8);
 
         assert_eq!(move_selection(400, 800, 0, 0, 1, ACTION_COUNT), 1);
         assert_eq!(move_selection(400, 800, 0, 1, 0, ACTION_COUNT), 0);
@@ -2712,10 +2873,10 @@ mod tests {
         let centre =
             ((selected.y + selected.height / 2) * width as usize + selected.x + selected.width / 8)
                 * 4;
-        // The pill is blended at 250/255 over the panel, so allow rounding.
+        // The focused row is a light pill with dark text.
         for (got, want) in frame[centre..centre + 3]
             .iter()
-            .zip(brand::rgb(brand::SURFACE_SELECTED))
+            .zip(brand::rgb(brand::TEXT))
         {
             assert!(
                 got.abs_diff(want) <= 2,
@@ -2962,5 +3123,123 @@ mod tests {
                 Some(167)
             ));
         }
+    }
+}
+
+/// Left card of the landscape quick menu: title, active profile and the
+/// controller hints, in the spirit of a console pause screen.
+fn draw_landscape_info_card(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    info: Rect,
+    scale: usize,
+    profile_label: &str,
+    format: PixelFormat,
+) {
+    let outer = Rect {
+        x: info.x.saturating_sub(scale),
+        y: info.y.saturating_sub(scale),
+        width: info.width + 2 * scale,
+        height: info.height + 2 * scale,
+    };
+    blend_rounded_rect(
+        frame,
+        width,
+        outer,
+        brand::rgb(brand::BORDER),
+        200,
+        17 * scale,
+        format,
+    );
+    blend_rounded_rect(
+        frame,
+        width,
+        info,
+        brand::rgb(brand::SURFACE_PANEL),
+        235,
+        16 * scale,
+        format,
+    );
+    let pad = 18 * scale;
+    let title = "MENU DO JOGO";
+    let mut title_scale = scale * 3;
+    while title_scale > 1
+        && font::measure_text_with_weight(title, title_scale, font::TextWeight::Semibold)
+            > info.width.saturating_sub(pad * 2)
+    {
+        title_scale -= 1;
+    }
+    draw_text_for_format(
+        frame,
+        width,
+        height,
+        info.x + pad,
+        info.y + pad,
+        title_scale,
+        title,
+        brand::rgb(brand::TEXT),
+        format,
+    );
+    let profile_y = info.y + pad + 7 * title_scale + 12 * scale;
+    draw_text_for_format(
+        frame,
+        width,
+        height,
+        info.x + pad,
+        profile_y,
+        scale,
+        "PERFIL DE CONTROLES",
+        brand::rgb(brand::TEXT_MUTED),
+        format,
+    );
+    // Profile chip.
+    let chip_text_scale = scale;
+    let chip_w =
+        font::measure_text_with_weight(profile_label, chip_text_scale, font::TextWeight::Semibold)
+            + 20 * scale;
+    let chip = Rect {
+        x: info.x + pad,
+        y: profile_y + 12 * scale,
+        width: chip_w.min(info.width.saturating_sub(pad * 2)),
+        height: 18 * scale,
+    };
+    blend_rounded_rect(
+        frame,
+        width,
+        chip,
+        brand::rgb(brand::SURFACE_CARD),
+        240,
+        chip.height / 2,
+        format,
+    );
+    draw_text_for_format(
+        frame,
+        width,
+        height,
+        chip.x + 10 * scale,
+        font::centered_text_y(chip.y, chip.height, chip_text_scale),
+        chip_text_scale,
+        profile_label,
+        brand::rgb(brand::ACCENT_GREEN_LIGHT),
+        format,
+    );
+    // Controller hints at the bottom of the card.
+    let hints = ["A  SELECIONAR", "B  CONTINUAR"];
+    let line = 12 * scale;
+    let mut y = (info.y + info.height).saturating_sub(pad + hints.len() * line);
+    for hint in hints {
+        draw_text_for_format(
+            frame,
+            width,
+            height,
+            info.x + pad,
+            y,
+            scale,
+            hint,
+            brand::rgb(brand::TEXT_MUTED),
+            format,
+        );
+        y += line;
     }
 }

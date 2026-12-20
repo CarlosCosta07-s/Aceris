@@ -114,3 +114,7 @@ Identidade, paleta e fonte seguem as do Aceris; nenhum ativo, marca ou ícone de
 - Trilho lateral: cápsula flutuante, ícones monocromáticos; o destino ativo é um disco branco com glifo escuro; foco com anel branco.
 - Barra de status: cápsula translúcida atrás de bateria, entrada e relógio.
 - Menu rápido: painel com cantos maiores, sem a faixa vermelha superior, linhas em pílula e a linha selecionada com contorno claro (sem marca vermelha lateral).
+
+### Menu rápido em paisagem (organização estilo PPSSPP)
+
+Em telas largas o menu tem um cartão de informações à esquerda (título, perfil de controles e dicas A/B) e, à direita, uma única coluna de ações agrupadas em três contêineres: Continuar; Reiniciar e Voltar à biblioteca; e os ajustes. A linha focada é uma pílula clara com texto escuro. Os índices das ações e a ordem não mudaram; a navegação por direcional é uma coluna só. Em retrato continua o painel central clássico, com a mesma seleção em pílula.
