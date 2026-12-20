@@ -593,6 +593,94 @@ mod tests {
     }
 
     #[test]
+    fn parses_svc_masks_across_all_eight_tables_and_fails_closed_for_missing_bits() {
+        let mut aci = [0; ACCESS_CONTROL_INFO_SIZE];
+        let base = ARM11_KERNEL_CAPABILITIES_OFFSET;
+        write_u32(&mut aci, base, 0xF000_0001);
+        write_u32(&mut aci, base + 4, 0xF100_0001);
+        write_u32(&mut aci, base + 8, 0xF700_8000);
+
+        let parsed = Arm11KernelCapabilities::parse(&aci);
+        assert!(parsed.allows_svc(0));
+        assert!(!parsed.allows_svc(1));
+        assert!(parsed.allows_svc(24));
+        assert!(parsed.allows_svc(191));
+        assert!(!parsed.allows_svc(48));
+        assert!(!parsed.allows_svc(192));
+        assert_eq!(parsed.syscall_masks()[0], Some(1));
+        assert_eq!(parsed.syscall_masks()[1], Some(1));
+        assert_eq!(parsed.syscall_masks()[7], Some(0x8000));
+    }
+
+    #[test]
+    fn duplicate_svc_mask_tables_are_ambiguous_and_do_not_grant_access() {
+        let mut aci = [0; ACCESS_CONTROL_INFO_SIZE];
+        let base = ARM11_KERNEL_CAPABILITIES_OFFSET;
+        write_u32(&mut aci, base, 0xF000_00FF);
+        write_u32(&mut aci, base + 4, 0xF000_0001);
+
+        let parsed = Arm11KernelCapabilities::parse(&aci);
+        assert!(!parsed.allows_svc(0));
+        assert_eq!(parsed.syscall_masks()[0], Some(0xFF));
+        assert_eq!(
+            parsed.descriptors(),
+            &[
+                Arm11KernelCapabilityDescriptor::SystemCallMask {
+                    table_index: 0,
+                    mask: 0xFF,
+                },
+                Arm11KernelCapabilityDescriptor::SystemCallMask {
+                    table_index: 0,
+                    mask: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_kernel_version_handle_limit_flags_and_preserves_io_descriptors() {
+        let mut aci = [0; ACCESS_CONTROL_INFO_SIZE];
+        let base = ARM11_KERNEL_CAPABILITIES_OFFSET;
+        write_u32(&mut aci, base, 0xFC00_0B02);
+        write_u32(&mut aci, base + 4, 0xFE00_1234);
+        write_u32(&mut aci, base + 8, 0xFF00_023F);
+        write_u32(&mut aci, base + 12, 0xFF90_0123);
+        write_u32(&mut aci, base + 16, 0xFFE0_0456);
+        write_u32(&mut aci, base + 20, 0x1234_5678);
+
+        let parsed = Arm11KernelCapabilities::parse(&aci);
+        assert_eq!(parsed.kernel_release_version(), Some((11, 2)));
+        assert_eq!(parsed.handle_table_size(), Some(0x1234));
+        assert_eq!(parsed.kernel_flags(), Some(0x23F));
+        assert!(parsed.descriptors().contains(
+            &Arm11KernelCapabilityDescriptor::IoStaticAddressRange {
+                raw: 0xFF90_0123,
+                bit20: true,
+            }
+        ));
+        assert!(parsed.descriptors().contains(
+            &Arm11KernelCapabilityDescriptor::IoMemoryPage {
+                page_index: 0x456,
+                read_only: false,
+            }
+        ));
+        assert!(parsed.descriptors().contains(
+            &Arm11KernelCapabilityDescriptor::Unknown { raw: 0x1234_5678 }
+        ));
+    }
+
+    #[test]
+    fn memory_type_comes_from_kernel_flags_not_other_ff_descriptors() {
+        let mut data = valid_extended_header();
+        let base = ACCESS_CONTROL_INFO_OFFSET + ARM11_KERNEL_CAPABILITIES_OFFSET;
+        write_u32(&mut data, base, 0xFF90_0000);
+        write_u32(&mut data, base + 4, 0xFF00_0200);
+
+        let header = NcchExtendedHeader::parse(&data).unwrap();
+        assert_eq!(header.arm11_memory_type(), Arm11MemoryType::System);
+    }
+
+    #[test]
     fn rejects_a_truncated_extended_header() {
         assert_eq!(
             NcchExtendedHeader::parse(&[0; EXTENDED_HEADER_SIZE - 1]),
