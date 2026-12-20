@@ -401,6 +401,12 @@ pub enum PicaShaderTranslationError {
         index: usize,
         depth: usize,
     },
+    /// Four CALL scopes would close at the same instruction. Hardware (and the
+    /// CPU interpreter) lose the fourth return address there, which in-place
+    /// expansion cannot reproduce, so the shader must run on the CPU.
+    FourthReturnHardwareBug {
+        index: usize,
+    },
     InvalidEntrypoint {
         entrypoint: usize,
     },
@@ -455,6 +461,10 @@ impl std::fmt::Display for PicaShaderTranslationError {
             Self::CallDepthExceeded { index, depth } => write!(
                 formatter,
                 "PICA shader CALL at instruction {index} exceeds the statically expandable call depth ({depth})"
+            ),
+            Self::FourthReturnHardwareBug { index } => write!(
+                formatter,
+                "PICA shader CALL at instruction {index} closes four call scopes at once; the hardware drops the fourth return address, which static expansion cannot reproduce"
             ),
             Self::InvalidEntrypoint { entrypoint } => write!(
                 formatter,
@@ -982,6 +992,10 @@ fn wgsl_expression(opcode: PicaShaderOpcode, index: usize) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StaticCallRange {
     start: usize,
+    /// First instruction after the subroutine body.
+    end: usize,
+    /// Instruction the CALL returns to.
+    return_pc: usize,
 }
 
 fn lower_shader_range_with_context(
@@ -1105,7 +1119,7 @@ fn lower_shader_instruction(
                         constant,
                     });
                 }
-                let base = format!("(constants.boolean_uniforms & (1u << {constant}u)) != 0u");
+                let base = format!("((constants.boolean_uniforms & (1u << {constant}u)) != 0u)");
                 let condition = if flow.instruction_count & 1 != 0 {
                     format!("!({base})")
                 } else {
@@ -1202,9 +1216,22 @@ fn lower_shader_instruction(
         // that exceed the PICA call-stack depth or re-enter an active target are
         // rejected rather than being assigned different return semantics.
         let mut nested_call_path = call_path.to_vec();
-        nested_call_path.push(StaticCallRange { start: target });
+        nested_call_path.push(StaticCallRange {
+            start: target,
+            end: end_target,
+            return_pc: index + 1,
+        });
         let call_body =
             lower_shader_range_with_context(program, target, end_target, &nested_call_path)?;
+        // Checked after the body so a deeper CALL still reports CallDepthExceeded.
+        if let [outer, second, third, innermost] = nested_call_path[..] {
+            if innermost.return_pc == third.end
+                && third.return_pc == second.end
+                && second.return_pc == outer.end
+            {
+                return Err(PicaShaderTranslationError::FourthReturnHardwareBug { index });
+            }
+        }
         let statement = if let Some(condition) = condition {
             format!("    if ({condition}) {{\n{call_body}    }}\n")
         } else {
@@ -4328,6 +4355,44 @@ mod tests {
 
     #[test]
     fn four_nested_non_recursive_calls_preserve_all_return_boundaries() {
+        // Every subroutine has a trailing NOP, so no two scopes close together
+        // and each return lands on the instruction after its CALL.
+        let code = [
+            format2(0x24, 2, 4, 0, false, false), // 0: main -> subroutine 1 [4, 6)
+            format1_unary(0x13, O1, V1),          // 1: runs after every return
+            END,                                  // 2
+            NOP,                                  // 3
+            format2(0x24, 2, 7, 0, false, false), // 4: subroutine 1 -> 2 [7, 9)
+            NOP,                                  // 5
+            NOP,                                  // 6
+            format2(0x24, 2, 10, 0, false, false), // 7: subroutine 2 -> 3 [10, 12)
+            NOP,                                  // 8
+            NOP,                                  // 9
+            format2(0x24, 2, 13, 0, false, false), // 10: subroutine 3 -> 4 [13, 15)
+            NOP,                                  // 11
+            NOP,                                  // 12
+            format1_unary(0x13, O0, V0),          // 13
+            NOP,                                  // 14
+            END,                                  // 15
+        ];
+        let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
+
+        let wgsl = program.to_wgsl().unwrap();
+        validate_generated_wgsl(&wgsl);
+        assert!(wgsl.contains("outputs[0].x = pica_13_result.x;"));
+        assert!(wgsl.contains("outputs[1].x = pica_1_result.x;"));
+
+        let result = program.run(0, &inputs([7.0; 4], [9.0; 4])).unwrap();
+        assert_eq!(result.outputs[0], [7.0; 4]);
+        assert_eq!(result.outputs[1], [9.0; 4]);
+    }
+
+    #[test]
+    fn four_calls_closing_together_reproduce_the_fourth_pop_hardware_bug() {
+        // Each CALL is the last instruction of its parent, so all four scopes
+        // close at once. Azahar (shader_interpreter.cpp) documents that the
+        // fourth pop does not apply its return address: execution resumes at
+        // pc 5 instead of 1 and the main program's MOV o1, v1 never runs.
         let code = [
             format2(0x24, 1, 4, 0, false, false), // main -> subroutine 1
             format1_unary(0x13, O1, V1),
@@ -4345,15 +4410,17 @@ mod tests {
         ];
         let program = PicaVertexShaderProgram::from_words(&code, &[plain_descriptor(0b1111)], &[]);
 
-        let wgsl = program.to_wgsl().unwrap();
-        validate_generated_wgsl(&wgsl);
-        assert!(wgsl.contains("outputs[0].x = pica_10_result.x;"));
-        assert!(wgsl.contains("outputs[1].x = pica_1_result.x;"));
-
         let result = program.run(0, &inputs([7.0; 4], [9.0; 4])).unwrap();
         assert_eq!(result.outputs[0], [7.0; 4]);
-        assert_eq!(result.outputs[1], [9.0; 4]);
+        assert_eq!(result.outputs[1], [0.0; 4]);
+
+        // WGSL expansion cannot model the lost return, so it must refuse.
+        assert_eq!(
+            program.to_wgsl(),
+            Err(PicaShaderTranslationError::FourthReturnHardwareBug { index: 8 })
+        );
     }
+
     #[test]
     fn recursive_calls_are_rejected_before_generating_recursive_wgsl() {
         let code = [
