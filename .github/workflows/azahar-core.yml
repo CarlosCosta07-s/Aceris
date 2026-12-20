@@ -1,0 +1,96 @@
+name: Build Azahar-RF native core
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azahar-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Azahar-RF core (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - name: Checkout Aceris and full Azahar-RF source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config
+      - name: Configure and build the complete native core
+        run: |
+          tools/build-azahar-rf-libretro.sh --host build/azahar-rf-linux
+      - name: Verify native core artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          CORE="$(find build/azahar-rf-linux/bin -type f -name 'azahar_libretro*' -print -quit)"
+          test -n "$CORE"
+          file "$CORE"
+          readelf -h "$CORE"
+          sha256sum "$CORE"
+      - name: Upload Linux native core
+        uses: actions/upload-artifact@v4
+        with:
+          name: azahar-rf-linux-x86_64
+          path: build/azahar-rf-linux/bin/**/azahar_libretro*
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Azahar-RF core (Android arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - name: Checkout Aceris and full Azahar-RF source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install Android NDK and CMake
+        run: |
+          sdkmanager "ndk;27.2.12479018" "cmake;3.31.6"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build Azahar-RF for Android ARM64
+        run: tools/build-azahar-rf-libretro.sh --android build/azahar-rf-android-arm64
+      - name: Verify Android native core artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          CORE="$(find build/azahar-rf-android-arm64/bin -type f -name 'azahar_libretro*' -print -quit)"
+          test -n "$CORE"
+          file "$CORE"
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          "$READELF" -h "$CORE"
+          "$READELF" -d "$CORE" | grep -E 'NEEDED|SONAME'
+          sha256sum "$CORE"
+      - name: Upload Android native core
+        uses: actions/upload-artifact@v4
+        with:
+          name: azahar-rf-android-arm64-v8a
+          path: build/azahar-rf-android-arm64/bin/**/azahar_libretro*
+          if-no-files-found: error
+          retention-days: 14
