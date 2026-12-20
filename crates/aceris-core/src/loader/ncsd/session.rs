@@ -348,12 +348,18 @@ impl Arm11ProcessSession {
         main_core.cp15_mut().enable_unaligned_access();
         let scheduler = Arm11ThreadScheduler::new(main_core, DEFAULT_MAIN_THREAD_PRIORITY)
             .expect("the built-in main-thread priority is valid");
+        let handle_table_limit = address_space
+            .kernel_capabilities()
+            .and_then(|capabilities| capabilities.handle_table_size())
+            .map(|entries| entries as usize);
+        let mut kernel_objects = Arm11KernelObjectTable::default();
+        kernel_objects.set_handle_table_limit(handle_table_limit);
 
         Self {
             scheduler,
             address_space,
             svc_dispatcher: Arm11SvcDispatcher::default(),
-            kernel_objects: Arm11KernelObjectTable::default(),
+            kernel_objects,
             interrupts: Arm11InterruptController::default(),
             external_irq_asserted: false,
             process_id: DEFAULT_APPLICATION_PROCESS_ID,
