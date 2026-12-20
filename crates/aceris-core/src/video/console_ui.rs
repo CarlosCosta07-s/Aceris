@@ -3437,7 +3437,7 @@ pub struct SettingsView<'a> {
     pub section_entrance: f32,
 }
 
-fn draw_toggle(canvas: &mut Canvas, right: f32, cy: f32, on: bool, enabled: bool) {
+fn draw_toggle(canvas: &mut Canvas, right: f32, cy: f32, on: bool, enabled: bool, on_light: bool) {
     let (w, h) = (42.0, 24.0);
     let x = right - w;
     let y = cy - h * 0.5;
@@ -3445,7 +3445,12 @@ fn draw_toggle(canvas: &mut Canvas, right: f32, cy: f32, on: bool, enabled: bool
     if on {
         canvas.rect(x, y, w, h, h * 0.5, canvas.accent, alpha);
     } else {
-        canvas.rect(x, y, w, h, h * 0.5, brand::TEXT_MUTED, 0.35 * alpha);
+        let track = if on_light {
+            brand::SURFACE_BASE
+        } else {
+            brand::TEXT_MUTED
+        };
+        canvas.rect(x, y, w, h, h * 0.5, track, 0.35 * alpha);
     }
     let knob_x = if on { x + w - h * 0.5 } else { x + h * 0.5 };
     canvas.circle(
@@ -3486,39 +3491,35 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
     for (index, tab) in view.tabs.iter().enumerate() {
         let (x, y, w, h) = tab_rect(index);
         let active = index == view.active_tab;
-        if active {
-            canvas.shadow(x, y, w, h, 16.0, 10.0, 4.0, 0.35);
-            canvas.rect(x, y, w, h, 16.0, brand::TEXT, 0.13);
-            if view.tabs_focused {
-                canvas.ring(
-                    x - 2.0,
-                    y - 2.0,
-                    w + 4.0,
-                    h + 4.0,
-                    18.0,
-                    2.8,
-                    canvas.accent,
-                    1.0,
-                );
-            } else {
-                canvas.rect(x, y + 14.0, 3.5, h - 28.0, 1.75, canvas.accent, 1.0);
-            }
+        let on_light = active && view.tabs_focused;
+        if on_light {
+            // Same focus language as the launcher and quick menu: a light pill.
+            canvas.shadow(x, y, w, h, h * 0.5, 10.0, 4.0, 0.35);
+            canvas.rect(x, y, w, h, h * 0.5, brand::TEXT, 1.0);
+        } else if active {
+            canvas.rect(x, y, w, h, h * 0.5, brand::TEXT, 0.13);
         }
         let badge_alpha = if active { 1.0 } else { 0.62 };
-        canvas.circle(
-            x + 30.0,
-            y + h * 0.5,
-            17.0,
-            brand::SURFACE_BUTTON,
-            badge_alpha,
-        );
+        if on_light {
+            canvas.circle(x + 30.0, y + h * 0.5, 17.0, brand::SURFACE_BASE, 0.1);
+        } else {
+            canvas.circle(
+                x + 30.0,
+                y + h * 0.5,
+                17.0,
+                brand::SURFACE_BUTTON,
+                badge_alpha,
+            );
+        }
         draw_icon(
             canvas,
             tab.icon,
             x + 30.0,
             y + h * 0.5,
             19.0,
-            if active {
+            if on_light {
+                brand::SURFACE_BASE
+            } else if active {
                 canvas.accent
             } else {
                 brand::TEXT_MUTED
@@ -3533,7 +3534,9 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             y + 12.0,
             15.0,
             Weight::Semibold,
-            if active {
+            if on_light {
+                brand::SURFACE_BASE
+            } else if active {
                 brand::TEXT
             } else {
                 brand::TEXT_MUTED
@@ -3546,7 +3549,11 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             y + 33.0,
             11.0,
             Weight::Regular,
-            brand::TEXT_SUBTLE,
+            if on_light {
+                brand::SURFACE_BASE
+            } else {
+                brand::TEXT_SUBTLE
+            },
             1.0,
             &detail,
         );
@@ -3619,8 +3626,8 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
         }
         let selected = !view.tabs_focused && index == view.selected_row;
         if selected {
-            canvas.rect(x, y, w, h, 13.0, canvas.accent, 0.16);
-            canvas.ring(x, y, w, h, 13.0, 2.4, canvas.accent, 1.0);
+            canvas.shadow(x, y, w, h, h * 0.5, 10.0, 4.0, 0.35);
+            canvas.rect(x, y, w, h, h * 0.5, brand::TEXT, 1.0);
         } else if slot_number + 1 < visible && index + 1 < view.rows.len() && !headers[index + 1] {
             canvas.rect(
                 x + 14.0,
@@ -3656,7 +3663,11 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             y + 9.0,
             15.0,
             Weight::Semibold,
-            brand::TEXT,
+            if selected {
+                brand::SURFACE_BASE
+            } else {
+                brand::TEXT
+            },
             alpha,
             &label,
         );
@@ -3665,20 +3676,24 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
             y + 30.0,
             11.5,
             Weight::Regular,
-            brand::TEXT_MUTED,
-            alpha,
+            if selected {
+                brand::SURFACE_BASE
+            } else {
+                brand::TEXT_MUTED
+            },
+            if selected { alpha * 0.72 } else { alpha },
             &detail,
         );
         let cy = y + h * 0.5;
         let right = x + w - 18.0;
         match &row.value {
-            SettingsValue::Toggle(on) => draw_toggle(canvas, right, cy, *on, row.enabled),
+            SettingsValue::Toggle(on) => draw_toggle(canvas, right, cy, *on, row.enabled, selected),
             SettingsValue::Choice(text) => {
                 let text =
                     super::text::ellipsize(text, 14.0, ui_weight(Weight::Semibold), w * 0.5 - 40.0);
                 let width = Canvas::measure(14.0, Weight::Semibold, &text);
                 let colour = if selected {
-                    brand::TEXT
+                    brand::SURFACE_BASE
                 } else {
                     brand::TEXT_MUTED
                 };
@@ -3690,7 +3705,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
                             (right - width - 32.0, cy + 5.0),
                         ],
                         2.0,
-                        canvas.accent,
+                        brand::SURFACE_BASE,
                         1.0,
                     );
                 }
@@ -3716,7 +3731,7 @@ pub fn render_settings_on_background(canvas: &mut Canvas, view: &SettingsView) {
                         ],
                         2.0,
                         if selected {
-                            canvas.accent
+                            brand::SURFACE_BASE
                         } else {
                             brand::TEXT_SUBTLE
                         },

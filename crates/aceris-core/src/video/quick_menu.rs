@@ -1032,11 +1032,11 @@ pub fn render_prompt_overlay(
             width as usize,
             *row,
             if is_selected {
-                brand::rgb(brand::SURFACE_SELECTED)
+                brand::rgb(brand::TEXT)
             } else {
                 brand::rgb(brand::SURFACE_CARD)
             },
-            if is_selected { 250 } else { 230 },
+            if is_selected { 255 } else { 230 },
             row.height / 2,
             format,
         );
@@ -1052,7 +1052,11 @@ pub fn render_prompt_overlay(
             text_y,
             text_scale,
             &label,
-            brand::rgb(brand::TEXT),
+            if is_selected {
+                brand::rgb(brand::SURFACE_BASE)
+            } else {
+                brand::rgb(brand::TEXT)
+            },
             format,
         );
     }
@@ -1304,30 +1308,12 @@ pub fn render_gamepad_mapping_editor(
 
     for (index, row) in geometry.rows.iter().enumerate() {
         let is_selected = index == selected.min(GamepadControl::COUNT - 1);
-        if is_selected {
-            // Light outline so the focused row reads without a coloured tick.
-            let outline = Rect {
-                x: row.x.saturating_sub(2 * scale),
-                y: row.y.saturating_sub(2 * scale),
-                width: row.width + 4 * scale,
-                height: row.height + 4 * scale,
-            };
-            blend_rounded_rect(
-                frame,
-                width as usize,
-                outline,
-                brand::rgb(brand::TEXT),
-                235,
-                row.height / 2 + 2 * scale,
-                format,
-            );
-        }
         blend_rounded_rect(
             frame,
             width as usize,
             *row,
             if is_selected {
-                brand::rgb(brand::SURFACE_SELECTED)
+                brand::rgb(brand::TEXT)
             } else {
                 brand::rgb(brand::SURFACE_CARD)
             },
@@ -1335,6 +1321,16 @@ pub fn render_gamepad_mapping_editor(
             row.height / 2,
             format,
         );
+        let ink = if is_selected {
+            brand::rgb(brand::SURFACE_BASE)
+        } else {
+            brand::rgb(brand::TEXT)
+        };
+        let value_ink = if is_selected {
+            brand::rgb(brand::SURFACE_BASE)
+        } else {
+            brand::rgb(brand::ACCENT_GREEN_LIGHT)
+        };
         let split = row.x + row.width * 52 / 100;
         blend_rect(
             frame,
@@ -1358,7 +1354,7 @@ pub fn render_gamepad_mapping_editor(
             text_y,
             text_scale,
             gamepad_control_label_pt(GamepadControl::ALL[index]),
-            brand::rgb(brand::TEXT),
+            ink,
             format,
         );
         let target_label = mapping
@@ -1373,7 +1369,7 @@ pub fn render_gamepad_mapping_editor(
             text_y,
             text_scale,
             target_label,
-            brand::rgb(brand::ACCENT_GREEN_LIGHT),
+            value_ink,
             format,
         );
     }

@@ -118,3 +118,7 @@ Identidade, paleta e fonte seguem as do Aceris; nenhum ativo, marca ou ícone de
 ### Menu rápido em paisagem (organização estilo PPSSPP)
 
 Em telas largas o menu tem um cartão de informações à esquerda (título, perfil de controles e dicas A/B) e, à direita, uma única coluna de ações agrupadas em três contêineres: Continuar; Reiniciar e Voltar à biblioteca; e os ajustes. A linha focada é uma pílula clara com texto escuro. Os índices das ações e a ordem não mudaram; a navegação por direcional é uma coluna só. Em retrato continua o painel central clássico, com a mesma seleção em pílula.
+
+### Padrão único de seleção (todos os menus)
+
+O item focado é sempre uma pílula clara (`TEXT`) com texto escuro (`SURFACE_BASE`): menu rápido, confirmação, mapeamento de controle, e Ajustes (abas e linhas, incluindo setas e interruptores). Itens não focados ficam planos sobre o contêiner. A marca vermelha lateral e o anel rosa foram removidos.
