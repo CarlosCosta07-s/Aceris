@@ -449,6 +449,10 @@ As dependências incluem NWM/UDS, CFG, AM, FS, RomFS, AES, memória compartilhad
 **Conclusão da varredura:** dos endpoints `Unsupported`, há três famílias maiores com lógica operacional de interesse (HTTP, NWM/UDS e DLP), uma unidade local PTM LED/MCU e um utilitário SSL de geração aleatória. Os demais endpoints auditados não fornecem código funcional pronto na revisão selecionada. Essa classificação encerra a triagem inicial dos 15 endpoints; ainda não é uma declaração de que todas as dependências de cada pacote foram auditadas em profundidade.
 
 
+
+
+A especificação completa da unidade Dynarmic, incluindo a revisão do submódulo, dependências, proveniência, requisitos do scheduler e matriz de validação, está em [docs/DYNARMIC_EXTRACTION_MANIFEST.md](DYNARMIC_EXTRACTION_MANIFEST.md).
+
 ## Auditoria de aceleração da CPU ARM (20/12/2026)
 
 A comparação da CPU é diferente dos endpoints HLE: o Aceris já tem execução rápida por blocos, mas não gera código de máquina host. Isso precisa ser distinguido de JIT para não duplicar trabalho nem declarar uma otimização existente como ausente.
