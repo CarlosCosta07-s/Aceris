@@ -150,3 +150,32 @@ Uma integração nativa exigirá uma estratégia de build C++ para o motor e uma
 | Código executável importado/ligado | Não nesta fase |
 
 **Decisão:** Dynarmic é um componente de aceleração elegível e de alta prioridade, mas sua extração não termina com copiar `arm_dynarmic.cpp`. O pacote real inclui o motor, sua cadeia nativa, o adaptador de hardware e contratos de memória/scheduler. A fase atual documenta a cadeia e impede uma integração incompleta que abandone o comportamento do Aceris.
+
+
+## 10. Superfície efetiva da API Dynarmic
+
+A leitura dos headers públicos A32 confirma que o adaptador precisa satisfazer estes contratos:
+
+| API pública Dynarmic | Papel no Aceris |
+|---|---|
+| `Dynarmic::A32::Jit::Run()` / `Step()` | Executar um bloco ou uma instrução e devolver a razão de parada. |
+| `Regs()`, `ExtRegs()`, `Cpsr()`, `SetCpsr()` | Trocar registradores gerais, banco VFP e CPSR com o contexto guest selecionado. |
+| `ClearCache()`, `InvalidateCacheRange()` | Invalidar código recompilado após alterações no espaço executável guest. |
+| `ClearExclusiveState()` | Invalidar reservas de acesso exclusivo no mesmo ciclo do kernel/memória Aceris. |
+| `UserCallbacks::MemoryReadCode` e `MemoryRead8/16/32/64` | Buscar código e ler memória por meio da camada permission-aware do processo. |
+| `UserCallbacks::MemoryWrite8/16/32/64` | Escrever dados respeitando D-cache, mapeamentos e efeitos colaterais do Aceris. |
+| `MemoryWriteExclusive8/16/32/64` | Implementar operações exclusivas; os callbacks padrão retornam falso, então não podem ficar no default. |
+| `UserCallbacks::CallSVC` | Parar/entregar a chamada SVC ao dispatcher HLE existente e retomar depois. |
+| `UserCallbacks::ExceptionRaised` | Encaminhar exceções ARM ao modelo de faults/IRQ do Aceris. |
+| `UserCallbacks::AddTicks`, `GetTicksRemaining`, `GetTicksForCode` | Integrar custo de instrução ao budget, relógio virtual e deadlines do scheduler. |
+| `Dynarmic::A32::Coprocessor` | Implementar operações CP15 de uma e duas palavras, operações internas e transferências de coprocessador. |
+| `Dynarmic::ExclusiveMonitor` | Compartilhar reservas entre CPUs guest e invalidar após escritas concorrentes. |
+
+### Lacunas que não podem ser escondidas pelo wrapper
+
+- O callback de exclusive write possui implementação padrão que retorna `false`. Deixar esse default silenciosamente ativo faria operações STREX falharem mesmo com o JIT executando instruções corretamente.
+- Se `MemoryReadCode` sinaliza código imutável/read-only ou se o JIT recebe um ponteiro de fast memory, o Aceris precisa invalidar a faixa correta após qualquer escrita/alteração de backing. O `Arm11CodeAddressSpace` também executa permissões e efeitos de cache, então a otimização de fastmem não pode ignorar o seu contrato.
+- `GetTicksRemaining` deve refletir o orçamento efetivamente disponível. Usar somente o budget inicial do frame pode fazer o JIT passar por cima de uma interrupção ou timeout agendado no meio da fatia.
+- O callback SVC precisa distinguir chamada tratável, IPC pendente, processo encerrado e SVC não implementada. Retornar direto ao JIT sem executar o dispatcher quebraria as chamadas de serviço que já funcionam no Aceris.
+
+Essa superfície de callbacks deve tornar-se a lista de conformidade do adaptador. Nenhum callback pode ser marcado como concluído só por retornar um valor neutro.
