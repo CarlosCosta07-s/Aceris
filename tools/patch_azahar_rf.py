@@ -78,10 +78,10 @@ def main() -> int:
     ram_source = root / "src/core/run_ahead_ram.cpp"
     for path in (ram_header, ram_source):
         content = path.read_text(encoding="utf-8")
-        old_count = len(re.findall(r"\\bPAGE_SIZE\\b", content))
-        new_count = len(re.findall(r"\\bRUN_AHEAD_PAGE_SIZE\\b", content))
+        old_count = len(re.findall(r"\bPAGE_SIZE\b", content))
+        new_count = len(re.findall(r"\bRUN_AHEAD_PAGE_SIZE\b", content))
         if old_count:
-            content = re.sub(r"\\bPAGE_SIZE\\b", "RUN_AHEAD_PAGE_SIZE", content)
+            content = re.sub(r"\bPAGE_SIZE\b", "RUN_AHEAD_PAGE_SIZE", content)
             path.write_text(content, encoding="utf-8")
             print(f"patched run-ahead page-size token: {path}")
         elif new_count == 0:
@@ -92,7 +92,7 @@ def main() -> int:
     replace_exact(
         root / "src/core/core.cpp",
         "        !Core::NCE::NativeExecutionWanted() &&",
-        "#ifdef CITRA_NCE\\n        !Core::NCE::NativeExecutionWanted() &&\\n#endif",
+        "#ifdef CITRA_NCE\n        !Core::NCE::NativeExecutionWanted() &&\n#endif",
         "guard optional native-code-execution query",
     )
 
