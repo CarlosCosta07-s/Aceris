@@ -144,6 +144,69 @@ Não inferir a licença de todos os componentes a partir de um único arquivo ou
 
 Cada componente futuro exige proveniência por arquivo, preservação do aviso de copyright e confirmação da licença aplicável antes de qualquer distribuição. A auditoria acima registra funcionalidades e dependências; não é uma autorização para omitir os cabeçalhos ou consolidar licenças diferentes sem revisão.
 
+## Auditoria por função — PICA200, shaders e rasterização
+
+A comparação desta etapa foi feita contra os módulos ativos do Aceris (`shader_exec.rs`, `draw_exec.rs`, `fragment_rasterizer.rs`, `pica200.rs`) e os arquivos da revisão RF fixada. O objetivo é encontrar unidades completas, não trocar o executor ou rasterizador existente.
+
+### ISA de vertex/geometry shader
+
+| Fonte Azahar RF | Conteúdo confirmado | Situação Aceris | Decisão |
+|---|---|---|---|
+| `src/video_core/shader/shader_interpreter.cpp` e `shader_interpreter.h` | Interpretador C++ com operações aritméticas, comparações, fluxo de controle, chamadas e instruções de geometria. | `gpu/shader_exec.rs` já decodifica e executa um conjunto muito próximo, incluindo operações aritméticas, CMP, CALL, IF, LOOP, BREAK e EMIT/SETEMIT; a execução GSH também está conectada a `draw_exec.rs`. | Não importar o interpretador inteiro: ele depende de `ShaderSetup`, `ShaderUnit`, tipos PICA, estado de uniforms e estruturas de saída próprios do upstream. Fazer comparação semântica e testes diferenciais por instrução antes de qualquer complemento. |
+| `src/video_core/pica/geometry_pipeline.cpp` e `geometry_pipeline.h` | Três backends de entrada GSH: point, fixed primitive e variable primitive; contém também serialização de estado/run-ahead. | `draw_exec.rs` já possui caminhos correspondentes aos três modos e executa o shader geométrico. | Não importar um segundo geometry pipeline. Comparar regras de formação de lote, stride, índice, flush e bordas de estado. A parte run-ahead não é requisito do executor guest atual e precisa de avaliação própria. |
+| `src/video_core/shader/shader.cpp` | Seleciona o engine de shader e mantém o ponto comum de execução. | O Aceris chama seu executor Rust diretamente a partir do fluxo de draw. | Não transplantar o dispatcher de engine antes de definir o contrato de ABI; ele não é uma função isolada. |
+
+### Otimização JIT para Android/ARM64
+
+O Azahar RF possui um caminho JIT de CPU real para shaders PICA, ausente no Aceris:
+
+| Fonte upstream | Função | Dependências / acoplamento | Estado para o inventário |
+|---|---|---|---|
+| `src/video_core/shader/shader_jit.h/.cpp` | Cache de shaders compilados; compilação síncrona ou em worker de fundo; encaminhamento da execução para o shader nativo. | `ShaderSetup`, `ShaderUnit`, hash do programa/swizzle e worker de compilação upstream. | Candidato confirmado de otimização; não é drop-in para o executor Rust. |
+| `src/video_core/shader/shader_jit_a64_compiler.h/.cpp` | Emissão de código de máquina ARM64 para instruções PICA. | `common/aarch64/oaknut_abi.h`, `oaknut_util.h`, detecção de CPU, `nihstro/shader_bytecode.h`, tipos e registradores PICA. | Maior prioridade de comparação de performance para Android ARM64, mas exige inventário de toda a cadeia de emissão e de sua licença por arquivo. |
+| `src/video_core/shader/shader_jit_x64_compiler.h/.cpp` | Backend JIT x86-64. | Xbyak, intrinsics SSE e utilitários x64 do upstream. | Candidato específico de desktop; não necessário para o primeiro alvo Android. |
+
+**Ordem sugerida dentro do PICA:** manter o interpretador Rust como referência de correção; medir custo de shader por draw; estudar o caminho ARM64 JIT como unidade separada e só então decidir um adaptador de execução. Não trocar o runtime guest ou o formato de estado do Aceris para acomodar o JIT.
+
+### Rasterizador software, GAS e multisample
+
+| Fonte Azahar RF | Comportamento confirmado | Situação Aceris | Decisão |
+|---|---|---|---|
+| `src/video_core/renderer_software/sw_rasterizer.h/.cpp` | Clipping de triângulos, viewport, cobertura, interpolação, texturas, iluminação, TEV, fog, alpha, depth e stencil. | `fragment_rasterizer.rs`, `geometry.rs`, `fragment_pipeline.rs` e módulos associados já executam esses estágios com estruturas Aceris e testes próprios. | Não importar o rasterizador inteiro nem criar um segundo caminho ativo. Fazer diff por regra numérica e caso de borda. |
+| `src/video_core/renderer_software/sw_lighting.h/.cpp` | Iluminação de fragmento, LUTs, bump e shadow. | O Aceris já possui iluminação e integração de bump/shadow no pipeline. | Equivalência parcial a verificar por vetores de entrada/saída e ordenação das operações; não há lacuna de subsistema demonstrada. |
+| `src/video_core/renderer_software/sw_texturing.h/.cpp` | Coordenadas, wrapping, operações TEV e combinações de cor/alfa. | O Aceris já possui wrapping, decodificação, seleção de textura e TEV. | Sem importação ampla; comparar arredondamento, filtros e coordenadas de borda. |
+| `src/video_core/renderer_software/sw_clipper.h/.cpp` | Rotinas auxiliares de clipping e coordenadas de textura/cubo. | O Aceris tem clipping próprio, com política explícita de planos e quantização subpixel. | Comparação de precisão apenas; nenhuma unidade autônoma pronta foi confirmada. |
+
+A revisão do caminho de rasterização software não revelou uma implementação volumétrica GAS completa para importar. O Aceris já armazena registradores e LUT GAS, mas o efeito de fragmento permanece como fallback transparente; portanto, GAS não pode ser marcado como componente pronto do Azahar RF. Também não foi identificada uma implementação multisample concluída nesse caminho. Esses dois itens continuam lacunas do Aceris que esta fonte, nesta revisão, não resolve.
+
+### Licenças dos arquivos PICA auditados
+
+Os cabeçalhos dos arquivos consultados indicam GPLv2-or-later para os seguintes grupos:
+
+- `src/video_core/shader/shader_interpreter.cpp/.h`
+- `src/video_core/shader/shader.cpp`
+- `src/video_core/shader/shader_jit.cpp`
+- `src/video_core/shader/shader_jit_a64_compiler.cpp/.h`
+- `src/video_core/shader/shader_jit_x64_compiler.cpp/.h`
+- `src/video_core/pica/geometry_pipeline.cpp/.h`
+- `src/video_core/renderer_software/sw_rasterizer.cpp/.h`
+- `src/video_core/renderer_software/sw_lighting.cpp/.h`
+- `src/video_core/renderer_software/sw_texturing.cpp/.h`
+- `src/video_core/renderer_software/sw_clipper.cpp`
+- `src/video_core/pica_types.h`
+
+As dependências auxiliares precisam de revisão separada; o cabeçalho de um arquivo não determina a licença de todos os seus includes. Para o JIT ARM64, conferir individualmente os arquivos Oaknut e os componentes de `nihstro` antes de considerar qualquer distribuição.
+
+### Resultado atualizado da extração
+
+1. **GSP:** metadados de captura, backup/restauração VRAM, color-fill LCD e performance logging são os candidatos concretos já registrados.
+2. **PTM:** histórico de passos e estado MCU/LED são candidatos concretos, condicionados às interfaces de buffer e RTC.
+3. **PICA Android:** JIT ARM64 é o candidato mais claro de otimização completa no upstream; necessita inventário fechado das dependências e adaptação futura de ABI.
+4. **PICA funcional:** interpretador, geometry pipeline e rasterizador software já têm contrapartes substanciais no Aceris; comparação diferencial é mais adequada que importação integral.
+5. **GAS e multisample:** não há implementação pronta confirmada no caminho software revisado do Azahar RF.
+
+Nenhuma dessas decisões autoriza duplicar registradores, estados de draw, memória guest, LCD ou filas. A fase atual permanece inventário e triagem; a integração só começa depois de fechar o conjunto de unidades candidatas e suas dependências.
+
 ## Dependências e riscos
 
 ### Serviço GSP_GPU
