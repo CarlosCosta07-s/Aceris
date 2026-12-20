@@ -15,10 +15,10 @@ pub mod cia;
 /// Importer for caller-provided AES keys and title seeds.
 pub mod crypto_config;
 pub mod ncsd;
-/// Reopenable sources for local and platform-provided game images.
-pub mod source;
 /// Parser and RGB565 icon decoder for 3DS SMDH title metadata.
 pub mod smdh;
+/// Reopenable sources for local and platform-provided game images.
+pub mod source;
 /// Structural parser for 3DSX homebrew executables.
 pub mod threedsx;
 
@@ -129,9 +129,7 @@ pub fn identify_file(path: &Path) -> Result<ImageFormat> {
 /// Unlike a single borrowed reader, a source can provide independent readers
 /// for later loading and metadata access without requiring the entire image
 /// to be copied into memory.
-pub fn identify_source<S: source::GameImageSource + ?Sized>(
-    source: &S,
-) -> Result<ImageFormat> {
+pub fn identify_source<S: source::GameImageSource + ?Sized>(source: &S) -> Result<ImageFormat> {
     let mut reader = source.open_reader()?;
     identify_reader(&mut reader)
 }
@@ -198,10 +196,7 @@ mod tests {
     fn identify_reader_validates_3dsx_and_rewinds_after_success() {
         let mut reader = std::io::Cursor::new(minimal_3dsx());
 
-        assert_eq!(
-            identify_reader(&mut reader).unwrap(),
-            ImageFormat::ThreeDsx
-        );
+        assert_eq!(identify_reader(&mut reader).unwrap(), ImageFormat::ThreeDsx);
         assert_eq!(reader.position(), 0);
     }
 
@@ -211,10 +206,7 @@ mod tests {
         image.truncate(image.len() - 1);
         let mut reader = std::io::Cursor::new(image);
 
-        assert!(matches!(
-            identify_reader(&mut reader),
-            Err(Error::Io(_))
-        ));
+        assert!(matches!(identify_reader(&mut reader), Err(Error::Io(_))));
         assert_eq!(reader.position(), 0);
     }
 

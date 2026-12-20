@@ -40,7 +40,10 @@ impl PicaImmediateVertex {
 
     /// Number of populated input attributes in this vertex.
     pub fn attribute_count(&self) -> usize {
-        self.attributes.iter().filter(|attribute| attribute.is_some()).count()
+        self.attributes
+            .iter()
+            .filter(|attribute| attribute.is_some())
+            .count()
     }
 }
 

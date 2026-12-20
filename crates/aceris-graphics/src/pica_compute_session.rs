@@ -3,9 +3,7 @@
 //! The compute stage returns guest vertex outputs to the core. The core validates
 //! the source order/topology and retains its CPU interpreter as a fallback.
 
-use aceris_core::gpu::{
-    PicaRenderDrawPacket, PicaShadedDraw, PicaVertexShaderExecutor,
-};
+use aceris_core::gpu::{PicaRenderDrawPacket, PicaShadedDraw, PicaVertexShaderExecutor};
 
 use crate::PicaVertexComputePipelineCache;
 

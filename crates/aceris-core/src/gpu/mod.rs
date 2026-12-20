@@ -18,8 +18,8 @@ mod input_fetch;
 mod lighting;
 mod output_map;
 mod physical_memory;
-mod pipeline_key;
 mod pica200;
+mod pipeline_key;
 mod procedural_texture;
 mod rasterizer;
 mod render;
@@ -114,18 +114,13 @@ pub use physical_memory::{
     FCRAM_BASE, FCRAM_SIZE, GpuPhysicalMemory, GpuPhysicalMemoryError,
     GpuPhysicalMemoryRangeRevision, PHYSICAL_PAGE_SIZE, VRAM_BASE, VRAM_SIZE,
 };
-pub use pipeline_key::{
-    PicaBlendPipelineKey, PicaDynamicPipelineState, PicaFogRuntimeState,
-    PicaShaderRuntimeConstants, PicaStaticPipelineKey, PicaTevStagePipelineKey,
-};
 pub use pica200::{
     FOG_LUT_ENTRY_COUNT, GAS_LUT_ENTRY_COUNT, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,
     GSH_OPDESC_TRANSFER_WORDS, PROCTEX_LUT_DATA_REGISTER_COUNT, Pica200, PicaClipPlaneState,
     PicaCommandBufferDescriptor, PicaCommandError, PicaCommandListReport, PicaCullMode,
-    PicaListEvent,
     PicaDepthBuffering, PicaDepthState, PicaDepthTestState, PicaGasColorLutInput,
     PicaGasDensitySource, PicaGasDepthFunction, PicaGasLightState, PicaGasState,
-    PicaGeometryInputMode, PicaGeometryShaderConfig, PicaGeometryStageState,
+    PicaGeometryInputMode, PicaGeometryShaderConfig, PicaGeometryStageState, PicaListEvent,
     PicaProceduralTextureClamp, PicaProceduralTextureConfig, PicaProceduralTextureCoordinateSource,
     PicaProceduralTextureCurveEntry, PicaProceduralTextureF, PicaProceduralTextureFilter,
     PicaProceduralTextureLut, PicaProceduralTextureMappingFunction, PicaProceduralTextureShift,
@@ -146,15 +141,19 @@ pub use pica200::{
     REG_GSH_ENTRYPOINT, REG_GSH_FLOATUNIFORM_DATA0, REG_GSH_FLOATUNIFORM_INDEX,
     REG_GSH_INPUTBUFFER_CONFIG, REG_GSH_INTUNIFORM_I0, REG_GSH_MISC0, REG_GSH_MISC1,
     REG_GSH_OPDESCS_DATA0, REG_GSH_OPDESCS_INDEX, REG_GSH_OUTMAP_MASK, REG_IRQ_AUTOSTOP,
-    REG_IRQ_COMPARE, REG_IRQ_MASK, REG_IRQ_REQUEST, REG_MAX_INPUT_ATTRIB_INDEX, REG_PROCTEX_LUT, REG_PROCTEX_LUT_DATA0,
-    REG_SCISSORTEST_DIM, REG_SCISSORTEST_MODE, REG_SCISSORTEST_POS, REG_TEXUNIT3_PROCTEX0,
-    REG_TEXUNIT3_PROCTEX1, REG_TEXUNIT3_PROCTEX2, REG_TEXUNIT3_PROCTEX3, REG_TEXUNIT3_PROCTEX4,
-    REG_TEXUNIT3_PROCTEX5, REG_USE_GEOMETRY_SHADER, REG_VIEWPORT_HEIGHT, REG_VIEWPORT_INV_HEIGHT,
-    REG_VIEWPORT_INV_WIDTH, REG_VIEWPORT_WIDTH, REG_VIEWPORT_XY, REG_VSH_CODETRANSFER_DATA0,
-    REG_VSH_CODETRANSFER_END, REG_VSH_CODETRANSFER_INDEX, REG_VSH_COM_MODE,
-    REG_VSH_FLOATUNIFORM_DATA0, REG_VSH_FLOATUNIFORM_INDEX, REG_VSH_INTUNIFORM_I0,
-    REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX, REG_VSH_OUTMAP_TOTAL1, REGISTER_COUNT,
-    VSH_CODE_TRANSFER_WORDS, VSH_FLOAT_UNIFORM_COUNT, VSH_OPDESC_TRANSFER_WORDS,
+    REG_IRQ_COMPARE, REG_IRQ_MASK, REG_IRQ_REQUEST, REG_MAX_INPUT_ATTRIB_INDEX, REG_PROCTEX_LUT,
+    REG_PROCTEX_LUT_DATA0, REG_SCISSORTEST_DIM, REG_SCISSORTEST_MODE, REG_SCISSORTEST_POS,
+    REG_TEXUNIT3_PROCTEX0, REG_TEXUNIT3_PROCTEX1, REG_TEXUNIT3_PROCTEX2, REG_TEXUNIT3_PROCTEX3,
+    REG_TEXUNIT3_PROCTEX4, REG_TEXUNIT3_PROCTEX5, REG_USE_GEOMETRY_SHADER, REG_VIEWPORT_HEIGHT,
+    REG_VIEWPORT_INV_HEIGHT, REG_VIEWPORT_INV_WIDTH, REG_VIEWPORT_WIDTH, REG_VIEWPORT_XY,
+    REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_END, REG_VSH_CODETRANSFER_INDEX,
+    REG_VSH_COM_MODE, REG_VSH_FLOATUNIFORM_DATA0, REG_VSH_FLOATUNIFORM_INDEX,
+    REG_VSH_INTUNIFORM_I0, REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX, REG_VSH_OUTMAP_TOTAL1,
+    REGISTER_COUNT, VSH_CODE_TRANSFER_WORDS, VSH_FLOAT_UNIFORM_COUNT, VSH_OPDESC_TRANSFER_WORDS,
+};
+pub use pipeline_key::{
+    PicaBlendPipelineKey, PicaDynamicPipelineState, PicaFogRuntimeState,
+    PicaShaderRuntimeConstants, PicaStaticPipelineKey, PicaTevStagePipelineKey,
 };
 pub use procedural_texture::{PicaProceduralTextureError, PicaProceduralTextureSampler};
 pub use rasterizer::{
@@ -177,9 +176,8 @@ pub use render_target::{
 pub use shader_exec::{
     MAX_SHADER_EXECUTION_INSTRUCTIONS, PicaGeometryEmittedPrimitive, PicaGeometryShaderOutput,
     PicaGeometryShaderProgram, PicaShaderExecError, PicaShaderOpcode, PicaShaderProgramKey,
-    PicaShaderTranslationError, PicaVertexShaderOutput,
-    PicaVertexShaderProgram, SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS,
-    SHADER_TEMPORARY_REGISTERS,
+    PicaShaderTranslationError, PicaVertexShaderOutput, PicaVertexShaderProgram,
+    SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS, SHADER_TEMPORARY_REGISTERS,
 };
 pub use shader_input::{
     MAX_VERTEX_SHADER_INPUTS, MAX_VERTEX_SHADER_REGISTERS, PicaVertexShaderInputLayout,
@@ -188,10 +186,9 @@ pub use shader_input::{
     VertexShaderInputBindings, VertexShaderInputError,
 };
 pub use texture::{
-    PICA_TEXTURE_UNIT_COUNT, PicaTextureAxis, PicaTextureCache, PicaTextureCacheStats,
-    PicaCubeFace, PicaShadowTexture, PicaTextureError, PicaTextureFilter,
-    PicaTextureFormat, PicaTextureType, PicaTextureUnit,
-    PicaTextureWrap, REG_TEXUNIT_CONFIG,
+    PICA_TEXTURE_UNIT_COUNT, PicaCubeFace, PicaShadowTexture, PicaTextureAxis, PicaTextureCache,
+    PicaTextureCacheStats, PicaTextureError, PicaTextureFilter, PicaTextureFormat, PicaTextureType,
+    PicaTextureUnit, PicaTextureWrap, REG_TEXUNIT_CONFIG,
 };
 pub use texture_copy::{
     MAX_TEXTURE_COPY_BYTES, TextureCopyError, TextureCopyReport, TextureCopyRequest,

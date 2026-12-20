@@ -93,10 +93,7 @@ impl PicaDrawVertexInputBatch {
     }
 
     /// Returns the populated shader registers for one deduplicated vertex.
-    pub fn input_registers(
-        &self,
-        vertex_index: usize,
-    ) -> Option<&[PicaDrawVertexInputRegister]> {
+    pub fn input_registers(&self, vertex_index: usize) -> Option<&[PicaDrawVertexInputRegister]> {
         let vertex = self.vertices.get(vertex_index)?;
         self.registers.get(vertex.register_range.clone())
     }
@@ -120,12 +117,13 @@ impl PicaDrawVertexInputBatch {
                 inputs[usize::from(binding.shader_register)] = binding.value;
             }
 
-            let output = program.run(shader_entry, &inputs).map_err(|error| {
-                PicaDrawExecError::Shader {
-                    source_index: input_vertex.source_index(),
-                    error,
-                }
-            })?;
+            let output =
+                program
+                    .run(shader_entry, &inputs)
+                    .map_err(|error| PicaDrawExecError::Shader {
+                        source_index: input_vertex.source_index(),
+                        error,
+                    })?;
             executed_instructions += output.executed_instructions as u64;
             vertices.push(PicaShadedVertex {
                 source_index: input_vertex.source_index(),
@@ -430,11 +428,8 @@ impl Pica200 {
             );
         }
 
-        let batch = self.fetch_draw_vertex_shader_inputs(
-            request,
-            memory,
-            resolved_physical_byte_base,
-        )?;
+        let batch =
+            self.fetch_draw_vertex_shader_inputs(request, memory, resolved_physical_byte_base)?;
         batch.shade_reference(program, shader_entry)
     }
 

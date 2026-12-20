@@ -10,9 +10,8 @@ use super::texture::{PicaTextureCache, PicaTextureCacheStats};
 use super::{
     GpuPhysicalMemory, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBufferConfig, PicaDepthBufferError, PicaDrawExecError, PicaDrawRequest,
-    PicaFragmentDraw, PicaFragmentPipelineError, PicaFragmentRasterError,
-    PicaFragmentRasterReport, PicaFragmentRasterizer, PicaImmediateVertex, PicaListEvent,
-    PicaOutputMapError,
+    PicaFragmentDraw, PicaFragmentPipelineError, PicaFragmentRasterError, PicaFragmentRasterReport,
+    PicaFragmentRasterizer, PicaImmediateVertex, PicaListEvent, PicaOutputMapError,
     PicaRenderDrawPacket, PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings,
     PicaRenderTargetConfig, PicaRenderTargetError, PicaVertexShaderExecutor,
 };
@@ -250,11 +249,11 @@ impl PicaFragmentRenderSession {
             vertex_base,
             self.settings,
         )?;
-        let inputs = packet
-            .vertex_shader_inputs()
-            .ok_or_else(|| PicaFragmentRenderSessionError::Draw(
+        let inputs = packet.vertex_shader_inputs().ok_or_else(|| {
+            PicaFragmentRenderSessionError::Draw(
                 PicaDrawExecError::GeometryShaderInputBatchUnsupported,
-            ))?;
+            )
+        })?;
 
         let expected_source_indices = inputs
             .vertices()
@@ -262,11 +261,7 @@ impl PicaFragmentRenderSession {
             .map(|vertex| vertex.source_index())
             .collect::<Vec<_>>();
         let backend_result = executor.execute(&packet).and_then(|shaded| {
-            validate_vertex_backend_output(
-                &expected_source_indices,
-                inputs.triangles(),
-                shaded,
-            )
+            validate_vertex_backend_output(&expected_source_indices, inputs.triangles(), shaded)
         });
 
         let (shaded, used_backend) = match backend_result {
@@ -603,8 +598,11 @@ fn validate_vertex_backend_output(
     if shaded.triangles.as_slice() != expected_triangles {
         return Err("vertex backend changed the captured triangle topology".to_string());
     }
-    for (vertex_index, (actual, &expected_source_index)) in
-        shaded.vertices.iter().zip(expected_source_indices).enumerate()
+    for (vertex_index, (actual, &expected_source_index)) in shaded
+        .vertices
+        .iter()
+        .zip(expected_source_indices)
+        .enumerate()
     {
         if actual.source_index != expected_source_index {
             return Err(format!(
@@ -735,7 +733,6 @@ mod skip_tests {
         assert_eq!(second.sequence, 1);
     }
 }
-
 
 #[cfg(test)]
 mod vertex_backend_contract_tests {

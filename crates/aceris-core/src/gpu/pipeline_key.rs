@@ -7,16 +7,15 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use super::fragment_pipeline::PicaFogMode;
 use super::{
     DepthFunction, PicaAlphaTestFunction, PicaBlendEquation, PicaBlendFactor,
     PicaColorBufferFormat, PicaColorOperationMode, PicaCullMode, PicaDepthBufferFormat,
-    PicaDrawResourceBindings, PicaFragmentOperation, PicaGeometryShaderConfig,
-    PicaLogicOperation, PicaPrimitiveMode, PicaRenderDrawPacket, PicaShaderProgramKey,
-    PicaStencilFunction, PicaStencilOperation, PicaTevAlphaOperand, PicaTevCombine,
-    PicaTevRgbOperand, PicaTevSource, PicaTextureType, PicaVertexInputLayout,
-    PicaVertexOutputMap, PicaVertexShaderInputLayout,
+    PicaDrawResourceBindings, PicaFragmentOperation, PicaGeometryShaderConfig, PicaLogicOperation,
+    PicaPrimitiveMode, PicaRenderDrawPacket, PicaShaderProgramKey, PicaStencilFunction,
+    PicaStencilOperation, PicaTevAlphaOperand, PicaTevCombine, PicaTevRgbOperand, PicaTevSource,
+    PicaTextureType, PicaVertexInputLayout, PicaVertexOutputMap, PicaVertexShaderInputLayout,
 };
-use super::fragment_pipeline::PicaFogMode;
 
 /// TEV instruction structure. Constant colors are runtime values, not pipeline identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -136,9 +135,9 @@ impl PicaStaticPipelineKey {
         let tev_stages = std::array::from_fn(|index| {
             PicaTevStagePipelineKey::from_stage(&fragment.texture_environment().stages[index])
         });
-        let geometry_shader = packet.geometry_shader().map(|shader| {
-            (shader.program().pipeline_key(), shader.config())
-        });
+        let geometry_shader = packet
+            .geometry_shader()
+            .map(|shader| (shader.program().pipeline_key(), shader.config()));
 
         Self {
             vertex_shader: packet.vertex_shader().pipeline_key(),
@@ -188,9 +187,7 @@ impl PicaStaticPipelineKey {
         self.vertex_shader_entrypoint
     }
 
-    pub fn geometry_shader(
-        &self,
-    ) -> Option<&(PicaShaderProgramKey, PicaGeometryShaderConfig)> {
+    pub fn geometry_shader(&self) -> Option<&(PicaShaderProgramKey, PicaGeometryShaderConfig)> {
         self.geometry_shader.as_ref()
     }
 
@@ -308,13 +305,12 @@ impl PicaDynamicPipelineState {
     pub fn from_packet(packet: &PicaRenderDrawPacket) -> Self {
         let fragment = packet.fragment_pipeline();
         let output = fragment.output_state();
-        let make_constants = |program: &super::PicaVertexShaderProgram| {
-            PicaShaderRuntimeConstants {
+        let make_constants =
+            |program: &super::PicaVertexShaderProgram| PicaShaderRuntimeConstants {
                 vector_uniforms: program.vector_uniforms().to_vec(),
                 boolean_uniforms: program.boolean_uniforms_raw(),
                 integer_uniforms: *program.integer_uniforms_raw(),
-            }
-        };
+            };
         Self {
             viewport: packet.raster_state().viewport,
             scissor: packet.raster_state().scissor,
@@ -333,7 +329,9 @@ impl PicaDynamicPipelineState {
             stencil: output.stencil,
             resources: PicaDrawResourceBindings::from_pipeline(fragment),
             vertex_constants: make_constants(packet.vertex_shader()),
-            geometry_constants: packet.geometry_shader().map(|shader| make_constants(shader.program())),
+            geometry_constants: packet
+                .geometry_shader()
+                .map(|shader| make_constants(shader.program())),
         }
     }
 }

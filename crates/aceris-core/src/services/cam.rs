@@ -75,7 +75,8 @@ fn max_lines(width: u32, height: u32) -> Option<u32> {
         return None;
     }
     let mut lines = (2560 / width).min(height);
-    while lines != 0 && (!height.is_multiple_of(lines) || !(lines * width * 2).is_multiple_of(256)) {
+    while lines != 0 && (!height.is_multiple_of(lines) || !(lines * width * 2).is_multiple_of(256))
+    {
         lines -= 1;
     }
     (lines != 0).then_some(lines)

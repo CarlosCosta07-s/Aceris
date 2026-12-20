@@ -7,14 +7,14 @@
 
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaDepthBufferConfig,
-    PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthBuffering, PicaDepthMap,
-    PicaDepthMode, PicaDrawExecError, PicaDrawKind, PicaDrawRequest, PicaDrawVertexInputBatch, PicaFragmentDraw,
+    PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthBuffering, PicaDepthMap, PicaDepthMode,
+    PicaDrawExecError, PicaDrawKind, PicaDrawRequest, PicaDrawVertexInputBatch, PicaFragmentDraw,
     PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
     PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
-    PicaImmediateVertex, PicaOutputMapError, PicaPrimitiveMode, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
-    PicaShadedDraw, PicaShadedVertex, PicaVertexInputState, PicaVertexOutputMap,
-    PicaVertexShaderInputState, PicaVertexShaderProgram, VertexInputError,
-    VertexShaderInputError, Viewport, SHADER_OUTPUT_REGISTERS,
+    PicaImmediateVertex, PicaOutputMapError, PicaPrimitiveMode, PicaRenderSettings,
+    PicaRenderTargetConfig, PicaRenderTargetError, PicaShadedDraw, PicaShadedVertex,
+    PicaVertexInputState, PicaVertexOutputMap, PicaVertexShaderInputState, PicaVertexShaderProgram,
+    SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError, Viewport,
 };
 
 /// Guest-memory resource descriptors for a native texture uploader.
@@ -90,11 +90,19 @@ impl std::fmt::Display for PicaRenderDrawPacketError {
             Self::Target(error) => write!(formatter, "render target snapshot failed: {error}"),
             Self::DepthBuffer(error) => write!(formatter, "depth target snapshot failed: {error}"),
             Self::VertexInput(error) => write!(formatter, "vertex input snapshot failed: {error}"),
-            Self::ShaderInput(error) => write!(formatter, "vertex shader input snapshot failed: {error}"),
-            Self::Pipeline(error) => write!(formatter, "fragment pipeline snapshot failed: {error}"),
-            Self::OutputMap(error) => write!(formatter, "vertex output map snapshot failed: {error}"),
+            Self::ShaderInput(error) => {
+                write!(formatter, "vertex shader input snapshot failed: {error}")
+            }
+            Self::Pipeline(error) => {
+                write!(formatter, "fragment pipeline snapshot failed: {error}")
+            }
+            Self::OutputMap(error) => {
+                write!(formatter, "vertex output map snapshot failed: {error}")
+            }
             Self::Draw(error) => write!(formatter, "PICA vertex draw failed: {error}"),
-            Self::FragmentDraw(error) => write!(formatter, "fragment draw preparation failed: {error}"),
+            Self::FragmentDraw(error) => {
+                write!(formatter, "fragment draw preparation failed: {error}")
+            }
             Self::InvalidViewport => formatter.write_str("PICA viewport is invalid"),
             Self::StencilBufferRequired => {
                 formatter.write_str("PICA stencil testing requires a physical D24S8 depth buffer")
@@ -206,12 +214,9 @@ impl PicaRenderDrawPacket {
         let render_target = pica
             .render_target_config()
             .map_err(PicaRenderDrawPacketError::Target)?;
-        let depth_target = PicaDepthBufferConfig::from_pica(
-            pica,
-            render_target.width,
-            render_target.height,
-        )
-        .map_err(PicaRenderDrawPacketError::DepthBuffer)?;
+        let depth_target =
+            PicaDepthBufferConfig::from_pica(pica, render_target.width, render_target.height)
+                .map_err(PicaRenderDrawPacketError::DepthBuffer)?;
 
         let vertex_input = pica
             .vertex_input_state()
@@ -248,12 +253,8 @@ impl PicaRenderDrawPacket {
             None
         } else {
             Some(
-                pica.fetch_draw_vertex_shader_inputs(
-                    request,
-                    memory,
-                    resolved_physical_byte_base,
-                )
-                .map_err(PicaRenderDrawPacketError::Draw)?,
+                pica.fetch_draw_vertex_shader_inputs(request, memory, resolved_physical_byte_base)
+                    .map_err(PicaRenderDrawPacketError::Draw)?,
             )
         };
         let (shaded_draw, vertex_shader_reference_executed) = match &vertex_shader_inputs {
@@ -318,8 +319,7 @@ impl PicaRenderDrawPacket {
         let viewport_top = if flip_viewport {
             f32::from(guest_viewport.origin_y)
         } else {
-            render_target.height as f32
-                - (f32::from(guest_viewport.origin_y) + viewport_height)
+            render_target.height as f32 - (f32::from(guest_viewport.origin_y) + viewport_height)
         };
         let viewport = Viewport::new(
             f32::from(guest_viewport.origin_x),

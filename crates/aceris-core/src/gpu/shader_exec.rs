@@ -2543,8 +2543,7 @@ mod tests {
     fn wgsl_lowering_respects_nonzero_vertex_shader_entrypoints() {
         const END: u32 = 0x22 << 26;
         const MOV_O0_V0: u32 = 0x13 << 26;
-        const FULL_IDENTITY_DESCRIPTOR: u32 =
-            0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
+        const FULL_IDENTITY_DESCRIPTOR: u32 = 0b1111 | (0x1B << 5) | (0x1B << 14) | (0x1B << 23);
         let program = PicaVertexShaderProgram::from_words(
             &[END, MOV_O0_V0, END],
             &[FULL_IDENTITY_DESCRIPTOR],

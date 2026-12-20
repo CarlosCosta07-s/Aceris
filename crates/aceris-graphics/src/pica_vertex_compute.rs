@@ -747,7 +747,10 @@ impl std::fmt::Display for PicaVertexComputeError {
                 write!(formatter, "PICA shader translation failed: {error}")
             }
             Self::FragmentDraw(error) => {
-                write!(formatter, "PICA compute fragment-draw conversion failed: {error}")
+                write!(
+                    formatter,
+                    "PICA compute fragment-draw conversion failed: {error}"
+                )
             }
             Self::ProgramMismatch => formatter
                 .write_str("PICA compute pipeline does not match the supplied shader program"),
@@ -1078,7 +1081,10 @@ mod tests {
             .unwrap();
         assert_eq!(actual_fragment, expected_fragment);
         assert_eq!(actual_fragment.triangles(), expected_fragment.triangles());
-        assert_eq!(actual_fragment.source_indices(), expected_fragment.source_indices());
+        assert_eq!(
+            actual_fragment.source_indices(),
+            expected_fragment.source_indices()
+        );
 
         const MOV_O0_C0: u32 = (0x13 << 26) | (0x20 << 12);
         let c0 = [0.125, 0.25, 0.5, 0.75];

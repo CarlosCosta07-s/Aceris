@@ -9,8 +9,8 @@
 
 use super::lighting::{PicaLightingError, PicaLightingInput, PicaLightingState};
 use super::texture::{
-    cube_face_coordinates, cube_face_coordinates_on_face, PicaCubeFace, PicaShadowTexture,
-    PicaTextureCache, PicaTextureType,
+    PicaCubeFace, PicaShadowTexture, PicaTextureCache, PicaTextureType, cube_face_coordinates,
+    cube_face_coordinates_on_face,
 };
 use super::{
     FOG_LUT_ENTRY_COUNT, GpuPhysicalMemory, Pica200, PicaFragmentInputs, PicaFragmentOutputError,
@@ -225,8 +225,7 @@ fn texture_lod_cube_face(
     coordinate_index: usize,
 ) -> Option<PicaCubeFace> {
     let direction = sample.texture_coordinates[coordinate_index];
-    cube_face_coordinates(direction[0], direction[1], sample.texcoord0_w)
-        .map(|(face, _, _)| face)
+    cube_face_coordinates(direction[0], direction[1], sample.texcoord0_w).map(|(face, _, _)| face)
 }
 
 /// Perspective-correct attributes at one fragment sample.
@@ -294,11 +293,7 @@ pub struct PicaFragmentVertex {
 fn normalize_pica_vertex_color(color: [f32; 4]) -> [f32; 4] {
     color.map(|channel| {
         let absolute = channel.abs();
-        if absolute < 1.0 {
-            absolute
-        } else {
-            1.0
-        }
+        if absolute < 1.0 { absolute } else { 1.0 }
     })
 }
 
@@ -311,7 +306,10 @@ impl PicaFragmentVertex {
     ) -> Self {
         Self {
             clip_position: vertex.position,
-            primary_color: vertex.color.map(normalize_pica_vertex_color).unwrap_or(default_primary_color),
+            primary_color: vertex
+                .color
+                .map(normalize_pica_vertex_color)
+                .unwrap_or(default_primary_color),
             fragment_primary_color: [1.0; 4],
             fragment_secondary_color: [0.0; 4],
             texture_coordinates: std::array::from_fn(|index| {
@@ -908,16 +906,12 @@ impl PicaFragmentPipeline {
         self.procedural_texture.is_some()
     }
 
-    pub(crate) fn lighting_pipeline_key(
-        &self,
-    ) -> Option<super::lighting::PicaLightingPipelineKey> {
+    pub(crate) fn lighting_pipeline_key(&self) -> Option<super::lighting::PicaLightingPipelineKey> {
         self.lighting.as_ref().map(PicaLightingState::pipeline_key)
     }
 
     /// Returns the complete per-draw lighting values and LUT data.
-    pub fn lighting_runtime_state(
-        &self,
-    ) -> Option<super::lighting::PicaLightingRuntimeState> {
+    pub fn lighting_runtime_state(&self) -> Option<super::lighting::PicaLightingRuntimeState> {
         self.lighting.as_ref().map(PicaLightingState::runtime_state)
     }
 
@@ -930,9 +924,7 @@ impl PicaFragmentPipeline {
     }
 
     /// Fog LUT values and color captured from guest registers, if selected.
-    pub const fn fog_lut_runtime(
-        &self,
-    ) -> Option<([u32; FOG_LUT_ENTRY_COUNT], [f32; 3], bool)> {
+    pub const fn fog_lut_runtime(&self) -> Option<([u32; FOG_LUT_ENTRY_COUNT], [f32; 3], bool)> {
         match self.fog_lut {
             Some(fog) => Some((fog.entries, fog.color, fog.z_flip)),
             None => None,
@@ -1805,11 +1797,8 @@ mod tests {
             quaternion: None,
             view: None,
         };
-        let vertex = PicaFragmentVertex::from_resolved(
-            &resolved,
-            [0.1, 0.2, 0.3, 0.4],
-            [[0.0; 2]; 3],
-        );
+        let vertex =
+            PicaFragmentVertex::from_resolved(&resolved, [0.1, 0.2, 0.3, 0.4], [[0.0; 2]; 3]);
         assert_eq!(vertex.primary_color, [1.0, 0.25, 0.0, 1.0]);
     }
 
@@ -1824,8 +1813,7 @@ mod tests {
             view: None,
         };
         let fallback = [0.1, 0.2, 0.3, 0.4];
-        let vertex =
-            PicaFragmentVertex::from_resolved(&resolved, fallback, [[0.0; 2]; 3]);
+        let vertex = PicaFragmentVertex::from_resolved(&resolved, fallback, [[0.0; 2]; 3]);
         assert_eq!(vertex.primary_color, fallback);
     }
 
@@ -1869,7 +1857,10 @@ mod tests {
 
         // Raw u/v stay unchanged, but the +Z face UV changes because W
         // participates in the major-axis projection used by cube sampling.
-        assert_eq!(current.texture_coordinates[0], neighbour.texture_coordinates[0]);
+        assert_eq!(
+            current.texture_coordinates[0],
+            neighbour.texture_coordinates[0]
+        );
         assert!((base[0] - 0.6).abs() < 1.0e-6);
         assert!((base[1] - 0.45).abs() < 1.0e-6);
         assert!((dx[0] - 0.7).abs() < 1.0e-6);
@@ -1898,8 +1889,7 @@ mod tests {
             Some(PicaCubeFace::PositiveZ)
         );
 
-        let current_uv =
-            texture_lod_coordinates(&current, 0, 0, false, true, Some(face)).unwrap();
+        let current_uv = texture_lod_coordinates(&current, 0, 0, false, true, Some(face)).unwrap();
         let projected_neighbour_uv =
             texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(face)).unwrap();
         let projected_step = ((projected_neighbour_uv[0] - current_uv[0]) * 8.0)
@@ -1911,8 +1901,7 @@ mod tests {
 
         let neighbour_face = texture_lod_cube_face(&neighbour, 0).unwrap();
         let independently_projected =
-            texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(neighbour_face))
-                .unwrap();
+            texture_lod_coordinates(&neighbour, 0, 0, false, true, Some(neighbour_face)).unwrap();
         let face_switch_step = ((independently_projected[0] - current_uv[0]) * 8.0)
             .hypot((independently_projected[1] - current_uv[1]) * 8.0);
         assert!(

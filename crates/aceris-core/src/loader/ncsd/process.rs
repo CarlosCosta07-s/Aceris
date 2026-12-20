@@ -2108,7 +2108,10 @@ fn address_state_validate_region_range(
     address: u32,
     size: usize,
 ) -> Result<u64, SharedMemoryStateError> {
-    if !u64::from(address).is_multiple_of(PAGE_SIZE) || size == 0 || !(size as u64).is_multiple_of(PAGE_SIZE) {
+    if !u64::from(address).is_multiple_of(PAGE_SIZE)
+        || size == 0
+        || !(size as u64).is_multiple_of(PAGE_SIZE)
+    {
         return Err(SharedMemoryStateError::InvalidAddressSpaceState(
             "region address and size must be non-zero and page-aligned",
         ));

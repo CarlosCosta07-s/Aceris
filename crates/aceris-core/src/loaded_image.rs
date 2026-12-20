@@ -149,12 +149,9 @@ mod tests {
         let path = temporary_image_path();
         fs::write(&path, b"synthetic homebrew image").expect("synthetic image should be written");
 
-        let loaded = identity_for_loaded_source(
-            &PathImageSource::new(&path),
-            ImageFormat::ThreeDsx,
-            None,
-        )
-        .expect("homebrew image identity should be calculated");
+        let loaded =
+            identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
+                .expect("homebrew image identity should be calculated");
 
         assert_eq!(loaded.format, ImageFormat::ThreeDsx);
         assert_eq!(loaded.game_identity, None);
@@ -219,12 +216,9 @@ mod tests {
     #[test]
     fn identity_errors_are_reported_after_the_loader_has_accepted_the_image() {
         let path = temporary_image_path();
-        let error = identity_for_loaded_source(
-            &PathImageSource::new(&path),
-            ImageFormat::ThreeDsx,
-            None,
-        )
-        .expect_err("a missing image must not receive a save-state identity");
+        let error =
+            identity_for_loaded_source(&PathImageSource::new(&path), ImageFormat::ThreeDsx, None)
+                .expect_err("a missing image must not receive a save-state identity");
 
         assert!(matches!(
             error,

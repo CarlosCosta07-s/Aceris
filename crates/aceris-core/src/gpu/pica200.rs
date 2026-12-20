@@ -1855,8 +1855,7 @@ impl Pica200 {
             return;
         };
 
-        let selected =
-            (self.registers[usize::from(REG_FIXEDATTRIB_INDEX)] & 0xF) as usize;
+        let selected = (self.registers[usize::from(REG_FIXEDATTRIB_INDEX)] & 0xF) as usize;
         let attribute = FixedVertexAttribute::from_register_words(words[0], words[1], words[2]);
 
         if selected < usize::from(IMMEDIATE_ATTRIBUTE_INDEX) {
@@ -2565,15 +2564,21 @@ mod tests {
     fn default_attribute_index_advances_only_after_a_complete_packed_vector() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_FIXEDATTRIB_INDEX, 3).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040)
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000)
+            .unwrap();
         assert_eq!(gpu.default_vertex_attribute(3), None);
         assert_eq!(gpu.pending_immediate_attribute_words(), 2);
 
-        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000)
+            .unwrap();
         assert_eq!(gpu.pending_immediate_attribute_words(), 0);
         assert_eq!(
-            gpu.default_vertex_attribute(3).unwrap().to_numeric().components,
+            gpu.default_vertex_attribute(3)
+                .unwrap()
+                .to_numeric()
+                .components,
             [1.0, 2.0, 2.0, 4.0]
         );
         assert_eq!(
@@ -2587,7 +2592,8 @@ mod tests {
     fn immediate_mode_groups_packed_attributes_into_complete_vertices() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_MAX_INPUT_ATTRIB_INDEX, 1).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX)).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX))
+            .unwrap();
 
         let first = [0x4100_0040, 0x0000_4000, 0x003F_0000];
         let second = [0x4200_0041, 0x0000_4100, 0x0040_0000];
@@ -2618,15 +2624,19 @@ mod tests {
     #[test]
     fn selecting_a_new_attribute_resets_partial_fifo_and_immediate_vertex() {
         let mut gpu = Pica200::new();
-        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX)).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX))
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040)
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000)
+            .unwrap();
         assert_eq!(gpu.pending_immediate_attribute_words(), 2);
 
         gpu.write_register(REG_FIXEDATTRIB_INDEX, 2).unwrap();
         assert_eq!(gpu.pending_immediate_attribute_words(), 0);
         assert_eq!(gpu.immediate_current_attribute(), 0);
-        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000)
+            .unwrap();
         assert_eq!(gpu.default_vertex_attribute(2), None);
     }
 
@@ -2667,17 +2677,22 @@ mod tests {
     fn reset_clears_default_attributes_and_pending_immediate_vertices() {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_FIXEDATTRIB_INDEX, 3).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000).unwrap();
-        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040)
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA1, 0x0000_4000)
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA2, 0x003F_0000)
+            .unwrap();
         assert!(gpu.default_vertex_attribute(3).is_some());
 
-        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX)).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX))
+            .unwrap();
         for word in [0x4100_0040, 0x0000_4000, 0x003F_0000] {
             gpu.write_register(REG_FIXEDATTRIB_DATA0, word).unwrap();
         }
         assert_eq!(gpu.take_immediate_vertices().len(), 1);
-        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040).unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_DATA0, 0x4100_0040)
+            .unwrap();
         assert_eq!(gpu.pending_immediate_attribute_words(), 1);
 
         gpu.reset();
@@ -4103,21 +4118,13 @@ mod tests {
             "reserved index bits must be discarded"
         );
 
-        for (word, value) in [
-            (0, 4.0f32),
-            (1, 3.0f32),
-            (2, 2.0f32),
-            (3, 1.0f32),
-        ] {
+        for (word, value) in [(0, 4.0f32), (1, 3.0f32), (2, 2.0f32), (3, 1.0f32)] {
             gpu.write_register(REG_VSH_FLOATUNIFORM_DATA0 + word, value.to_bits())
                 .unwrap();
         }
         assert_eq!(gpu.vertex_shader_uniform(127), None);
         assert_eq!(gpu.pending_vertex_shader_uniform_words(), 0);
-        assert_eq!(
-            gpu.register(REG_VSH_FLOATUNIFORM_INDEX),
-            Some(0x8000_007F)
-        );
+        assert_eq!(gpu.register(REG_VSH_FLOATUNIFORM_INDEX), Some(0x8000_007F));
     }
 
     #[test]
@@ -4125,26 +4132,15 @@ mod tests {
         let mut gpu = Pica200::new();
         gpu.write_register(REG_GSH_FLOATUNIFORM_INDEX, 0x8000_00FF)
             .unwrap();
-        assert_eq!(
-            gpu.register(REG_GSH_FLOATUNIFORM_INDEX),
-            Some(0x8000_007F)
-        );
+        assert_eq!(gpu.register(REG_GSH_FLOATUNIFORM_INDEX), Some(0x8000_007F));
 
-        for (word, value) in [
-            (0, 4.0f32),
-            (1, 3.0f32),
-            (2, 2.0f32),
-            (3, 1.0f32),
-        ] {
+        for (word, value) in [(0, 4.0f32), (1, 3.0f32), (2, 2.0f32), (3, 1.0f32)] {
             gpu.write_register(REG_GSH_FLOATUNIFORM_DATA0 + word, value.to_bits())
                 .unwrap();
         }
         assert_eq!(gpu.geometry_shader_uniform(127), None);
         assert_eq!(gpu.pending_geometry_shader_uniform_words(), 0);
-        assert_eq!(
-            gpu.register(REG_GSH_FLOATUNIFORM_INDEX),
-            Some(0x8000_007F)
-        );
+        assert_eq!(gpu.register(REG_GSH_FLOATUNIFORM_INDEX), Some(0x8000_007F));
     }
 
     #[test]

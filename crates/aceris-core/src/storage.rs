@@ -557,10 +557,8 @@ mod tests {
 
     #[test]
     fn sdmc_can_be_mounted_outside_the_per_game_storage_root() {
-        let root = std::env::temp_dir().join(format!(
-            "aceris-storage-sdmc-mount-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("aceris-storage-sdmc-mount-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let per_game = root.join("per-game");
         let shared_sdmc = root.join("shared-sdmc");

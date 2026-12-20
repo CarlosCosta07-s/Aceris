@@ -89,8 +89,7 @@ impl SaveStateFile {
         header[8..10].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
         header[10..12].copy_from_slice(&(SAVE_STATE_HEADER_SIZE as u16).to_le_bytes());
         header[12..16].copy_from_slice(&0u32.to_le_bytes()); // reserved flags
-        header[16..24]
-            .copy_from_slice(&self.metadata.identity.title_id.unwrap_or(0).to_le_bytes());
+        header[16..24].copy_from_slice(&self.metadata.identity.title_id.unwrap_or(0).to_le_bytes());
         header[24..56].copy_from_slice(&self.metadata.identity.content_sha256);
         header[56..64].copy_from_slice(&self.metadata.frame_number.to_le_bytes());
         header[64..72].copy_from_slice(&self.metadata.virtual_time_ns.to_le_bytes());
@@ -778,7 +777,10 @@ mod tests {
         let header = file.encode_header().unwrap();
         let encoded = file.encode().unwrap();
         assert_eq!(&encoded[..SAVE_STATE_HEADER_SIZE], &header);
-        assert_eq!(&header[72..80], &(file.payload().len() as u64).to_le_bytes());
+        assert_eq!(
+            &header[72..80],
+            &(file.payload().len() as u64).to_le_bytes()
+        );
         assert_eq!(&header[80..84], &crc32(file.payload()).to_le_bytes());
     }
 

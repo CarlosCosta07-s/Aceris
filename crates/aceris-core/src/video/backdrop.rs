@@ -200,8 +200,9 @@ fn stars_pixel(palette: &Palette, u: f32, v: f32, t: f32, aspect: f32) -> [f32; 
             }
             let (sx, sy) = (cx + hash(id + 1), cy + hash(id + 2));
             let d = (((gx - sx) / cols * aspect).powi(2) + ((gy - sy) / rows).powi(2)).sqrt();
-            let twinkle =
-                0.55 + 0.45 * (t * (0.8 + hash(id + 3) * 1.6) + hash(id + 4) * std::f32::consts::TAU).sin();
+            let twinkle = 0.55
+                + 0.45
+                    * (t * (0.8 + hash(id + 3) * 1.6) + hash(id + 4) * std::f32::consts::TAU).sin();
             let size = 0.0035 + hash(id + 5) * 0.004;
             add(
                 &mut c,

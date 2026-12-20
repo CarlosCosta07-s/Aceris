@@ -580,11 +580,7 @@ impl PicaTextureCache {
 // Aceris changes: decode valid partial mip tiles only and read exact Morton/ETC storage extents; preserves alpha-only channel layouts.
 // See docs/AZAHAR_PROVENANCE.md for details.
 /// Returns the byte footprint of a Morton tile or ETC block grid with these dimensions.
-fn texture_tile_storage_bytes(
-    format: PicaTextureFormat,
-    width: usize,
-    height: usize,
-) -> usize {
+fn texture_tile_storage_bytes(format: PicaTextureFormat, width: usize, height: usize) -> usize {
     match format {
         PicaTextureFormat::Etc1 => width.div_ceil(4) * height.div_ceil(4) * 8,
         PicaTextureFormat::Etc1A4 => width.div_ceil(4) * height.div_ceil(4) * 16,
@@ -630,7 +626,11 @@ fn decode_texture_tile(
                 PicaTextureFormat::Etc1 | PicaTextureFormat::Etc1A4 => {
                     let blocks_per_row = tile_width.div_ceil(4);
                     let block = (y / 4) * blocks_per_row + x / 4;
-                    let block_bytes = if format == PicaTextureFormat::Etc1A4 { 16 } else { 8 };
+                    let block_bytes = if format == PicaTextureFormat::Etc1A4 {
+                        16
+                    } else {
+                        8
+                    };
                     let block_start = block * block_bytes;
                     let (alpha_start, color_start) = if format == PicaTextureFormat::Etc1A4 {
                         (Some(block_start), block_start + 8)
@@ -1514,19 +1514,11 @@ mod tests {
         ];
 
         for direction in directions {
-            let (face, s, t) = cube_face_coordinates(
-                direction[0],
-                direction[1],
-                direction[2],
-            )
-            .unwrap();
-            let fixed = cube_face_coordinates_on_face(
-                face,
-                direction[0],
-                direction[1],
-                direction[2],
-            )
-            .unwrap();
+            let (face, s, t) =
+                cube_face_coordinates(direction[0], direction[1], direction[2]).unwrap();
+            let fixed =
+                cube_face_coordinates_on_face(face, direction[0], direction[1], direction[2])
+                    .unwrap();
             assert!((fixed.0 - s).abs() < 1.0e-6);
             assert!((fixed.1 - t).abs() < 1.0e-6);
         }
@@ -1888,10 +1880,7 @@ mod tests {
             PicaTextureFormat::Intensity8.decode_texel(&[90]),
             [90, 90, 90, 255]
         );
-        assert_eq!(
-            PicaTextureFormat::Alpha8.decode_texel(&[70]),
-            [0, 0, 0, 70]
-        );
+        assert_eq!(PicaTextureFormat::Alpha8.decode_texel(&[70]), [0, 0, 0, 70]);
         assert_eq!(
             PicaTextureFormat::IntensityAlpha44.decode_texel(&[0xA3]),
             [170, 170, 170, 51]
@@ -2179,7 +2168,10 @@ mod tests {
 
         // A negative derivative LOD is raised to min_level before choosing
         // the minification path, so mip level 1 is selected.
-        assert_eq!(unit.sample_lod(&memory, 0.5, 0.5, -0.5).unwrap(), level(100));
+        assert_eq!(
+            unit.sample_lod(&memory, 0.5, 0.5, -0.5).unwrap(),
+            level(100)
+        );
 
         // With max_level zero, a positive LOD clamps to zero and uses the
         // magnification filter rather than the minification filter.
@@ -2371,9 +2363,7 @@ mod tests {
             memory.write(VRAM_BASE, &payload).unwrap();
 
             let mut cache = PicaTextureCache::default();
-            let sampled = cache
-                .texel(&memory, VRAM_BASE, format, 3, 3, 4, 4)
-                .unwrap();
+            let sampled = cache.texel(&memory, VRAM_BASE, format, 3, 3, 4, 4).unwrap();
             assert_eq!(cache.stats().physical_bytes_read, payload_bytes as u64);
             assert_eq!(sampled[3], 255);
         }

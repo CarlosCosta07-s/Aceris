@@ -15,9 +15,7 @@
 mod pica_compute_session;
 mod pica_vertex_compute;
 
-pub use pica_compute_session::{
-    PicaVertexComputeExecutor, PicaVertexComputeExecutorStats,
-};
+pub use pica_compute_session::{PicaVertexComputeExecutor, PicaVertexComputeExecutorStats};
 pub use pica_vertex_compute::{
     PICA_VERTEX_COMPUTE_PIPELINE_CACHE_CAPACITY, PICA_VERTEX_COMPUTE_WORKGROUP_SIZE,
     PicaVertexComputeError, PicaVertexComputePipeline, PicaVertexComputePipelineCache,
@@ -193,9 +191,8 @@ impl PresentationOptions {
     /// Unset variables keep the safe VSync/two-frame defaults.
     pub fn from_env() -> Result<Self, String> {
         let mode = match env::var("ACERIS_PRESENT_MODE") {
-            Ok(value) => PresentationMode::parse(&value).map_err(|error| {
-                format!("invalid ACERIS_PRESENT_MODE: {error}")
-            })?,
+            Ok(value) => PresentationMode::parse(&value)
+                .map_err(|error| format!("invalid ACERIS_PRESENT_MODE: {error}"))?,
             Err(env::VarError::NotPresent) => PresentationMode::VSync,
             Err(error) => {
                 return Err(format!("could not read ACERIS_PRESENT_MODE: {error}"));
@@ -377,7 +374,10 @@ impl GraphicsBackend {
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    Err("Direct3D 12 is only available on Windows; use Vulkan or OpenGL".to_string())
+                    Err(
+                        "Direct3D 12 is only available on Windows; use Vulkan or OpenGL"
+                            .to_string(),
+                    )
                 }
             }
             Self::Software => {
@@ -824,10 +824,7 @@ impl GraphicsPresenter {
     ///
     /// Low-latency mode prefers Mailbox (no tearing) and falls back to FIFO.
     /// Immediate mode may tear and is only selected when the surface advertises it.
-    pub fn set_presentation_options(
-        &mut self,
-        options: PresentationOptions,
-    ) -> Result<(), String> {
+    pub fn set_presentation_options(&mut self, options: PresentationOptions) -> Result<(), String> {
         options.validate()?;
         let mode = select_present_mode(&self.supported_present_modes, options.mode)
             .ok_or_else(|| "the selected surface exposes no present modes".to_string())?;
@@ -1251,7 +1248,10 @@ mod tests {
         use wgpu::PresentMode as P;
 
         assert_eq!(
-            select_present_mode(&[P::Immediate, P::Fifo, P::Mailbox], PresentationMode::VSync),
+            select_present_mode(
+                &[P::Immediate, P::Fifo, P::Mailbox],
+                PresentationMode::VSync
+            ),
             Some(P::Fifo)
         );
         assert_eq!(
