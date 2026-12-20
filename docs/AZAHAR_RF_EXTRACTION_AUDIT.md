@@ -168,6 +168,9 @@ O Azahar RF possui um caminho JIT de CPU real para shaders PICA, ausente no Acer
 
 **Ordem sugerida dentro do PICA:** manter o interpretador Rust como referência de correção; medir custo de shader por draw; estudar o caminho ARM64 JIT como unidade separada e só então decidir um adaptador de execução. Não trocar o runtime guest ou o formato de estado do Aceris para acomodar o JIT.
 
+
+Manifesto detalhado do JIT de shaders PICA, com arquivos, revisões Oaknut/nihstro, fronteiras de estado e testes diferenciais: [docs/PICA_JIT_EXTRACTION_MANIFEST.md](PICA_JIT_EXTRACTION_MANIFEST.md).
+
 ### Rasterizador software, GAS e multisample
 
 | Fonte Azahar RF | Comportamento confirmado | Situação Aceris | Decisão |
