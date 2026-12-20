@@ -97,3 +97,8 @@ A árvore C++ permanece separada da árvore Rust. A ponte troca somente caminhos
 O mantenedor definiu uma única implementação guest ativa. `vendor/azahar-rf` (commit `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`) passa a ser a fonte canônica do núcleo em execução, pois esse fork contém o código Azahar mais suas alterações. Não adicionar uma segunda cópia completa de `azahar-emu/azahar` em paralelo. Os componentes Aceris serão portados individualmente ao núcleo canônico após comparação, preservando cabeçalhos/licenças e os testes de regressão.
 
 O pacote Rust `aceris-core` permanece no repositório durante a migração, mas não deve coexistir como segundo executor de estado guest na arquitetura final. A ponte Libretro inicialmente adicionada é transitória; seu estado não deve ser descrito como fusão concluída. Cada portagem de arquivos exige auditoria de licença por arquivo e anotação abaixo.
+
+
+## Patches de compilação locais (20/12/2026)
+
+O submódulo permanece fixado em `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`. `tools/patch_azahar_rf.py` aplica, somente no working tree do build, correções de compatibilidade a `src/common/error.cpp` (seleção da assinatura Android `strerror_r`) e `src/video_core/pica/program_analysis.cpp` (conversão explícita dos quatro campos `nihstro::BitField`). Os cabeçalhos e termos de licença upstream continuam aplicáveis. A origem e a motivação estão em `docs/AZAHAR_PATCHES.md`.

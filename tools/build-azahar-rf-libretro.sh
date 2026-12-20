@@ -23,6 +23,10 @@ if [[ ! -f "$SOURCE/CMakeLists.txt" ]]; then
     exit 1
 fi
 
+# Apply narrowly scoped host-toolchain compatibility fixes without moving the
+# pinned upstream revision. The patcher is idempotent and fails on unknown source.
+python3 "$ROOT/tools/patch_azahar_rf.py" "$SOURCE"
+
 CMAKE_ARGS=(
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON

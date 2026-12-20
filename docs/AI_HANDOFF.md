@@ -3345,3 +3345,12 @@ Esse mapa é uma correspondência de investigação, não uma afirmação de que
 O callback de ambiente da ponte implementa agora o contrato real que anuncia: `GET_CORE_OPTIONS_VERSION=0`, captura até 512 `retro_variable` através de `SET_VARIABLES`, extrai a opção padrão antes do primeiro separador `|` e responde a `GET_VARIABLE` com armazenamento `CString` mantido no estado compartilhado. Opções V1/V2 são recusadas, em vez de retornar sucesso com implementação vazia. O callback de áudio individual agora também armazena o par estéreo; antes ele descartava amostras, dependendo do caminho em lote.
 
 Teste unitário cobre parsing dos valores padrão. Esta correção não fornece ainda UI para mudar opções, nem integra a sessão à aplicação. A validação deve ser confirmada no CI do commit correspondente e no build C++ nativo em Linux/Android.
+
+
+### Patches de compatibilidade para compilar Azahar-RF (20/12/2026)
+
+O primeiro build C++ da revisão `c6b535d` falhou em Android e Linux por diferenças de toolchain:
+- Android NDK: `src/common/error.cpp` compilou o caminho XSI de `strerror_r` (retorno int), mas o NDK expõe retorno char*.
+- GCC Linux: quatro ternários em `src/video_core/pica/program_analysis.cpp` misturavam literais int e campos `nihstro::BitField`.
+
+O script `tools/patch_azahar_rf.py` corrige apenas esses pontos no diretório de trabalho, sem mudar o SHA do submódulo. É idempotente e para se o contexto upstream não corresponder. Ver `docs/AZAHAR_PATCHES.md`. A recompilação após os patches deve provar se há mais incompatibilidades. Não declarar o núcleo compilado até os jobs nativos Android/Linux concluírem com sucesso.
