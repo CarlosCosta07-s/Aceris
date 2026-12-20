@@ -84,3 +84,39 @@ O sink do host, o transporte DSP guest e o serviço HLE são camadas distintas. 
 | Áudio audível no host | Bloqueio está no caminho de inicialização/integração, não demonstrado como lacuna do sink | Auditar `Sound.init` e fluxo de amostras separadamente |
 
 **Resultado:** a trilha de áudio RF está inventariada e não fornece uma unidade pronta para esta extração. Nenhum runtime foi alterado nesta revisão. A prioridade seguinte é rastrear a falha de `Sound.init` no serviço guest e verificar a entrega de samples ao backend, sem confundir isso com uma suposta implementação ausente no Azahar RF.
+
+
+## 6. Serviço guest `dsp::DSP` — comparação IPC
+
+**Fontes comparadas:**
+- Aceris: `crates/aceris-core/src/system.rs`, em especial `DspService` e `dispatch_dsp_request`.
+- Azahar RF: `src/core/hle/service/dsp/dsp_dsp.cpp/.h`, no commit fixado no cabeçalho deste manifesto.
+
+O serviço guest é `dsp::DSP`. O nome `ndsp` descreve a interface de áudio compartilhada usada pelo software guest, mas não é o nome deste endpoint IPC. A falha de inicialização registrada no frontend deve ser rastreada por este serviço e pelo protocolo de memória compartilhada, sem presumir que a causa esteja no sink de áudio do host.
+
+### Comandos DSP com diferença relevante
+
+| IPC | Aceris | Azahar RF | Resultado da auditoria |
+|---|---|---|---|
+| `SetSemaphore` (0x07) | Retorna sucesso sem atualizar estado de semáforo. O comentário diz que o comportamento LLE é dono dessa operação. | Chama `system.DSP().SetSemaphore(semaphore_value)`. | **Lacuna funcional confirmada.** O caminho HLE Aceris não reproduz a operação disponível no upstream. A função depende do modelo de semáforo do DSP e do evento que acorda o guest. |
+| `GetSemaphoreEventHandle` (0x16) | Cria um event handle OneShot, guarda o identificador e o devolve ao guest. | Devolve o evento de semáforo criado no construtor do serviço. O evento possui um HLE notifier ligado a `DSP().SetSemaphore(preset_semaphore)`. | **Equivalência parcial.** A criação/entrega do handle existe no Aceris; o callback acoplado ao sinal do evento não aparece no estado/dispatcher DSP consultado. Verificar a semântica do evento guest antes de conectar. |
+| `SetSemaphoreMask` (0x17) | Armazena o argumento em `DspService.semaphore_mask`, sem outro uso localizado no dispatcher. | Armazena o valor como `preset_semaphore`; o upstream marca o comando como stubbed, mas esse valor é utilizado pelo notifier do evento. | **Lacuna de ligação.** Armazenar o valor não basta se o evento não o aplica ao semáforo DSP. |
+| `SendData` (0x03) | Retorna sucesso sem processar os dados. | Handler nulo na tabela de comandos. | Não há implementação funcional para extrair. A resposta simplificada do Aceris não deve ser confundida com uma FIFO modelada. |
+| `SendDataIsEmpty` (0x04) | Sempre responde que a FIFO está vazia. | Handler nulo na tabela. | Não há implementação pronta no RF. A resposta constante no Aceris é apenas comportamento provisório. |
+| `RegisterInterruptEvents` (0x15) | Valida faixa e até seis slots e guarda os handles por tipo/canal. | Registra eventos e encaminha interrupções do DSP aos eventos. | Caminho Aceris já existe; comparar ciclos de sinalização e substituição de handle em teste, sem importar o serviço inteiro. |
+| `WriteProcessPipe` (0x0D) | Lê static buffer, normaliza os campos reservados e encaminha ao engine DSP; dispara os eventos e acorda leitores pendentes. | Aplica a mesma normalização e chama o DSP engine. | Equivalente funcional em alto nível; preservar o caminho Aceris. |
+| `ReadPipe`, `ReadPipeIfPossible`, `GetPipeReadableSize` (0x0E–0x10) | Implementa leitura por buffer TLS, espera quando `ReadPipe` ainda não tem todos os bytes e leitura all-or-nothing para `ReadPipeIfPossible`. | Usa o DSP pipe e a static buffer do cliente; a leitura bloqueante e a variante condicional são handlers funcionais. | Caminho presente no Aceris; precisa de teste end-to-end do handshake guest. |
+| `ForceHeadphoneOut` (0x20) | No-op explícito. | Handler também marcado como stubbed. | Sem ganho de extração. |
+
+### Interpretação e prioridade
+
+A diferença em `SetSemaphore` e no callback do evento é a primeira lacuna do serviço DSP que merece investigação prática porque o fluxo de inicialização pode depender de sincronização com o guest. Ela é mais específica que importar o motor HLE completo e tem fronteiras identificáveis: estado de semáforo, valor preset, objeto Event e wake-up do guest.
+
+**Isto ainda não é diagnóstico fechado de `Sound.init`.** O registro disponível só informa que o homebrew de ensaio falha na inicialização; não contém a sequência IPC que falhou, o código de retorno nem a última transição de evento. Para confirmar a causa, o próximo ensaio deve registrar, na ordem, comandos DSP recebidos, parâmetros relevantes sem dados privados, respostas IPC, registro/sinalização do evento, estado do semáforo e primeiro erro observado pelo cliente. Só então deve ser implementado um adaptador próprio no Aceris-Core.
+
+### Elegibilidade para a futura fase de unificação
+
+- **Candidato pequeno:** semântica `SetSemaphore` e ligação do evento ao valor preset, após validar o contrato do Event do Aceris.
+- **Não importar integralmente:** `dsp_dsp.cpp/.h`, pois a classe depende de objetos kernel, sessões IPC e DSP state do Azahar.
+- **Preservar:** pipe 2/3, espera de leitores, validação do componente, mixer e buffers de áudio já pertencentes ao Aceris.
+- **Não declarar corrigido:** `Sound.init` continua sem causa confirmada e sem correção nesta revisão.
