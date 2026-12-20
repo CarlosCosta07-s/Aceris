@@ -128,6 +128,8 @@ pub enum Error {
     PathContainsNul,
     CoreRejectedGame,
     GameNotLoaded,
+    UnknownCoreOption(String),
+    InvalidCoreOptionValue { key: String, value: String },
 }
 
 impl fmt::Display for Error {
@@ -149,6 +151,10 @@ impl fmt::Display for Error {
             Self::PathContainsNul => write!(f, "path contains an interior NUL byte"),
             Self::CoreRejectedGame => write!(f, "Azahar rejected the game file"),
             Self::GameNotLoaded => write!(f, "no game is currently loaded in Azahar"),
+            Self::UnknownCoreOption(key) => write!(f, "Azahar did not register core option {key}"),
+            Self::InvalidCoreOptionValue { key, value } => {
+                write!(f, "Azahar core option {key} does not allow value {value}")
+            }
         }
     }
 }
@@ -240,6 +246,11 @@ struct RetroApi {
     get_system_av_info: GetSystemAvInfoFn,
 }
 
+struct CoreOption {
+    value: CString,
+    choices: Vec<String>,
+}
+
 struct FrontendState {
     system_dir: CString,
     save_dir: CString,
@@ -248,9 +259,10 @@ struct FrontendState {
     audio_samples: Vec<i16>,
     last_message: Option<String>,
     shutdown_requested: bool,
-    /// Stable copies of the default values advertised through SET_VARIABLES.
+    /// Host-owned values and allowed choices advertised through SET_VARIABLES.
     /// Keeping CString allocations here keeps GET_VARIABLE pointers valid.
-    variables: HashMap<String, CString>,
+    variables: HashMap<String, CoreOption>,
+    variable_update: bool,
 }
 
 impl FrontendState {
@@ -264,6 +276,7 @@ impl FrontendState {
             last_message: None,
             shutdown_requested: false,
             variables: HashMap::new(),
+            variable_update: false,
         })
     }
 }
@@ -305,12 +318,17 @@ fn checked_frame_layout(width: u32, height: u32, pitch: usize) -> Option<(usize,
     Some((row_bytes, total_bytes))
 }
 
-fn legacy_option_default(value: &str) -> &str {
+fn legacy_option_choices(value: &str) -> Vec<String> {
     let choices = value
         .split_once(';')
         .map(|(_, choices)| choices)
         .unwrap_or(value);
-    choices.split('|').next().unwrap_or("").trim()
+    choices
+        .split('|')
+        .map(str::trim)
+        .filter(|choice| !choice.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Copies a null-terminated Libretro V0 option array into host-owned storage.
@@ -333,11 +351,14 @@ unsafe fn register_legacy_variables(state: &mut FrontendState, data: *mut c_void
             .to_string_lossy()
             .into_owned();
         let raw_value = unsafe { CStr::from_ptr(variable.value) }.to_string_lossy();
-        let default_value = legacy_option_default(&raw_value);
-        let Ok(default_value) = CString::new(default_value) else {
+        let choices = legacy_option_choices(&raw_value);
+        let Some(default_value) = choices.first() else {
             return false;
         };
-        state.variables.insert(key, default_value);
+        let Ok(value) = CString::new(default_value.as_str()) else {
+            return false;
+        };
+        state.variables.insert(key, CoreOption { value, choices });
     }
 
     // No terminator was found within the defensive option-count limit.
@@ -415,7 +436,7 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
                 return false;
             }
             unsafe {
-                *data.cast::<bool>() = false;
+                *data.cast::<bool>() = std::mem::take(&mut state.variable_update);
             }
             true
         }
@@ -442,8 +463,8 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
             }
             let key = unsafe { CStr::from_ptr(variable.key) }.to_string_lossy();
             match state.variables.get(key.as_ref()) {
-                Some(value) => {
-                    variable.value = value.as_ptr();
+                Some(option) => {
+                    variable.value = option.value.as_ptr();
                     true
                 }
                 None => false,
@@ -708,6 +729,45 @@ impl AzaharRuntime {
         Ok(lock(&self.shared).frame.take())
     }
 
+    /// Replace one core option with a value advertised by Azahar.
+    ///
+    /// Values not present in the option's original choice list are rejected so
+    /// malformed strings cannot reach C++ settings parsers.
+    pub fn set_option(&self, key: &str, value: &str) -> Result<(), Error> {
+        let mut state = lock(&self.shared);
+        let Some(option) = state.variables.get_mut(key) else {
+            return Err(Error::UnknownCoreOption(key.to_owned()));
+        };
+        if !option.choices.iter().any(|choice| choice == value) {
+            return Err(Error::InvalidCoreOptionValue {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            });
+        }
+        let replacement = CString::new(value).map_err(|_| Error::PathContainsNul)?;
+        option.value = replacement;
+        state.variable_update = true;
+        Ok(())
+    }
+
+    /// Return the core options registered by Azahar with their current and valid values.
+    pub fn core_options(&self) -> Vec<(String, String, Vec<String>)> {
+        let state = lock(&self.shared);
+        let mut options: Vec<_> = state
+            .variables
+            .iter()
+            .map(|(key, option)| {
+                (
+                    key.clone(),
+                    option.value.to_string_lossy().into_owned(),
+                    option.choices.clone(),
+                )
+            })
+            .collect();
+        options.sort_by(|left, right| left.0.cmp(&right.0));
+        options
+    }
+
     /// Replace the host input snapshot consumed by the next frame.
     pub fn set_input(&self, input: InputState) {
         lock(&self.shared).input = input;
@@ -792,17 +852,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_option_default_uses_the_advertised_default_choice() {
+    fn legacy_option_parser_preserves_default_and_allowed_choices() {
         assert_eq!(
-            legacy_option_default("CPU JIT; enabled|disabled"),
-            "enabled"
+            legacy_option_choices("CPU JIT; enabled|disabled"),
+            vec!["enabled", "disabled"]
         );
         assert_eq!(
-            legacy_option_default("Graphics API; auto|Software|Vulkan"),
-            "auto"
+            legacy_option_choices("Graphics API; auto|Software|Vulkan"),
+            vec!["auto", "Software", "Vulkan"]
         );
-        assert_eq!(legacy_option_default("Audio mode; hle"), "hle");
-        assert_eq!(legacy_option_default("No separator"), "No separator");
+        assert_eq!(legacy_option_choices("Audio mode; hle"), vec!["hle"]);
+        assert!(legacy_option_choices("Empty option; ").is_empty());
     }
 
     #[test]
