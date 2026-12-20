@@ -17,7 +17,17 @@ use super::draw::{
 use super::output_map::{REG_VSH_ENTRYPOINT, REG_VSH_OUTMAP_MASK};
 use super::texture::REG_TEXUNIT_CONFIG;
 
-type DrawObserver<'a, E> = dyn FnMut(&Pica200, &PicaDrawRequest) -> Result<(), E> + 'a;
+/// Something the command-list executor hands to its observer.
+#[derive(Debug)]
+pub enum PicaListEvent<'a> {
+    /// An accepted DRAWARRAYS/DRAWELEMENTS trigger.
+    Draw(&'a PicaDrawRequest),
+    /// Completed immediate-mode vertices, drained because the guest stopped
+    /// streaming attributes (any other register write) or the list ended.
+    ImmediateBatch(Vec<PicaImmediateVertex>),
+}
+
+type EventObserver<'a, E> = dyn FnMut(&Pica200, PicaListEvent<'_>) -> Result<(), E> + 'a;
 use super::fixed_attribute::{
     FIXED_ATTRIBUTE_COUNT, FixedVertexAttribute, Float24, IMMEDIATE_ATTRIBUTE_INDEX,
     MAX_IMMEDIATE_INPUT_ATTRIBUTES, MAX_PENDING_IMMEDIATE_VERTICES, PicaImmediateVertex,
@@ -2139,7 +2149,8 @@ impl Pica200 {
     ) -> Result<PicaCommandListReport, PicaCommandError> {
         match self.run_command_list(
             words,
-            None::<&mut DrawObserver<'_, std::convert::Infallible>>,
+            None::<&mut EventObserver<'_, std::convert::Infallible>>,
+            false,
         ) {
             Ok(report) => Ok(report),
             Err(PicaCommandListRunError::Command(error)) => Err(error),
@@ -2160,13 +2171,34 @@ impl Pica200 {
         words: &[u32],
         mut on_draw: impl FnMut(&Pica200, &PicaDrawRequest) -> Result<(), E>,
     ) -> Result<PicaCommandListReport, PicaCommandListRunError<E>> {
-        self.run_command_list(words, Some(&mut on_draw))
+        let mut observer = |pica: &Pica200, event: PicaListEvent<'_>| match event {
+            PicaListEvent::Draw(request) => on_draw(pica, request),
+            PicaListEvent::ImmediateBatch(_) => Ok(()),
+        };
+        self.run_command_list(words, Some(&mut observer), false)
+    }
+
+    /// Like [`Self::execute_command_list_with_draws`], and additionally hands
+    /// immediate-mode vertices to `on_event` as `PicaListEvent::ImmediateBatch`.
+    ///
+    /// A batch is emitted just before the first register write that is not part
+    /// of the attribute stream (so a draw trigger, a topology change or a shader
+    /// upload sees the batch drawn with the state it was streamed under), and
+    /// once more when the list ends. Without this entry point immediate vertices
+    /// stay queued for `take_immediate_vertices`.
+    pub fn execute_command_list_with_events<E>(
+        &mut self,
+        words: &[u32],
+        mut on_event: impl FnMut(&Pica200, PicaListEvent<'_>) -> Result<(), E>,
+    ) -> Result<PicaCommandListReport, PicaCommandListRunError<E>> {
+        self.run_command_list(words, Some(&mut on_event), true)
     }
 
     fn run_command_list<E>(
         &mut self,
         words: &[u32],
-        mut observer: Option<&mut DrawObserver<'_, E>>,
+        mut observer: Option<&mut EventObserver<'_, E>>,
+        emit_immediate_batches: bool,
     ) -> Result<PicaCommandListReport, PicaCommandListRunError<E>> {
         validate_command_list(words, &self.registers)?;
         let mut report = PicaCommandListReport::default();
@@ -2224,6 +2256,15 @@ impl Pica200 {
                 } else {
                     words[cursor + 1 + parameter_index]
                 };
+                if emit_immediate_batches
+                    && !self.pending_immediate_vertices.is_empty()
+                    && !matches!(
+                        register as u16,
+                        REG_FIXEDATTRIB_DATA0 | REG_FIXEDATTRIB_DATA1 | REG_FIXEDATTRIB_DATA2
+                    )
+                {
+                    self.emit_immediate_batch(observer.as_deref_mut())?;
+                }
                 let shared_configuration_before = self.geometry_shader_uses_shared_configuration();
                 apply_byte_mask(&mut self.registers[register as usize], value, byte_mask);
                 self.apply_fixed_attribute_register_write(register as u16);
@@ -2240,7 +2281,8 @@ impl Pica200 {
                     Some(on_draw) => {
                         if let Some(request) = self.capture_draw_trigger(register as u16, byte_mask)
                         {
-                            on_draw(&*self, &request).map_err(PicaCommandListRunError::Draw)?;
+                            on_draw(&*self, PicaListEvent::Draw(&request))
+                                .map_err(PicaCommandListRunError::Draw)?;
                         }
                     }
                     None => self.apply_draw_trigger_register_write(register as u16, byte_mask),
@@ -2260,9 +2302,30 @@ impl Pica200 {
             }
         }
 
+        if emit_immediate_batches && !self.pending_immediate_vertices.is_empty() {
+            self.emit_immediate_batch(observer)?;
+        }
+
         self.command_lists_submitted = self.command_lists_submitted.saturating_add(1);
         self.register_writes = self.register_writes.saturating_add(report.register_writes);
         Ok(report)
+    }
+
+    /// Drains the queued immediate vertices into the observer as one batch.
+    fn emit_immediate_batch<E>(
+        &mut self,
+        observer: Option<&mut EventObserver<'_, E>>,
+    ) -> Result<(), PicaCommandListRunError<E>> {
+        let batch = std::mem::take(&mut self.pending_immediate_vertices);
+        match observer {
+            Some(on_event) => on_event(&*self, PicaListEvent::ImmediateBatch(batch))
+                .map_err(PicaCommandListRunError::Draw),
+            None => {
+                // No observer: keep the vertices for take_immediate_vertices.
+                self.pending_immediate_vertices = batch;
+                Ok(())
+            }
+        }
     }
 
     /// Returns a triggered command-buffer descriptor for channel 0 or 1.

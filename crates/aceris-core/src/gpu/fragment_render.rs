@@ -11,7 +11,8 @@ use super::{
     GpuPhysicalMemory, Pica200, PicaCommandListReport, PicaCommandListRunError,
     PicaDepthBufferConfig, PicaDepthBufferError, PicaDrawExecError, PicaDrawRequest,
     PicaFragmentDraw, PicaFragmentPipelineError, PicaFragmentRasterError,
-    PicaFragmentRasterReport, PicaFragmentRasterizer, PicaOutputMapError,
+    PicaFragmentRasterReport, PicaFragmentRasterizer, PicaImmediateVertex, PicaListEvent,
+    PicaOutputMapError,
     PicaRenderDrawPacket, PicaRenderDrawPacketError, PicaRenderReport, PicaRenderSettings,
     PicaRenderTargetConfig, PicaRenderTargetError, PicaVertexShaderExecutor,
 };
@@ -187,6 +188,30 @@ impl PicaFragmentRenderSession {
             vertex_base.ok_or(PicaFragmentRenderSessionError::UnresolvedVertexBase)?;
         let packet =
             PicaRenderDrawPacket::capture(pica, request, memory, vertex_base, self.settings)?;
+        let executed_instructions = packet.shaded_draw().executed_instructions;
+        self.draw_packet_with_fragment_draw(
+            &packet,
+            packet.fragment_draw(),
+            executed_instructions,
+            memory,
+        )
+    }
+
+    /// Draws one batch of immediate-mode vertices with the live PICA state.
+    ///
+    /// Always uses the CPU vertex interpreter. A batch with fewer than three
+    /// vertices cannot form a triangle in any topology and is ignored.
+    pub fn draw_immediate(
+        &mut self,
+        pica: &Pica200,
+        vertices: &[PicaImmediateVertex],
+        memory: &mut GpuPhysicalMemory,
+    ) -> Result<PicaRenderReport, PicaFragmentRenderSessionError> {
+        if vertices.len() < 3 {
+            return Ok(PicaRenderReport::default());
+        }
+        let packet =
+            PicaRenderDrawPacket::capture_immediate(pica, vertices, memory, self.settings)?;
         let executed_instructions = packet.shaded_draw().executed_instructions;
         self.draw_packet_with_fragment_draw(
             &packet,
@@ -372,15 +397,24 @@ impl PicaFragmentRenderSession {
         self.begin_command_list(memory)
             .map_err(PicaCommandListRunError::Draw)?;
         let before = self.totals;
-        let command_report = pica.execute_command_list_with_draws(words, |pica, request| {
-            let vertex_base = resolve_vertex_base(pica, request);
-            match self.draw_with_vertex_shader_executor(
-                pica,
-                request,
-                memory,
-                vertex_base,
-                executor,
-            ) {
+        let command_report = pica.execute_command_list_with_events(words, |pica, event| {
+            let result = match event {
+                PicaListEvent::Draw(request) => {
+                    let vertex_base = resolve_vertex_base(pica, request);
+                    self.draw_with_vertex_shader_executor(
+                        pica,
+                        request,
+                        memory,
+                        vertex_base,
+                        executor,
+                    )
+                }
+                // Immediate vertices stay on the CPU interpreter for now.
+                PicaListEvent::ImmediateBatch(vertices) => {
+                    self.draw_immediate(pica, &vertices, memory)
+                }
+            };
+            match result {
                 Ok(_) => Ok(()),
                 Err(error) if self.skip_failed_draws => {
                     self.skipped_draws = self.skipped_draws.saturating_add(1);
@@ -442,9 +476,17 @@ impl PicaFragmentRenderSession {
         self.begin_command_list(memory)
             .map_err(PicaCommandListRunError::Draw)?;
         let before = self.totals;
-        let command_report = pica.execute_command_list_with_draws(words, |pica, request| {
-            let vertex_base = resolve_vertex_base(pica, request);
-            match self.draw(pica, request, memory, vertex_base) {
+        let command_report = pica.execute_command_list_with_events(words, |pica, event| {
+            let result = match event {
+                PicaListEvent::Draw(request) => {
+                    let vertex_base = resolve_vertex_base(pica, request);
+                    self.draw(pica, request, memory, vertex_base)
+                }
+                PicaListEvent::ImmediateBatch(vertices) => {
+                    self.draw_immediate(pica, &vertices, memory)
+                }
+            };
+            match result {
                 Ok(_) => Ok(()),
                 Err(error) if self.skip_failed_draws => {
                     self.skipped_draws = self.skipped_draws.saturating_add(1);

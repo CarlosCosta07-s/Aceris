@@ -122,6 +122,7 @@ pub use pica200::{
     FOG_LUT_ENTRY_COUNT, GAS_LUT_ENTRY_COUNT, GSH_CODE_TRANSFER_WORDS, GSH_FLOAT_UNIFORM_COUNT,
     GSH_OPDESC_TRANSFER_WORDS, PROCTEX_LUT_DATA_REGISTER_COUNT, Pica200, PicaClipPlaneState,
     PicaCommandBufferDescriptor, PicaCommandError, PicaCommandListReport, PicaCullMode,
+    PicaListEvent,
     PicaDepthBuffering, PicaDepthState, PicaDepthTestState, PicaGasColorLutInput,
     PicaGasDensitySource, PicaGasDepthFunction, PicaGasLightState, PicaGasState,
     PicaGeometryInputMode, PicaGeometryShaderConfig, PicaGeometryStageState,

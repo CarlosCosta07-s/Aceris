@@ -8,10 +8,10 @@
 use super::{
     DepthFunction, GpuPhysicalMemory, Matrix4, Pica200, PicaDepthBufferConfig,
     PicaDepthBufferError, PicaDepthBufferFormat, PicaDepthBuffering, PicaDepthMap,
-    PicaDepthMode, PicaDrawExecError, PicaDrawRequest, PicaDrawVertexInputBatch, PicaFragmentDraw,
+    PicaDepthMode, PicaDrawExecError, PicaDrawKind, PicaDrawRequest, PicaDrawVertexInputBatch, PicaFragmentDraw,
     PicaFragmentDrawError, PicaFragmentPipeline, PicaFragmentPipelineError,
     PicaFragmentRasterState, PicaFragmentVertexDefaults, PicaGeometryShaderProgram,
-    PicaOutputMapError, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
+    PicaImmediateVertex, PicaOutputMapError, PicaPrimitiveMode, PicaRenderSettings, PicaRenderTargetConfig, PicaRenderTargetError,
     PicaShadedDraw, PicaShadedVertex, PicaVertexInputState, PicaVertexOutputMap,
     PicaVertexShaderInputState, PicaVertexShaderProgram, VertexInputError,
     VertexShaderInputError, Viewport, SHADER_OUTPUT_REGISTERS,
@@ -134,6 +134,7 @@ impl PicaRenderDrawPacket {
             resolved_physical_byte_base,
             settings,
             true,
+            None,
         )
     }
 
@@ -163,7 +164,34 @@ impl PicaRenderDrawPacket {
             resolved_physical_byte_base,
             settings,
             false,
+            None,
         )
+    }
+
+    /// Captures one batch of immediate-mode vertices as a draw packet.
+    ///
+    /// The packet carries a synthetic array-draw request whose topology comes
+    /// from GPUREG_PRIMITIVE_CONFIG and whose vertex count is the batch size.
+    /// Vertices are shaded by the CPU reference interpreter; no guest vertex
+    /// memory is read, so no vertex base address is needed.
+    pub fn capture_immediate(
+        pica: &Pica200,
+        vertices: &[PicaImmediateVertex],
+        memory: &GpuPhysicalMemory,
+        settings: PicaRenderSettings,
+    ) -> Result<Self, PicaRenderDrawPacketError> {
+        let raw_primitive_config = pica.register(super::REG_PRIMITIVE_CONFIG).unwrap_or(0);
+        let request = PicaDrawRequest {
+            kind: PicaDrawKind::Arrays,
+            primitive_mode: PicaPrimitiveMode::from_register(raw_primitive_config),
+            raw_primitive_config,
+            vertex_count: u32::try_from(vertices.len()).unwrap_or(u32::MAX),
+            raw_vertex_offset: 0,
+            index_buffer: super::IndexBufferLayout::from_register(0),
+            trigger_value: 0,
+            sequence: 0,
+        };
+        Self::capture_internal(pica, &request, memory, 0, settings, true, Some(vertices))
     }
 
     fn capture_internal(
@@ -173,6 +201,7 @@ impl PicaRenderDrawPacket {
         resolved_physical_byte_base: u32,
         settings: PicaRenderSettings,
         execute_reference_shader: bool,
+        immediate: Option<&[PicaImmediateVertex]>,
     ) -> Result<Self, PicaRenderDrawPacketError> {
         let render_target = pica
             .render_target_config()
@@ -215,7 +244,7 @@ impl PicaRenderDrawPacket {
 
         // Capture the raw shader inputs once, before any later guest command
         // can overwrite the live vertex registers or memory mappings.
-        let vertex_shader_inputs = if geometry_shader.is_some() {
+        let vertex_shader_inputs = if geometry_shader.is_some() || immediate.is_some() {
             None
         } else {
             Some(
@@ -250,15 +279,21 @@ impl PicaRenderDrawPacket {
                 false,
             ),
             None => (
-                pica
-                    .shade_draw(
+                match immediate {
+                    Some(vertices) => pica.shade_immediate_vertices(
+                        vertices,
+                        &vertex_shader,
+                        vertex_shader_entrypoint,
+                    ),
+                    None => pica.shade_draw(
                         request,
                         memory,
                         resolved_physical_byte_base,
                         &vertex_shader,
                         vertex_shader_entrypoint,
-                    )
-                    .map_err(PicaRenderDrawPacketError::Draw)?,
+                    ),
+                }
+                .map_err(PicaRenderDrawPacketError::Draw)?,
                 true,
             ),
         };
