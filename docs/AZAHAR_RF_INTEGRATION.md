@@ -1,79 +1,44 @@
-# Integração e consolidação do núcleo Azahar-RF
+# Integração aditiva com Azahar-RF
 
-**Objetivo final:** um único núcleo de emulação Aceris, baseado no código C++ do Azahar-RF, com implementações próprias Aceris incorporadas onde elas acrescentarem valor técnico. Não manter dois emuladores executando em paralelo.
+**Objetivo:** melhorar o núcleo Aceris existente incorporando, em partes isoladas, funcionalidades que ainda faltam e que sejam confirmadas na referência Azahar-RF. O código atual do Aceris deve permanecer; não há autorização para substituir ou reescrever os subsistemas existentes.
 
-## Fonte canônica importada
+## Base e referência
 
-O repositório completo [rfandango/azahar-rf](https://github.com/rfandango/azahar-rf) está referenciado em `vendor/azahar-rf`, fixado em:
+O repositório [rfandango/azahar-rf](https://github.com/rfandango/azahar-rf) está disponível em `vendor/azahar-rf`, fixado em:
 
 `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`
 
-Azahar-RF já contém o código-base do Azahar. Portanto, não serão colocadas duas cópias do mesmo núcleo no Aceris. O fork mantém C++, seu histórico, cabeçalhos e licenças. Inicialização do fonte:
+O fork é C++. O Aceris mantém seu núcleo Rust, podendo receber novas implementações em Rust ou componentes nativos C/C++ quando isso for tecnicamente justificável. A linguagem de origem não obriga uma migração global.
 
-~~~sh
-git submodule update --init --recursive
-~~~
+## Regras para toda integração
 
-A revisão é marcada pelo upstream como experimental e voltada especialmente a mudanças no Android/Adreno. A base Azahar continua sendo a maior parte do núcleo. A comparação entre `master` e `experimental` consultada em 20/12/2026 mostrou 229 commits exclusivos de `experimental` e 7 exclusivos de `master`; por isso a revisão deve permanecer fixada e ser revisada antes de qualquer atualização.
+1. **Preservar o código existente.** Não remover nem substituir executores, serviços, renderizadores ou estruturas já implementados só para acomodar um componente novo.
+2. **Integrar lacunas concretas.** Cada item deve partir de uma diferença verificável entre os módulos Aceris e Azahar-RF, não de uma importação ampla e especulativa.
+3. **Isolar a implementação.** Preferir módulos novos e pequenos pontos de integração; quando for necessário C/C++, usar uma fronteira ABI estável com ownership, ciclo de vida, sincronização, erros e build definidos.
+4. **Não duplicar estado guest.** Um componente novo não deve criar um segundo CPU/estado de console para o mesmo jogo. Ele deve complementar um subsistema existente ou substituir uma implementação somente após uma decisão explícita e testes de paridade.
+5. **Manter licenças e proveniência.** Verificar o cabeçalho/licença da unidade de origem. Preservar avisos aplicáveis e registrar o commit, os caminhos envolvidos, as modificações e os testes em `docs/AZAHAR_PROVENANCE.md`. Quando a implementação for independente, registrar a referência comportamental e declarar que nenhum código upstream foi copiado.
+6. **Validar antes de anunciar.** Testes unitários, integração, CI desktop e Android e, quando necessário, validação em dispositivo real. Uma função compilável não é prova de compatibilidade ampla.
 
-## O que significa “um único núcleo”
+## Integração já existente
 
-`Core::System` do Azahar-RF será o único proprietário da sessão guest. Isso inclui ARM11, memória, kernel, processos, threads, SVC, IPC, serviços HLE, loaders, PICA/GPU, DSP/áudio e saves. O Aceris não deve iniciar em paralelo seu próprio CPU ARM11 ou outro estado PICA para executar o mesmo jogo.
+O crate `aceris-azahar-bridge` e o alvo `azahar_libretro` estabelecem uma fronteira inicial C++/Rust para sondagem e testes. O executável `aceris-azahar-probe` é uma ferramenta de diagnóstico; não é o caminho normal de execução do jogo. A existência dessa ponte não significa que o runtime esteja unificado ou que todos os subsistemas Aceris tenham sido incorporados ao Azahar.
 
-As implementações originais Aceris não serão descartadas. Elas serão comparadas e portadas para os subsistemas equivalentes do Azahar-RF quando forem corretas e agregarem recursos, desempenho ou fidelidade. Os testes guest-authored existentes devem ser convertidos em regressões do runtime único. A interface de usuário, launcher, biblioteca, preferências, mapeamento de controle e UX Aceris podem permanecer em Rust, como frontend.
+A execução normal do Aceris mantém o núcleo Rust existente. O submódulo pode ser usado como referência e como origem de componentes adicionais, sem retirar as implementações Aceris já existentes.
 
-Consulte [UNIFIED_CORE_ARCHITECTURE.md](UNIFIED_CORE_ARCHITECTURE.md) para o mapa de módulos e critérios de aceitação.
+## Primeiro incremento registrado nesta revisão
 
-## Negociação de opções e callbacks de áudio
+O commit Azahar-RF `1fcb439caad6d51df6940893b5ad76e83f435228` introduziu, entre outras alterações de GPU, uma política que filtra unidades PICA de textura não referenciadas por TEV/iluminação.
 
-A ponte declara compatibilidade com Libretro Core Options V0, captura o array
-`retro_variable` enviado por `RETRO_ENVIRONMENT_SET_VARIABLES` e conserva
-cópias próprias dos valores padrão. Consultas `GET_VARIABLE` recebem ponteiros
-para essas cópias estáveis. Não anuncia suporte V1/V2 enquanto não implementar
-os respectivos contratos de estruturas. O callback de áudio de amostra única
-e o callback de lote são ambos acumulados em PCM estéreo, com limite de memória.
+A resposta no Aceris está implementada em `crates/aceris-core/src/gpu/texture_usage.rs`, integrada ao pipeline de fragmentos. A implementação é Rust independente: respeita a quantidade de operandos consumidos por cada operação TEV, inclui seletores de bump/shadow, filtra pelas unidades habilitadas e não decodifica descritores de textura não utilizados. Testes de regressão foram adicionados ao módulo de GPU. Consulte `docs/AZAHAR_PROVENANCE.md`.
 
-Isso corrige o comportamento anterior em que a ponte dizia suportar Options V2,
-mas descartava as definições e falhava em todas as consultas `GET_VARIABLE`.
-Ainda não há controles da interface Aceris para sobrescrever dinamicamente essas
-opções.
+## Próximos trabalhos
 
-## Ponte adicionada anteriormente
+A ordem deve ser decidida por evidência de compatibilidade e dependências do Aceris:
 
-O crate `aceris-azahar-bridge` e o alvo `azahar_libretro` são uma primeira fronteira de validação C++/Rust. Eles carregam uma instância do `Core::System` do Azahar por Libretro. Essa ponte não funde os subsistemas próprios Aceris e não deve ser confundida com a arquitetura final.
+- completar Gas/shadow e outros caminhos PICA ainda marcados como parciais;
+- ampliar o conjunto de serviços HLE e SVC somente com comandos observados nos traces dos títulos de teste;
+- fechar namespaces de handles, processos e IPC quando a inicialização real exigir múltiplos processos;
+- melhorar o caminho de vídeo e o primeiro quadro visível sem comprometer o comportamento guest;
+- aplicar otimizações Android/desktop apenas depois de medir o caminho quente no Aceris.
 
-O executável `aceris-azahar-probe` é somente uma sonda de integração para receber callbacks. A arquitetura final não é uma tela de escolha entre dois núcleos. A migração da sessão normal desktop/Android para o runtime unificado e o transplante de diferenciais Aceris continuam como trabalho ativo.
-
-## Validação da ponte atual
-
-Build host:
-
-~~~sh
-git submodule update --init --recursive
-tools/build-azahar-rf-libretro.sh --host
-~~~
-
-A configuração atual compila o alvo `azahar_libretro` com renderer de software. Ela é útil para validar a API e os callbacks sem compartilhar um contexto OpenGL/Vulkan com o presenter wgpu do Aceris. Não prova desempenho de jogo nem paridade visual.
-
-Teste da ponte:
-
-~~~sh
-cargo run -p aceris-desktop --bin aceris-azahar-probe -- \
-  build/azahar-rf-libretro-host/bin/Release/azahar_libretro.so \
-  /caminho/para/jogo.3ds \
-  /caminho/para/dados-do-sistema \
-  /caminho/para/saves \
-  120
-~~~
-
-A extensão da biblioteca varia por plataforma. O build Android do núcleo C++ e seu empacotamento no APK ainda não estão ligados à aplicação. O workflow Rust do APK não prova que a biblioteca Azahar C++ está presente no pacote.
-
-## Próximos marcos obrigatórios
-
-1. Integrar uma única sessão Azahar `Core::System` ao ciclo normal da interface Aceris, aposentando a execução guest da implementação Rust nessa sessão.
-2. Portar os recursos Aceris que faltarem para os módulos Azahar correspondentes e incorporar os testes existentes.
-3. Ligar vídeo, áudio, touchscreen, controles e lifecycle sem readback síncrono desnecessário.
-4. Construir e empacotar o runtime C++ em Windows/Linux/macOS e Android ARM64.
-5. Validar com homebrew conhecido e jogos de teste obtidos legalmente, em hardware real.
-
-Não declarar o núcleo unificado como concluído enquanto os itens acima e os critérios do documento de arquitetura não passarem.
+Nenhum recurso deve ser declarado integrado enquanto não passar pelos testes correspondentes.
