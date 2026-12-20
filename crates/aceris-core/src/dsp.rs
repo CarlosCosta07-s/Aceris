@@ -1,10 +1,10 @@
 //! High-level emulation of the 3DS audio DSP (`dsp::DSP`).
 //!
 //! This module combines an HLE audio engine with the guest-visible DSP RAM
-//! contract. The DSP service's `LoadComponent` path validates a caller-provided
-//! DSP1 segment table and its SHA-256 digests. Like Azahar's HLE, Aceris does not
-//! authenticate the RSA signature, execute the DSP program, or copy its segments
-//! into the mapped 0x80000-byte DSP RAM at `0x1FF00000`.
+//! contract. The DSP service's `LoadComponent` path accepts the caller-provided
+//! component as opaque data. Like Azahar's HLE, Aceris does not parse or execute
+//! the DSP program, authenticate its signature, or copy firmware segments into
+//! the mapped 0x80000-byte DSP RAM at `0x1FF00000`.
 //! Audio is modelled through the shared memory protocol used by `ndsp`. Each DSP frame (160 stereo samples at about
 //! 32728 Hz) the HLE engine picks the bank with the newer frame counter, applies
 //! the dirty configuration, mixes up to 24 voices (PCM8, PCM16, DSP-ADPCM mono)
@@ -47,120 +47,6 @@ pub const AUDIO_PIPE: u32 = 2;
 pub const BINARY_PIPE: u32 = 3;
 /// DSP interrupt types used by RegisterInterruptEvents.
 pub const INTERRUPT_ZERO: u32 = 0;
-
-/// DSP1 component validation rules used by the DSP service HLE.
-const DSP_FIRMWARE_HEADER_SIZE: usize = 0x300;
-const DSP_FIRMWARE_SEGMENT_TABLE_OFFSET: usize = 0x120;
-const DSP_FIRMWARE_SEGMENT_RECORD_SIZE: usize = 0x30;
-const DSP_FIRMWARE_MAX_SEGMENTS: usize = 10;
-const DSP_FIRMWARE_MAX_SIZE: usize = 0x10_0000;
-
-/// A DSP1 component that fails the public DSP service's structural/hash checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DspFirmwareError {
-    Truncated,
-    InvalidMagic,
-    InvalidDeclaredSize,
-    InvalidSegmentCount,
-    InvalidSegmentSourceRange { index: u8 },
-    InvalidSegmentDestination { index: u8 },
-    InvalidSegmentType(u8),
-    SegmentHashMismatch { index: u8 },
-}
-
-impl std::fmt::Display for DspFirmwareError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Truncated => {
-                formatter.write_str("DSP1 component is shorter than its fixed header")
-            }
-            Self::InvalidMagic => formatter.write_str("DSP1 component has an invalid magic"),
-            Self::InvalidDeclaredSize => formatter.write_str("DSP1 component size is invalid"),
-            Self::InvalidSegmentCount => {
-                formatter.write_str("DSP1 segment count is outside 1..=10")
-            }
-            Self::InvalidSegmentSourceRange { index } => {
-                write!(formatter, "DSP1 segment {index} exceeds the component")
-            }
-            Self::InvalidSegmentDestination { index } => write!(
-                formatter,
-                "DSP1 segment {index} has an invalid DSP word address"
-            ),
-            Self::InvalidSegmentType(kind) => {
-                write!(formatter, "DSP1 segment has unsupported memory type {kind}")
-            }
-            Self::SegmentHashMismatch { index } => {
-                write!(formatter, "DSP1 segment {index} SHA-256 mismatch")
-            }
-        }
-    }
-}
-
-impl std::error::Error for DspFirmwareError {}
-
-fn dsp_firmware_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        bytes[offset],
-        bytes[offset + 1],
-        bytes[offset + 2],
-        bytes[offset + 3],
-    ])
-}
-
-/// Applies the DSP service's DSP1 structural and segment-digest checks.
-///
-/// The HLE does not authenticate the RSA signature and does not execute or
-/// copy firmware segments into the guest DSP RAM.
-fn validate_dsp_firmware_component(bytes: &[u8]) -> Result<(), DspFirmwareError> {
-    if bytes.len() < DSP_FIRMWARE_HEADER_SIZE {
-        return Err(DspFirmwareError::Truncated);
-    }
-    if bytes.get(0x100..0x104) != Some(&b"DSP1"[..]) {
-        return Err(DspFirmwareError::InvalidMagic);
-    }
-    let declared_size = usize::try_from(dsp_firmware_u32(bytes, 0x104))
-        .map_err(|_| DspFirmwareError::InvalidDeclaredSize)?;
-    if declared_size != bytes.len() || declared_size >= DSP_FIRMWARE_MAX_SIZE {
-        return Err(DspFirmwareError::InvalidDeclaredSize);
-    }
-    let segment_count = usize::from(bytes[0x10E]);
-    if !(1..=DSP_FIRMWARE_MAX_SEGMENTS).contains(&segment_count) {
-        return Err(DspFirmwareError::InvalidSegmentCount);
-    }
-    for index in 0..segment_count {
-        let record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET + index * DSP_FIRMWARE_SEGMENT_RECORD_SIZE;
-        let file_offset = u64::from(dsp_firmware_u32(bytes, record));
-        let address_words = dsp_firmware_u32(bytes, record + 4);
-        let size_bytes = u64::from(dsp_firmware_u32(bytes, record + 8));
-        let memory_type = bytes[record + 15];
-        if file_offset.saturating_add(size_bytes) > bytes.len() as u64 {
-            return Err(DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 });
-        }
-        if memory_type > 3 {
-            return Err(DspFirmwareError::InvalidSegmentType(memory_type));
-        }
-        let address_limit = if memory_type == 0 {
-            0x20_000u64
-        } else {
-            0x10_000u64
-        };
-        let end_words = u64::from(address_words).saturating_add(size_bytes / 2);
-        if u64::from(address_words) >= address_limit || end_words > address_limit {
-            return Err(DspFirmwareError::InvalidSegmentDestination { index: index as u8 });
-        }
-        let start = usize::try_from(file_offset)
-            .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
-        let end = usize::try_from(file_offset + size_bytes)
-            .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
-        let actual_hash =
-            crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&bytes[start..end])
-                .map_err(|_| DspFirmwareError::InvalidSegmentSourceRange { index: index as u8 })?;
-        if &bytes[record + 16..record + 48] != actual_hash.as_slice() {
-            return Err(DspFirmwareError::SegmentHashMismatch { index: index as u8 });
-        }
-    }
-    Ok(())
-}
 
 const REGION_OFFSETS: [usize; 2] = [0x50000, 0x70000];
 const REGION_SIZE: usize = 0x8000;
@@ -613,18 +499,18 @@ impl Dsp {
         &self.ram
     }
 
-    /// Validates a DSP1 component at the HLE service boundary.
+        /// Accepts the guest component as opaque data in HLE mode.
     ///
-    /// Azahar's DSP HLE accepts a valid component but does not execute its
-    /// program or copy its segments into DSP RAM. Program/data masks are for
-    /// the hardware firmware loader and have no effect in this HLE.
+    /// The DSP firmware loader is only meaningful when the DSP program is
+    /// actually executed. HLE does not parse the component, map its segments,
+    /// or authenticate its signature. The service boundary has already checked
+    /// the mapped-buffer size and guest address before calling this method.
     pub fn load_component(
         &mut self,
-        firmware: &[u8],
+        _firmware: &[u8],
         _program_mask: u16,
         _data_mask: u16,
-    ) -> Result<(), DspFirmwareError> {
-        validate_dsp_firmware_component(firmware)
+    ) {
     }
 
     /// Returns the guest-visible DSP data-register value for the HLE contract.
@@ -3119,44 +3005,6 @@ mod tests {
         assert_eq!(&output[..6], &[0, 0, 50, 100, 100, 200]);
     }
 
-    fn dsp_firmware_fixture() -> Vec<u8> {
-        let program = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80];
-        let data = [0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x17, 0x28];
-        let data_offset = DSP_FIRMWARE_HEADER_SIZE + program.len();
-        let mut image = vec![0u8; data_offset + data.len()];
-        image[0x100..0x104].copy_from_slice(b"DSP1");
-        let image_size = image.len() as u32;
-        image[0x104..0x108].copy_from_slice(&image_size.to_le_bytes());
-        // Bank 0 of program RAM and bank 0 of data RAM are available.
-        image[0x108..0x10A].copy_from_slice(&0x0101u16.to_le_bytes());
-        image[0x10E] = 2;
-
-        let program_record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET;
-        image[program_record..program_record + 4]
-            .copy_from_slice(&(DSP_FIRMWARE_HEADER_SIZE as u32).to_le_bytes());
-        image[program_record + 4..program_record + 8].copy_from_slice(&0x20u32.to_le_bytes());
-        image[program_record + 8..program_record + 12]
-            .copy_from_slice(&(program.len() as u32).to_le_bytes());
-        image[program_record + 15] = 0;
-        let program_hash =
-            crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&program).unwrap();
-        image[program_record + 16..program_record + 48].copy_from_slice(&program_hash);
-
-        let data_record = program_record + DSP_FIRMWARE_SEGMENT_RECORD_SIZE;
-        image[data_record..data_record + 4].copy_from_slice(&(data_offset as u32).to_le_bytes());
-        image[data_record + 4..data_record + 8].copy_from_slice(&0x10u32.to_le_bytes());
-        image[data_record + 8..data_record + 12]
-            .copy_from_slice(&(data.len() as u32).to_le_bytes());
-        image[data_record + 15] = 2;
-        let data_hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&data).unwrap();
-        image[data_record + 16..data_record + 48].copy_from_slice(&data_hash);
-
-        image[DSP_FIRMWARE_HEADER_SIZE..DSP_FIRMWARE_HEADER_SIZE + program.len()]
-            .copy_from_slice(&program);
-        image[data_offset..data_offset + data.len()].copy_from_slice(&data);
-        image
-    }
-
     #[test]
     fn recv_data_reports_hle_power_state_and_rejects_nonzero_registers() {
         let mut dsp = Dsp::new().unwrap();
@@ -3238,89 +3086,19 @@ mod tests {
     }
 
     #[test]
-    fn load_component_validates_but_does_not_map_firmware_into_hle_dsp_ram() {
+    fn load_component_accepts_opaque_bytes_without_changing_dsp_ram() {
         let mut dsp = Dsp::new().unwrap();
-        let firmware = dsp_firmware_fixture();
         assert!(dsp.ram.write_bytes(0x40, &[0x55; 8]));
         assert!(dsp.ram.write_bytes(DSP_RAM_SIZE / 2 + 0x20, &[0xAA; 8]));
-        dsp.load_component(&firmware, 0, 0).unwrap();
+
+        // The HLE does not interpret or execute the firmware component.
+        dsp.load_component(b"opaque DSP component", 0xFFFF, 0xFFFF);
+
         let mut program = [0u8; 8];
         let mut data = [0u8; 8];
         assert!(dsp.ram.read_bytes(0x40, &mut program));
         assert!(dsp.ram.read_bytes(DSP_RAM_SIZE / 2 + 0x20, &mut data));
         assert_eq!(program, [0x55; 8]);
         assert_eq!(data, [0xAA; 8]);
-    }
-
-    #[test]
-    fn load_component_accepts_type_three_and_does_not_verify_rsa_signature() {
-        let mut dsp = Dsp::new().unwrap();
-        let mut firmware = dsp_firmware_fixture();
-        let record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET;
-        firmware[record + 15] = 3;
-        firmware[0] = 0x7A;
-        assert_eq!(dsp.load_component(&firmware, 0, 0), Ok(()));
-    }
-
-    #[test]
-    fn load_component_rejects_size_mismatch_and_one_megabyte_images() {
-        let mut dsp = Dsp::new().unwrap();
-        let mut firmware = dsp_firmware_fixture();
-        let declared = (firmware.len() as u32) - 1;
-        firmware[0x104..0x108].copy_from_slice(&declared.to_le_bytes());
-        assert_eq!(
-            dsp.load_component(&firmware, 1, 1),
-            Err(DspFirmwareError::InvalidDeclaredSize)
-        );
-        let mut firmware = dsp_firmware_fixture();
-        firmware.resize(DSP_FIRMWARE_MAX_SIZE, 0);
-        firmware[0x104..0x108].copy_from_slice(&(DSP_FIRMWARE_MAX_SIZE as u32).to_le_bytes());
-        assert_eq!(
-            dsp.load_component(&firmware, 1, 1),
-            Err(DspFirmwareError::InvalidDeclaredSize)
-        );
-    }
-
-    #[test]
-    fn load_component_rejects_word_ranges_outside_the_memory_type_limit() {
-        let mut dsp = Dsp::new().unwrap();
-        let mut firmware = dsp_firmware_fixture();
-        let record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET;
-        firmware[record + 4..record + 8].copy_from_slice(&0x1_FFFFu32.to_le_bytes());
-        assert_eq!(
-            dsp.load_component(&firmware, 0xFF, 0xFF),
-            Err(DspFirmwareError::InvalidSegmentDestination { index: 0 })
-        );
-    }
-
-    #[test]
-    fn load_component_accepts_the_last_word_when_the_segment_ends_at_limit() {
-        let mut dsp = Dsp::new().unwrap();
-        let mut firmware = dsp_firmware_fixture();
-        let record = DSP_FIRMWARE_SEGMENT_TABLE_OFFSET + DSP_FIRMWARE_SEGMENT_RECORD_SIZE;
-        let offset = DSP_FIRMWARE_HEADER_SIZE + 8;
-        let data = [0x91, 0x82];
-        firmware[record + 4..record + 8].copy_from_slice(&0xFFFFu32.to_le_bytes());
-        firmware[record + 8..record + 12].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        firmware[offset..offset + data.len()].copy_from_slice(&data);
-        let hash = crate::loader::ncsd::ncch::romfs::sha256::Sha256::digest(&data).unwrap();
-        firmware[record + 16..record + 48].copy_from_slice(&hash);
-        assert_eq!(dsp.load_component(&firmware, 1, 0x18), Ok(()));
-    }
-
-    #[test]
-    fn invalid_component_hash_does_not_partially_overwrite_dsp_ram() {
-        let mut dsp = Dsp::new().unwrap();
-        assert!(dsp.ram().write_bytes(0x40, &[0x55; 8]));
-        let mut firmware = dsp_firmware_fixture();
-        firmware[DSP_FIRMWARE_HEADER_SIZE] ^= 0xFF;
-
-        assert_eq!(
-            dsp.load_component(&firmware, 1, 1),
-            Err(DspFirmwareError::SegmentHashMismatch { index: 0 })
-        );
-        let mut preserved = [0u8; 8];
-        assert!(dsp.ram().read_bytes(0x40, &mut preserved));
-        assert_eq!(preserved, [0x55; 8]);
     }
 }
