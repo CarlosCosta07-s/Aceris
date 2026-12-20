@@ -404,11 +404,13 @@ impl AAudioOutput {
     /// retried on the next frame. This keeps the audio clock moving without
     /// allowing host-side latency to grow without limit.
     pub fn feed(&mut self, samples: &[i16]) {
-        if self.paused || samples.is_empty() {
+        if self.paused {
             return;
         }
         self.resampled.clear();
-        self.resampler.process(samples, &mut self.resampled);
+        if !samples.is_empty() {
+            self.resampler.process(samples, &mut self.resampled);
+        }
         mute_samples(&mut self.resampled, self.muted);
         let max_frames = (OUTPUT_RATE * MAX_PENDING_MILLIS / 1000) as usize;
         append_pending_samples(
@@ -478,7 +480,10 @@ impl AAudioOutput {
 
 #[cfg(test)]
 mod tests {
-    use super::{STREAM_STATE_FLUSHED, STREAM_STATE_PAUSED, STREAM_STATE_STARTED, mute_samples};
+    use super::{
+        AAudioWriteStats, STREAM_STATE_FLUSHED, STREAM_STATE_PAUSED, STREAM_STATE_STARTED,
+        append_pending_samples, mute_samples, record_write_result,
+    };
 
     fn is_silent_queue_state(state: i32) -> bool {
         state == STREAM_STATE_PAUSED || state == STREAM_STATE_FLUSHED
@@ -537,8 +542,20 @@ mod tests {
         let mut pending = Vec::new();
         let mut offset = 0;
         let mut dropped = 0;
-        append_pending_samples(&mut pending, &mut offset, &[1, 2, 3, 4, 5, 6, 7, 8], 4, &mut dropped);
-        append_pending_samples(&mut pending, &mut offset, &[9, 10, 11, 12, 13, 14, 15, 16], 4, &mut dropped);
+        append_pending_samples(
+            &mut pending,
+            &mut offset,
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+            4,
+            &mut dropped,
+        );
+        append_pending_samples(
+            &mut pending,
+            &mut offset,
+            &[9, 10, 11, 12, 13, 14, 15, 16],
+            4,
+            &mut dropped,
+        );
 
         assert_eq!(&pending[offset..], &[9, 10, 11, 12, 13, 14, 15, 16]);
         assert_eq!(dropped, 4);
