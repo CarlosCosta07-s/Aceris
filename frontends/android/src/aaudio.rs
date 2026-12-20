@@ -56,14 +56,14 @@ const STATE_CHANGE_TIMEOUT_NANOS: i64 = 100_000_000;
 
 /// Per-interval AAudio write counters shown in the Android diagnostics overlay.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AAudioWriteStats {
-    pub write_calls: u64,
-    pub requested_frames: u64,
-    pub written_frames: u64,
-    pub dropped_frames: u64,
-    pub partial_writes: u64,
-    pub errors: u64,
-    pub last_error: Option<i32>,
+struct AAudioWriteStats {
+    write_calls: u64,
+    requested_frames: u64,
+    written_frames: u64,
+    dropped_frames: u64,
+    partial_writes: u64,
+    errors: u64,
+    last_error: Option<i32>,
 }
 
 /// Accounts for a single non-blocking AAudio write. Returns the number of
