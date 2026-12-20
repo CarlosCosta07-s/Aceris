@@ -3252,6 +3252,7 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - A fixture segue sintética; isso não é uma validação do firmware do usuário nem de áudio real.
 
 
+
 ## CI — cache PICA e correção Clippy (19/12/2026)
 
 - A execução da CI para `b321fe56` confirmou que Rustfmt, compilação do workspace e os testes do backend gráfico passaram em Linux, Windows e macOS; a compilação Android ARM64 e os diagnósticos de inicialização Android também passaram.
@@ -3293,3 +3294,10 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Commits de testes/diagnósticos: `e3248714` (validação do contrato), `8bb9da57` (contadores runtime). A CI do HEAD seguinte foi criada, mas permanecia enfileirada na última consulta; os novos testes, Clippy e os builds multiplataforma ainda não foram confirmados.
 
 - O `System` também transfere as razões distintas de fallback do vertex backend para `System::unhandled_requests()` como `PICA vertex compute fallback: ...`; isso torna visíveis shaders não traduzíveis e falhas de dispatch/readback no diagnóstico já existente. Commit `0de6619e`.
+
+## Sombreamento de vértices imediatos — 19/12/2026
+
+- Novo `Pica200::shade_immediate_vertices` (`gpu/draw_exec.rs`): recebe os vértices drenados por `take_immediate_vertices` e devolve um `PicaShadedDraw`, o mesmo tipo do caminho de DRAW normal, então o resto do pipeline pode consumi-lo sem mudança.
+- **Não está ligado ao render.** Nada chama a função ainda: `PicaRenderDrawPacket::capture` e `render_draw_request` só tratam `PicaDrawRequest`. Próximo passo: decidir em que momento o lote imediato é drenado e desenhado (o Azahar desenha quando o lote completa um primitivo ou ao trocar de modo) e ligar isso à captura do pacote.
+- Limitações herdadas e documentadas na função e em `AZAHAR_PROVENANCE.md`: strip/fan reiniciam por lote, GeometryPrimitive é rejeitado, atributo ausente fica em zero.
+- Validação: 9 testes novos; `cargo test` nos crates `aceris-common/core/graphics/gl` verde. O workspace inteiro não compila neste container porque o frontend desktop exige `libudev`; isso é do ambiente, não do código. `cargo fmt` não foi rodado no repositório todo (reformata ~16 arquivos alheios); a formatação foi aplicada só a `draw_exec.rs`.

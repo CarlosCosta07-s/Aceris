@@ -25,8 +25,9 @@ use std::ops::Range;
 use super::{
     GSH_FLOAT_UNIFORM_COUNT, GpuPhysicalMemory, IndexBufferError, NumericVertexAttribute, Pica200,
     PicaDrawError, PicaDrawKind, PicaDrawRequest, PicaGeometryInputMode, PicaGeometryShaderProgram,
-    PicaGeometryStageState, PicaShaderExecError, PicaVertexShaderProgram, REG_VSH_OUTMAP_MASK,
-    SHADER_INPUT_REGISTERS, SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
+    PicaGeometryStageState, PicaImmediateVertex, PicaPrimitiveMode, PicaShaderExecError,
+    PicaVertexShaderProgram, REG_PRIMITIVE_CONFIG, REG_VSH_OUTMAP_MASK, SHADER_INPUT_REGISTERS,
+    SHADER_OUTPUT_REGISTERS, VertexInputError, VertexShaderInputError,
 };
 
 /// Value of an attribute component that the vertex format does not supply.
@@ -541,6 +542,97 @@ impl Pica200 {
         }
 
         Ok(batch)
+    }
+
+    /// Shades a batch of immediate-mode vertices and assembles their triangles.
+    ///
+    /// `vertices` are the completed vertices drained with
+    /// `Pica200::take_immediate_vertices`. Each packed attribute `i` is bound
+    /// to the shader register chosen by the VSH attribute permutation, then the
+    /// vertex shader runs once per vertex. Triangles are assembled from the
+    /// batch under the current GPUREG_PRIMITIVE_CONFIG topology, so entry `i`
+    /// of the returned `vertices` is immediate vertex `i` and
+    /// `PicaShadedVertex::source_index` is that position.
+    ///
+    /// The flow follows the Azahar immediate-mode path (`PicaCore::DrawImmediate`
+    /// and `ShaderUnit::LoadInput`), see `docs/AZAHAR_PROVENANCE.md`. Known
+    /// differences from that reference:
+    /// - Strip and fan assembly restart with every batch; Azahar keeps its
+    ///   primitive assembler between immediate vertices until a restart.
+    /// - The GeometryPrimitive topology is rejected; the geometry-shader path
+    ///   consumes draw requests, not immediate vertices.
+    /// - An attribute the guest did not supply leaves its register at zero,
+    ///   whereas Azahar would reuse the previous vertex's stale value.
+    pub fn shade_immediate_vertices(
+        &self,
+        vertices: &[PicaImmediateVertex],
+        program: &PicaVertexShaderProgram,
+        shader_entry: usize,
+    ) -> Result<PicaShadedDraw, PicaDrawExecError> {
+        let primitive_mode =
+            PicaPrimitiveMode::from_register(self.register(REG_PRIMITIVE_CONFIG).unwrap_or(0));
+        let vertex_count = u32::try_from(vertices.len()).unwrap_or(u32::MAX);
+        let assembled = primitive_mode.assemble_triangles(vertex_count)?;
+
+        let input_layout = self.vertex_shader_input_state()?.layout;
+        let attribute_count = usize::from(input_layout.attribute_count());
+
+        let mut shaded_vertices = Vec::with_capacity(vertices.len());
+        let mut executed_instructions = 0u64;
+
+        for (position, immediate) in vertices.iter().enumerate() {
+            let source_index = position as u32;
+            let mut inputs = [[0.0f32; 4]; SHADER_INPUT_REGISTERS];
+            let mut bound = [false; SHADER_INPUT_REGISTERS];
+
+            for attribute_index in 0..attribute_count {
+                let Some(attribute) = immediate.attribute(attribute_index) else {
+                    continue;
+                };
+                let Some(shader_register) =
+                    input_layout.shader_register_for_attribute(attribute_index)
+                else {
+                    continue;
+                };
+                let register = usize::from(shader_register);
+                if register >= SHADER_INPUT_REGISTERS {
+                    return Err(PicaDrawExecError::ShaderRegisterOutOfRange {
+                        register: shader_register,
+                    });
+                }
+                if bound[register] {
+                    return Err(PicaDrawExecError::DuplicateShaderRegister {
+                        register: shader_register,
+                    });
+                }
+                bound[register] = true;
+                inputs[register] = shader_input_vector(&attribute.to_numeric());
+            }
+
+            let output =
+                program
+                    .run(shader_entry, &inputs)
+                    .map_err(|error| PicaDrawExecError::Shader {
+                        source_index,
+                        error,
+                    })?;
+            executed_instructions += output.executed_instructions as u64;
+            shaded_vertices.push(PicaShadedVertex {
+                source_index,
+                outputs: output.outputs,
+            });
+        }
+
+        let triangles = assembled
+            .into_iter()
+            .map(|triangle| triangle.map(|corner| corner as usize))
+            .collect();
+
+        Ok(PicaShadedDraw {
+            vertices: shaded_vertices,
+            triangles,
+            executed_instructions,
+        })
     }
 
     /// Executes a geometry-shader draw using the current GSH upload state.
@@ -1292,10 +1384,11 @@ impl Pica200 {
 mod tests {
     use super::*;
     use crate::gpu::{
-        FCRAM_BASE, REG_ATTRIBBUFFER0_OFFSET, REG_ATTRIBBUFFERS_FORMAT_HIGH,
-        REG_ATTRIBBUFFERS_FORMAT_LOW, REG_ATTRIBBUFFERS_LOC, REG_DRAWARRAYS, REG_DRAWELEMENTS,
-        REG_INDEXBUFFER_CONFIG, REG_NUMVERTICES, REG_PRIMITIVE_CONFIG, REG_VERTEX_OFFSET,
-        REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, REG_VSH_ATTRIBUTES_PERMUTATION_LOW,
+        FCRAM_BASE, IMMEDIATE_ATTRIBUTE_INDEX, REG_ATTRIBBUFFER0_OFFSET,
+        REG_ATTRIBBUFFERS_FORMAT_HIGH, REG_ATTRIBBUFFERS_FORMAT_LOW, REG_ATTRIBBUFFERS_LOC,
+        REG_DRAWARRAYS, REG_DRAWELEMENTS, REG_FIXEDATTRIB_DATA0, REG_FIXEDATTRIB_INDEX,
+        REG_INDEXBUFFER_CONFIG, REG_MAX_INPUT_ATTRIB_INDEX, REG_NUMVERTICES, REG_PRIMITIVE_CONFIG,
+        REG_VERTEX_OFFSET, REG_VSH_ATTRIBUTES_PERMUTATION_HIGH, REG_VSH_ATTRIBUTES_PERMUTATION_LOW,
         REG_VSH_CODETRANSFER_DATA0, REG_VSH_CODETRANSFER_INDEX, REG_VSH_INPUTBUFFER_CONFIG,
         REG_VSH_OPDESCS_DATA0, REG_VSH_OPDESCS_INDEX,
     };
@@ -2121,5 +2214,237 @@ mod tests {
             component_count: 2,
         };
         assert_eq!(shader_input_vector(&attribute), [7.0, 8.0, 0.0, 1.0]);
+    }
+
+    /// `MOV o0, v1`: source 1 index sits at bits 12-20 of the instruction.
+    const MOV_O0_V1: u32 = (0x13 << 26) | (1 << 12);
+
+    // Raw PICA float1.7.16 encodings used by the immediate-mode tests.
+    const F24_ZERO: u32 = 0;
+    const F24_ONE: u32 = 0x003F_0000;
+    const F24_TWO: u32 = 0x0040_0000;
+    const F24_FOUR: u32 = 0x0041_0000;
+    const F24_EIGHT: u32 = 0x0042_0000;
+
+    /// Selects immediate mode and sets how many attributes make up one vertex.
+    fn begin_immediate_mode(gpu: &mut Pica200, attributes_per_vertex: u32) {
+        gpu.write_register(REG_MAX_INPUT_ATTRIB_INDEX, attributes_per_vertex - 1)
+            .unwrap();
+        gpu.write_register(REG_FIXEDATTRIB_INDEX, u32::from(IMMEDIATE_ATTRIBUTE_INDEX))
+            .unwrap();
+    }
+
+    /// Streams one packed float24 XYZW attribute through the three-word FIFO.
+    fn push_immediate_attribute(gpu: &mut Pica200, x: u32, y: u32, z: u32, w: u32) {
+        let data2 = x | ((y & 0xFF) << 24);
+        let data1 = ((y >> 8) & 0xFFFF) | ((z & 0xFFFF) << 16);
+        let data0 = ((z >> 16) & 0xFF) | (w << 8);
+        for word in [data0, data1, data2] {
+            gpu.write_register(REG_FIXEDATTRIB_DATA0, word).unwrap();
+        }
+    }
+
+    fn set_primitive_mode(gpu: &mut Pica200, mode: u32) {
+        gpu.write_register(REG_PRIMITIVE_CONFIG, mode << 8).unwrap();
+    }
+
+    #[test]
+    fn immediate_triangle_list_runs_the_vertex_shader_on_every_vertex() {
+        let mut gpu = gpu_with_byte_vertices();
+        begin_immediate_mode(&mut gpu, 1);
+        push_immediate_attribute(&mut gpu, F24_ONE, F24_TWO, F24_FOUR, F24_ONE);
+        push_immediate_attribute(&mut gpu, F24_TWO, F24_ZERO, F24_EIGHT, F24_ONE);
+        push_immediate_attribute(&mut gpu, F24_FOUR, F24_FOUR, F24_ZERO, F24_TWO);
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        let draw = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+
+        assert_eq!(draw.triangles, vec![[0, 1, 2]]);
+        assert_eq!(draw.vertices.len(), 3);
+        assert_eq!(draw.vertices[0].outputs[0], [1.0, 2.0, 4.0, 1.0]);
+        assert_eq!(draw.vertices[1].outputs[0], [2.0, 0.0, 8.0, 1.0]);
+        assert_eq!(draw.vertices[2].outputs[0], [4.0, 4.0, 0.0, 2.0]);
+        assert_eq!(
+            draw.vertices
+                .iter()
+                .map(|vertex| vertex.source_index)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        // MOV + END for each of the three vertices.
+        assert_eq!(draw.executed_instructions, 6);
+    }
+
+    #[test]
+    fn immediate_vertices_follow_the_attribute_permutation() {
+        let mut gpu = gpu_with_byte_vertices();
+        // Attribute 0 goes to v1 and the program now reads v1.
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 1)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_INDEX, 0).unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, MOV_O0_V1)
+            .unwrap();
+        gpu.write_register(REG_VSH_CODETRANSFER_DATA0, END).unwrap();
+        begin_immediate_mode(&mut gpu, 1);
+        for _ in 0..3 {
+            push_immediate_attribute(&mut gpu, F24_TWO, F24_ONE, F24_ZERO, F24_FOUR);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        let draw = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        assert_eq!(draw.vertices[0].outputs[0], [2.0, 1.0, 0.0, 4.0]);
+
+        // With the original permutation the program's v1 stays unwritten.
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 0)
+            .unwrap();
+        let unrouted = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        assert_eq!(unrouted.vertices[0].outputs[0], [0.0; 4]);
+    }
+
+    #[test]
+    fn immediate_vertices_with_two_attributes_bind_each_one_to_its_register() {
+        let mut gpu = gpu_with_byte_vertices();
+        // Two inputs: attribute 0 -> v1, attribute 1 -> v0 (permutation nibbles 1, 0).
+        gpu.write_register(REG_VSH_INPUTBUFFER_CONFIG, 1).unwrap();
+        gpu.write_register(REG_VSH_ATTRIBUTES_PERMUTATION_LOW, 1)
+            .unwrap();
+        begin_immediate_mode(&mut gpu, 2);
+        for _ in 0..3 {
+            push_immediate_attribute(&mut gpu, F24_ONE, F24_ONE, F24_ONE, F24_ONE);
+            push_immediate_attribute(&mut gpu, F24_EIGHT, F24_ZERO, F24_ZERO, F24_TWO);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        assert_eq!(immediate.len(), 3);
+        assert_eq!(immediate[0].attribute_count(), 2);
+        let program = gpu.vertex_shader_program();
+
+        // The uploaded program is MOV o0, v0: it observes attribute 1.
+        let draw = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        assert_eq!(draw.vertices[0].outputs[0], [8.0, 0.0, 0.0, 2.0]);
+    }
+
+    #[test]
+    fn immediate_strip_and_fan_assemble_with_the_primitive_config_topology() {
+        let mut gpu = gpu_with_byte_vertices();
+        begin_immediate_mode(&mut gpu, 1);
+        for x in [F24_ONE, F24_TWO, F24_FOUR, F24_EIGHT] {
+            push_immediate_attribute(&mut gpu, x, F24_ZERO, F24_ZERO, F24_ONE);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        set_primitive_mode(&mut gpu, 1);
+        let strip = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        // The second strip triangle swaps its first two corners to keep winding.
+        assert_eq!(strip.triangles, vec![[0, 1, 2], [2, 1, 3]]);
+
+        set_primitive_mode(&mut gpu, 2);
+        let fan = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        assert_eq!(fan.triangles, vec![[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(fan.vertices.len(), 4);
+    }
+
+    #[test]
+    fn immediate_list_drops_the_incomplete_trailing_primitive_but_still_shades_it() {
+        let mut gpu = gpu_with_byte_vertices();
+        begin_immediate_mode(&mut gpu, 1);
+        for _ in 0..4 {
+            push_immediate_attribute(&mut gpu, F24_ONE, F24_ONE, F24_ONE, F24_ONE);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        let draw = gpu
+            .shade_immediate_vertices(&immediate, &program, 0)
+            .unwrap();
+        assert_eq!(draw.triangles, vec![[0, 1, 2]]);
+        assert_eq!(draw.vertices.len(), 4);
+    }
+
+    #[test]
+    fn empty_immediate_batch_produces_an_empty_draw() {
+        let gpu = gpu_with_byte_vertices();
+        let program = gpu.vertex_shader_program();
+
+        let draw = gpu.shade_immediate_vertices(&[], &program, 0).unwrap();
+        assert!(draw.vertices.is_empty());
+        assert!(draw.triangles.is_empty());
+        assert_eq!(draw.executed_instructions, 0);
+    }
+
+    #[test]
+    fn immediate_geometry_topology_is_rejected_explicitly() {
+        let mut gpu = gpu_with_byte_vertices();
+        begin_immediate_mode(&mut gpu, 1);
+        for _ in 0..3 {
+            push_immediate_attribute(&mut gpu, F24_ONE, F24_ONE, F24_ONE, F24_ONE);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+        set_primitive_mode(&mut gpu, 3);
+
+        assert_eq!(
+            gpu.shade_immediate_vertices(&immediate, &program, 0),
+            Err(PicaDrawExecError::Draw(
+                PicaDrawError::GeometryPrimitiveUnsupported
+            ))
+        );
+    }
+
+    #[test]
+    fn immediate_vertices_reject_two_attributes_mapped_to_one_register() {
+        let mut gpu = gpu_with_byte_vertices();
+        // Both attributes keep the default permutation and land in v0.
+        gpu.write_register(REG_VSH_INPUTBUFFER_CONFIG, 1).unwrap();
+        begin_immediate_mode(&mut gpu, 2);
+        for _ in 0..3 {
+            push_immediate_attribute(&mut gpu, F24_ONE, F24_ONE, F24_ONE, F24_ONE);
+            push_immediate_attribute(&mut gpu, F24_TWO, F24_TWO, F24_TWO, F24_TWO);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        assert_eq!(
+            gpu.shade_immediate_vertices(&immediate, &program, 0),
+            Err(PicaDrawExecError::DuplicateShaderRegister { register: 0 })
+        );
+    }
+
+    #[test]
+    fn immediate_shading_reports_the_failing_vertex_position() {
+        let mut gpu = gpu_with_byte_vertices();
+        begin_immediate_mode(&mut gpu, 1);
+        for _ in 0..3 {
+            push_immediate_attribute(&mut gpu, F24_ONE, F24_ONE, F24_ONE, F24_ONE);
+        }
+        let immediate = gpu.take_immediate_vertices();
+        let program = gpu.vertex_shader_program();
+
+        // Entry 100 lies in code space but was never uploaded (only words 0-1 were),
+        // so the very first vertex must fail.
+        let error = gpu
+            .shade_immediate_vertices(&immediate, &program, 100)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PicaDrawExecError::Shader {
+                source_index: 0,
+                error: PicaShaderExecError::InstructionNotUploaded { index: 100 },
+            }
+        ));
     }
 }
