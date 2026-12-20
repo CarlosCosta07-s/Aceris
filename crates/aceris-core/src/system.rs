@@ -9354,6 +9354,29 @@ mod tests {
         let exefs_header_hash = sha256_digest(&image[exefs_start..exefs_start + EXEFS_HEADER_SIZE]);
         let ncch = NCSD_PARTITION_OFFSET;
         image[ncch + 0x1C0..ncch + 0x1E0].copy_from_slice(&exefs_header_hash);
+
+        // Give synthetic NCCH fixtures an explicit, broad SVC mask. Tests that
+        // need restricted access overwrite the relevant table and rehash ACI.
+        const EXTENDED_HEADER_OFFSET: usize = 0x200;
+        const ACI_OFFSET: usize = 0x200;
+        const KERNEL_CAPABILITIES_OFFSET: usize = 0x170;
+        let aci = NCSD_PARTITION_OFFSET + EXTENDED_HEADER_OFFSET + ACI_OFFSET;
+        for table_index in 0..8u32 {
+            let descriptor = 0xF000_0000 | (table_index << 24) | 0x00FF_FFFF;
+            let offset = aci + KERNEL_CAPABILITIES_OFFSET + table_index as usize * 4;
+            image[offset..offset + 4].copy_from_slice(&descriptor.to_le_bytes());
+        }
+        let handle_table = 0xFE00_0200u32;
+        let flags = 0xFF00_0100u32;
+        let handle_offset = aci + KERNEL_CAPABILITIES_OFFSET + 8 * 4;
+        let flags_offset = aci + KERNEL_CAPABILITIES_OFFSET + 9 * 4;
+        image[handle_offset..handle_offset + 4].copy_from_slice(&handle_table.to_le_bytes());
+        image[flags_offset..flags_offset + 4].copy_from_slice(&flags.to_le_bytes());
+
+        let extended_header_start = NCSD_PARTITION_OFFSET + EXTENDED_HEADER_OFFSET;
+        let extended_header_hash =
+            sha256_digest(&image[extended_header_start..extended_header_start + 0x400]);
+        image[ncch + 0x160..ncch + 0x180].copy_from_slice(&extended_header_hash);
         image
     }
 
