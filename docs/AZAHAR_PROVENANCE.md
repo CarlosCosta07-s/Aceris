@@ -102,3 +102,8 @@ O pacote Rust `aceris-core` permanece no repositório durante a migração, mas 
 ## Patches de compilação locais (20/12/2026)
 
 O submódulo permanece fixado em `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`. `tools/patch_azahar_rf.py` aplica, somente no working tree do build, correções de compatibilidade a `src/common/error.cpp` (seleção da assinatura Android `strerror_r`) e `src/video_core/pica/program_analysis.cpp` (conversão explícita dos quatro campos `nihstro::BitField`). Os cabeçalhos e termos de licença upstream continuam aplicáveis. A origem e a motivação estão em `docs/AZAHAR_PATCHES.md`.
+
+
+## Segunda rodada de patches locais (20/12/2026)
+
+Além dos ajustes anteriores, `tools/patch_azahar_rf.py` renomeia o membro de página do run-ahead para evitar a macro Bionic `PAGE_SIZE` e protege a chamada NCE em `core.cpp` com `CITRA_NCE`. A compilação de ambos os alvos deve ser repetida para validar as alterações.

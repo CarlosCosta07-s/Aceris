@@ -8,6 +8,7 @@ patches are applied only in the build working tree and are idempotent.
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 
 
@@ -70,6 +71,30 @@ def main() -> int:
     )
     for old, new, description in replacements:
         replace_exact(analysis, old, new, description)
+
+    # Android's libc exports PAGE_SIZE as a macro; it collides with the
+    # class member in this header. Rename this implementation-local constant.
+    ram_header = root / "src/core/run_ahead_ram.h"
+    ram_source = root / "src/core/run_ahead_ram.cpp"
+    for path in (ram_header, ram_source):
+        content = path.read_text(encoding="utf-8")
+        old_count = len(re.findall(r"\\bPAGE_SIZE\\b", content))
+        new_count = len(re.findall(r"\\bRUN_AHEAD_PAGE_SIZE\\b", content))
+        if old_count:
+            content = re.sub(r"\\bPAGE_SIZE\\b", "RUN_AHEAD_PAGE_SIZE", content)
+            path.write_text(content, encoding="utf-8")
+            print(f"patched run-ahead page-size token: {path}")
+        elif new_count == 0:
+            raise SystemExit(f"cannot find PAGE_SIZE token in {path}")
+
+    # NCE is an Android/ARM64-only feature in this build. Keep the optional
+    # check behind the same feature macro as its declaration and headers.
+    replace_exact(
+        root / "src/core/core.cpp",
+        "        !Core::NCE::NativeExecutionWanted() &&",
+        "#ifdef CITRA_NCE\\n        !Core::NCE::NativeExecutionWanted() &&\\n#endif",
+        "guard optional native-code-execution query",
+    )
 
     return 0
 

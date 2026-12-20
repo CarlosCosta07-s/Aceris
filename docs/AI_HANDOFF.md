@@ -3354,3 +3354,13 @@ O primeiro build C++ da revisão `c6b535d` falhou em Android e Linux por diferen
 - GCC Linux: quatro ternários em `src/video_core/pica/program_analysis.cpp` misturavam literais int e campos `nihstro::BitField`.
 
 O script `tools/patch_azahar_rf.py` corrige apenas esses pontos no diretório de trabalho, sem mudar o SHA do submódulo. É idempotente e para se o contexto upstream não corresponder. Ver `docs/AZAHAR_PATCHES.md`. A recompilação após os patches deve provar se há mais incompatibilidades. Não declarar o núcleo compilado até os jobs nativos Android/Linux concluírem com sucesso.
+
+
+### Segunda rodada de correções C++ do Azahar-RF (20/12/2026)
+
+A compilação seguinte passou dos erros PICA/strerror_r e revelou:
+- Android NDK/Bionic define `PAGE_SIZE` como macro, colidindo com o membro `RunAheadRamDelta::PAGE_SIZE`. O patcher renomeia o membro e suas referências em `run_ahead_ram.h/.cpp` para `RUN_AHEAD_PAGE_SIZE`.
+- Linux sem Native Code Execution (NCE) compilava uma chamada a `Core::NCE::NativeExecutionWanted()` embora a declaração esteja sob `#ifdef CITRA_NCE`. O patcher protege a chamada com a mesma macro; não desativa NCE nos builds Android em que está disponível.
+- A CI Rust também apontou um bloco `unsafe` compactado em GET_CAN_DUPE; foi formatado.
+
+A compilação ARM64/Linux precisa ser repetida para confirmar se surgem outros erros. Ver `docs/AZAHAR_PATCHES.md`.

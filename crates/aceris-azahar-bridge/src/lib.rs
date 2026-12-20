@@ -481,7 +481,9 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
             if data.is_null() {
                 return false;
             }
-            unsafe { *data.cast::<bool>() = false; }
+            unsafe {
+                *data.cast::<bool>() = false;
+            }
             true
         }
         RETRO_ENVIRONMENT_GET_INPUT_BITMASKS => {
