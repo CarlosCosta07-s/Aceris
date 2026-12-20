@@ -11,8 +11,7 @@ use std::{
     ffi::{CStr, CString, c_char, c_void},
     fmt,
     path::Path,
-    ptr,
-    slice,
+    ptr, slice,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
@@ -134,10 +133,18 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LibraryLoad(detail) => write!(f, "could not load Azahar Libretro library: {detail}"),
-            Self::MissingSymbol { name, detail } => write!(f, "missing Libretro symbol {name}: {detail}"),
-            Self::UnsupportedApiVersion(version) => write!(f, "unsupported Libretro API version {version}"),
-            Self::AnotherInstanceActive => write!(f, "another Azahar Libretro instance is already active"),
+            Self::LibraryLoad(detail) => {
+                write!(f, "could not load Azahar Libretro library: {detail}")
+            }
+            Self::MissingSymbol { name, detail } => {
+                write!(f, "missing Libretro symbol {name}: {detail}")
+            }
+            Self::UnsupportedApiVersion(version) => {
+                write!(f, "unsupported Libretro API version {version}")
+            }
+            Self::AnotherInstanceActive => {
+                write!(f, "another Azahar Libretro instance is already active")
+            }
             Self::PathNotUtf8 => write!(f, "Libretro paths must be valid UTF-8"),
             Self::PathContainsNul => write!(f, "path contains an interior NUL byte"),
             Self::CoreRejectedGame => write!(f, "Azahar rejected the game file"),
@@ -268,7 +275,9 @@ fn active_slot() -> &'static Mutex<Option<Arc<Mutex<FrontendState>>>> {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn active_state() -> Option<Arc<Mutex<FrontendState>>> {
@@ -381,33 +390,51 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
 
     match command {
         RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => {
-            if data.is_null() { return false; }
-            unsafe { *data.cast::<*mut c_char>() = state.system_dir.as_ptr() as *mut c_char; }
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<*mut c_char>() = state.system_dir.as_ptr() as *mut c_char;
+            }
             true
         }
         RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => {
-            if data.is_null() { return false; }
-            unsafe { *data.cast::<*mut c_char>() = state.save_dir.as_ptr() as *mut c_char; }
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<*mut c_char>() = state.save_dir.as_ptr() as *mut c_char;
+            }
             true
         }
         RETRO_ENVIRONMENT_SET_PIXEL_FORMAT => {
             !data.is_null() && unsafe { *data.cast::<u32>() == RETRO_PIXEL_FORMAT_XRGB8888 }
         }
         RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE => {
-            if data.is_null() { return false; }
-            unsafe { *data.cast::<bool>() = false; }
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<bool>() = false;
+            }
             true
         }
         // We implement Libretro's V0 option contract below. Reporting version 0
         // makes Azahar register its legacy variables instead of assuming V1/V2
         // option storage that this bridge does not implement.
         RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION => {
-            if data.is_null() { return false; }
-            unsafe { *data.cast::<u32>() = 0; }
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<u32>() = 0;
+            }
             true
         }
         RETRO_ENVIRONMENT_GET_VARIABLE => {
-            if data.is_null() { return false; }
+            if data.is_null() {
+                return false;
+            }
             let variable = unsafe { &mut *data.cast::<RetroVariable>() };
             variable.value = ptr::null();
             if variable.key.is_null() {
@@ -422,25 +449,33 @@ unsafe extern "C" fn environment_callback(command: u32, data: *mut c_void) -> bo
                 None => false,
             }
         }
-        RETRO_ENVIRONMENT_SET_VARIABLES => unsafe {
-            register_legacy_variables(&mut state, data)
-        },
+        RETRO_ENVIRONMENT_SET_VARIABLES => unsafe { register_legacy_variables(&mut state, data) },
         RETRO_ENVIRONMENT_GET_CAN_DUPE => {
-            if data.is_null() { return false; }
+            if data.is_null() {
+                return false;
+            }
             unsafe { *data.cast::<bool>() = false; }
             true
         }
         RETRO_ENVIRONMENT_GET_INPUT_BITMASKS => {
-            if data.is_null() { return false; }
-            unsafe { *data.cast::<bool>() = true; }
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<bool>() = true;
+            }
             true
         }
         RETRO_ENVIRONMENT_SET_MESSAGE => {
-            if data.is_null() { return false; }
+            if data.is_null() {
+                return false;
+            }
             let message = unsafe { &*data.cast::<RetroMessage>() };
             if !message.msg.is_null() {
                 state.last_message = Some(
-                    unsafe { CStr::from_ptr(message.msg) }.to_string_lossy().into_owned(),
+                    unsafe { CStr::from_ptr(message.msg) }
+                        .to_string_lossy()
+                        .into_owned(),
                 );
             }
             true
@@ -532,12 +567,7 @@ unsafe extern "C" fn audio_sample_batch_callback(data: *const i16, frames: usize
 
 unsafe extern "C" fn input_poll_callback() {}
 
-unsafe extern "C" fn input_state_callback(
-    _port: u32,
-    device: u32,
-    index: u32,
-    id: u32,
-) -> i16 {
+unsafe extern "C" fn input_state_callback(_port: u32, device: u32, index: u32, id: u32) -> i16 {
     active_state()
         .map(|shared| input_value(&lock(&shared).input, device, index, id))
         .unwrap_or(0)
@@ -562,7 +592,11 @@ fn load_api(library: &Library) -> Result<RetroApi, Error> {
         set_environment: load_symbol!(library, "retro_set_environment", SetEnvironmentFn),
         set_video_refresh: load_symbol!(library, "retro_set_video_refresh", SetVideoRefreshFn),
         set_audio_sample: load_symbol!(library, "retro_set_audio_sample", SetAudioSampleFn),
-        set_audio_sample_batch: load_symbol!(library, "retro_set_audio_sample_batch", SetAudioSampleBatchFn),
+        set_audio_sample_batch: load_symbol!(
+            library,
+            "retro_set_audio_sample_batch",
+            SetAudioSampleBatchFn
+        ),
         set_input_poll: load_symbol!(library, "retro_set_input_poll", SetInputPollFn),
         set_input_state: load_symbol!(library, "retro_set_input_state", SetInputStateFn),
         init: load_symbol!(library, "retro_init", InitFn),
