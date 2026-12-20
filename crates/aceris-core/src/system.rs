@@ -18990,11 +18990,13 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
+        // libctru creates its DSP pipe IRQ as a sticky event and explicitly
+        // clears it after each WaitSynchronization call.
         let irq = system
             .ncsd_session
             .as_mut()
             .unwrap()
-            .create_event_handle(EventResetType::OneShot)
+            .create_event_handle(EventResetType::Sticky)
             .unwrap();
 
         // RegisterInterruptEvents(PIPE, 2) and accepts an opaque HLE component (without mapping firmware).
@@ -19061,6 +19063,38 @@ mod tests {
                 .event_handle_is_signaled(irq),
             Some(true)
         );
+
+        // Match ndspWaitForIrq: the sticky event remains signaled until the
+        // guest explicitly invokes ClearEvent after its wait completes.
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .clear_event_handle(irq)
+            .unwrap();
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(irq),
+            Some(false)
+        );
+        system.signal_dsp_pipe_event(2).unwrap();
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(irq),
+            Some(true)
+        );
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .clear_event_handle(irq)
+            .unwrap();
 
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x0001_0040, 0]);
         run_one_ipc_svc(&mut system);
