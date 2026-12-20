@@ -18990,22 +18990,6 @@ mod tests {
             .current_tls_address()
             .unwrap()
             + 0x200;
-        // libctru creates its DSP pipe IRQ as a sticky event and explicitly
-        // clears it after each WaitSynchronization call.
-        let irq = system
-            .ncsd_session
-            .as_mut()
-            .unwrap()
-            .create_event_handle(EventResetType::Sticky)
-            .unwrap();
-
-        // RegisterInterruptEvents(PIPE, 2) and accepts an opaque HLE component (without mapping firmware).
-        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 2, 0, irq]);
-        run_one_ipc_svc(&mut system);
-        assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 2),
-            [0x0015_0040, 0]
-        );
         let firmware = dsp_component_fixture();
         system
             .ncsd_session
@@ -19025,6 +19009,35 @@ mod tests {
             &[0x0011_0082, 0, 1]
         );
 
+        // Match libctru ndspInitialize: create a sticky pipe event, register it,
+        // obtain the semaphore event and set its mask before starting the DSP.
+        let irq = system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .create_event_handle(EventResetType::Sticky)
+            .unwrap();
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0015_0082, 2, 2, 0, irq]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0015_0040, 0]
+        );
+
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0016_0000]);
+        run_one_ipc_svc(&mut system);
+        let semaphore_response = read_tls_ipc_response(&mut system, reply, 4);
+        assert_eq!(&semaphore_response[..3], &[0x0016_0042, 0, 0]);
+        let semaphore_event = semaphore_response[3];
+
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0017_0040, 0x2000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0017_0040, 0]
+        );
+        assert_eq!(system.dsp.semaphore_mask, 0x2000);
+
         // Pipe 2 write of command 0 (start) signals the pipe interrupt event.
         system
             .ncsd_session
@@ -19033,18 +19046,6 @@ mod tests {
             .write_memory_bytes(scratch, &[0, 0, 0, 0])
             .unwrap();
         let write_pipe_descriptor = (4 << 14) | (1 << 10) | 2;
-        // Azahar forwards the complete type-1 static buffer; the size word is
-        // diagnostic metadata and does not limit or reject the four-byte buffer.
-        let reply = write_tls_ipc_request(
-            &mut system,
-            dsp,
-            &[0x000D_0082, 2, 5, write_pipe_descriptor, scratch],
-        );
-        run_one_ipc_svc(&mut system);
-        assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 2),
-            [0x000D_0040, 0]
-        );
         let reply = write_tls_ipc_request(
             &mut system,
             dsp,
@@ -19054,6 +19055,14 @@ mod tests {
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
             [0x000D_0040, 0]
+        );
+
+        // SetSemaphore is deliberately a no-op in the reference HLE backend.
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0007_0040, 0x4000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0007_0040, 0]
         );
         assert_eq!(
             system
@@ -19179,6 +19188,29 @@ mod tests {
             .unwrap();
         let counter_address = u32::from(u16::from_le_bytes(bytes));
         assert_eq!(counter_address, 0xBFFF);
+
+        // libctru sets the semaphore again, then signals the event returned by
+        // GetSemaphoreEventHandle through the process-local SignalEvent path.
+        let reply = write_tls_ipc_request(&mut system, dsp, &[0x0007_0040, 0x4000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0007_0040, 0]
+        );
+        system
+            .ncsd_session
+            .as_mut()
+            .unwrap()
+            .signal_event_handle(semaphore_event)
+            .unwrap();
+        assert_eq!(
+            system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .event_handle_is_signaled(semaphore_event),
+            Some(true)
+        );
 
         // ConvertProcessAddressFromDspDram for both banks, as libctru does.
         let reply = write_tls_ipc_request(&mut system, dsp, &[0x000C_0040, counter_address]);
