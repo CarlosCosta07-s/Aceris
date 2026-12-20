@@ -10,7 +10,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use super::PreparedArm11Image;
-use super::ncch::extended_header::{Arm11MemoryType, CodeFileLayout, CodeSetInfo};
+use super::ncch::extended_header::{
+    Arm11KernelCapabilities, Arm11MemoryType, CodeFileLayout, CodeSetInfo,
+};
 use super::ncch::service_access::ServiceAccessControl;
 use crate::cpu::{
     Arm11Core, MPCORE_CPU_INTERFACE_CPU0_OFFSET, MPCORE_CPU_INTERFACE_CURRENT_OFFSET,
@@ -1915,6 +1917,8 @@ pub struct Arm11CodeAddressSpace {
     ideal_processor_id: u8,
     /// Service ACL from the NCCH exheader; 3DSX homebrew has no exheader ACL.
     service_access_control: Option<ServiceAccessControl>,
+    /// Kernel capabilities from the NCCH exheader; absent for 3DSX homebrew.
+    kernel_capabilities: Option<Arm11KernelCapabilities>,
     text: Vec<u8>,
     read_only: Vec<u8>,
     data: Vec<u8>,
@@ -2967,6 +2971,7 @@ impl Arm11CodeAddressSpace {
         let service_access_control = Some(ServiceAccessControl::parse(
             &prepared.extended_header.access_control_info,
         ));
+        let kernel_capabilities = Some(prepared.extended_header.arm11_kernel_capabilities());
         let layout = prepared.process_layout()?;
         let bss_size = usize::try_from(layout.bss.mapped_size_bytes)
             .map_err(|_| Arm11ProcessLayoutError::InvalidCodeFileLayout)?;
@@ -2992,6 +2997,7 @@ impl Arm11CodeAddressSpace {
             memory_type,
             ideal_processor_id,
             service_access_control,
+            kernel_capabilities,
             text: prepared.text,
             read_only: prepared.read_only,
             data: prepared.data,
@@ -3097,6 +3103,7 @@ impl Arm11CodeAddressSpace {
             memory_type: Arm11MemoryType::Application,
             ideal_processor_id: 0,
             service_access_control: None,
+            kernel_capabilities: None,
             text,
             read_only,
             data,
@@ -3157,6 +3164,21 @@ impl Arm11CodeAddressSpace {
     /// Returns the parsed NCCH service ACL, or None for 3DSX homebrew.
     pub fn service_access_control(&self) -> Option<&ServiceAccessControl> {
         self.service_access_control.as_ref()
+    }
+
+    /// Returns whether this process' exheader explicitly grants the SVC.
+    ///
+    /// Homebrew loaded from 3DSX has no exheader capability list and is kept
+    /// unrestricted by this bootstrap. NCCH processes must contain the SVC bit.
+    pub fn allows_svc(&self, number: u32) -> bool {
+        self.kernel_capabilities
+            .as_ref()
+            .is_none_or(|capabilities| capabilities.allows_svc(number))
+    }
+
+    /// Returns the parsed kernel capabilities, or None for 3DSX homebrew.
+    pub fn kernel_capabilities(&self) -> Option<&Arm11KernelCapabilities> {
+        self.kernel_capabilities.as_ref()
     }
 
     /// Initializes the ARM11 core's entry PC and main-thread stack pointer.
