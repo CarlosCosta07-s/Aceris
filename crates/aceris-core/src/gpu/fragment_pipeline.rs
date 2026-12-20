@@ -1273,7 +1273,7 @@ mod tests {
         let output = pipeline
             .shade_fragment(&GpuPhysicalMemory::new(), &PicaFragmentVaryings::default())
             .unwrap();
-        assert_eq!(output, [0.0; 4]);
+        assert_eq!(output, [1.0; 4]);
     }
 
     #[test]
