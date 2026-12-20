@@ -503,6 +503,77 @@ mod tests {
         mute_samples(&mut samples, false);
         assert_eq!(samples, [1200, -800, 300, -100]);
     }
+
+    #[test]
+    fn partial_nonblocking_write_retains_unwritten_stereo_frames() {
+        let mut pending = Vec::new();
+        let mut offset = 0;
+        let mut stats = AAudioWriteStats::default();
+        append_pending_samples(
+            &mut pending,
+            &mut offset,
+            &[10, -10, 20, -20, 30, -30],
+            16,
+            &mut stats.dropped_frames,
+        );
+
+        let written = record_write_result(&mut stats, 3, 1);
+        offset += written as usize * 2;
+        assert_eq!(&pending[offset..], &[20, -20, 30, -30]);
+
+        let remaining_frames = (pending.len() - offset) / 2;
+        let written = record_write_result(&mut stats, remaining_frames as u64, 2);
+        offset += written as usize * 2;
+        assert_eq!(offset, pending.len());
+        assert_eq!(stats.write_calls, 2);
+        assert_eq!(stats.requested_frames, 5);
+        assert_eq!(stats.written_frames, 3);
+        assert_eq!(stats.partial_writes, 1);
+        assert_eq!(stats.dropped_frames, 0);
+    }
+
+    #[test]
+    fn bounded_audio_queue_discards_oldest_frames_when_full() {
+        let mut pending = Vec::new();
+        let mut offset = 0;
+        let mut dropped = 0;
+        append_pending_samples(&mut pending, &mut offset, &[1, 2, 3, 4, 5, 6, 7, 8], 4, &mut dropped);
+        append_pending_samples(&mut pending, &mut offset, &[9, 10, 11, 12, 13, 14, 15, 16], 4, &mut dropped);
+
+        assert_eq!(&pending[offset..], &[9, 10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(dropped, 4);
+        assert_eq!((pending.len() - offset) / 2, 4);
+    }
+
+    #[test]
+    fn oversized_input_keeps_only_the_newest_frames() {
+        let mut pending = Vec::new();
+        let mut offset = 0;
+        let mut dropped = 0;
+        append_pending_samples(
+            &mut pending,
+            &mut offset,
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            4,
+            &mut dropped,
+        );
+
+        assert_eq!(&pending[offset..], &[5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn negative_aaudio_results_are_recorded_without_consuming_frames() {
+        let mut stats = AAudioWriteStats::default();
+        assert_eq!(record_write_result(&mut stats, 8, -899), 0);
+        assert_eq!(stats.errors, 1);
+        assert_eq!(stats.last_error, Some(-899));
+        assert_eq!(stats.requested_frames, 8);
+        assert_eq!(stats.written_frames, 0);
+
+        assert_eq!(record_write_result(&mut stats, 8, 8), 8);
+        assert_eq!(stats.last_error, None);
+    }
 }
 
 impl Drop for AAudioOutput {
