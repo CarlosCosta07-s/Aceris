@@ -447,3 +447,37 @@ As dependências incluem NWM/UDS, CFG, AM, FS, RomFS, AES, memória compartilhad
 | `dlp:SRVR/CLNT/FKCL` | Distribuição local funcional em conjunto com UDS, com alguns recursos não implementados. | Pacote próprio subordinado a NWM/UDS. |
 
 **Conclusão da varredura:** dos endpoints `Unsupported`, há três famílias maiores com lógica operacional de interesse (HTTP, NWM/UDS e DLP), uma unidade local PTM LED/MCU e um utilitário SSL de geração aleatória. Os demais endpoints auditados não fornecem código funcional pronto na revisão selecionada. Essa classificação encerra a triagem inicial dos 15 endpoints; ainda não é uma declaração de que todas as dependências de cada pacote foram auditadas em profundidade.
+
+
+## Auditoria de aceleração da CPU ARM (20/12/2026)
+
+A comparação da CPU é diferente dos endpoints HLE: o Aceris já tem execução rápida por blocos, mas não gera código de máquina host. Isso precisa ser distinguido de JIT para não duplicar trabalho nem declarar uma otimização existente como ausente.
+
+### Estado atual do Aceris
+
+A CPU Rust tem:
+- interpretação precisa ARM/Thumb em `cpu/arm.rs` e `cpu/thumb.rs`;
+- cache de decodificação em `cpu/decode_cache.rs`;
+- blocos seguros de instruções imutáveis em `cpu/block_cache.rs`;
+- representação interna própria em `cpu/ir.rs`;
+- caminho `Arm11Core::run_fast` e execução de blocos via `execute_ir`.
+
+O cache valida a identidade do backing e a continuidade do código, limita blocos quando encontra instruções que exigem execução precisa e retorna ao caminho normal quando não consegue provar que o código é imutável. Portanto, o Aceris já possui um **interpretador otimizado com cache de IR**, mas o bloco não é compilado em instruções nativas x86-64/ARM64. Essa diferença é a lacuna de desempenho que o caminho Dynarmic poderia preencher.
+
+### Alternativas identificadas no Azahar RF
+
+| Backend | Código RF | O que entrega | Dependências e riscos | Adequação à extração |
+|---|---|---|---|---|
+| FastInterp | `src/core/arm/fastinterp/fastinterp.cpp`, `fastinterp_decode.cpp`, `fastinterp.h`, `fastinterp_cache.h`, `fastinterp_types.h`, `fastinterp_flags.h` e handlers `.inc` | Interpretador ARM/Thumb com cache de blocos, decodificação prévia, fusão de instruções e despacho direto por computed-goto. Não é JIT de código host. | Usa estado de CPU próprio, PageTable, MemorySystem, CoreTiming, SVC e integrações de thread/kernel do Azahar. Computed-goto exige compilador/ABI compatível. | Pode ser estudado como backend alternativo, mas sobrepõe o cache/IR Rust existente. Não importar a unidade completa antes de comparar semântica e custo de troca de contexto. |
+| Dynarmic | `src/core/arm/dynarmic/arm_dynarmic.cpp/.h`, callbacks, CP15, exclusive monitor, tick counts e JIT code cache | JIT A32 real, com compilação de blocos ARM para código host e caches de código. | Depende do submódulo externo `externals/dynarmic` e de callbacks específicos para memória, CP15, exclusivas, interrupções, timing, SVC, processos e page tables. O estado JIT não é o estado `Arm11Core` do Aceris. | **Maior candidato de desempenho**, mas precisa ser tratado como backend opcional independente, com contrato explícito de estado e memória. Não é um arquivo drop-in. |
+| Native Code Execution (NCE) | `src/core/arm/nce/arm_nce.cpp`, `nce_host.cpp`, `nce_session.cpp`, `nce_support.cpp`, `runner/runner.c`, `runner_asm.S` | Execução host nativa de código ARM guest quando as condições de plataforma permitem, com fallback para o JIT. | Acoplamento profundo a AArch64/Linux, chamadas de sistema, futex, mmap, sinais, runner C/assembly, permissões de memória, processos e threads. Não é portável a desktop x86-64. | Não é prioridade para o núcleo comum. Considerar apenas em uma trilha Android ARM64 separada, após o contrato Dynarmic. |
+
+### Decisão para a arquitetura Aceris-Core
+
+1. Preservar `Arm11Core`, `DecodeCache`, `BlockCache` e a execução IR atuais como backend de referência e fallback preciso.
+2. Não importar FastInterp completo como se fosse JIT: sua função é acelerar interpretação, mas há sobreposição direta com o cache/IR já existente.
+3. Considerar Dynarmic como primeira unidade de aceleração nativa, após fechar a revisão do submódulo, licença, fontes de build e interface de callbacks.
+4. Manter NCE fora do núcleo multiplataforma comum; sua execução depende do host Android/AArch64 e de recursos específicos do sistema operacional.
+5. Antes de ativar qualquer backend novo, definir como sincronizar registradores ARM, CPSR/SPSR, VFP, CP15, MMU/TLB, exceções, interrupções, ciclos e cache de instruções com o estado que o Aceris já mantém. Sem isso, haveria dois estados de CPU divergentes dentro do mesmo console.
+
+**Resultado da comparação:** o próximo candidato de performance é Dynarmic, não FastInterp. Nenhum backend foi integrado ou executado nesta revisão. O inventário identifica o ganho possível e o contrato necessário sem substituir o executor atual.
