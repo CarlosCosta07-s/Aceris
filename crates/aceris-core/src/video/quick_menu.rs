@@ -931,24 +931,9 @@ pub fn render_prompt_overlay(
                 brand::rgb(brand::SURFACE_CARD)
             },
             if is_selected { 250 } else { 230 },
-            7 * scale,
+            row.height / 2,
             format,
         );
-        if is_selected {
-            blend_rect(
-                frame,
-                width as usize,
-                Rect {
-                    x: row.x + 3 * scale,
-                    y: row.y + 7 * scale.min(row.height / 4),
-                    width: (3 * scale).min(row.width),
-                    height: row.height.saturating_sub(14 * scale.min(row.height / 4)),
-                },
-                brand::rgb(brand::ACCENT_RED_LIGHT),
-                255,
-                format,
-            );
-        }
         let label = font::display_case(labels[index]);
         let label_width = font::measure_text(&label, text_scale);
         let text_x = row.x + row.width.saturating_sub(label_width) / 2;
@@ -1213,6 +1198,24 @@ pub fn render_gamepad_mapping_editor(
 
     for (index, row) in geometry.rows.iter().enumerate() {
         let is_selected = index == selected.min(GamepadControl::COUNT - 1);
+        if is_selected {
+            // Light outline so the focused row reads without a coloured tick.
+            let outline = Rect {
+                x: row.x.saturating_sub(2 * scale),
+                y: row.y.saturating_sub(2 * scale),
+                width: row.width + 4 * scale,
+                height: row.height + 4 * scale,
+            };
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                outline,
+                brand::rgb(brand::TEXT),
+                235,
+                row.height / 2 + 2 * scale,
+                format,
+            );
+        }
         blend_rounded_rect(
             frame,
             width as usize,
@@ -1222,25 +1225,10 @@ pub fn render_gamepad_mapping_editor(
             } else {
                 brand::rgb(brand::SURFACE_CARD)
             },
-            if is_selected { 250 } else { 232 },
-            6 * scale,
+            if is_selected { 255 } else { 232 },
+            row.height / 2,
             format,
         );
-        if is_selected {
-            blend_rect(
-                frame,
-                width as usize,
-                Rect {
-                    x: row.x,
-                    y: row.y,
-                    width: (3 * scale).min(row.width),
-                    height: row.height,
-                },
-                brand::rgb(brand::ACCENT_RED_LIGHT),
-                255,
-                format,
-            );
-        }
         let split = row.x + row.width * 52 / 100;
         blend_rect(
             frame,
@@ -1899,6 +1887,24 @@ fn render_overlay_with_action_count(
     );
     for (index, row) in geometry.rows.iter().take(geometry.action_count).enumerate() {
         let is_selected = index == selected.min(action_count - 1);
+        if is_selected {
+            // Light outline so the focused row reads without a coloured tick.
+            let outline = Rect {
+                x: row.x.saturating_sub(2 * scale),
+                y: row.y.saturating_sub(2 * scale),
+                width: row.width + 4 * scale,
+                height: row.height + 4 * scale,
+            };
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                outline,
+                brand::rgb(brand::TEXT),
+                235,
+                row.height / 2 + 2 * scale,
+                format,
+            );
+        }
         blend_rounded_rect(
             frame,
             width as usize,
@@ -1908,25 +1914,10 @@ fn render_overlay_with_action_count(
             } else {
                 brand::rgb(brand::SURFACE_CARD)
             },
-            if is_selected { 250 } else { 230 },
-            7 * scale,
+            if is_selected { 255 } else { 230 },
+            row.height / 2,
             format,
         );
-        if is_selected {
-            blend_rect(
-                frame,
-                width as usize,
-                Rect {
-                    x: row.x + 3 * scale,
-                    y: row.y + 7 * scale.min(row.height / 4),
-                    width: (3 * scale).min(row.width),
-                    height: row.height.saturating_sub(14 * scale.min(row.height / 4)),
-                },
-                brand::rgb(brand::ACCENT_RED_LIGHT),
-                255,
-                format,
-            );
-        }
         let text_y = font::centered_text_y(row.y, row.height, row_text_scale);
         let label = match index {
             6 => control_reset_label,
@@ -1992,7 +1983,7 @@ fn draw_panel_chrome(
         y: panel.y.saturating_add(4 * scale),
         ..panel
     };
-    blend_rounded_rect(frame, width, shadow, [0, 0, 0], 112, 10 * scale, format);
+    blend_rounded_rect(frame, width, shadow, [0, 0, 0], 112, 16 * scale, format);
     let near_shadow = Rect {
         x: panel.x.saturating_add(scale),
         y: panel.y.saturating_add(2 * scale),
@@ -2004,7 +1995,7 @@ fn draw_panel_chrome(
         near_shadow,
         brand::rgb(brand::SURFACE_BASE),
         150,
-        9 * scale,
+        15 * scale,
         format,
     );
     blend_rounded_rect(
@@ -2013,7 +2004,7 @@ fn draw_panel_chrome(
         panel,
         brand::rgb(brand::BORDER),
         255,
-        9 * scale,
+        15 * scale,
         format,
     );
     let inner = Rect {
@@ -2028,22 +2019,7 @@ fn draw_panel_chrome(
         inner,
         brand::rgb(brand::SURFACE_PANEL),
         250,
-        8 * scale,
-        format,
-    );
-    let accent = Rect {
-        x: panel.x.saturating_add(9 * scale),
-        y: panel.y.saturating_add(scale),
-        width: panel.width.saturating_sub(18 * scale),
-        height: (3 * scale).min(panel.height),
-    };
-    blend_rounded_rect(
-        frame,
-        width,
-        accent,
-        brand::rgb(brand::ACCENT_RED),
-        255,
-        2 * scale,
+        14 * scale,
         format,
     );
 }
@@ -2730,26 +2706,29 @@ mod tests {
         ));
 
         let layout = geometry(width, height, ACTION_COUNT).unwrap();
-        let accent_center = (((layout.panel.y + layout.scale) * width as usize)
+        // Selection is a filled pill at the row centre; no coloured edge bar
+        // and no red strip on the panel top any more.
+        let selected = layout.rows[0];
+        let centre =
+            ((selected.y + selected.height / 2) * width as usize + selected.x + selected.width / 8)
+                * 4;
+        // The pill is blended at 250/255 over the panel, so allow rounding.
+        for (got, want) in frame[centre..centre + 3]
+            .iter()
+            .zip(brand::rgb(brand::SURFACE_SELECTED))
+        {
+            assert!(
+                got.abs_diff(want) <= 2,
+                "selection pill colour {got} vs {want}"
+            );
+        }
+        let top_mid = (((layout.panel.y + 2 * layout.scale) * width as usize)
             + layout.panel.x
             + layout.panel.width / 2)
             * 4;
-        assert_eq!(
-            &frame[accent_center..accent_center + 3],
-            &brand::rgb(brand::ACCENT_RED)
-        );
+        assert_ne!(&frame[top_mid..top_mid + 3], &brand::rgb(brand::ACCENT_RED));
 
-        let selected = layout.rows[0];
-        // The selection marker is an inset pill, not a bar on the row edge.
-        let marker =
-            ((selected.y + selected.height / 2) * width as usize + selected.x + 4 * layout.scale)
-                * 4;
-        assert_eq!(
-            &frame[marker..marker + 3],
-            &brand::rgb(brand::ACCENT_RED_LIGHT)
-        );
-
-        let border = ((layout.panel.y + 12 * layout.scale) * width as usize + layout.panel.x) * 4;
+        let border = ((layout.panel.y + 24 * layout.scale) * width as usize + layout.panel.x) * 4;
         assert_eq!(&frame[border..border + 3], &brand::rgb(brand::BORDER));
     }
 

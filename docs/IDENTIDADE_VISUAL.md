@@ -104,3 +104,13 @@ Layout, integração JNI e desempenho de abertura ainda precisam ser avaliados e
 A identidade e os assets Aceris permanecem próprios. O frontend desktop possui backends X11, Win32 e Cocoa; o Android inclui NativeActivity nativa em Rust e ícone adaptativo. A existência desses backends não significa validação visual em hardware/dispositivo. CI confirmou compilação Android ARM64 e verificações em Linux, Windows e macOS.
 
 > **Estado verificado em 22/11/2026 — HEAD 0dc68f9a2f0b17253cc491a1d3dd363fdffa1a3c.** CI aprovada em Linux, Windows, macOS e Android arm64-v8a. O homebrew Lua Player Plus Cookie Clicker em CIA NoCrypto carregou, executou código ARM11, leu RomFS e desenhou sua própria tela de erro. csndInit passou após HLE inicial de csnd:SND, mas Sound.init ainda falha. Nenhum jogo jogável foi validado.
+
+## Refinamento beta do launcher (inspiração em consoles de nova geração)
+
+Mudança apenas de renderização; geometria e hit-testing continuam iguais.
+Identidade, paleta e fonte seguem as do Aceris; nenhum ativo, marca ou ícone de terceiros é usado.
+
+- Cartões: cantos maiores (14), sombras mais suaves, quadro de foco branco nítido com folga de 5 e um fio de acento por dentro.
+- Trilho lateral: cápsula flutuante, ícones monocromáticos; o destino ativo é um disco branco com glifo escuro; foco com anel branco.
+- Barra de status: cápsula translúcida atrás de bateria, entrada e relógio.
+- Menu rápido: painel com cantos maiores, sem a faixa vermelha superior, linhas em pílula e a linha selecionada com contorno claro (sem marca vermelha lateral).

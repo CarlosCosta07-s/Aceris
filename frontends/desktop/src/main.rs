@@ -619,7 +619,9 @@ fn run_windowed(
         None
     };
     if vertex_compute_enabled && vertex_executor.is_none() {
-        eprintln!("PICA vertex compute requested, but no host GPU presenter is available; using CPU");
+        eprintln!(
+            "PICA vertex compute requested, but no host GPU presenter is available; using CPU"
+        );
     }
     system.set_pica_vertex_shader_executor(vertex_executor);
     if !skip_intro && !play_intro(&mut window, &mut presenter, scale, &mut performance)? {

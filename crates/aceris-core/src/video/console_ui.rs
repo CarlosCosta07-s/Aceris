@@ -1215,54 +1215,52 @@ const RAIL_ICONS: [(Icon, u32); 6] = [
 pub fn draw_rail(canvas: &mut Canvas, rail: RailState) {
     use geometry::*;
     let lh = canvas.logical_height();
-    canvas.rect(0.0, 0.0, RAIL_WIDTH, lh, 0.0, brand::SURFACE_SHADOW, 0.42);
-    canvas.rect(RAIL_WIDTH - 1.0, 0.0, 1.0, lh, 0.0, brand::BORDER, 0.35);
+    // Floating capsule that holds the avatar and the destinations, instead of
+    // a full-height bar; hit-testing geometry is unchanged.
+    let top = AVATAR_CENTER_Y - AVATAR_RADIUS - 14.0;
+    let bottom = rail_item_center_y(RAIL_ICONS.len() - 1, lh) + RAIL_ICON_RADIUS + 14.0;
+    let (px, pw) = (8.0, RAIL_WIDTH - 16.0);
+    canvas.shadow(px, top, pw, bottom - top, pw * 0.5, 16.0, 6.0, 0.45);
+    canvas.rect(
+        px,
+        top,
+        pw,
+        bottom - top,
+        pw * 0.5,
+        brand::SURFACE_SHADOW,
+        0.62,
+    );
+    canvas.ring(px, top, pw, bottom - top, pw * 0.5, 1.0, brand::BORDER, 0.5);
     draw_acerola_mark(canvas, RAIL_CENTER_X, AVATAR_CENTER_Y, AVATAR_RADIUS);
-    for (index, (icon, tint)) in RAIL_ICONS.iter().enumerate() {
+    for (index, (icon, _tint)) in RAIL_ICONS.iter().enumerate() {
         let cy = rail_item_center_y(index, lh);
         let active = rail.active == Some(index);
         let focused = rail.focused == Some(index);
-        let r = if focused {
-            RAIL_ICON_RADIUS + 1.5
-        } else {
-            RAIL_ICON_RADIUS
-        };
-        if focused {
-            canvas.circle(RAIL_CENTER_X, cy, r + 6.0, canvas.accent, 0.18);
+        let r = RAIL_ICON_RADIUS;
+        if active {
+            // Monochrome: the current destination is a filled white disc.
+            canvas.circle(RAIL_CENTER_X, cy, r, brand::TEXT, 1.0);
+        } else if focused {
+            canvas.circle(RAIL_CENTER_X, cy, r, brand::TEXT, 0.14);
         }
-        canvas.circle(
-            RAIL_CENTER_X,
-            cy,
-            r,
-            *tint,
-            if active || focused { 1.0 } else { 0.78 },
-        );
-        let glyph = if active || focused {
+        let glyph = if active {
+            brand::SURFACE_BASE
+        } else if focused {
             brand::TEXT
         } else {
             brand::TEXT_MUTED
         };
         draw_icon(canvas, *icon, RAIL_CENTER_X, cy, r * 1.08, glyph, 1.0);
-        if active {
+        if focused {
+            let g = r + 4.0;
             canvas.ring(
-                RAIL_CENTER_X - r - 3.5,
-                cy - r - 3.5,
-                (r + 3.5) * 2.0,
-                (r + 3.5) * 2.0,
-                r + 3.5,
-                2.0,
-                brand::TEXT,
-                0.85,
-            );
-        } else if focused {
-            canvas.ring(
-                RAIL_CENTER_X - r - 3.5,
-                cy - r - 3.5,
-                (r + 3.5) * 2.0,
-                (r + 3.5) * 2.0,
-                r + 3.5,
+                RAIL_CENTER_X - g,
+                cy - g,
+                g * 2.0,
+                g * 2.0,
+                g,
                 2.4,
-                canvas.accent,
+                brand::TEXT,
                 1.0,
             );
         }
@@ -1271,6 +1269,25 @@ pub fn draw_rail(canvas: &mut Canvas, rail: RailState) {
 
 pub fn draw_status_bar(canvas: &mut Canvas, status: &SystemStatus, input: InputMethod) {
     let top = 18.0;
+    // Translucent capsule behind the indicators.
+    if status.battery.is_some() || status.clock.is_some() {
+        let mut width = 56.0;
+        if status.battery.is_some() {
+            width += 70.0;
+        }
+        if let Some(clock) = &status.clock {
+            width += Canvas::measure(14.0, Weight::Medium, clock);
+        }
+        canvas.rect(
+            982.0 - width,
+            top - 8.0,
+            width,
+            28.0,
+            14.0,
+            brand::SURFACE_SHADOW,
+            0.5,
+        );
+    }
     let mut right = 978.0;
     if let Some((percent, charging)) = status.battery {
         // Battery outline with fill proportional to the charge.
@@ -1508,11 +1525,11 @@ pub fn draw_card(
     h: f32,
     focused: bool,
 ) {
-    let radius = 9.0;
+    let radius = 14.0;
     if focused {
-        canvas.shadow(x, y, w, h, radius, 22.0, 8.0, 0.75);
+        canvas.shadow(x, y, w, h, radius, 26.0, 10.0, 0.7);
     } else {
-        canvas.shadow(x, y, w, h, radius, 12.0, 5.0, 0.5);
+        canvas.shadow(x, y, w, h, radius, 14.0, 6.0, 0.4);
     }
     match content {
         CardContent::Game {
@@ -1592,17 +1609,20 @@ pub fn draw_card(
         }
     }
     if focused {
-        let gap = 4.0;
+        // Crisp white focus frame with a small gap, in the console-launcher
+        // tradition; the accent colour stays as a thin inner glow.
+        let gap = 5.0;
         canvas.ring(
             x - gap,
             y - gap,
             w + gap * 2.0,
             h + gap * 2.0,
             radius + gap,
-            3.2,
-            canvas.accent,
+            3.4,
+            brand::TEXT,
             1.0,
         );
+        canvas.ring(x, y, w, h, radius, 1.2, canvas.accent, 0.55);
     }
 }
 

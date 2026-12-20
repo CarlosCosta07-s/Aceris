@@ -3302,3 +3302,10 @@ Esta etapa ficou isolada em `crates/aceris-core/src/cpu/mpcore_gic.rs`; não alt
 - Limitações herdadas e documentadas na função e em `AZAHAR_PROVENANCE.md`: strip/fan reiniciam por lote, GeometryPrimitive é rejeitado, atributo ausente fica em zero.
 - Validação: 9 testes novos; `cargo test` nos crates `aceris-common/core/graphics/gl` verde. O workspace inteiro não compila neste container porque o frontend desktop exige `libudev`; isso é do ambiente, não do código. `cargo fmt` não foi rodado no repositório todo (reformata ~16 arquivos alheios); a formatação foi aplicada só a `draw_exec.rs`.
 - Testes da ligação: `crates/aceris-core/tests/pica200_immediate_fragment_render.rs` (3 testes, incluindo ordem do flush; verificado por mutação que o teste de ordem falha sem o flush antes da escrita). `cargo test -p aceris-core --no-fail-fast`: 2437 passam; 3 falham em `shader_exec` (comparação de texto WGSL), já falhando em `origin/main` antes desta mudança.
+
+## Beta: correções e refinamento da interface
+
+- `shader_exec.rs`: parênteses do JMPU no WGSL corrigidos; o tradutor agora recusa (`FourthReturnHardwareBug`) quatro CALLs fechando juntos, pois o hardware não aplica o 4º retorno (conferido no Azahar); testes reescritos.
+- `cargo fmt --all` aplicado ao workspace (commit só de formatação).
+- Launcher e menu rápido redesenhados (ver `IDENTIDADE_VISUAL.md`); testes de pixel do menu rápido atualizados.
+- Não verificado aqui: execução em Android/desktop (falta `libudev`) e boot de jogo comercial.
