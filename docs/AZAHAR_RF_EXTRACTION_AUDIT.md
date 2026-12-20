@@ -454,7 +454,7 @@ As dependências incluem NWM/UDS, CFG, AM, FS, RomFS, AES, memória compartilhad
 
 
 
-A especificação completa da unidade Dynarmic, incluindo a revisão do submódulo, dependências, proveniência, requisitos do scheduler e matriz de validação, está em [docs/DYNARMIC_EXTRACTION_MANIFEST.md](DYNARMIC_EXTRACTION_MANIFEST.md).
+A especificação completa da unidade Dynarmic, incluindo a revisão do submódulo, dependências, proveniência, requisitos do scheduler e matriz de validação, está em [docs/DYNARMIC_EXTRACTION_MANIFEST.md](DYNARMIC_EXTRACTION_MANIFEST.md). A auditoria do DSP HLE, CSND, AAC e das lacunas de saída de áudio está em [docs/AUDIO_EXTRACTION_MANIFEST.md](AUDIO_EXTRACTION_MANIFEST.md).
 
 ## Auditoria de aceleração da CPU ARM (20/12/2026)
 
