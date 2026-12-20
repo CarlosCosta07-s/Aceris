@@ -40,3 +40,11 @@ NCE estava fora da guarda de compilação usada pelos próprios includes. Ambos
 são corrigidos no patcher com alterações restritas a identificadores e
 compilação condicional; a lógica de memória especulativa e a seleção de CPU
 permanecem intactas.
+
+
+## Teste automático do patcher
+
+`python3 tools/test_azahar_rf_patcher.py` cria uma árvore mínima com os
+fragmentos upstream esperados, executa o patcher duas vezes e compara hashes
+dos arquivos entre as execuções. O workflow nativo roda esse teste no Linux
+antes da configuração CMake em ambos os alvos (host e Android).
