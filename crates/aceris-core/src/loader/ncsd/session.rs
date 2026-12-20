@@ -2541,6 +2541,20 @@ impl Arm11ProcessSession {
             return SvcRunDisposition::NoRunnableThread;
         };
 
+        // NCCH applications may invoke only the SVCs granted by their
+        // exheader kernel-capability masks. 3DSX homebrew has no exheader ACL.
+        if !self.address_space.allows_svc(number) {
+            if svc_trace_enabled() {
+                eprintln!(
+                    "svc {number:#04x} denied by the active process kernel capabilities"
+                );
+            }
+            return SvcRunDisposition::KernelServiceError {
+                number,
+                result: RESULT_NOT_AUTHORIZED,
+            };
+        }
+
         if svc_trace_enabled() {
             let regs = self
                 .scheduler
