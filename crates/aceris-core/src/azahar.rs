@@ -658,9 +658,11 @@ impl AzaharRuntime {
         }
 
         #[cfg(target_os = "android")]
+        let library_name = "libazahar_libretro.so";
+        #[cfg(target_os = "android")]
         {
             // Android packages this shared object beside libaceris_android.so.
-            return Ok(PathBuf::from("libazahar_libretro.so"));
+            return Ok(PathBuf::from(library_name));
         }
 
         #[cfg(target_os = "windows")]
