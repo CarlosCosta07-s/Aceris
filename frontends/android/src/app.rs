@@ -4792,6 +4792,9 @@ impl App {
 
     fn game_diagnostic(&self) -> Option<String> {
         let system = self.system.as_ref()?;
+        if let Some(message) = system.azahar_message() {
+            return Some(message.to_owned());
+        }
         let requests = system.unhandled_requests();
         requests
             .iter()
