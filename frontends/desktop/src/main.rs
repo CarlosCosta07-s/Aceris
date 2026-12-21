@@ -700,6 +700,18 @@ fn run_windowed(
                 continue;
             }
         };
+        if let Err(error) = system.load_azahar_game_default(
+            &path,
+            &settings_directory,
+            &storage_dir_for(&path),
+        ) {
+            window
+                .resize(window::CANVAS_WIDTH * scale, window::CANVAS_HEIGHT * scale)
+                .map_err(|err| format!("could not restore the library window: {err}"))?;
+            library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
+            continue;
+        }
+        println!("Native Azahar core active for {}", path.display());
         refresh_desktop_presentation_options(&mut presenter, &settings_directory);
         library.mark_launched(&path);
         let outcome = emulate(
