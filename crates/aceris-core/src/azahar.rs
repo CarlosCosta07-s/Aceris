@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     ffi::{CStr, CString, c_char, c_void},
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     ptr, slice,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
@@ -648,6 +648,58 @@ pub struct AzaharRuntime {
 }
 
 impl AzaharRuntime {
+    /// Resolve the native core from an explicit override or standard install locations.
+    pub fn default_library_path() -> Result<PathBuf, Error> {
+        if let Some(path) = std::env::var_os("ACERIS_AZAHAR_LIBRARY") {
+            let path = PathBuf::from(path);
+            if !path.as_os_str().is_empty() {
+                return Ok(path);
+            }
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            // Android packages this shared object beside libaceris_android.so.
+            return Ok(PathBuf::from("libazahar_libretro.so"));
+        }
+
+        #[cfg(target_os = "windows")]
+        let library_name = "azahar_libretro.dll";
+        #[cfg(target_os = "macos")]
+        let library_name = "libazahar_libretro.dylib";
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_os = "android")))]
+        let library_name = "libazahar_libretro.so";
+
+        let executable_dir = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut candidates = Vec::new();
+        if let Some(directory) = executable_dir {
+            candidates.push(directory.join(library_name));
+            candidates.push(directory.join("lib").join(library_name));
+            candidates.push(directory.join("native").join(library_name));
+        }
+        candidates.push(workspace_root.join("build/azahar-rf-libretro-host/bin").join(library_name));
+        candidates.push(workspace_root.join("build/azahar-rf-libretro-host/bin/Release").join(library_name));
+
+        candidates
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+            .ok_or_else(|| Error::LibraryLoad(format!(
+                "native Azahar library not found; build it with tools/build-azahar-rf-libretro.sh or set ACERIS_AZAHAR_LIBRARY (expected {library_name})"
+            )))
+    }
+
+    /// Load the native core from the standard Aceris installation/build paths.
+    pub fn load_default(
+        system_dir: impl AsRef<Path>,
+        save_dir: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
+        let library_path = Self::default_library_path()?;
+        Self::load(library_path, system_dir, save_dir)
+    }
+
     /// Load the native shared library and initialize Libretro callbacks.
     pub fn load(
         library_path: impl AsRef<Path>,
@@ -795,6 +847,16 @@ impl AzaharRuntime {
 
     pub fn shutdown_requested(&self) -> bool {
         lock(&self.shared).shutdown_requested
+    }
+}
+
+impl fmt::Debug for AzaharRuntime {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AzaharRuntime")
+            .field("initialized", &self.initialized)
+            .field("game_loaded", &self.game_loaded)
+            .finish()
     }
 }
 
