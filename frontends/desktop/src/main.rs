@@ -701,10 +701,15 @@ fn run_windowed(
                 continue;
             }
         };
-        if let Err(error) = system.load_azahar_game_default(
+        let stored_core_options = system
+            .game_identity()
+            .map(|identity| AzaharCoreOptionsStore::load(&settings_directory, identity))
+            .unwrap_or_default();
+        if let Err(error) = system.load_azahar_game_default_with_options(
             &path,
             &settings_directory,
             &storage_dir_for(&path),
+            Some(&stored_core_options),
         ) {
             window
                 .resize(window::CANVAS_WIDTH * scale, window::CANVAS_HEIGHT * scale)
@@ -712,12 +717,9 @@ fn run_windowed(
             library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
             continue;
         }
-        if let Some(identity) = system.game_identity() {
-            let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
-            let restored = store.apply_to_system(system);
-            if restored > 0 {
-                println!("Restored {restored} saved Azahar core option(s)");
-            }
+        let restored = stored_core_options.apply_to_system(system);
+        if restored > 0 {
+            println!("Restored {restored} saved Azahar core option(s)");
         }
         println!("Native Azahar core active for {}", path.display());
         refresh_desktop_presentation_options(&mut presenter, &settings_directory);

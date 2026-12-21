@@ -6,6 +6,7 @@ use crate::azahar::{
 };
 use crate::cpu::{Arm11Core, MpcoreScu};
 use crate::game_identity::GameIdentity;
+use crate::azahar_options::AzaharCoreOptionsStore;
 use crate::gpu::{
     DisplayTransferRequest, GSP_GX_COMMAND_DISPLAY_TRANSFER, GSP_GX_COMMAND_FLUSH_CACHE_REGIONS,
     GSP_GX_COMMAND_MEMORY_FILL, GSP_GX_COMMAND_PROCESS_COMMAND_LIST, GSP_GX_COMMAND_QUEUE_SIZE,
@@ -1073,9 +1074,33 @@ impl System {
         system_directory: impl AsRef<Path>,
         save_directory: impl AsRef<Path>,
     ) -> Result<AzaharAvInfo> {
+        self.load_azahar_game_with_options(
+            library_path,
+            game_path,
+            system_directory,
+            save_directory,
+            None,
+        )
+    }
+
+    /// Loads per-title settings before Azahar initializes and loads the game.
+    pub fn load_azahar_game_with_options(
+        &mut self,
+        library_path: impl AsRef<Path>,
+        game_path: impl AsRef<Path>,
+        system_directory: impl AsRef<Path>,
+        save_directory: impl AsRef<Path>,
+        options: Option<&AzaharCoreOptionsStore>,
+    ) -> Result<AzaharAvInfo> {
         self.azahar.take();
-        let mut runtime = AzaharRuntime::load(library_path, system_directory, save_directory)
-            .map_err(|error| Error::Backend(error.to_string()))?;
+        let preferences = options.map_or_else(Vec::new, AzaharCoreOptionsStore::entries);
+        let mut runtime = AzaharRuntime::load_with_option_preferences(
+            library_path,
+            system_directory,
+            save_directory,
+            &preferences,
+        )
+        .map_err(|error| Error::Backend(error.to_string()))?;
         let av_info = runtime
             .load_game(game_path)
             .map_err(|error| Error::Backend(error.to_string()))?;
@@ -1094,9 +1119,31 @@ impl System {
         system_directory: impl AsRef<Path>,
         save_directory: impl AsRef<Path>,
     ) -> Result<AzaharAvInfo> {
+        self.load_azahar_game_default_with_options(
+            game_path,
+            system_directory,
+            save_directory,
+            None,
+        )
+    }
+
+    /// Loads per-title settings before the default native core initializes the game.
+    pub fn load_azahar_game_default_with_options(
+        &mut self,
+        game_path: impl AsRef<Path>,
+        system_directory: impl AsRef<Path>,
+        save_directory: impl AsRef<Path>,
+        options: Option<&AzaharCoreOptionsStore>,
+    ) -> Result<AzaharAvInfo> {
         let library_path = AzaharRuntime::default_library_path()
             .map_err(|error| Error::Backend(error.to_string()))?;
-        self.load_azahar_game(library_path, game_path, system_directory, save_directory)
+        self.load_azahar_game_with_options(
+            library_path,
+            game_path,
+            system_directory,
+            save_directory,
+            options,
+        )
     }
 
     pub fn azahar_is_active(&self) -> bool {

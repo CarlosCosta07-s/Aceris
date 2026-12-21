@@ -51,6 +51,8 @@ const MAX_FRAME_DIMENSION: u32 = 8192;
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_AUDIO_SAMPLES: usize = 4 * 1024 * 1024;
 const MAX_CORE_VARIABLES: usize = 512;
+const MAX_CORE_OPTION_KEY_BYTES: usize = 256;
+const MAX_CORE_OPTION_VALUE_BYTES: usize = 4096;
 
 type EnvironmentCallback = unsafe extern "C" fn(u32, *mut c_void) -> bool;
 type VideoRefreshCallback = unsafe extern "C" fn(*const c_void, u32, u32, usize);
@@ -262,6 +264,8 @@ struct FrontendState {
     /// Host-owned values and allowed choices advertised through SET_VARIABLES.
     /// Keeping CString allocations here keeps GET_VARIABLE pointers valid.
     variables: HashMap<String, CoreOption>,
+    /// Saved values for this title, available before the native game is loaded.
+    preferred_options: HashMap<String, String>,
     /// Retains old allocations so Libretro pointers returned by GET_VARIABLE
     /// remain valid even when the frontend changes an option concurrently.
     retired_option_values: Vec<CString>,
@@ -279,6 +283,7 @@ impl FrontendState {
             last_message: None,
             shutdown_requested: false,
             variables: HashMap::new(),
+            preferred_options: HashMap::new(),
             retired_option_values: Vec::new(),
             variable_update: false,
         })
@@ -359,7 +364,13 @@ unsafe fn register_legacy_variables(state: &mut FrontendState, data: *mut c_void
         let Some(default_value) = choices.first() else {
             return false;
         };
-        let Ok(value) = CString::new(default_value.as_str()) else {
+        let selected_value = state
+            .preferred_options
+            .get(&key)
+            .filter(|preferred| choices.iter().any(|choice| choice == *preferred))
+            .cloned()
+            .unwrap_or_else(|| default_value.clone());
+        let Ok(value) = CString::new(selected_value.as_str()) else {
             return false;
         };
         if let Some(previous) = state.variables.insert(key, CoreOption { value, choices }) {
@@ -722,6 +733,19 @@ impl AzaharRuntime {
         system_dir: impl AsRef<Path>,
         save_dir: impl AsRef<Path>,
     ) -> Result<Self, Error> {
+        Self::load_with_option_preferences(library_path, system_dir, save_dir, &[])
+    }
+
+    /// Initializes the native core with saved per-title preferences already present.
+    ///
+    /// Settings read during retro_load_game (for example Graphics API) must be
+    /// supplied before Libretro initialization and game loading.
+    pub fn load_with_option_preferences(
+        library_path: impl AsRef<Path>,
+        system_dir: impl AsRef<Path>,
+        save_dir: impl AsRef<Path>,
+        preferences: &[(String, String)],
+    ) -> Result<Self, Error> {
         let library = unsafe { Library::new(library_path.as_ref()) }
             .map_err(|error| Error::LibraryLoad(error.to_string()))?;
         let api = load_api(&library)?;
@@ -730,10 +754,20 @@ impl AzaharRuntime {
             return Err(Error::UnsupportedApiVersion(version));
         }
 
-        let shared = Arc::new(Mutex::new(FrontendState::new(
-            system_dir.as_ref(),
-            save_dir.as_ref(),
-        )?));
+        let mut frontend_state = FrontendState::new(system_dir.as_ref(), save_dir.as_ref())?;
+        for (key, value) in preferences {
+            if !key.is_empty()
+                && key.len() <= MAX_CORE_OPTION_KEY_BYTES
+                && value.len() <= MAX_CORE_OPTION_VALUE_BYTES
+                && !key.as_bytes().contains(&0)
+                && !value.as_bytes().contains(&0)
+            {
+                frontend_state
+                    .preferred_options
+                    .insert(key.clone(), value.clone());
+            }
+        }
+        let shared = Arc::new(Mutex::new(frontend_state));
         {
             let mut active = lock(active_slot());
             if active.is_some() {

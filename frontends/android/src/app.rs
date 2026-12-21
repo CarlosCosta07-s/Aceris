@@ -4277,10 +4277,15 @@ impl App {
         {
             Ok(_) => {
                 #[cfg(target_os = "android")]
-                if let Err(error) = system.load_azahar_game_default(
+                let stored_core_options = system
+                    .game_identity()
+                    .map(|identity| AzaharCoreOptionsStore::load(&settings_directory, identity))
+                    .unwrap_or_default();
+                if let Err(error) = system.load_azahar_game_default_with_options(
                     &path,
                     &settings_directory,
                     &save_directory,
+                    Some(&stored_core_options),
                 ) {
                     app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
                     self.leave_game();
@@ -4291,12 +4296,9 @@ impl App {
                 }
                 #[cfg(target_os = "android")]
                 app_log_info("AZAHAR_CORE_ACTIVE");
-                if let Some(identity) = system.game_identity() {
-                    let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
-                    let restored = store.apply_to_system(&system);
-                    if restored > 0 {
-                        app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
-                    }
+                let restored = stored_core_options.apply_to_system(&system);
+                if restored > 0 {
+                    app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
                 }
 
                 let cheat_store = CheatStore::new(&settings_directory);
@@ -4875,10 +4877,15 @@ impl App {
         {
             Ok(format) => {
                 #[cfg(target_os = "android")]
-                if let Err(error) = system.load_azahar_game_default(
+                let stored_core_options = system
+                    .game_identity()
+                    .map(|identity| AzaharCoreOptionsStore::load(&settings_directory, identity))
+                    .unwrap_or_default();
+                if let Err(error) = system.load_azahar_game_default_with_options(
                     &path,
                     &settings_directory,
                     &save_directory,
+                    Some(&stored_core_options),
                 ) {
                     app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
                     self.library.set_status(format!(
@@ -4888,12 +4895,9 @@ impl App {
                 }
                 #[cfg(target_os = "android")]
                 app_log_info("AZAHAR_CORE_ACTIVE");
-                if let Some(identity) = system.game_identity() {
-                    let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
-                    let restored = store.apply_to_system(&system);
-                    if restored > 0 {
-                        app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
-                    }
+                let restored = stored_core_options.apply_to_system(&system);
+                if restored > 0 {
+                    app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
                 }
 
                 let cheat_store = CheatStore::new(&settings_directory);

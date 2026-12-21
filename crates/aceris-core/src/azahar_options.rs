@@ -67,6 +67,14 @@ impl AzaharCoreOptionsStore {
         self.values.get(key).map(String::as_str)
     }
 
+    /// Returns saved key/value pairs for native-core initialization.
+    pub fn entries(&self) -> Vec<(String, String)> {
+        self.values
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
     /// Remembers one valid upstream option key/value pair.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         if !valid_text(key, MAX_KEY_BYTES, false)
