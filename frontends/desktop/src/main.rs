@@ -2283,14 +2283,16 @@ fn emulate(
             let (instructions, guest_idle) =
                 run_frame_governed(system, frame_budget_override().unwrap_or(governor.budget()))?;
             let governed_elapsed = governed_started.elapsed();
-            let _ = governor.finish_frame(
-                FrameObservation {
-                    emulation_nanos: governed_elapsed.as_nanos() as u64,
-                    instructions,
-                    guest_idle,
-                },
-                started.elapsed().as_nanos() as u64,
-            );
+            if !system.azahar_is_active() {
+                let _ = governor.finish_frame(
+                    FrameObservation {
+                        emulation_nanos: governed_elapsed.as_nanos() as u64,
+                        instructions,
+                        guest_idle,
+                    },
+                    started.elapsed().as_nanos() as u64,
+                );
+            }
             emulation_elapsed = if performance.is_some() {
                 governed_elapsed
             } else {
