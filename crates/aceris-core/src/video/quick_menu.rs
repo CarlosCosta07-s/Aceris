@@ -5,7 +5,7 @@ use crate::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping, 
 use aceris_common::brand;
 use std::time::{Duration, Instant};
 
-pub const ACTION_COUNT: usize = 13;
+pub const ACTION_COUNT: usize = 14;
 /// Stable index for the Android-only virtual control editor action.
 pub const ACTION_EDIT_CONTROLS: usize = 8;
 /// Stable index for the screenshot action shared by desktop and Android.
@@ -16,8 +16,12 @@ pub const ACTION_DIAGNOSTICS: usize = 10;
 pub const ACTION_EDIT_GAMEPAD_MAPPING: usize = 11;
 /// Android turbo (alternate speed) action; its label shows the current speed.
 pub const ACTION_TURBO: usize = 12;
+/// Opens the settings advertised by the active native emulation backend.
+pub const ACTION_CORE_OPTIONS: usize = 13;
 /// Number of actions exposed by the desktop quick menu.
-pub const DESKTOP_ACTION_COUNT: usize = 9;
+pub const DESKTOP_ACTION_COUNT: usize = 10;
+/// Maximum number of native core options visible at once.
+pub const CORE_OPTIONS_VISIBLE_ROWS: usize = 7;
 
 /// A destructive action that must be confirmed before leaving the game session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -931,6 +935,175 @@ pub fn hit_test_confirmation(width: u32, height: u32, x: i32, y: i32) -> Option<
         let y = y as usize;
         x >= row.x && x < row.x + row.width && y >= row.y && y < row.y + row.height
     })
+}
+
+/// Draws the options advertised by the active native emulation core.
+pub fn render_core_options_overlay(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+    options: &[(String, String, Vec<String>)],
+    selected: usize,
+    first_visible: usize,
+) -> bool {
+    let visible_count = options
+        .len()
+        .min(CORE_OPTIONS_VISIBLE_ROWS)
+        .max(1);
+    let Some(geometry) = geometry(width, height, visible_count) else {
+        return false;
+    };
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4));
+    if expected != Some(frame.len()) {
+        return false;
+    }
+
+    let scale = geometry.scale;
+    blend_rect(
+        frame,
+        width as usize,
+        Rect {
+            x: 0,
+            y: 0,
+            width: width as usize,
+            height: height as usize,
+        },
+        brand::rgb(brand::SURFACE_BASE),
+        176,
+        format,
+    );
+    draw_panel_chrome(frame, width as usize, geometry.panel, scale, format);
+    draw_text_for_format(
+        frame,
+        width as usize,
+        height as usize,
+        geometry.panel.x + 18 * scale,
+        geometry.panel.y + 12 * scale,
+        scale * 2,
+        "OPÇÕES DO NÚCLEO",
+        brand::rgb(brand::TEXT),
+        format,
+    );
+
+    if options.is_empty() {
+        draw_text_for_format(
+            frame,
+            width as usize,
+            height as usize,
+            geometry.panel.x + 18 * scale,
+            geometry.panel.y + 62 * scale,
+            scale,
+            "O NÚCLEO NÃO ANUNCIOU OPÇÕES CONFIGURÁVEIS",
+            brand::rgb(brand::TEXT_MUTED),
+            format,
+        );
+        return true;
+    }
+
+    let count = visible_count.min(options.len());
+    let start = first_visible.min(options.len().saturating_sub(count));
+    for (slot, row) in geometry.rows.iter().take(count).enumerate() {
+        let index = start + slot;
+        let (key, value, choices) = &options[index];
+        let is_selected = index == selected;
+        if is_selected {
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                *row,
+                brand::rgb(brand::TEXT),
+                255,
+                row.height / 2,
+                format,
+            );
+        } else {
+            blend_rounded_rect(
+                frame,
+                width as usize,
+                *row,
+                brand::rgb(brand::SURFACE_CARD),
+                230,
+                row.height / 2,
+                format,
+            );
+        }
+
+        let key_label = key.replace('_', " ").replace('-', " ").to_uppercase();
+        let choice_index = choices.iter().position(|choice| choice == value);
+        let value_label = choice_index.map_or_else(
+            || value.clone(),
+            |choice| format!("{value}  {}/{}", choice + 1, choices.len()),
+        );
+        let mut label = format!("{key_label}: {value_label}");
+        let text_scale = (row.height / 9).clamp(1, scale * 2);
+        let available_width = row.width.saturating_sub(24 * scale);
+        while label.chars().count() > 4
+            && font::measure_text_with_weight(&label, text_scale, font::TextWeight::Semibold)
+                > available_width
+        {
+            label.pop();
+        }
+        if label.len() < key_label.len() + value_label.len() + 2 {
+            while font::measure_text_with_weight(
+                &label,
+                text_scale,
+                font::TextWeight::Semibold,
+            ) > available_width
+                && label.chars().count() > 4
+            {
+                label.pop();
+            }
+            if !label.ends_with('…') {
+                label.push('…');
+            }
+        }
+        draw_text_for_format(
+            frame,
+            width as usize,
+            height as usize,
+            row.x + 12 * scale,
+            font::centered_text_y(row.y, row.height, text_scale),
+            text_scale,
+            &label,
+            if is_selected {
+                brand::rgb(brand::SURFACE_BASE)
+            } else {
+                brand::rgb(brand::TEXT)
+            },
+            format,
+        );
+    }
+    true
+}
+
+/// Returns the native option index under a touch point in the visible list.
+pub fn hit_test_core_option(
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    option_count: usize,
+    first_visible: usize,
+) -> Option<usize> {
+    if option_count == 0 || x < 0 || y < 0 {
+        return None;
+    }
+    let visible_count = option_count.min(CORE_OPTIONS_VISIBLE_ROWS);
+    let start = first_visible.min(option_count.saturating_sub(visible_count));
+    let geometry = geometry(width, height, visible_count)?;
+    geometry
+        .rows
+        .iter()
+        .take(visible_count)
+        .position(|row| {
+            let x = x as usize;
+            let y = y as usize;
+            x >= row.x && x < row.x + row.width && y >= row.y && y < row.y + row.height
+        })
+        .map(|slot| start + slot)
 }
 
 /// Draws a confirmation panel for Restart or Back to Library without allocating.
@@ -1929,6 +2102,7 @@ fn render_overlay_with_action_count(
         "DIAGNÓSTICO",
         "MAPEAR CONTROLE",
         turbo_label,
+        "OPÇÕES DO NÚCLEO",
     ];
     let row_text_scale = menu_row_text_scale(
         &geometry,
@@ -3027,6 +3201,7 @@ mod tests {
                 "DIAGNÓSTICO",
                 "MAPEAR CONTROLE",
                 "TURBO: DESLIGADO",
+                "OPÇÕES DO NÚCLEO",
             ];
             assert_eq!(
                 menu_row_text_scale(

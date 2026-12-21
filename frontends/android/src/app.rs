@@ -99,6 +99,7 @@ pub enum Screen {
     Library,
     Game,
     GameMenu,
+    CoreOptions,
     GameMenuConfirm {
         action: quick_menu::ConfirmationAction,
     },
@@ -1578,6 +1579,8 @@ pub struct App {
     current_game_path: Option<PathBuf>,
     active_image_identity: Option<LoadedImageIdentity>,
     quick_menu_selected: usize,
+    core_option_selected: usize,
+    core_option_first_visible: usize,
     confirmation_selected: usize,
     controls_editor: bool,
     gamepad_mapping_editor: bool,
@@ -1753,6 +1756,8 @@ impl App {
             current_game_path: None,
             active_image_identity: None,
             quick_menu_selected: 0,
+            core_option_selected: 0,
+            core_option_first_visible: 0,
             confirmation_selected: 0,
             controls_editor: false,
             gamepad_mapping_editor: false,
@@ -2512,6 +2517,7 @@ impl App {
             }
             Screen::Game => self.update_game_touch(&previous),
             Screen::GameMenu => self.update_game_menu_touch(&previous),
+            Screen::CoreOptions => self.update_core_options_touch(&previous),
             Screen::GameMenuConfirm { action } => {
                 self.update_game_menu_confirmation_touch(&previous, action)
             }
@@ -2555,6 +2561,7 @@ impl App {
                     Screen::Game if self.controls_editor => self.finish_control_editor(),
                     Screen::Game => self.open_game_menu(),
                     Screen::GameMenu => self.resume_game(),
+                    Screen::CoreOptions => self.screen = Screen::GameMenu,
                     Screen::GameMenuConfirm { .. } => self.cancel_game_menu_confirmation(),
                     // Back during the opening skips to the library instead of
                     // letting NativeActivity finish (close) the app.
@@ -2698,6 +2705,15 @@ impl App {
                 _ => {}
             },
             Screen::GameMenuConfirm { .. } => {}
+            Screen::CoreOptions if pressed => match pad_bit {
+                pad::UP => self.move_core_option_selection(-1),
+                pad::DOWN => self.move_core_option_selection(1),
+                pad::LEFT => self.change_selected_core_option(-1),
+                pad::RIGHT | pad::A | pad::START => self.change_selected_core_option(1),
+                pad::B => self.screen = Screen::GameMenu,
+                _ => {}
+            },
+            Screen::CoreOptions => {}
             Screen::GameMenu => {}
             Screen::Library if pressed => match pad_bit {
                 pad::UP => self
@@ -2866,6 +2882,7 @@ impl App {
             Screen::Library => self.render_library_into(output),
             Screen::Game => self.step_game_into(output),
             Screen::GameMenu => self.step_game_menu_into(output),
+            Screen::CoreOptions => self.step_core_options_into(output),
             Screen::GameMenuConfirm { action } => {
                 self.step_game_menu_confirmation_into(output, action)
             }
@@ -2959,6 +2976,107 @@ impl App {
             scope_label,
             &turbo_label,
         );
+    }
+
+    fn step_core_options_into(&mut self, output: &mut Vec<u8>) {
+        let Some(system) = self.system.as_ref() else {
+            self.screen = Screen::Library;
+            self.render_library_into(output);
+            return;
+        };
+        let layout = self.game_layout();
+        if !compose_game_into(system.display(), &layout, self.width, self.height, output) {
+            return;
+        }
+        let options = system.azahar_core_options().unwrap_or_default();
+        let _ = quick_menu::render_core_options_overlay(
+            output,
+            self.width,
+            self.height,
+            MenuPixelFormat::Rgba8,
+            &options,
+            self.core_option_selected,
+            self.core_option_first_visible,
+        );
+    }
+
+    fn open_core_options(&mut self) {
+        self.core_option_selected = 0;
+        self.core_option_first_visible = 0;
+        self.menu_tap = None;
+        self.screen = Screen::CoreOptions;
+    }
+
+    fn move_core_option_selection(&mut self, delta: i32) {
+        let count = self
+            .system
+            .as_ref()
+            .and_then(System::azahar_core_options)
+            .map_or(0, |options| options.len());
+        if count == 0 || delta == 0 {
+            return;
+        }
+        self.core_option_selected =
+            (self.core_option_selected as i64 + i64::from(delta.signum()))
+                .clamp(0, count.saturating_sub(1) as i64) as usize;
+        let visible = quick_menu::CORE_OPTIONS_VISIBLE_ROWS;
+        if self.core_option_selected < self.core_option_first_visible {
+            self.core_option_first_visible = self.core_option_selected;
+        } else if self.core_option_selected >= self.core_option_first_visible + visible {
+            self.core_option_first_visible = self.core_option_selected + 1 - visible;
+        }
+    }
+
+    fn change_selected_core_option(&mut self, delta: i32) {
+        let Some(system) = self.system.as_mut() else {
+            return;
+        };
+        let Some(options) = system.azahar_core_options() else {
+            return;
+        };
+        let Some((key, current, choices)) = options.get(self.core_option_selected).cloned() else {
+            return;
+        };
+        if choices.len() < 2 || delta == 0 {
+            return;
+        }
+        let current_index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
+        let next_index = (current_index as i64 + i64::from(delta.signum()))
+            .rem_euclid(choices.len() as i64) as usize;
+        if let Err(error) = system.set_azahar_core_option(&key, &choices[next_index]) {
+            self.library
+                .set_status(format!("NÃO FOI POSSÍVEL ALTERAR {key}: {error}"));
+        }
+    }
+
+    fn update_core_options_touch(&mut self, previous: &BTreeMap<i32, (f32, f32)>) {
+        if previous.is_empty() {
+            if let Some((&_id, &(x, y))) = self.pointers.iter().next() {
+                self.menu_tap = Some((x.round() as i32, y.round() as i32));
+            }
+            return;
+        }
+        if self.pointers.is_empty() {
+            let last = previous.values().next().copied();
+            if let (Some(_start), Some((x, y))) = (self.menu_tap.take(), last) {
+                let option_count = self
+                    .system
+                    .as_ref()
+                    .and_then(System::azahar_core_options)
+                    .map_or(0, |options| options.len());
+                if let Some(index) = quick_menu::hit_test_core_option(
+                    self.width,
+                    self.height,
+                    x.round() as i32,
+                    y.round() as i32,
+                    option_count,
+                    self.core_option_first_visible,
+                ) {
+                    self.core_option_selected = index;
+                    self.change_selected_core_option(1);
+                }
+            }
+        }
     }
 
     fn step_game_menu_confirmation_into(
@@ -4027,6 +4145,7 @@ impl App {
             quick_menu::ACTION_CAPTURE_SCREENSHOT => self.capture_screenshot(),
             quick_menu::ACTION_EDIT_GAMEPAD_MAPPING => self.begin_gamepad_mapping_editor(),
             quick_menu::ACTION_TURBO => self.cycle_turbo(),
+            quick_menu::ACTION_CORE_OPTIONS => self.open_core_options(),
             quick_menu::ACTION_DIAGNOSTICS => {
                 self.diagnostics_visible = !self.diagnostics_visible;
                 self.resume_game();
