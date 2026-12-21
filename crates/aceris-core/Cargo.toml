@@ -1,6 +1,6 @@
 [package]
 name = "aceris-core"
-description = "Emulation core of Aceris: CPU, memory, loaders and system glue"
+description = "Aceris core with the native Azahar runtime and preserved Rust subsystems"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 aceris-common.workspace = true
+libloading.workspace = true
 fontdue.workspace = true
 symphonia.workspace = true
 image.workspace = true
