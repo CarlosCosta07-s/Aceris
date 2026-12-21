@@ -112,11 +112,7 @@ impl AzaharCoreOptionsStore {
         applied
     }
 
-    pub fn save(
-        &self,
-        settings_directory: &Path,
-        identity: GameIdentity,
-    ) -> std::io::Result<()> {
+    pub fn save(&self, settings_directory: &Path, identity: GameIdentity) -> std::io::Result<()> {
         fs::create_dir_all(settings_directory)?;
         fs::write(file_path(settings_directory, identity), self.serialize())
     }
@@ -198,7 +194,10 @@ mod tests {
         let mut store = AzaharCoreOptionsStore::default();
         assert!(store.set("video_renderer", "Vulkan (native)"));
         assert!(store.set("key=with punctuation", "value=with; punctuation"));
-        assert_eq!(AzaharCoreOptionsStore::parse(&store.serialize()), Some(store));
+        assert_eq!(
+            AzaharCoreOptionsStore::parse(&store.serialize()),
+            Some(store)
+        );
     }
 
     #[test]
@@ -220,10 +219,7 @@ mod tests {
     #[test]
     fn malformed_and_duplicate_entries_are_rejected() {
         assert!(AzaharCoreOptionsStore::parse("WRONG_MAGIC\n").is_none());
-        assert!(AzaharCoreOptionsStore::parse(&format!(
-            "{MAGIC}\n61=31\n61=32\n"
-        ))
-        .is_none());
+        assert!(AzaharCoreOptionsStore::parse(&format!("{MAGIC}\n61=31\n61=32\n")).is_none());
         assert!(AzaharCoreOptionsStore::parse(&format!("{MAGIC}\n6z=31\n")).is_none());
     }
 
