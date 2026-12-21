@@ -6,7 +6,6 @@ version = 4
 name = "aceris-android"
 version = "0.0.1"
 dependencies = [
- "aceris-azahar-bridge",
  "aceris-common",
  "aceris-core",
  "aceris-graphics",
@@ -16,13 +15,6 @@ dependencies = [
 [[package]]
 name = "aceris-android-smoke"
 version = "0.0.1"
-
-[[package]]
-name = "aceris-azahar-bridge"
-version = "0.0.1"
-dependencies = [
- "libloading",
-]
 
 [[package]]
 name = "aceris-common"
@@ -35,6 +27,7 @@ dependencies = [
  "aceris-common",
  "fontdue",
  "image",
+ "libloading",
  "naga",
  "symphonia",
 ]
@@ -43,7 +36,6 @@ dependencies = [
 name = "aceris-desktop"
 version = "0.0.1"
 dependencies = [
- "aceris-azahar-bridge",
  "aceris-common",
  "aceris-core",
  "aceris-graphics",
