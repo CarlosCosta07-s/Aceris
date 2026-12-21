@@ -17,6 +17,7 @@ pub enum Error {
     InvalidAccess { addr: u32 },
     UndefinedInstruction { pc: u32, word: u32 },
     Unimplemented(&'static str),
+    Backend(String),
     SelfTest(&'static str),
 }
 
@@ -47,6 +48,7 @@ impl fmt::Display for Error {
                 )
             }
             Self::Unimplemented(feature) => write!(formatter, "not implemented yet: {feature}"),
+            Self::Backend(message) => write!(formatter, "emulation backend error: {message}"),
             Self::SelfTest(reason) => write!(formatter, "CPU self-test failed: {reason}"),
         }
     }
@@ -111,6 +113,10 @@ mod tests {
             (
                 Error::Unimplemented("emulation loop"),
                 "not implemented yet: emulation loop",
+            ),
+            (
+                Error::Backend("native core failed".to_owned()),
+                "emulation backend error: native core failed",
             ),
             (
                 Error::SelfTest("bad result"),
