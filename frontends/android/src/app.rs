@@ -3145,8 +3145,9 @@ impl App {
             if is_first_guest_frame {
                 self.first_guest_frame_pending = false;
                 app_log_info(&format!(
-                    "GAME_BOOT_FIRST_GUEST_FRAME_READY elapsed_ms={} pc={:#010X}",
+                    "GAME_BOOT_FIRST_GUEST_FRAME_READY elapsed_ms={} backend={} pc={:#010X}",
                     guest_frame_started.elapsed().as_millis(),
+                    if system.azahar_is_active() { "Azahar" } else { "Aceris-Rust" },
                     system.cpu().pc()
                 ));
             }
@@ -4111,7 +4112,12 @@ impl App {
             }
         }
         let save_name = path.file_name().unwrap_or_default().to_os_string();
-        system.set_storage_root(self.games_dir.join("saves").join(save_name));
+        let save_directory = self.games_dir.join("saves").join(save_name);
+        if let Err(error) = fs::create_dir_all(&save_directory) {
+            self.library.set_status(format!("Não foi possível criar os dados do jogo: {error}"));
+            return;
+        }
+        system.set_storage_root(save_directory.clone());
         if self.storage_access == StorageAccess::Granted {
             if let Some(sdmc_folder) = self.shared_sdmc_folder() {
                 let _ = system.set_sdmc_root(sdmc_folder);
@@ -4132,6 +4138,20 @@ impl App {
             .load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto)
         {
             Ok(_) => {
+                #[cfg(target_os = "android")]
+                if let Err(error) = system.load_azahar_game_default(
+                    &path,
+                    &settings_directory,
+                    &save_directory,
+                ) {
+                    app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
+                    self.leave_game();
+                    self.library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
+                    return;
+                }
+                #[cfg(target_os = "android")]
+                app_log_info("AZAHAR_CORE_ACTIVE");
+
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
                     Ok(count) if count > 0 => {
@@ -4675,7 +4695,12 @@ impl App {
             }
         }
         let save_name = path.file_name().unwrap_or_default().to_os_string();
-        system.set_storage_root(self.games_dir.join("saves").join(save_name));
+        let save_directory = self.games_dir.join("saves").join(save_name);
+        if let Err(error) = fs::create_dir_all(&save_directory) {
+            self.library.set_status(format!("Não foi possível criar os dados do jogo: {error}"));
+            return;
+        }
+        system.set_storage_root(save_directory.clone());
         if self.storage_access == StorageAccess::Granted {
             if let Some(sdmc_folder) = self.shared_sdmc_folder() {
                 let _ = system.set_sdmc_root(sdmc_folder);
@@ -4702,6 +4727,19 @@ impl App {
             .load_executable_source_with_crypto_config(&PathImageSource::new(&path), &crypto)
         {
             Ok(format) => {
+                #[cfg(target_os = "android")]
+                if let Err(error) = system.load_azahar_game_default(
+                    &path,
+                    &settings_directory,
+                    &save_directory,
+                ) {
+                    app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
+                    self.library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
+                    return;
+                }
+                #[cfg(target_os = "android")]
+                app_log_info("AZAHAR_CORE_ACTIVE");
+
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
                     Ok(count) if count > 0 => {
