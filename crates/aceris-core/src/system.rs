@@ -1,6 +1,9 @@
 //! Top-level emulated system.
 
-use crate::azahar::{AzaharRuntime, AvInfo as AzaharAvInfo, InputState as AzaharInputState, VideoFrame as AzaharVideoFrame};
+use crate::azahar::{
+    AzaharRuntime, AvInfo as AzaharAvInfo, InputState as AzaharInputState,
+    VideoFrame as AzaharVideoFrame,
+};
 use crate::cpu::{Arm11Core, MpcoreScu};
 use crate::game_identity::GameIdentity;
 use crate::gpu::{
