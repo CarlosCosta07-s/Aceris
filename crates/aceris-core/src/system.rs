@@ -990,6 +990,54 @@ fn copy_azahar_frame(
     Ok(())
 }
 
+
+#[cfg(test)]
+mod azahar_adapter_tests {
+    use super::*;
+
+    #[test]
+    fn native_vertical_frame_is_split_into_the_three_aceris_lcd_surfaces() {
+        let width = 400usize;
+        let height = 480usize;
+        let mut pixels = vec![0u8; width * height * 4];
+
+        for pixel in pixels[..width * 240 * 4].chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[10, 20, 30, 0]);
+        }
+        for y in 240..height {
+            for x in 40..360 {
+                let offset = (y * width + x) * 4;
+                pixels[offset..offset + 4].copy_from_slice(&[1, 2, 3, 0]);
+            }
+        }
+
+        let frame = AzaharVideoFrame {
+            width: width as u32,
+            height: height as u32,
+            pitch: width * 4,
+            pixels,
+        };
+        let mut display = DualScreenDisplay::new().unwrap();
+        copy_azahar_frame(&frame, &mut display).unwrap();
+
+        assert_eq!(&display.top_left().pixels()[..4], &[30, 20, 10, 255]);
+        assert_eq!(&display.top_right().pixels()[..4], &[30, 20, 10, 255]);
+        assert_eq!(&display.bottom().pixels()[..4], &[3, 2, 1, 255]);
+    }
+
+    #[test]
+    fn native_video_rejects_a_truncated_or_invalid_frame() {
+        let frame = AzaharVideoFrame {
+            width: 400,
+            height: 480,
+            pitch: 1599,
+            pixels: vec![0; 400 * 480 * 4],
+        };
+        let mut display = DualScreenDisplay::new().unwrap();
+        assert!(copy_azahar_frame(&frame, &mut display).is_err());
+    }
+}
+
 /// Result of one completed development frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemFrameReport {
@@ -1063,6 +1111,10 @@ impl System {
 
     pub fn azahar_message(&self) -> Option<&str> {
         self.azahar_message.as_deref()
+    }
+
+    pub const fn azahar_shutdown_requested(&self) -> bool {
+        self.azahar_shutdown_requested
     }
 
     /// Collects every shared-memory root reachable from the active process and
