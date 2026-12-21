@@ -4933,6 +4933,16 @@ mod tests {
         let other_capabilities = 0xFF00_0000 | (u32::from(memory_type) << 8);
         access_control_info[0x170..0x174].copy_from_slice(&other_capabilities.to_le_bytes());
 
+        // Synthetic NCCH images used by these tests exercise guest SVC
+        // dispatch, so grant every SVC explicitly. Production NCCH images
+        // continue to use their own exheader masks and fail closed when absent.
+        for table_index in 0..8u32 {
+            let descriptor = 0xF000_0000 | (table_index << 24) | 0x00FF_FFFF;
+            let offset = 0x174 + table_index as usize * 4;
+            access_control_info[offset..offset + 4]
+                .copy_from_slice(&descriptor.to_le_bytes());
+        }
+
         let prepared = PreparedArm11Image {
             extended_header: NcchExtendedHeader {
                 application_title: *b"ACERIS!!",
@@ -4980,6 +4990,14 @@ mod tests {
             0xE3A0_1005, // MOV r1, #5
             0xEF00_0042, // SVC #0x42
         ])
+    }
+
+    #[test]
+    fn synthetic_ncch_fixture_explicitly_grants_guest_svc_masks() {
+        let session = test_session();
+        assert!(session.address_space.allows_svc(SVC_WAIT_SYNCHRONIZATION1));
+        assert!(session.address_space.allows_svc(SVC_WAIT_SYNCHRONIZATION_N));
+        assert!(session.address_space.allows_svc(SVC_CREATE_THREAD));
     }
 
     #[test]
