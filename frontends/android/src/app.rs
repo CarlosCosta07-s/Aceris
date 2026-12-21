@@ -3122,7 +3122,9 @@ impl App {
                     panic_message(payload.as_ref())
                 )),
             };
-            if let Ok(report) = &outcome {
+            if !system.azahar_is_active()
+                && let Ok(report) = &outcome
+            {
                 self.governor.finish_frame(
                     aceris_core::governor::FrameObservation {
                         emulation_nanos: guest_frame_started.elapsed().as_nanos() as u64,
