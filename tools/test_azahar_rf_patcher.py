@@ -82,7 +82,22 @@ def main() -> int:
             "        }\n"
             "        Detail::CommandListWords& list_words = Detail::ListWords();\n",
         )
-        files = (error_cpp, pica_cpp, ram_header, ram_cpp, core_cmake, core_cpp, hitch_tracker)
+        input_main = write(
+            root,
+            "src/input_common/main.cpp",
+            "const auto native_button{static_cast<Settings::NativeButton::Values>(button)};\\n"
+            "const auto native_analog{static_cast<Settings::NativeAnalog::Values>(analog)};\\n",
+        )
+        files = (
+            error_cpp,
+            pica_cpp,
+            ram_header,
+            ram_cpp,
+            core_cmake,
+            core_cpp,
+            hitch_tracker,
+            input_main,
+        )
 
         command = [sys.executable, str(patcher), str(root)]
         subprocess.run(command, check=True)
@@ -113,6 +128,11 @@ def main() -> int:
         )
         if core.count(expected_guard) != 1:
             raise SystemExit("NativeExecutionWanted guard missing or duplicated")
+        native_inputs = input_main.read_text(encoding="utf-8")
+        if "[[maybe_unused]] const auto native_button" not in native_inputs:
+            raise SystemExit("Libretro native button variable warning was not suppressed")
+        if "[[maybe_unused]] const auto native_analog" not in native_inputs:
+            raise SystemExit("Libretro native analog variable warning was not suppressed")
         hitch = hitch_tracker.read_text(encoding="utf-8")
         if "const auto of = [&](GpuCall call)" not in hitch:
             raise SystemExit("the enclosing GpuCall lambda was unexpectedly changed")

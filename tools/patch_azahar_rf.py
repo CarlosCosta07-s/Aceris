@@ -154,6 +154,19 @@ def main() -> int:
             "or one already-guarded call in " + str(core_cpp)
         )
 
+    replace_exact(
+        root / "src/input_common/main.cpp",
+        "const auto native_button{static_cast<Settings::NativeButton::Values>(button)};",
+        "[[maybe_unused]] const auto native_button{static_cast<Settings::NativeButton::Values>(button)};",
+        "optional native controller button mapping in Libretro builds",
+    )
+    replace_exact(
+        root / "src/input_common/main.cpp",
+        "const auto native_analog{static_cast<Settings::NativeAnalog::Values>(analog)};",
+        "[[maybe_unused]] const auto native_analog{static_cast<Settings::NativeAnalog::Values>(analog)};",
+        "optional native controller analog mapping in Libretro builds",
+    )
+
     patch_draw_site_lambda(root)
     return 0
 
