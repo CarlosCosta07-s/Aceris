@@ -4151,7 +4151,9 @@ impl App {
                 ) {
                     app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
                     self.leave_game();
-                    self.library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
+                    self.library.set_status(format!(
+                        "Não foi possível iniciar o núcleo Azahar: {error}"
+                    ));
                     return;
                 }
                 #[cfg(target_os = "android")]
@@ -4739,7 +4741,9 @@ impl App {
                     &save_directory,
                 ) {
                     app_log_info(&format!("AZAHAR_LOAD_FAILED error={error}"));
-                    self.library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
+                    self.library.set_status(format!(
+                        "Não foi possível iniciar o núcleo Azahar: {error}"
+                    ));
                     return;
                 }
                 #[cfg(target_os = "android")]
