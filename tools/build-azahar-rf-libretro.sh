@@ -23,9 +23,12 @@ if [[ ! -f "$SOURCE/CMakeLists.txt" ]]; then
     exit 1
 fi
 
+# Python command can be overridden for Windows Git Bash.
+PYTHON="${PYTHON:-python3}"
+
 # Apply narrowly scoped host-toolchain compatibility fixes without moving the
 # pinned upstream revision. The patcher is idempotent and fails on unknown source.
-python3 "$ROOT/tools/patch_azahar_rf.py" "$SOURCE"
+"$PYTHON" "$ROOT/tools/patch_azahar_rf.py" "$SOURCE"
 
 CMAKE_ARGS=(
     -DCMAKE_BUILD_TYPE=Release
@@ -62,7 +65,7 @@ if [[ "$MODE" == "--android" ]]; then
     # Azahar-RF disables its software renderer by default on Android. For this
     # first ABI bridge, enable the portable fallback so frames can be transferred
     # without requiring a shared Vulkan/OpenGL context with the Rust frontend.
-    python3 - "$SOURCE/CMakeLists.txt" <<'PY'
+    "$PYTHON" - "$SOURCE/CMakeLists.txt" <<'PY'
 import pathlib
 import sys
 path = pathlib.Path(sys.argv[1])
