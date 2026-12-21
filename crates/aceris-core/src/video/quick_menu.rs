@@ -3015,7 +3015,7 @@ mod tests {
         assert_eq!(move_selection(width, height, 1, 0, 1, ACTION_COUNT), 2);
         assert_eq!(move_selection(width, height, 2, 0, -1, ACTION_COUNT), 1);
         assert_eq!(move_selection(width, height, 0, 0, -1, ACTION_COUNT), 0);
-        assert_eq!(move_selection(width, height, 12, 0, 1, ACTION_COUNT), 12);
+        assert_eq!(move_selection(width, height, 12, 0, 1, ACTION_COUNT), 13);
         assert_eq!(move_selection(width, height, 1, 1, 0, ACTION_COUNT), 1);
         assert_eq!(move_selection(width, height, 1, -1, 0, ACTION_COUNT), 1);
         assert_eq!(move_selection(width, height, 7, 0, 1, 9), 8);
@@ -3024,7 +3024,7 @@ mod tests {
         assert_eq!(move_selection(400, 800, 0, 0, 1, ACTION_COUNT), 1);
         assert_eq!(move_selection(400, 800, 0, 1, 0, ACTION_COUNT), 0);
         assert_eq!(move_selection(400, 800, 12, 0, -1, ACTION_COUNT), 11);
-        assert_eq!(move_selection(width, height, 99, 0, 0, ACTION_COUNT), 12);
+        assert_eq!(move_selection(width, height, 99, 0, 0, ACTION_COUNT), 13);
         assert_eq!(move_selection(width, height, 99, 0, 0, 0), 0);
     }
 

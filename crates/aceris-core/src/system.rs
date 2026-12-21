@@ -9835,10 +9835,11 @@ mod tests {
             b"nim:u",
             b"ir:USER",
         ];
-        ipc_program_ncsd_cartridge_fixture_with_services(
-            &vec![0xEF00_0032; svc_count],
-            ALLOWED_SERVICES,
-        )
+        // Leave a deterministic stop instruction after the final service call.
+        // Some tests advance one extra frame after their last IPC transaction.
+        let mut instructions = vec![0xEF00_0032; svc_count];
+        instructions.push(0xE120_0070); // BKPT #0
+        ipc_program_ncsd_cartridge_fixture_with_services(&instructions, ALLOWED_SERVICES)
     }
 
     fn run_one_ipc_svc(system: &mut System) {

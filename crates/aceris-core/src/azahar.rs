@@ -989,6 +989,50 @@ mod tests {
     }
 
     #[test]
+    fn saved_core_option_is_used_before_game_load_only_when_still_advertised() {
+        fn selected_graphics_api(preference: &str) -> String {
+            let mut state =
+                FrontendState::new(Path::new("system"), Path::new("save")).unwrap();
+            state
+                .preferred_options
+                .insert("graphics_api".to_owned(), preference.to_owned());
+
+            let key = CString::new("graphics_api").unwrap();
+            let descriptor =
+                CString::new("Graphics API; Auto|Software|Vulkan").unwrap();
+            let mut variables = [
+                RetroVariable {
+                    key: key.as_ptr(),
+                    value: descriptor.as_ptr(),
+                },
+                RetroVariable {
+                    key: ptr::null(),
+                    value: ptr::null(),
+                },
+            ];
+            let registered = unsafe {
+                register_legacy_variables(&mut state, variables.as_mut_ptr().cast())
+            };
+            assert!(registered);
+            state
+                .variables
+                .get("graphics_api")
+                .unwrap()
+                .value
+                .to_str()
+                .unwrap()
+                .to_owned()
+        }
+
+        assert_eq!(selected_graphics_api("Software"), "Software");
+        assert_eq!(selected_graphics_api("Vulkan"), "Vulkan");
+        assert_eq!(
+            selected_graphics_api("OpenGL (removed by this build)"),
+            "Auto"
+        );
+    }
+
+    #[test]
     fn av_info_is_zero_initialized() {
         let info = RetroSystemAvInfo::default();
         assert_eq!(info.geometry.base_width, 0);
