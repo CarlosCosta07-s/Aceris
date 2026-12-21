@@ -669,7 +669,11 @@ impl AzaharRuntime {
         let library_name = "azahar_libretro.dll";
         #[cfg(target_os = "macos")]
         let library_name = "azahar_libretro.dylib";
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_os = "windows"),
+            not(target_os = "macos"),
+            not(target_os = "android")
+        ))]
         let library_name = "azahar_libretro.so";
 
         let executable_dir = std::env::current_exe()
@@ -682,15 +686,25 @@ impl AzaharRuntime {
             candidates.push(directory.join("lib").join(library_name));
             candidates.push(directory.join("native").join(library_name));
         }
-        candidates.push(workspace_root.join("build/azahar-rf-libretro-host/bin").join(library_name));
-        candidates.push(workspace_root.join("build/azahar-rf-libretro-host/bin/Release").join(library_name));
+        candidates.push(
+            workspace_root
+                .join("build/azahar-rf-libretro-host/bin")
+                .join(library_name),
+        );
+        candidates.push(
+            workspace_root
+                .join("build/azahar-rf-libretro-host/bin/Release")
+                .join(library_name),
+        );
 
         candidates
             .into_iter()
             .find(|candidate| candidate.is_file())
-            .ok_or_else(|| Error::LibraryLoad(format!(
-                "native Azahar library not found; build it with tools/build-azahar-rf-libretro.sh or set ACERIS_AZAHAR_LIBRARY (expected {library_name})"
-            )))
+            .ok_or_else(|| {
+                Error::LibraryLoad(format!(
+                    "native Azahar library not found; build it with tools/build-azahar-rf-libretro.sh or set ACERIS_AZAHAR_LIBRARY (expected {library_name})"
+                ))
+            })
     }
 
     /// Load the native core from the standard Aceris installation/build paths.
