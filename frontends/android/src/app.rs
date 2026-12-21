@@ -4099,6 +4099,8 @@ impl App {
             self.leave_game();
             return;
         };
+        // Release the previous process-global Libretro instance before restart.
+        self.system = None;
         let mut system = System::new();
         #[cfg(target_os = "android")]
         self.install_pica_vertex_compute_template(&mut system);
@@ -4114,6 +4116,7 @@ impl App {
         let save_name = path.file_name().unwrap_or_default().to_os_string();
         let save_directory = self.games_dir.join("saves").join(save_name);
         if let Err(error) = fs::create_dir_all(&save_directory) {
+            self.leave_game();
             self.library.set_status(format!("Não foi possível criar os dados do jogo: {error}"));
             return;
         }
