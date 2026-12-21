@@ -13,6 +13,7 @@ mod window;
 use aceris_common::{NAME, VERSION};
 use aceris_core::{
     DEFAULT_FRAME_INSTRUCTION_BUDGET, System,
+    azahar_options::AzaharCoreOptionsStore,
     cheat_store::CheatStore,
     governor::{FrameObservation, HostHints, PerformanceGovernor},
     loaded_image::{LoadedImageIdentity, load_executable_source_with_identity_and_crypto_config},
@@ -710,6 +711,13 @@ fn run_windowed(
                 .map_err(|err| format!("could not restore the library window: {err}"))?;
             library.set_status(format!("Não foi possível iniciar o núcleo Azahar: {error}"));
             continue;
+        }
+        if let Some(identity) = system.game_identity() {
+            let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
+            let restored = store.apply_to_system(system);
+            if restored > 0 {
+                println!("Restored {restored} saved Azahar core option(s)");
+            }
         }
         println!("Native Azahar core active for {}", path.display());
         refresh_desktop_presentation_options(&mut presenter, &settings_directory);
@@ -1420,7 +1428,12 @@ fn move_native_core_option_selection(
 }
 
 /// Cycles one native setting through the choices advertised by Azahar.
-fn change_native_core_option(system: &System, selected: usize, delta: i32) {
+fn change_native_core_option(
+    system: &System,
+    selected: usize,
+    delta: i32,
+    settings_directory: &Path,
+) {
     if delta == 0 {
         return;
     }
@@ -1436,8 +1449,18 @@ fn change_native_core_option(system: &System, selected: usize, delta: i32) {
     let current_index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
     let next_index = (current_index as i64 + i64::from(delta.signum()))
         .rem_euclid(choices.len() as i64) as usize;
-    if let Err(error) = system.set_azahar_core_option(&key, &choices[next_index]) {
+    let value = &choices[next_index];
+    if let Err(error) = system.set_azahar_core_option(&key, value) {
         eprintln!("could not change native core option {key}: {error}");
+        return;
+    }
+    if let Some(identity) = system.game_identity() {
+        let mut store = AzaharCoreOptionsStore::load(settings_directory, identity);
+        if store.set(&key, value) {
+            if let Err(error) = store.save(settings_directory, identity) {
+                eprintln!("could not persist native core option {key}: {error}");
+            }
+        }
     }
 }
 
@@ -1844,13 +1867,13 @@ fn emulate(
                     );
                 }
                 window::WindowEvent::Key(window::Key::Left) if core_options_open => {
-                    change_native_core_option(system, core_option_selected, -1);
+                    change_native_core_option(system, core_option_selected, -1, settings_directory);
                 }
                 window::WindowEvent::Key(window::Key::Right) if core_options_open => {
-                    change_native_core_option(system, core_option_selected, 1);
+                    change_native_core_option(system, core_option_selected, 1, settings_directory);
                 }
                 window::WindowEvent::Key(window::Key::Enter) if core_options_open => {
-                    change_native_core_option(system, core_option_selected, 1);
+                    change_native_core_option(system, core_option_selected, 1, settings_directory);
                 }
                 window::WindowEvent::Key(window::Key::Up) if menu_open && !core_options_open => {
                     let (canvas_width, canvas_height) =
@@ -1965,7 +1988,7 @@ fn emulate(
                         core_option_first_visible,
                     ) {
                         core_option_selected = index;
-                        change_native_core_option(system, index, 1);
+                        change_native_core_option(system, index, 1, settings_directory);
                     }
                 }
                 window::WindowEvent::Click { x, y }
@@ -2300,10 +2323,10 @@ fn emulate(
                     );
                 }
                 if navigation & LIBRARY_NAV_LEFT != 0 {
-                    change_native_core_option(system, core_option_selected, -1);
+                    change_native_core_option(system, core_option_selected, -1, settings_directory);
                 }
                 if navigation & LIBRARY_NAV_RIGHT != 0 || navigation & LIBRARY_NAV_CONFIRM != 0 {
-                    change_native_core_option(system, core_option_selected, 1);
+                    change_native_core_option(system, core_option_selected, 1, settings_directory);
                 }
                 if navigation & LIBRARY_NAV_CANCEL != 0 {
                     core_options_open = false;

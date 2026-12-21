@@ -5,6 +5,7 @@
 
 pub mod audio_gain;
 pub mod azahar;
+pub mod azahar_options;
 pub mod cheat_store;
 pub mod cheats;
 pub mod cpu;

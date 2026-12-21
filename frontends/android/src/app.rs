@@ -17,6 +17,7 @@ use aceris_common::brand;
 use aceris_graphics::PicaVertexComputeExecutor;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use aceris_core::azahar_options::AzaharCoreOptionsStore;
 use aceris_core::cheat_store::CheatStore;
 use aceris_core::input::{pad, pad_from_frontend_buttons, touch_from_surface_point};
 use aceris_core::input_mapping::{GamepadAxisSettings, GamepadControl, GamepadMapping};
@@ -3043,9 +3044,22 @@ impl App {
         let current_index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
         let next_index = (current_index as i64 + i64::from(delta.signum()))
             .rem_euclid(choices.len() as i64) as usize;
-        if let Err(error) = system.set_azahar_core_option(&key, &choices[next_index]) {
+        let value = &choices[next_index];
+        if let Err(error) = system.set_azahar_core_option(&key, value) {
             self.library
                 .set_status(format!("NÃO FOI POSSÍVEL ALTERAR {key}: {error}"));
+            return;
+        }
+        if let Some(identity) = system.game_identity() {
+            let settings_directory = self.games_dir.join(".aceris");
+            let mut store = AzaharCoreOptionsStore::load(&settings_directory, identity);
+            if store.set(&key, value) {
+                if let Err(error) = store.save(&settings_directory, identity) {
+                    self.library.set_status(format!(
+                        "OPÇÃO ALTERADA, MAS NÃO FOI POSSÍVEL SALVAR: {error}"
+                    ));
+                }
+            }
         }
     }
 
@@ -4277,6 +4291,13 @@ impl App {
                 }
                 #[cfg(target_os = "android")]
                 app_log_info("AZAHAR_CORE_ACTIVE");
+                if let Some(identity) = system.game_identity() {
+                    let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
+                    let restored = store.apply_to_system(&system);
+                    if restored > 0 {
+                        app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
+                    }
+                }
 
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
@@ -4867,6 +4888,13 @@ impl App {
                 }
                 #[cfg(target_os = "android")]
                 app_log_info("AZAHAR_CORE_ACTIVE");
+                if let Some(identity) = system.game_identity() {
+                    let store = AzaharCoreOptionsStore::load(&settings_directory, identity);
+                    let restored = store.apply_to_system(&system);
+                    if restored > 0 {
+                        app_log_info(&format!("AZAHAR_OPTIONS_RESTORED count={restored}"));
+                    }
+                }
 
                 let cheat_store = CheatStore::new(&settings_directory);
                 match system.load_cheats_for_current_game(&cheat_store) {
