@@ -50,6 +50,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows:
+    name: Azahar-RF core (Windows x86_64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      PYTHON: python
+    steps:
+      - name: Checkout Aceris and full Azahar-RF source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate Azahar-RF compatibility patcher
+        shell: bash
+        run: python tools/test_azahar_rf_patcher.py
+      - name: Configure and build the complete native core
+        shell: bash
+        run: tools/build-azahar-rf-libretro.sh --host build/azahar-rf-windows
+      - name: Verify native core artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          CORE="$(find build/azahar-rf-windows/bin -type f -name 'azahar_libretro*' -print -quit)"
+          test -n "$CORE"
+          file "$CORE"
+          sha256sum "$CORE"
+      - name: Upload Windows native core
+        uses: actions/upload-artifact@v4
+        with:
+          name: azahar-rf-windows-x86_64
+          path: build/azahar-rf-windows/bin/**/azahar_libretro*
+          if-no-files-found: error
+          retention-days: 14
+
   android:
     name: Azahar-RF core (Android arm64-v8a)
     runs-on: ubuntu-24.04
