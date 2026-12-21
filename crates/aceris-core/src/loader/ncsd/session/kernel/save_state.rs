@@ -13,7 +13,7 @@ use crate::loader::ncsd::process::{SharedMemoryBackingCatalog, SharedMemoryState
 use crate::save_state::{SaveStateSection, section_id};
 
 const MAGIC: &[u8; 8] = b"ACKERNEL";
-const FORMAT_VERSION: u16 = 1;
+const FORMAT_VERSION: u16 = 2;
 const MAX_KERNEL_OBJECTS: usize = 65_536;
 const MAX_KERNEL_HANDLES: usize = 131_072;
 const MAX_KERNEL_WAITERS: usize = 65_536;
@@ -165,6 +165,12 @@ impl Arm11KernelObjectTable {
             self.high_water_handle_count,
             "handle high-water mark",
         )?)?;
+        write_optional_u32(
+            &mut writer,
+            self.handle_table_limit
+                .map(|limit| to_u32(limit, "handle table limit"))
+                .transpose()?,
+        )?;
         writer.write_u32(self.next_handle)?;
 
         write_count(
@@ -410,6 +416,7 @@ fn decode_table(
     }
 
     let high_water_handle_count = reader.read_u32()? as usize;
+    let handle_table_limit = read_optional_u32(&mut reader)?.map(|limit| limit as usize);
     let next_handle = reader.read_u32()?;
 
     let handoff_count = read_count(&mut reader, MAX_KERNEL_WAITERS, "thread handoffs")?;
@@ -431,6 +438,7 @@ fn decode_table(
         waiter_handles,
         wait_all_refs,
         high_water_handle_count,
+        handle_table_limit,
         next_handle,
         handoffs,
     };
@@ -1067,6 +1075,7 @@ mod tests {
     fn kernel_section_round_trips_handles_waiters_and_shared_memory_aliases() {
         let worker = worker_thread();
         let mut table = Arm11KernelObjectTable::default();
+        table.set_handle_table_limit(Some(0x400));
 
         let event = table.insert_event(EventResetType::OneShot).unwrap();
         let event_alias = table.duplicate_handle(event).unwrap();
@@ -1097,6 +1106,7 @@ mod tests {
             restored.handle_high_water_mark(),
             table.handle_high_water_mark()
         );
+        assert_eq!(restored.handle_table_limit(), table.handle_table_limit());
         assert_eq!(
             restored.event_reset_type(event_alias),
             Some(EventResetType::OneShot)

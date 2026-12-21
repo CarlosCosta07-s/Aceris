@@ -71,7 +71,18 @@ def main() -> int:
             "src/core/core.cpp",
             "        !Core::NCE::NativeExecutionWanted() &&\n",
         )
-        files = (error_cpp, pica_cpp, ram_header, ram_cpp, core_cmake, core_cpp)
+        hitch_tracker = write(
+            root,
+            "src/common/hitch_tracker.cpp",
+            "const auto of = [&](GpuCall call) { return calls[static_cast<std::size_t>(call)]; };\n"
+            "        {\n"
+            "            const auto of = [&](DrawSite what) { return sites[static_cast<std::size_t>(what)]; };\n"
+            "            const double draws = of(DrawSite::Draws);\n"
+            "            const auto share = [&](DrawSite what) { return 100.0 * of(what); };\n"
+            "        }\n"
+            "        Detail::CommandListWords& list_words = Detail::ListWords();\n",
+        )
+        files = (error_cpp, pica_cpp, ram_header, ram_cpp, core_cmake, core_cpp, hitch_tracker)
 
         command = [sys.executable, str(patcher), str(root)]
         subprocess.run(command, check=True)
@@ -102,6 +113,15 @@ def main() -> int:
         )
         if core.count(expected_guard) != 1:
             raise SystemExit("NativeExecutionWanted guard missing or duplicated")
+        hitch = hitch_tracker.read_text(encoding="utf-8")
+        if "const auto of = [&](GpuCall call)" not in hitch:
+            raise SystemExit("the enclosing GpuCall lambda was unexpectedly changed")
+        if "const auto site_value = [&](DrawSite what)" not in hitch:
+            raise SystemExit("DrawSite lambda was not renamed for MSVC")
+        if "site_value(DrawSite::Draws)" not in hitch or "site_value(what)" not in hitch:
+            raise SystemExit("not all DrawSite lambda calls were renamed")
+        if "of(DrawSite::Draws)" in hitch or "of(what)" in hitch:
+            raise SystemExit("shadowing DrawSite lambda calls remain")
 
     print("Azahar-RF patcher test passed (two idempotent passes).")
     return 0

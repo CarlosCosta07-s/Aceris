@@ -278,6 +278,7 @@ fn main() {
                 Some("srv:ac cmd 0x0005"),
                 Some("60 FPS  12.1 ms"),
                 None,
+                None,
             );
             save(&dir, &format!("diag_{w}x{h}.png"), w, h, &f);
             let mut f = gradient(w, h);

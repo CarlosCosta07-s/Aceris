@@ -29,6 +29,45 @@ def replace_exact(path: pathlib.Path, old: str, new: str, description: str) -> N
     )
 
 
+
+def patch_draw_site_lambda(root: pathlib.Path) -> None:
+    """Avoid MSVC C4456: a DrawSite lambda shadows the enclosing GpuCall lambda."""
+    path = root / "src/common/hitch_tracker.cpp"
+    content = path.read_text(encoding="utf-8")
+    old = "const auto of = [&](DrawSite what) { return sites[static_cast<std::size_t>(what)]; };"
+    new = "const auto site_value = [&](DrawSite what) { return sites[static_cast<std::size_t>(what)]; };"
+    old_count = content.count(old)
+    new_count = content.count(new)
+
+    if old_count == 1 and new_count == 0:
+        start = content.index(old)
+        marker = "        Detail::CommandListWords& list_words = Detail::ListWords();"
+        end = content.find(marker, start)
+        if end < 0:
+            raise SystemExit("cannot locate end of DrawSite lambda scope in " + str(path))
+        block = content[start:end]
+        patched = re.sub(r"\bof(?=\s*\()", "site_value", block)
+        if patched == block or "site_value(DrawSite::Draws)" not in patched:
+            raise SystemExit("could not safely rename DrawSite lambda uses in " + str(path))
+        content = content[:start] + patched + content[end:]
+        path.write_text(content, encoding="utf-8")
+        print("patched: avoid MSVC DrawSite lambda shadowing warning")
+        return
+
+    if old_count == 0 and new_count == 1:
+        start = content.index(new)
+        marker = "        Detail::CommandListWords& list_words = Detail::ListWords();"
+        end = content.find(marker, start)
+        if end < 0 or re.search(r"\bof\s*\(", content[start:end]):
+            raise SystemExit("DrawSite lambda patch is incomplete in " + str(path))
+        print("already patched: avoid MSVC DrawSite lambda shadowing warning")
+        return
+
+    raise SystemExit(
+        "cannot patch DrawSite lambda shadowing: expected one upstream or patched declaration, "
+        f"found upstream={old_count}, patched={new_count} in {path}"
+    )
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"usage: {pathlib.Path(sys.argv[0]).name} AZAHAR_RF_SOURCE", file=sys.stderr)
@@ -114,6 +153,7 @@ def main() -> int:
             "or one already-guarded call in " + str(core_cpp)
         )
 
+    patch_draw_site_lambda(root)
     return 0
 
 
