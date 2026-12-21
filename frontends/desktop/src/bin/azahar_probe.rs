@@ -1,4 +1,4 @@
-use aceris_azahar_bridge::AzaharRuntime;
+use aceris_core::azahar::AzaharRuntime;
 use std::{
     env,
     fs,
