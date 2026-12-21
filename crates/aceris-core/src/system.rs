@@ -1108,6 +1108,28 @@ impl System {
         self.azahar.is_some()
     }
 
+    /// Returns the settings registered by the active native Azahar core.
+    ///
+    /// The returned values include each setting's current value and its valid
+    /// choices. None means no native game session is currently active.
+    pub fn azahar_core_options(&self) -> Option<Vec<(String, String, Vec<String>)>> {
+        self.azahar.as_ref().map(AzaharRuntime::core_options)
+    }
+
+    /// Updates one setting advertised by the active native Azahar core.
+    ///
+    /// The native backend validates the value against the choices advertised
+    /// by the core and applies it on the next emulation frame.
+    pub fn set_azahar_core_option(&self, key: &str, value: &str) -> Result<()> {
+        let runtime = self
+            .azahar
+            .as_ref()
+            .ok_or_else(|| Error::Backend("native Azahar core is not active".to_owned()))?;
+        runtime
+            .set_option(key, value)
+            .map_err(|error| Error::Backend(error.to_string()))
+    }
+
     pub fn take_azahar_message(&mut self) -> Option<String> {
         self.azahar_message.take()
     }
@@ -9527,6 +9549,15 @@ mod tests {
         PDC_FRAMEBUFFER_A_SECOND, PDC_FRAMEBUFFER_B_FIRST, PDC_FRAMEBUFFER_B_SECOND,
         PDC_FRAMEBUFFER_FORMAT, PDC_FRAMEBUFFER_SELECT, PDC_FRAMEBUFFER_STRIDE, TOP_SCREEN_WIDTH,
     };
+
+    #[test]
+    fn azahar_options_api_is_unavailable_without_a_native_session() {
+        let system = System::new();
+
+        assert!(!system.azahar_is_active());
+        assert!(system.azahar_core_options().is_none());
+        assert!(system.set_azahar_core_option("video_renderer", "vulkan").is_err());
+    }
 
     #[test]
     fn gsp_busy_arbitration_distinguishes_same_kind_and_global_checks() {
