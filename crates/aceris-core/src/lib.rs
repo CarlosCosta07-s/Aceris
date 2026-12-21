@@ -4,6 +4,7 @@
 //! UI code, so it can be shared by the desktop and Android front-ends.
 
 pub mod audio_gain;
+pub mod azahar;
 pub mod cheat_store;
 pub mod cheats;
 pub mod cpu;
