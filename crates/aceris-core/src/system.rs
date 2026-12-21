@@ -1,5 +1,6 @@
 //! Top-level emulated system.
 
+use crate::azahar::{AzaharRuntime, AvInfo as AzaharAvInfo, InputState as AzaharInputState, VideoFrame as AzaharVideoFrame};
 use crate::cpu::{Arm11Core, MpcoreScu};
 use crate::game_identity::GameIdentity;
 use crate::gpu::{
@@ -18,7 +19,7 @@ use crate::gpu::{
 use crate::hid::{
     HID_EVENT_COUNT, HID_SHARED_MEMORY_BLOCK_SIZE, HidSharedMemory, event as hid_event,
 };
-use crate::input::InputState;
+use crate::input::{InputState, InputSnapshot, pad};
 use crate::loader::cia::{
     Aes128CbcReader, CiaArchiveReader, CiaContentLocation, TicketCommonKeyStore, cia_content_iv,
     tmd::CONTENT_TYPE_ENCRYPTED,
@@ -45,7 +46,7 @@ use crate::loader::{self, ImageFormat};
 #[cfg(test)]
 use crate::save_state::{SaveStateError, SaveStatePayload, SaveStateSection, section_id};
 use crate::video::{
-    DualScreenDisplay, LcdController, LcdPanel, PDC_CONTROL, PDC_CONTROL_ENABLED,
+    DualScreenDisplay, LcdController, LcdPanel, ScreenTarget, PDC_CONTROL, PDC_CONTROL_ENABLED,
     PDC_FRAMEBUFFER_A_FIRST, PDC_FRAMEBUFFER_A_SECOND, PDC_FRAMEBUFFER_B_FIRST,
     PDC_FRAMEBUFFER_B_SECOND, PDC_FRAMEBUFFER_FORMAT, PDC_FRAMEBUFFER_SELECT,
     PDC_FRAMEBUFFER_STRIDE,
@@ -467,6 +468,13 @@ pub struct System {
     gpu_address_space: GpuDmaAddressSpace,
     lcd: LcdController,
     display: DualScreenDisplay,
+    /// Native Azahar runtime used by desktop and Android game sessions.
+    azahar: Option<AzaharRuntime>,
+    /// Interleaved stereo samples collected from the native Azahar callback.
+    azahar_audio_samples: Vec<i16>,
+    /// Last user-facing message emitted by the native core.
+    azahar_message: Option<String>,
+    azahar_shutdown_requested: bool,
 }
 
 /// Nominal 60 Hz development-frame duration in nanoseconds.
@@ -837,6 +845,151 @@ const APT_APP_ID_APPLICATION: u32 = 0x300;
 /// Signal a library applet sends back when it was cancelled.
 const APT_COMMAND_WAKEUP_BY_CANCEL: u32 = 12;
 
+
+/// Converts Aceris' hardware-order input snapshot into the Libretro input model.
+fn azahar_input_from_snapshot(snapshot: InputSnapshot) -> AzaharInputState {
+    let mut output = AzaharInputState::default();
+    const BUTTONS: [(u32, u8); 14] = [
+        (pad::B, 0),
+        (pad::Y, 1),
+        (pad::SELECT, 2),
+        (pad::START, 3),
+        (pad::UP, 4),
+        (pad::DOWN, 5),
+        (pad::LEFT, 6),
+        (pad::RIGHT, 7),
+        (pad::A, 8),
+        (pad::X, 9),
+        (pad::L, 10),
+        (pad::R, 11),
+        (pad::ZL, 12),
+        (pad::ZR, 13),
+    ];
+    for (mask, id) in BUTTONS {
+        output.set_button(id, snapshot.held & mask != 0);
+    }
+
+    let axis = |value: i16| -> i16 {
+        (i32::from(value) * i32::from(i16::MAX) / 156) as i16
+    };
+    output.set_analog(0, axis(snapshot.circle_pad.0), -axis(snapshot.circle_pad.1));
+    output.set_analog(1, axis(snapshot.c_stick.0), -axis(snapshot.c_stick.1));
+
+    if let Some((x, y)) = snapshot.touch {
+        let normalize = |value: u16, extent: u16| -> i16 {
+            ((i64::from(value) * 65_535 / i64::from(extent - 1) - 32_768)
+                .clamp(-32_768, 32_767)) as i16
+        };
+        output.set_pointer(
+            normalize(x, crate::input::TOUCH_WIDTH),
+            normalize(y, crate::input::TOUCH_HEIGHT),
+            true,
+        );
+    } else {
+        output.set_pointer(0, 0, false);
+    }
+    output
+}
+
+/// Converts Azahar's XRGB8888 composite (B,G,R,X on little-endian hosts) into
+/// Aceris' independent top-left, top-right and bottom RGBA surfaces.
+fn copy_azahar_frame(
+    frame: &AzaharVideoFrame,
+    display: &mut DualScreenDisplay,
+) -> Result<()> {
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    let row_bytes = width
+        .checked_mul(4)
+        .ok_or_else(|| Error::Backend("Azahar video width overflowed".to_owned()))?;
+    let required = frame
+        .pitch
+        .checked_mul(height)
+        .ok_or_else(|| Error::Backend("Azahar video buffer size overflowed".to_owned()))?;
+    if width == 0 || height == 0 || frame.pitch < row_bytes || frame.pixels.len() < required {
+        return Err(Error::Backend("Azahar returned an invalid video frame".to_owned()));
+    }
+
+    const TOP_WIDTH: usize = crate::video::TOP_SCREEN_WIDTH;
+    const TOP_HEIGHT: usize = crate::video::TOP_SCREEN_HEIGHT;
+    const BOTTOM_WIDTH: usize = crate::video::BOTTOM_SCREEN_WIDTH;
+    const BOTTOM_HEIGHT: usize = crate::video::BOTTOM_SCREEN_HEIGHT;
+
+    let mut top = vec![0u8; TOP_WIDTH * TOP_HEIGHT * 4];
+    let mut bottom = vec![0u8; BOTTOM_WIDTH * BOTTOM_HEIGHT * 4];
+    for pixel in top.chunks_exact_mut(4).chain(bottom.chunks_exact_mut(4)) {
+        pixel[3] = 255;
+    }
+
+    // The default Azahar Libretro layout is vertical: the upper LCD fills the
+    // first half, while the narrower lower LCD is centered in the second half.
+    if height >= TOP_HEIGHT * 2 && width >= TOP_WIDTH {
+        let top_source_height = height / 2;
+        let bottom_source_height = height - top_source_height;
+        let bottom_source_width = width * 4 / 5;
+        let bottom_source_x = (width - bottom_source_width) / 2;
+        for y in 0..TOP_HEIGHT {
+            let source_y = y * top_source_height / TOP_HEIGHT;
+            for x in 0..TOP_WIDTH {
+                let source_x = x * width / TOP_WIDTH;
+                let source = source_y * frame.pitch + source_x * 4;
+                let destination = (y * TOP_WIDTH + x) * 4;
+                top[destination..destination + 4].copy_from_slice(&[
+                    frame.pixels[source + 2],
+                    frame.pixels[source + 1],
+                    frame.pixels[source],
+                    255,
+                ]);
+            }
+        }
+        for y in 0..BOTTOM_HEIGHT {
+            let source_y = top_source_height + y * bottom_source_height / BOTTOM_HEIGHT;
+            for x in 0..BOTTOM_WIDTH {
+                let source_x = bottom_source_x + x * bottom_source_width / BOTTOM_WIDTH;
+                let source = source_y * frame.pitch + source_x * 4;
+                let destination = (y * BOTTOM_WIDTH + x) * 4;
+                bottom[destination..destination + 4].copy_from_slice(&[
+                    frame.pixels[source + 2],
+                    frame.pixels[source + 1],
+                    frame.pixels[source],
+                    255,
+                ]);
+            }
+        }
+    } else if width >= TOP_WIDTH && height >= TOP_HEIGHT {
+        // A single-screen core layout is displayed on the top LCD rather than
+        // stretching it across both panels.
+        for y in 0..TOP_HEIGHT {
+            let source_y = y * height / TOP_HEIGHT;
+            for x in 0..TOP_WIDTH {
+                let source_x = x * width / TOP_WIDTH;
+                let source = source_y * frame.pitch + source_x * 4;
+                let destination = (y * TOP_WIDTH + x) * 4;
+                top[destination..destination + 4].copy_from_slice(&[
+                    frame.pixels[source + 2],
+                    frame.pixels[source + 1],
+                    frame.pixels[source],
+                    255,
+                ]);
+            }
+        }
+    }
+
+    display
+        .surface_mut(ScreenTarget::TopLeft)
+        .copy_from_rgba8(&top)
+        .map_err(|error| Error::Backend(error.to_string()))?;
+    display
+        .surface_mut(ScreenTarget::TopRight)
+        .copy_from_rgba8(&top)
+        .map_err(|error| Error::Backend(error.to_string()))?;
+    display
+        .surface_mut(ScreenTarget::Bottom)
+        .copy_from_rgba8(&bottom)
+        .map_err(|error| Error::Backend(error.to_string()))?;
+    Ok(())
+}
+
 /// Result of one completed development frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemFrameReport {
@@ -863,6 +1016,49 @@ impl System {
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Loads a game through the native Azahar core while preserving Aceris'
+    /// public System, input, display, storage and audio interfaces.
+    pub fn load_azahar_game(
+        &mut self,
+        library_path: impl AsRef<Path>,
+        game_path: impl AsRef<Path>,
+        system_directory: impl AsRef<Path>,
+        save_directory: impl AsRef<Path>,
+    ) -> Result<AzaharAvInfo> {
+        self.azahar.take();
+        let mut runtime = AzaharRuntime::load(library_path, system_directory, save_directory)
+            .map_err(|error| Error::Backend(error.to_string()))?;
+        let av_info = runtime
+            .load_game(game_path)
+            .map_err(|error| Error::Backend(error.to_string()))?;
+        self.azahar_audio_samples.clear();
+        self.azahar_message = None;
+        self.azahar_shutdown_requested = false;
+        self.azahar = Some(runtime);
+        Ok(av_info)
+    }
+
+    /// Loads a game with the Azahar library found in the packaged app or the
+    /// standard desktop build locations.
+    pub fn load_azahar_game_default(
+        &mut self,
+        game_path: impl AsRef<Path>,
+        system_directory: impl AsRef<Path>,
+        save_directory: impl AsRef<Path>,
+    ) -> Result<AzaharAvInfo> {
+        let library_path = AzaharRuntime::default_library_path()
+            .map_err(|error| Error::Backend(error.to_string()))?;
+        self.load_azahar_game(library_path, game_path, system_directory, save_directory)
+    }
+
+    pub fn azahar_is_active(&self) -> bool {
+        self.azahar.is_some()
+    }
+
+    pub fn take_azahar_message(&mut self) -> Option<String> {
+        self.azahar_message.take()
     }
 
     /// Collects every shared-memory root reachable from the active process and
@@ -937,6 +1133,10 @@ impl System {
     /// encrypted NCSD cartridge for CPU execution, use
     /// [load_ncsd_file_with_keys] with caller-supplied NCCH keys.
     pub fn load(&mut self, path: &Path) -> Result<ImageFormat> {
+        self.azahar.take();
+        self.azahar_audio_samples.clear();
+        self.azahar_message = None;
+        self.azahar_shutdown_requested = false;
         let format = loader::identify_file(path)?;
         self.reset_gpu_linear_memory();
         self.image = Some(format);
@@ -5389,7 +5589,11 @@ impl System {
     ///
     /// Frontends call this after each frame and feed their audio device.
     pub fn take_audio_samples(&mut self, out: &mut Vec<i16>) {
-        out.extend(self.csnd_audio.mixed_output.drain(..));
+        if self.azahar.is_some() {
+            out.extend(self.azahar_audio_samples.drain(..));
+        } else {
+            out.extend(self.csnd_audio.mixed_output.drain(..));
+        }
     }
 
     /// Output sample rate of [`System::take_audio_samples`] in Hz.
@@ -8784,6 +8988,9 @@ impl System {
         &mut self,
         instruction_budget: usize,
     ) -> Result<SystemFrameReport> {
+        if self.azahar.is_some() {
+            return self.run_azahar_frame();
+        }
         if self.image.is_none() {
             return Err(Error::NoImageLoaded);
         }
@@ -8850,6 +9057,50 @@ impl System {
             lcd_screens_scanned_out,
             elapsed_virtual_time_ns: NOMINAL_FRAME_DURATION_NS,
             gsp_interrupt_deliveries,
+        })
+    }
+
+    fn run_azahar_frame(&mut self) -> Result<SystemFrameReport> {
+        let input = azahar_input_from_snapshot(self.input.snapshot());
+        let (frame, audio, message, shutdown) = {
+            let runtime = self.azahar.as_mut().ok_or(Error::NoImageLoaded)?;
+            runtime.set_input(input);
+            let frame = runtime
+                .run_frame()
+                .map_err(|error| Error::Backend(error.to_string()))?;
+            (
+                frame,
+                runtime.take_audio_samples(),
+                runtime.take_message(),
+                runtime.shutdown_requested(),
+            )
+        };
+
+        if let Some(frame) = frame {
+            copy_azahar_frame(&frame, &mut self.display)?;
+        }
+        self.azahar_audio_samples.extend(audio);
+        if message.is_some() {
+            self.azahar_message = message;
+        }
+        if shutdown {
+            self.azahar_shutdown_requested = true;
+            return Err(Error::Backend(
+                self.azahar_message
+                    .clone()
+                    .unwrap_or_else(|| "Azahar requested shutdown".to_owned()),
+            ));
+        }
+
+        let frame_number = self.display.present();
+        Ok(SystemFrameReport {
+            frame_number,
+            instructions_executed: 0,
+            cpu_stop_reason: Arm11RunStopReason::InstructionBudgetExhausted,
+            gpu_command_lists_submitted: 0,
+            lcd_screens_scanned_out: 0,
+            elapsed_virtual_time_ns: NOMINAL_FRAME_DURATION_NS,
+            gsp_interrupt_deliveries: 0,
         })
     }
 
