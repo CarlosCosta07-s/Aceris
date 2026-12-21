@@ -16,15 +16,19 @@ def replace_exact(path: pathlib.Path, old: str, new: str, description: str) -> N
     text = path.read_text(encoding="utf-8")
     old_count = text.count(old)
     new_count = text.count(new)
-    if old_count == 1 and new_count == 0:
-        path.write_text(text.replace(old, new), encoding="utf-8")
+    # Some upstream patterns contain the replacement token itself (for
+    # example, a platform condition simplified to one of its subexpressions).
+    # Conversely, some compatibility declarations contain the old text.
+    # Treat the latter as already patched only when the complete replacement
+    # contains the upstream text; otherwise patch the remaining old pattern.
+    if old_count == 1 and not (old in new and new_count == 1):
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
         print(f"patched: {description}")
         return
-    if new_count == 1 and (
-        old_count == 0 or (old in new and old_count == 1)
-    ):
-        print(f"already patched: {description}")
-        return
+    if old_count == 0 or (old in new and old_count == 1 and new_count == 1):
+        if new_count > 0:
+            print(f"already patched: {description}")
+            return
     raise SystemExit(
         f"cannot apply {description}: expected one old match or one patched match, "
         f"found old={old_count}, patched={new_count} in {path}"
