@@ -74,7 +74,6 @@ jobs:
           set -euo pipefail
           CORE="$(find build/azahar-rf-windows/bin -type f -name 'azahar_libretro*' -print -quit)"
           test -n "$CORE"
-          file "$CORE"
           sha256sum "$CORE"
       - name: Upload Windows native core
         uses: actions/upload-artifact@v4
