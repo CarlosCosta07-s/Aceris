@@ -2309,80 +2309,80 @@ fn emulate(
                     core_options_open = false;
                 }
             } else {
-            if navigation & LIBRARY_NAV_UP != 0 {
-                menu_selected = quick_menu::move_selection(
-                    surface_width,
-                    surface_height,
-                    menu_selected,
-                    0,
-                    -1,
-                    quick_menu::DESKTOP_ACTION_COUNT,
-                );
-            }
-            if navigation & LIBRARY_NAV_DOWN != 0 {
-                menu_selected = quick_menu::move_selection(
-                    surface_width,
-                    surface_height,
-                    menu_selected,
-                    0,
-                    1,
-                    quick_menu::DESKTOP_ACTION_COUNT,
-                );
-            }
-            if navigation & LIBRARY_NAV_LEFT != 0 {
-                menu_selected = quick_menu::move_selection(
-                    surface_width,
-                    surface_height,
-                    menu_selected,
-                    -1,
-                    0,
-                    quick_menu::DESKTOP_ACTION_COUNT,
-                );
-            }
-            if navigation & LIBRARY_NAV_RIGHT != 0 {
-                menu_selected = quick_menu::move_selection(
-                    surface_width,
-                    surface_height,
-                    menu_selected,
-                    1,
-                    0,
-                    quick_menu::DESKTOP_ACTION_COUNT,
-                );
-            }
-            if navigation & LIBRARY_NAV_CANCEL != 0 {
-                menu_open = false;
-                keyboard.reset(system.input_mut());
-                if let Some(performance) = performance.as_mut() {
-                    performance.reset_after_pause();
-                }
-            } else if navigation & LIBRARY_NAV_CONFIRM != 0 {
-                if menu_selected == quick_menu::DESKTOP_ACTION_CORE_OPTIONS {
-                    core_options_open = true;
-                    core_option_selected = 0;
-                    core_option_first_visible = 0;
-                } else {
-                    activate_desktop_quick_menu_action(
+                if navigation & LIBRARY_NAV_UP != 0 {
+                    menu_selected = quick_menu::move_selection(
+                        surface_width,
+                        surface_height,
                         menu_selected,
-                        system,
-                        window,
-                        scale,
-                        &mut keyboard,
-                        performance,
-                        &mut menu_open,
-                        &mut pending_confirmation,
-                        &mut confirmation_selected,
-                        &mut layout_profile,
-                        layout_preferences,
-                        settings_directory,
-                        &mut capture_screenshot,
-                        &mut diagnostics_visible,
-                        &mut gamepad_mapping_editor_open,
-                        &mut gamepad,
-                        &mut gamepad_mapping_selected,
-                        &mut gamepad_mapping_game_scope,
-                    )?;
+                        0,
+                        -1,
+                        quick_menu::DESKTOP_ACTION_COUNT,
+                    );
                 }
-            }
+                if navigation & LIBRARY_NAV_DOWN != 0 {
+                    menu_selected = quick_menu::move_selection(
+                        surface_width,
+                        surface_height,
+                        menu_selected,
+                        0,
+                        1,
+                        quick_menu::DESKTOP_ACTION_COUNT,
+                    );
+                }
+                if navigation & LIBRARY_NAV_LEFT != 0 {
+                    menu_selected = quick_menu::move_selection(
+                        surface_width,
+                        surface_height,
+                        menu_selected,
+                        -1,
+                        0,
+                        quick_menu::DESKTOP_ACTION_COUNT,
+                    );
+                }
+                if navigation & LIBRARY_NAV_RIGHT != 0 {
+                    menu_selected = quick_menu::move_selection(
+                        surface_width,
+                        surface_height,
+                        menu_selected,
+                        1,
+                        0,
+                        quick_menu::DESKTOP_ACTION_COUNT,
+                    );
+                }
+                if navigation & LIBRARY_NAV_CANCEL != 0 {
+                    menu_open = false;
+                    keyboard.reset(system.input_mut());
+                    if let Some(performance) = performance.as_mut() {
+                        performance.reset_after_pause();
+                    }
+                } else if navigation & LIBRARY_NAV_CONFIRM != 0 {
+                    if menu_selected == quick_menu::DESKTOP_ACTION_CORE_OPTIONS {
+                        core_options_open = true;
+                        core_option_selected = 0;
+                        core_option_first_visible = 0;
+                    } else {
+                        activate_desktop_quick_menu_action(
+                            menu_selected,
+                            system,
+                            window,
+                            scale,
+                            &mut keyboard,
+                            performance,
+                            &mut menu_open,
+                            &mut pending_confirmation,
+                            &mut confirmation_selected,
+                            &mut layout_profile,
+                            layout_preferences,
+                            settings_directory,
+                            &mut capture_screenshot,
+                            &mut diagnostics_visible,
+                            &mut gamepad_mapping_editor_open,
+                            &mut gamepad,
+                            &mut gamepad_mapping_selected,
+                            &mut gamepad_mapping_game_scope,
+                        )?;
+                    }
+                }
             }
         }
         if gamepad_mapping_editor_open {

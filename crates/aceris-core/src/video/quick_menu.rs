@@ -2274,6 +2274,7 @@ fn menu_row_text_scale(
             6 => control_reset_label,
             7 => control_scope_label,
             8 if action_count == DESKTOP_ACTION_COUNT => "MAPEAR CONTROLE",
+            9 if action_count == DESKTOP_ACTION_COUNT => "OPÇÕES DO NÚCLEO",
             _ => labels[index],
         })
         .max_by_key(|label| font::measure_text_with_weight(label, 1, font::TextWeight::Semibold))
@@ -3243,6 +3244,57 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn core_options_overlay_renders_and_hit_tests_rows() {
+        let options = vec![
+            (
+                "video_renderer".to_string(),
+                "software".to_string(),
+                vec!["software".to_string(), "vulkan".to_string()],
+            ),
+            (
+                "resolution_factor".to_string(),
+                "2x".to_string(),
+                vec!["1x".to_string(), "2x".to_string(), "3x".to_string()],
+            ),
+        ];
+        let (width, height) = (320u32, 240u32);
+        let mut frame = vec![0u8; width as usize * height as usize * 4];
+        assert!(render_core_options_overlay(
+            &mut frame,
+            width,
+            height,
+            PixelFormat::Rgba8,
+            &options,
+            1,
+            0,
+        ));
+
+        let layout = geometry(width, height, options.len()).unwrap();
+        let row = layout.rows[1];
+        assert_eq!(
+            hit_test_core_option(
+                width,
+                height,
+                (row.x + row.width / 2) as i32,
+                (row.y + row.height / 2) as i32,
+                options.len(),
+                0,
+            ),
+            Some(1),
+        );
+        assert!(render_core_options_overlay(
+            &mut frame,
+            width,
+            height,
+            PixelFormat::Rgba8,
+            &[],
+            0,
+            0,
+        ));
+        assert_eq!(hit_test_core_option(width, height, 20, 20, 0, 0), None);
+    }
+
     #[test]
     fn fps_counter_uses_only_successfully_presented_frames() {
         let started = Instant::now();
