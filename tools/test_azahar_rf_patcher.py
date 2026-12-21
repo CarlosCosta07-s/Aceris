@@ -61,12 +61,17 @@ def main() -> int:
             "src/core/run_ahead_ram.cpp",
             "const std::size_t page_size = PAGE_SIZE;\n" * 23,
         )
+        core_cmake = write(
+            root,
+            "src/core/CMakeLists.txt",
+            'if (ANDROID AND "arm64" IN_LIST ARCHITECTURE)\n',
+        )
         core_cpp = write(
             root,
             "src/core/core.cpp",
             "        !Core::NCE::NativeExecutionWanted() &&\n",
         )
-        files = (error_cpp, pica_cpp, ram_header, ram_cpp, core_cpp)
+        files = (error_cpp, pica_cpp, ram_header, ram_cpp, core_cmake, core_cpp)
 
         command = [sys.executable, str(patcher), str(root)]
         subprocess.run(command, check=True)
@@ -85,6 +90,10 @@ def main() -> int:
         for path in (ram_header, ram_cpp):
             if "RUN_AHEAD_PAGE_SIZE" not in path.read_text():
                 raise SystemExit(f"run-ahead page-size rename missing in {path}")
+        cmake_core = core_cmake.read_text()
+        expected_condition = 'if (ANDROID AND "arm64" IN_LIST ARCHITECTURE AND NOT ENABLE_LIBRETRO)'
+        if cmake_core.count(expected_condition) != 1:
+            raise SystemExit("Android Libretro build still enables the separate NCE runner")
         core = core_cpp.read_text()
         expected_guard = (
             "#ifdef CITRA_NCE\n"
