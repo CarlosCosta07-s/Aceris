@@ -141,7 +141,9 @@ impl Arm11KernelCapabilities {
 
         for bytes in access_control_info[start..end].chunks_exact(4) {
             let raw = u32::from_le_bytes(
-                bytes.try_into().expect("kernel capability descriptor is four bytes"),
+                bytes
+                    .try_into()
+                    .expect("kernel capability descriptor is four bytes"),
             );
             if raw == 0 {
                 continue;
@@ -231,7 +233,11 @@ impl Arm11KernelCapabilities {
     }
 
     pub const fn kernel_flags(&self) -> Option<u16> {
-        if self.duplicate_kernel_flags { None } else { self.kernel_flags }
+        if self.duplicate_kernel_flags {
+            None
+        } else {
+            self.kernel_flags
+        }
     }
 }
 
@@ -658,21 +664,27 @@ mod tests {
         assert_eq!(parsed.kernel_release_version(), Some((11, 2)));
         assert_eq!(parsed.handle_table_size(), Some(0x1234));
         assert_eq!(parsed.kernel_flags(), Some(0x23F));
-        assert!(parsed.descriptors().contains(
-            &Arm11KernelCapabilityDescriptor::IoStaticAddressRange {
-                raw: 0xFF90_0123,
-                bit20: true,
-            }
-        ));
-        assert!(parsed.descriptors().contains(
-            &Arm11KernelCapabilityDescriptor::IoMemoryPage {
-                page_index: 0x456,
-                read_only: false,
-            }
-        ));
-        assert!(parsed.descriptors().contains(
-            &Arm11KernelCapabilityDescriptor::Unknown { raw: 0x1234_5678 }
-        ));
+        assert!(
+            parsed
+                .descriptors()
+                .contains(&Arm11KernelCapabilityDescriptor::IoStaticAddressRange {
+                    raw: 0xFF90_0123,
+                    bit20: true,
+                })
+        );
+        assert!(
+            parsed
+                .descriptors()
+                .contains(&Arm11KernelCapabilityDescriptor::IoMemoryPage {
+                    page_index: 0x456,
+                    read_only: false,
+                })
+        );
+        assert!(
+            parsed
+                .descriptors()
+                .contains(&Arm11KernelCapabilityDescriptor::Unknown { raw: 0x1234_5678 })
+        );
     }
 
     #[test]
