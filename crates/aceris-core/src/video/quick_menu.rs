@@ -949,10 +949,7 @@ pub fn render_core_options_overlay(
     selected: usize,
     first_visible: usize,
 ) -> bool {
-    let visible_count = options
-        .len()
-        .min(CORE_OPTIONS_VISIBLE_ROWS)
-        .max(1);
+    let visible_count = options.len().min(CORE_OPTIONS_VISIBLE_ROWS).max(1);
     let Some(geometry) = geometry(width, height, visible_count) else {
         return false;
     };
@@ -1049,11 +1046,8 @@ pub fn render_core_options_overlay(
             label.pop();
         }
         if label.len() < key_label.len() + value_label.len() + 2 {
-            while font::measure_text_with_weight(
-                &label,
-                text_scale,
-                font::TextWeight::Semibold,
-            ) > available_width
+            while font::measure_text_with_weight(&label, text_scale, font::TextWeight::Semibold)
+                > available_width
                 && label.chars().count() > 4
             {
                 label.pop();
