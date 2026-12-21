@@ -1398,6 +1398,49 @@ fn touch_at(
     }
 }
 
+/// Moves the selected native core setting and keeps it inside the visible rows.
+fn move_native_core_option_selection(
+    system: &System,
+    selected: &mut usize,
+    first_visible: &mut usize,
+    delta: i32,
+) {
+    let count = system.azahar_core_options().map_or(0, |options| options.len());
+    if count == 0 || delta == 0 {
+        return;
+    }
+    *selected = (*selected as i64 + i64::from(delta.signum()))
+        .clamp(0, count.saturating_sub(1) as i64) as usize;
+    let visible = quick_menu::CORE_OPTIONS_VISIBLE_ROWS;
+    if *selected < *first_visible {
+        *first_visible = *selected;
+    } else if *selected >= *first_visible + visible {
+        *first_visible = *selected + 1 - visible;
+    }
+}
+
+/// Cycles one native setting through the choices advertised by Azahar.
+fn change_native_core_option(system: &System, selected: usize, delta: i32) {
+    if delta == 0 {
+        return;
+    }
+    let Some(options) = system.azahar_core_options() else {
+        return;
+    };
+    let Some((key, current, choices)) = options.get(selected).cloned() else {
+        return;
+    };
+    if choices.len() < 2 {
+        return;
+    }
+    let current_index = choices.iter().position(|choice| choice == &current).unwrap_or(0);
+    let next_index = (current_index as i64 + i64::from(delta.signum()))
+        .rem_euclid(choices.len() as i64) as usize;
+    if let Err(error) = system.set_azahar_core_option(&key, &choices[next_index]) {
+        eprintln!("could not change native core option {key}: {error}");
+    }
+}
+
 /// Prints the services and commands the game asked for that are not implemented yet.
 fn report_unhandled(system: &System) {
     let unhandled = system.unhandled_requests();
@@ -1546,6 +1589,9 @@ fn emulate(
     let mut fps_counter = quick_menu::FpsCounter::new();
     let mut menu_open = false;
     let mut menu_selected = 0usize;
+    let mut core_options_open = false;
+    let mut core_option_selected = 0usize;
+    let mut core_option_first_visible = 0usize;
     let mut diagnostics_visible = false;
     let mut quick_menu_notice: Option<&'static str> = None;
     let mut gamepad_mapping_editor_open = false;
@@ -1586,6 +1632,8 @@ fn emulate(
                         }
                     } else if pending_confirmation.take().is_some() {
                         confirmation_selected = 0;
+                    } else if core_options_open {
+                        core_options_open = false;
                     } else if menu_open {
                         menu_open = false;
                         keyboard.reset(system.input_mut());
@@ -1779,7 +1827,32 @@ fn emulate(
                         });
                     }
                 }
-                window::WindowEvent::Key(window::Key::Up) if menu_open => {
+                window::WindowEvent::Key(window::Key::Up) if core_options_open => {
+                    move_native_core_option_selection(
+                        system,
+                        &mut core_option_selected,
+                        &mut core_option_first_visible,
+                        -1,
+                    );
+                }
+                window::WindowEvent::Key(window::Key::Down) if core_options_open => {
+                    move_native_core_option_selection(
+                        system,
+                        &mut core_option_selected,
+                        &mut core_option_first_visible,
+                        1,
+                    );
+                }
+                window::WindowEvent::Key(window::Key::Left) if core_options_open => {
+                    change_native_core_option(system, core_option_selected, -1);
+                }
+                window::WindowEvent::Key(window::Key::Right) if core_options_open => {
+                    change_native_core_option(system, core_option_selected, 1);
+                }
+                window::WindowEvent::Key(window::Key::Enter) if core_options_open => {
+                    change_native_core_option(system, core_option_selected, 1);
+                }
+                window::WindowEvent::Key(window::Key::Up) if menu_open && !core_options_open => {
                     let (canvas_width, canvas_height) =
                         screen_layout_canvas_size(layout_profile.mode);
                     menu_selected = quick_menu::move_selection(
@@ -1828,28 +1901,34 @@ fn emulate(
                     );
                 }
                 window::WindowEvent::Key(window::Key::Enter)
-                    if menu_open && !gamepad_mapping_editor_open =>
+                    if menu_open && !gamepad_mapping_editor_open && !core_options_open =>
                 {
-                    activate_desktop_quick_menu_action(
-                        menu_selected,
-                        system,
-                        window,
-                        scale,
-                        &mut keyboard,
-                        performance,
-                        &mut menu_open,
-                        &mut pending_confirmation,
-                        &mut confirmation_selected,
-                        &mut layout_profile,
-                        layout_preferences,
-                        settings_directory,
-                        &mut capture_screenshot,
-                        &mut diagnostics_visible,
-                        &mut gamepad_mapping_editor_open,
-                        &mut gamepad,
-                        &mut gamepad_mapping_selected,
-                        &mut gamepad_mapping_game_scope,
-                    )?;
+                    if menu_selected == quick_menu::DESKTOP_ACTION_CORE_OPTIONS {
+                        core_options_open = true;
+                        core_option_selected = 0;
+                        core_option_first_visible = 0;
+                    } else {
+                        activate_desktop_quick_menu_action(
+                            menu_selected,
+                            system,
+                            window,
+                            scale,
+                            &mut keyboard,
+                            performance,
+                            &mut menu_open,
+                            &mut pending_confirmation,
+                            &mut confirmation_selected,
+                            &mut layout_profile,
+                            layout_preferences,
+                            settings_directory,
+                            &mut capture_screenshot,
+                            &mut diagnostics_visible,
+                            &mut gamepad_mapping_editor_open,
+                            &mut gamepad,
+                            &mut gamepad_mapping_selected,
+                            &mut gamepad_mapping_game_scope,
+                        )?;
+                    }
                 }
                 window::WindowEvent::Click { x, y } if pending_confirmation.is_some() => {
                     let (canvas_width, canvas_height) =
@@ -1871,6 +1950,22 @@ fn emulate(
                                 }
                             });
                         }
+                    }
+                }
+                window::WindowEvent::Click { x, y } if menu_open && core_options_open => {
+                    let (canvas_width, canvas_height) =
+                        screen_layout_canvas_size(layout_profile.mode);
+                    let option_count = system.azahar_core_options().map_or(0, |options| options.len());
+                    if let Some(index) = quick_menu::hit_test_core_option(
+                        canvas_width * scale as u32,
+                        canvas_height * scale as u32,
+                        x,
+                        y,
+                        option_count,
+                        core_option_first_visible,
+                    ) {
+                        core_option_selected = index;
+                        change_native_core_option(system, index, 1);
                     }
                 }
                 window::WindowEvent::Click { x, y }
@@ -2053,7 +2148,7 @@ fn emulate(
                         None => {}
                     }
                 }
-                window::WindowEvent::Click { x, y } if menu_open => {
+                window::WindowEvent::Click { x, y } if menu_open && !core_options_open => {
                     let (canvas_width, canvas_height) =
                         screen_layout_canvas_size(layout_profile.mode);
                     if let Some(action) = quick_menu::hit_test_desktop(
@@ -2137,6 +2232,11 @@ fn emulate(
                                 }
                             }
                             6 => capture_screenshot = true,
+                            9 => {
+                                core_options_open = true;
+                                core_option_selected = 0;
+                                core_option_first_visible = 0;
+                            }
                             7 => {
                                 diagnostics_visible = !diagnostics_visible;
                                 menu_open = false;
@@ -2182,6 +2282,33 @@ fn emulate(
             let (canvas_width, canvas_height) = screen_layout_canvas_size(layout_profile.mode);
             let surface_width = canvas_width * scale as u32;
             let surface_height = canvas_height * scale as u32;
+            if core_options_open {
+                if navigation & LIBRARY_NAV_UP != 0 {
+                    move_native_core_option_selection(
+                        system,
+                        &mut core_option_selected,
+                        &mut core_option_first_visible,
+                        -1,
+                    );
+                }
+                if navigation & LIBRARY_NAV_DOWN != 0 {
+                    move_native_core_option_selection(
+                        system,
+                        &mut core_option_selected,
+                        &mut core_option_first_visible,
+                        1,
+                    );
+                }
+                if navigation & LIBRARY_NAV_LEFT != 0 {
+                    change_native_core_option(system, core_option_selected, -1);
+                }
+                if navigation & LIBRARY_NAV_RIGHT != 0 || navigation & LIBRARY_NAV_CONFIRM != 0 {
+                    change_native_core_option(system, core_option_selected, 1);
+                }
+                if navigation & LIBRARY_NAV_CANCEL != 0 {
+                    core_options_open = false;
+                }
+            } else {
             if navigation & LIBRARY_NAV_UP != 0 {
                 menu_selected = quick_menu::move_selection(
                     surface_width,
@@ -2229,26 +2356,33 @@ fn emulate(
                     performance.reset_after_pause();
                 }
             } else if navigation & LIBRARY_NAV_CONFIRM != 0 {
-                activate_desktop_quick_menu_action(
-                    menu_selected,
-                    system,
-                    window,
-                    scale,
-                    &mut keyboard,
-                    performance,
-                    &mut menu_open,
-                    &mut pending_confirmation,
-                    &mut confirmation_selected,
-                    &mut layout_profile,
-                    layout_preferences,
-                    settings_directory,
-                    &mut capture_screenshot,
-                    &mut diagnostics_visible,
-                    &mut gamepad_mapping_editor_open,
-                    &mut gamepad,
-                    &mut gamepad_mapping_selected,
-                    &mut gamepad_mapping_game_scope,
-                )?;
+                if menu_selected == quick_menu::DESKTOP_ACTION_CORE_OPTIONS {
+                    core_options_open = true;
+                    core_option_selected = 0;
+                    core_option_first_visible = 0;
+                } else {
+                    activate_desktop_quick_menu_action(
+                        menu_selected,
+                        system,
+                        window,
+                        scale,
+                        &mut keyboard,
+                        performance,
+                        &mut menu_open,
+                        &mut pending_confirmation,
+                        &mut confirmation_selected,
+                        &mut layout_profile,
+                        layout_preferences,
+                        settings_directory,
+                        &mut capture_screenshot,
+                        &mut diagnostics_visible,
+                        &mut gamepad_mapping_editor_open,
+                        &mut gamepad,
+                        &mut gamepad_mapping_selected,
+                        &mut gamepad_mapping_game_scope,
+                    )?;
+                }
+            }
             }
         }
         if gamepad_mapping_editor_open {
@@ -2406,6 +2540,15 @@ fn emulate(
                         "ESCOPO: GLOBAL"
                     },
                     gamepad.mapping_capture_active(),
+                ),
+                None if core_options_open => quick_menu::render_core_options_overlay(
+                    &mut frame,
+                    frame_width as u32,
+                    frame_height as u32,
+                    MenuPixelFormat::Bgrx8,
+                    &system.azahar_core_options().unwrap_or_default(),
+                    core_option_selected,
+                    core_option_first_visible,
                 ),
                 None => quick_menu::render_desktop_overlay_with_profile(
                     &mut frame,

@@ -18,6 +18,8 @@ pub const ACTION_EDIT_GAMEPAD_MAPPING: usize = 11;
 pub const ACTION_TURBO: usize = 12;
 /// Opens the settings advertised by the active native emulation backend.
 pub const ACTION_CORE_OPTIONS: usize = 13;
+/// Stable index for native core settings in the desktop quick menu.
+pub const DESKTOP_ACTION_CORE_OPTIONS: usize = 9;
 /// Number of actions exposed by the desktop quick menu.
 pub const DESKTOP_ACTION_COUNT: usize = 10;
 /// Maximum number of native core options visible at once.
@@ -2236,6 +2238,7 @@ fn render_overlay_with_action_count(
             6 => control_reset_label,
             7 => control_scope_label,
             8 if action_count == DESKTOP_ACTION_COUNT => "MAPEAR CONTROLE",
+            9 if action_count == DESKTOP_ACTION_COUNT => "OPÇÕES DO NÚCLEO",
             _ => labels[index],
         };
         draw_text_for_format(
