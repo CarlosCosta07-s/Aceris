@@ -2551,9 +2551,7 @@ impl Arm11ProcessSession {
         // exheader kernel-capability masks. 3DSX homebrew has no exheader ACL.
         if !self.address_space.allows_svc(number) {
             if svc_trace_enabled() {
-                eprintln!(
-                    "svc {number:#04x} denied by the active process kernel capabilities"
-                );
+                eprintln!("svc {number:#04x} denied by the active process kernel capabilities");
             }
             return SvcRunDisposition::KernelServiceError {
                 number,
@@ -4562,8 +4560,7 @@ impl Arm11ProcessSession {
         }
 
         for (name_bytes, value_bytes) in names.chunks_exact(4).zip(values.chunks_exact(8)) {
-            let name =
-                u32::from_le_bytes(name_bytes.try_into().expect("four-byte resource type"));
+            let name = u32::from_le_bytes(name_bytes.try_into().expect("four-byte resource type"));
             if name >= MAX_RESOURCE_TYPES {
                 return self.write_svc_result(caller, RESULT_INVALID_ENUM);
             }
@@ -4939,8 +4936,7 @@ mod tests {
         for table_index in 0..8u32 {
             let descriptor = 0xF000_0000 | (table_index << 24) | 0x00FF_FFFF;
             let offset = 0x174 + table_index as usize * 4;
-            access_control_info[offset..offset + 4]
-                .copy_from_slice(&descriptor.to_le_bytes());
+            access_control_info[offset..offset + 4].copy_from_slice(&descriptor.to_le_bytes());
         }
 
         let prepared = PreparedArm11Image {
@@ -5546,7 +5542,10 @@ mod tests {
         session.set_current_register(2, u32::MAX - 3);
         session.set_current_register(3, 1);
         session.dispatch_svc(SVC_SET_RESOURCE_LIMIT_LIMIT_VALUES);
-        assert_eq!(session.current_registers().unwrap()[0], RESULT_INVALID_ADDRESS);
+        assert_eq!(
+            session.current_registers().unwrap()[0],
+            RESULT_INVALID_ADDRESS
+        );
 
         session
             .write_memory_bytes(VALUES, &0x8000_0000_0000_0000u64.to_le_bytes())
