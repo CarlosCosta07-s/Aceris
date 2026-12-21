@@ -1,7 +1,7 @@
 //! Top-level emulated system.
 
 use crate::azahar::{
-    AzaharRuntime, AvInfo as AzaharAvInfo, InputState as AzaharInputState,
+    AvInfo as AzaharAvInfo, AzaharRuntime, InputState as AzaharInputState,
     VideoFrame as AzaharVideoFrame,
 };
 use crate::cpu::{Arm11Core, MpcoreScu};
@@ -22,7 +22,7 @@ use crate::gpu::{
 use crate::hid::{
     HID_EVENT_COUNT, HID_SHARED_MEMORY_BLOCK_SIZE, HidSharedMemory, event as hid_event,
 };
-use crate::input::{InputState, InputSnapshot, pad};
+use crate::input::{InputSnapshot, InputState, pad};
 use crate::loader::cia::{
     Aes128CbcReader, CiaArchiveReader, CiaContentLocation, TicketCommonKeyStore, cia_content_iv,
     tmd::CONTENT_TYPE_ENCRYPTED,
@@ -49,10 +49,10 @@ use crate::loader::{self, ImageFormat};
 #[cfg(test)]
 use crate::save_state::{SaveStateError, SaveStatePayload, SaveStateSection, section_id};
 use crate::video::{
-    DualScreenDisplay, LcdController, LcdPanel, ScreenTarget, PDC_CONTROL, PDC_CONTROL_ENABLED,
+    DualScreenDisplay, LcdController, LcdPanel, PDC_CONTROL, PDC_CONTROL_ENABLED,
     PDC_FRAMEBUFFER_A_FIRST, PDC_FRAMEBUFFER_A_SECOND, PDC_FRAMEBUFFER_B_FIRST,
     PDC_FRAMEBUFFER_B_SECOND, PDC_FRAMEBUFFER_FORMAT, PDC_FRAMEBUFFER_SELECT,
-    PDC_FRAMEBUFFER_STRIDE,
+    PDC_FRAMEBUFFER_STRIDE, ScreenTarget,
 };
 use aceris_common::{Error, Result};
 use std::fs::File;
@@ -848,7 +848,6 @@ const APT_APP_ID_APPLICATION: u32 = 0x300;
 /// Signal a library applet sends back when it was cancelled.
 const APT_COMMAND_WAKEUP_BY_CANCEL: u32 = 12;
 
-
 /// Converts Aceris' hardware-order input snapshot into the Libretro input model.
 fn azahar_input_from_snapshot(snapshot: InputSnapshot) -> AzaharInputState {
     let mut output = AzaharInputState::default();
@@ -872,16 +871,14 @@ fn azahar_input_from_snapshot(snapshot: InputSnapshot) -> AzaharInputState {
         output.set_button(id, snapshot.held & mask != 0);
     }
 
-    let axis = |value: i16| -> i16 {
-        (i32::from(value) * i32::from(i16::MAX) / 156) as i16
-    };
+    let axis = |value: i16| -> i16 { (i32::from(value) * i32::from(i16::MAX) / 156) as i16 };
     output.set_analog(0, axis(snapshot.circle_pad.0), -axis(snapshot.circle_pad.1));
     output.set_analog(1, axis(snapshot.c_stick.0), -axis(snapshot.c_stick.1));
 
     if let Some((x, y)) = snapshot.touch {
         let normalize = |value: u16, extent: u16| -> i16 {
-            ((i64::from(value) * 65_535 / i64::from(extent - 1) - 32_768)
-                .clamp(-32_768, 32_767)) as i16
+            ((i64::from(value) * 65_535 / i64::from(extent - 1) - 32_768).clamp(-32_768, 32_767))
+                as i16
         };
         output.set_pointer(
             normalize(x, crate::input::TOUCH_WIDTH),
@@ -896,10 +893,7 @@ fn azahar_input_from_snapshot(snapshot: InputSnapshot) -> AzaharInputState {
 
 /// Converts Azahar's XRGB8888 composite (B,G,R,X on little-endian hosts) into
 /// Aceris' independent top-left, top-right and bottom RGBA surfaces.
-fn copy_azahar_frame(
-    frame: &AzaharVideoFrame,
-    display: &mut DualScreenDisplay,
-) -> Result<()> {
+fn copy_azahar_frame(frame: &AzaharVideoFrame, display: &mut DualScreenDisplay) -> Result<()> {
     let width = frame.width as usize;
     let height = frame.height as usize;
     let row_bytes = width
@@ -910,7 +904,9 @@ fn copy_azahar_frame(
         .checked_mul(height)
         .ok_or_else(|| Error::Backend("Azahar video buffer size overflowed".to_owned()))?;
     if width == 0 || height == 0 || frame.pitch < row_bytes || frame.pixels.len() < required {
-        return Err(Error::Backend("Azahar returned an invalid video frame".to_owned()));
+        return Err(Error::Backend(
+            "Azahar returned an invalid video frame".to_owned(),
+        ));
     }
 
     const TOP_WIDTH: usize = crate::video::TOP_SCREEN_WIDTH;
@@ -992,7 +988,6 @@ fn copy_azahar_frame(
         .map_err(|error| Error::Backend(error.to_string()))?;
     Ok(())
 }
-
 
 #[cfg(test)]
 mod azahar_adapter_tests {
@@ -9556,7 +9551,11 @@ mod tests {
 
         assert!(!system.azahar_is_active());
         assert!(system.azahar_core_options().is_none());
-        assert!(system.set_azahar_core_option("video_renderer", "vulkan").is_err());
+        assert!(
+            system
+                .set_azahar_core_option("video_renderer", "vulkan")
+                .is_err()
+        );
     }
 
     #[test]
@@ -9816,13 +9815,10 @@ mod tests {
 
         let mut image = ipc_program_ncsd_cartridge_fixture(&[0xEF00_007C]);
         let aci = PARTITION_OFFSET + EXTENDED_HEADER_OFFSET + ACI_OFFSET;
-        let descriptor_offset =
-            aci + KERNEL_CAPABILITIES_OFFSET + SVC_TABLE_INDEX as usize * 4;
+        let descriptor_offset = aci + KERNEL_CAPABILITIES_OFFSET + SVC_TABLE_INDEX as usize * 4;
         let restricted_mask = 0x00FF_FFFF & !(1 << SVC_TABLE_BIT);
-        let descriptor =
-            0xF000_0000 | (SVC_TABLE_INDEX << 24) | restricted_mask;
-        image[descriptor_offset..descriptor_offset + 4]
-            .copy_from_slice(&descriptor.to_le_bytes());
+        let descriptor = 0xF000_0000 | (SVC_TABLE_INDEX << 24) | restricted_mask;
+        image[descriptor_offset..descriptor_offset + 4].copy_from_slice(&descriptor.to_le_bytes());
 
         let extended_header_start = PARTITION_OFFSET + EXTENDED_HEADER_OFFSET;
         let extended_header_hash =

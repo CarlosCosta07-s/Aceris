@@ -16,11 +16,13 @@ def replace_exact(path: pathlib.Path, old: str, new: str, description: str) -> N
     text = path.read_text(encoding="utf-8")
     old_count = text.count(old)
     new_count = text.count(new)
-    if old_count == 1:
+    if old_count == 1 and new_count == 0:
         path.write_text(text.replace(old, new), encoding="utf-8")
         print(f"patched: {description}")
         return
-    if old_count == 0 and new_count == 1:
+    if new_count == 1 and (
+        old_count == 0 or (old in new and old_count == 1)
+    ):
         print(f"already patched: {description}")
         return
     raise SystemExit(
