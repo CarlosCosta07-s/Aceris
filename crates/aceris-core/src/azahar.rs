@@ -668,9 +668,9 @@ impl AzaharRuntime {
         #[cfg(target_os = "windows")]
         let library_name = "azahar_libretro.dll";
         #[cfg(target_os = "macos")]
-        let library_name = "libazahar_libretro.dylib";
+        let library_name = "azahar_libretro.dylib";
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_os = "android")))]
-        let library_name = "libazahar_libretro.so";
+        let library_name = "azahar_libretro.so";
 
         let executable_dir = std::env::current_exe()
             .ok()
