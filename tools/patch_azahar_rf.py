@@ -87,6 +87,16 @@ def main() -> int:
         elif new_count == 0:
             raise SystemExit(f"cannot find PAGE_SIZE token in {path}")
 
+    # The standalone Android app can package the separate NCE runner. Aceris's
+    # Libretro shared core does not package that helper, so omit NCE host/runner
+    # sources when building the Android Libretro library.
+    replace_exact(
+        root / "src/core/CMakeLists.txt",
+        'if (ANDROID AND "arm64" IN_LIST ARCHITECTURE)',
+        'if (ANDROID AND "arm64" IN_LIST ARCHITECTURE AND NOT ENABLE_LIBRETRO)',
+        "skip standalone NCE runner in Android Libretro builds",
+    )
+
     # NCE is an Android/ARM64-only feature in this build. Keep the optional
     # check behind the same feature macro as its declaration and headers.
     core_cpp = root / "src/core/core.cpp"
