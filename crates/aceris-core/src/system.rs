@@ -1061,6 +1061,10 @@ impl System {
         self.azahar_message.take()
     }
 
+    pub fn azahar_message(&self) -> Option<&str> {
+        self.azahar_message.as_deref()
+    }
+
     /// Collects every shared-memory root reachable from the active process and
     /// HLE services. The catalog deduplicates views/clones by their shared ID.
     #[cfg(test)]
