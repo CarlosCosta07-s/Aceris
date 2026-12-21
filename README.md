@@ -52,6 +52,19 @@ O carregamento de cada formato depende das características e da proteção do c
 
 Até o momento, não há compatibilidade confirmada com uma biblioteca de jogos comerciais. Um título homebrew demonstrou execução básica em um teste controlado, mas isso ainda não representa desempenho adequado para jogar normalmente.
 
+## Compilar o núcleo nativo
+
+As sessões de jogo usam o núcleo nativo construído a partir do código Azahar-RF fixado em `vendor/azahar-rf`. As implementações próprias do Aceris continuam dentro do único pacote Rust `aceris-core`, e o aplicativo usa a interface `System` desse pacote.
+
+Depois de clonar o repositório, inicialize o submódulo e compile a biblioteca nativa antes de executar jogos no frontend desktop:
+
+```sh
+git submodule update --init --recursive
+tools/build-azahar-rf-libretro.sh --host
+```
+
+No Windows, execute o script em Git Bash com CMake e Visual Studio Build Tools instalados. A biblioteca pode ser indicada explicitamente por `ACERIS_AZAHAR_LIBRARY`. O Android compila e empacota sua biblioteca ARM64 pelo workflow do APK.
+
 ## Como obter o Aceris
 
 Ainda não há pacote estável para download. Quando uma versão pública estiver pronta, ela será publicada na página de [Releases](https://github.com/CarlosCosta07-s/Aceris/releases).
