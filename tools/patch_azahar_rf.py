@@ -46,6 +46,7 @@ def patch_draw_site_lambda(root: pathlib.Path) -> None:
         if end < 0:
             raise SystemExit("cannot locate end of DrawSite lambda scope in " + str(path))
         block = content[start:end]
+        block = block.replace(old, new, 1)
         patched = re.sub(r"\bof(?=\s*\()", "site_value", block)
         if patched == block or "site_value(DrawSite::Draws)" not in patched:
             raise SystemExit("could not safely rename DrawSite lambda uses in " + str(path))
