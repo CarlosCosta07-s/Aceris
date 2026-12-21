@@ -20,8 +20,10 @@ jobs:
     name: Android APK (arm64-v8a)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Checkout main and native Azahar source
         uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
 
       - name: Verify landscape-only Android orientation
         shell: bash
@@ -48,7 +50,8 @@ jobs:
           sdkmanager \
             "platforms;android-35" \
             "build-tools;35.0.0" \
-            "ndk;27.2.12479018"
+            "ndk;27.2.12479018" \
+            "cmake;3.31.6"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
@@ -60,6 +63,11 @@ jobs:
 
       - name: Install cargo-ndk from crates.io
         run: cargo install cargo-ndk --locked
+
+      - name: Build Azahar native emulation core
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: tools/build-azahar-rf-libretro.sh --android build/azahar-rf-libretro-android-arm64
 
       - name: Build native Rust application
         run: cargo ndk -t arm64-v8a build --locked -p aceris-android --release
@@ -104,10 +112,13 @@ jobs:
           install -m 0644 \
             build-full-main.so \
             build/native/lib/arm64-v8a/libaceris_android.so
+          AZAHAR_CORE="$(find build/azahar-rf-libretro-android-arm64/bin -type f -name 'azahar_libretro*' -print -quit)"
+          test -n "$AZAHAR_CORE"
+          install -m 0644 "$AZAHAR_CORE" build/native/lib/arm64-v8a/libazahar_libretro.so
 
           (
             cd build/native
-            zip -q -0 ../aceris-unsigned.apk lib/arm64-v8a/libaceris_android.so
+            zip -q -0 ../aceris-unsigned.apk lib/arm64-v8a/libaceris_android.so lib/arm64-v8a/libazahar_libretro.so
           )
 
           "$BUILD_TOOLS/zipalign" -f -p 4 \
@@ -133,6 +144,7 @@ jobs:
           "$BUILD_TOOLS/aapt" dump badging build/aceris-debug.apk | \
             grep -F "package: name='org.aceris.emulator'"
           unzip -l build/aceris-debug.apk | grep -F "lib/arm64-v8a/libaceris_android.so"
+          unzip -l build/aceris-debug.apk | grep -F "lib/arm64-v8a/libazahar_libretro.so"
           sha256sum build/aceris-debug.apk
 
       - name: Upload installable development APK
@@ -172,10 +184,13 @@ jobs:
           install -m 0644 \
             build-full-main.so \
             build/fulltest-native/lib/arm64-v8a/libaceris_android.so
+          AZAHAR_CORE="$(find build/azahar-rf-libretro-android-arm64/bin -type f -name 'azahar_libretro*' -print -quit)"
+          test -n "$AZAHAR_CORE"
+          install -m 0644 "$AZAHAR_CORE" build/fulltest-native/lib/arm64-v8a/libazahar_libretro.so
 
           (
             cd build/fulltest-native
-            zip -q -0 ../aceris-fulltest-unsigned.apk lib/arm64-v8a/libaceris_android.so
+            zip -q -0 ../aceris-fulltest-unsigned.apk lib/arm64-v8a/libaceris_android.so lib/arm64-v8a/libazahar_libretro.so
           )
 
           "$BUILD_TOOLS/zipalign" -f -p 4 \
@@ -191,6 +206,7 @@ jobs:
           "$BUILD_TOOLS/aapt" dump badging build/aceris-full-startup-test.apk | \
             grep -F "package: name='org.aceris.emulator.fulltest'"
           unzip -l build/aceris-full-startup-test.apk | grep -F "lib/arm64-v8a/libaceris_android.so"
+          unzip -l build/aceris-full-startup-test.apk | grep -F "lib/arm64-v8a/libazahar_libretro.so"
           sha256sum build/aceris-full-startup-test.apk
 
       - name: Upload full Aceris startup test APK
