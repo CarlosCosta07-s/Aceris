@@ -20314,6 +20314,7 @@ mod tests {
         assert_eq!(actual, firmware);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn gsp_import_display_capture_info_returns_and_caches_active_owner_metadata() {
