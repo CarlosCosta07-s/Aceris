@@ -4,9 +4,9 @@ use crate::azahar::{
     AvInfo as AzaharAvInfo, AzaharRuntime, InputState as AzaharInputState,
     VideoFrame as AzaharVideoFrame,
 };
+use crate::azahar_options::AzaharCoreOptionsStore;
 use crate::cpu::{Arm11Core, MpcoreScu};
 use crate::game_identity::GameIdentity;
-use crate::azahar_options::AzaharCoreOptionsStore;
 use crate::gpu::{
     DisplayTransferRequest, GSP_GX_COMMAND_DISPLAY_TRANSFER, GSP_GX_COMMAND_FLUSH_CACHE_REGIONS,
     GSP_GX_COMMAND_MEMORY_FILL, GSP_GX_COMMAND_PROCESS_COMMAND_LIST, GSP_GX_COMMAND_QUEUE_SIZE,
@@ -7593,7 +7593,11 @@ impl System {
         if !self.gsp_lcd_force_black {
             return;
         }
-        for target in [ScreenTarget::TopLeft, ScreenTarget::TopRight, ScreenTarget::Bottom] {
+        for target in [
+            ScreenTarget::TopLeft,
+            ScreenTarget::TopRight,
+            ScreenTarget::Bottom,
+        ] {
             self.display.surface_mut(target).clear([0, 0, 0, 255]);
         }
     }
@@ -20169,7 +20173,6 @@ mod gsp_hardware_interrupt_tests {
         assert_eq!(gsp_hardware_interrupt_id(GspInterruptId::Dma), None);
     }
 }
-
 
 #[cfg(test)]
 mod gsp_lcd_force_black_tests {
