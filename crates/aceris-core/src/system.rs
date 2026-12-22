@@ -20468,7 +20468,8 @@ mod tests {
                 .unwrap();
         }
 
-        let request = IpcMessage::decode(&[0x0018_0000]).unwrap();
+        let request_words = [0x0018_0000];
+        let request = IpcMessage::decode(&request_words).unwrap();
         let response = system
             .dispatch_gsp_register_request(request)
             .unwrap()
