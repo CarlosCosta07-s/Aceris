@@ -260,10 +260,12 @@ struct PendingGspFramebufferInfo {
 /// GSP's cached display-capture metadata for one LCD panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct GspDisplayCaptureInfo {
+    active_buffer: u32,
     address_left: u32,
     address_right: u32,
     format: u32,
     stride: u32,
+    status: u32,
 }
 
 /// One dirty capture-info entry read from the active client's shared memory.
@@ -411,6 +413,8 @@ pub struct System {
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
     /// Last capture metadata returned by GSP ImportDisplayCaptureInfo (top, bottom).
     gsp_display_capture_info: [GspDisplayCaptureInfo; 2],
+    /// Panels whose imported metadata must be applied at the next VBlank.
+    gsp_force_buffer_swap: [bool; 2],
     /// GSP SetLcdForceBlack state applied at the shared LCD output boundary.
     gsp_lcd_force_black: bool,
     /// `y2r:u` YUV->RGB converter state.
@@ -1115,6 +1119,7 @@ impl System {
     ) -> Result<AzaharAvInfo> {
         self.azahar.take();
         self.gsp_display_capture_info = [GspDisplayCaptureInfo::default(); 2];
+        self.gsp_force_buffer_swap = [false; 2];
         self.gsp_lcd_force_black = false;
         let preferences = options.map_or_else(Vec::new, AzaharCoreOptionsStore::entries);
         let mut runtime = AzaharRuntime::load_with_option_preferences(
@@ -7023,11 +7028,43 @@ impl System {
 
         if let Some(pending) = top {
             self.gsp_display_capture_info[0] = pending.info;
+            self.gsp_force_buffer_swap[0] = true;
         }
         if let Some(pending) = bottom {
             self.gsp_display_capture_info[1] = pending.info;
+            self.gsp_force_buffer_swap[1] = true;
         }
         Ok(self.gsp_display_capture_info)
+    }
+
+    /// Applies one imported framebuffer descriptor at its next VBlank boundary.
+    fn apply_gsp_capture_info_swap(
+        &mut self,
+        panel: LcdPanel,
+    ) -> std::result::Result<(), GspGxCommandQueueError> {
+        let index = match panel {
+            LcdPanel::Top => 0,
+            LcdPanel::Bottom => 1,
+        };
+        if !self.gsp_force_buffer_swap[index] {
+            return Ok(());
+        }
+        let capture = self.gsp_display_capture_info[index];
+        let pending = PendingGspFramebufferInfo {
+            panel,
+            flags_address: 0,
+            cleared_flags: 0,
+            active_buffer: capture.active_buffer,
+            left_address: capture.address_left,
+            right_address: capture.address_right,
+            stride: capture.stride,
+            format: capture.format,
+            status: capture.status,
+        };
+        let resolved = self.resolve_gsp_framebuffer_info(pending)?;
+        self.apply_gsp_framebuffer_info(resolved)?;
+        self.gsp_force_buffer_swap[index] = false;
+        Ok(())
     }
 
     /// Reads the active metadata entry without imposing scanout-specific format
@@ -7094,10 +7131,12 @@ impl System {
             .ok_or_else(|| Self::framebuffer_info_error("flags address overflowed"))?;
         Ok(Some(PendingGspDisplayCaptureInfo {
             info: GspDisplayCaptureInfo {
+                active_buffer: word(0),
                 address_left: word(1),
                 address_right: word(2),
                 format: word(4),
                 stride: word(3),
+                status: word(5),
             },
             flags_address,
             cleared_flags: header[1] & !GSP_FRAMEBUFFER_INFO_NEW_DATA,
@@ -7627,6 +7666,7 @@ impl System {
     /// cannot be reused by the next title.
     fn reset_gpu_linear_memory(&mut self) {
         self.gsp_display_capture_info = [GspDisplayCaptureInfo::default(); 2];
+        self.gsp_force_buffer_swap = [false; 2];
         self.gsp_lcd_force_black = false;
         // A process replacement must not inherit the previous title's active
         // color/depth target or the last draw's diagnostics.
@@ -8892,6 +8932,28 @@ impl System {
                 .write_memory_bytes(info.flags_address, &[info.cleared_flags])
                 .map_err(|error| Self::framebuffer_info_error(error.to_string()))?;
         }
+        if let Some(info) = top {
+            self.gsp_display_capture_info[0] = GspDisplayCaptureInfo {
+                active_buffer: info.active_buffer,
+                address_left: info.left_address,
+                address_right: info.right_address,
+                format: info.format,
+                stride: info.stride,
+                status: info.status,
+            };
+            self.gsp_force_buffer_swap[0] = false;
+        }
+        if let Some(info) = bottom {
+            self.gsp_display_capture_info[1] = GspDisplayCaptureInfo {
+                active_buffer: info.active_buffer,
+                address_left: info.left_address,
+                address_right: info.right_address,
+                format: info.format,
+                stride: info.stride,
+                status: info.status,
+            };
+            self.gsp_force_buffer_swap[1] = false;
+        }
         Ok(())
     }
 
@@ -9505,6 +9567,19 @@ impl System {
     }
 
     fn dispatch_frame_vblank_interrupts(&mut self) -> Result<u8> {
+        self.apply_gsp_capture_info_swap(LcdPanel::Top)
+            .map_err(|error| {
+                Error::Io(io::Error::other(format!(
+                    "GSP top capture framebuffer update failed: {error}"
+                )))
+            })?;
+        self.apply_gsp_capture_info_swap(LcdPanel::Bottom)
+            .map_err(|error| {
+                Error::Io(io::Error::other(format!(
+                    "GSP bottom capture framebuffer update failed: {error}"
+                )))
+            })?;
+
         let top = self
             .dispatch_gsp_interrupt(GspInterruptId::Pdc0)
             .map_err(|error| {
@@ -20345,8 +20420,15 @@ mod tests {
             .unwrap();
         assert!(system.try_acquire_gsp_rendering_right(0).unwrap());
 
-        fn encode_capture_entry(left: u32, right: u32, stride: u32, format: u32) -> [u8; 28] {
-            let words = [0, left, right, stride, format, 0, 0];
+        fn encode_capture_entry(
+            active_buffer: u32,
+            left: u32,
+            right: u32,
+            stride: u32,
+            format: u32,
+            status: u32,
+        ) -> [u8; 28] {
+            let words = [active_buffer, left, right, stride, format, status, 0];
             let mut bytes = [0u8; 28];
             for (index, word) in words.into_iter().enumerate() {
                 bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
@@ -20362,7 +20444,14 @@ mod tests {
             session
                 .write_memory_bytes(
                     top_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE + GSP_FRAMEBUFFER_INFO_ENTRY_SIZE,
-                    &encode_capture_entry(0x1800_1234, 0x1800_5678, 1600, 3),
+                    &encode_capture_entry(
+                        1,
+                        VRAM_BASE + 0x100_000,
+                        VRAM_BASE + 0x180_000,
+                        1600,
+                        3,
+                        0,
+                    ),
                 )
                 .unwrap();
             session
@@ -20371,7 +20460,7 @@ mod tests {
             session
                 .write_memory_bytes(
                     bottom_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE,
-                    &encode_capture_entry(0x1900_1234, 0, 960, 2),
+                    &encode_capture_entry(0, VRAM_BASE + 0x200_000, 0, 960, 2, 0),
                 )
                 .unwrap();
             session
@@ -20389,11 +20478,11 @@ mod tests {
             [
                 0x0018_0240,
                 0,
-                0x1800_1234,
-                0x1800_5678,
+                VRAM_BASE + 0x100_000,
+                VRAM_BASE + 0x180_000,
                 3,
                 1600,
-                0x1900_1234,
+                VRAM_BASE + 0x200_000,
                 0,
                 2,
                 960,
@@ -20426,7 +20515,14 @@ mod tests {
             session
                 .write_memory_bytes(
                     top_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE,
-                    &encode_capture_entry(0x1A00_1234, 0x1A00_5678, 1600, 1),
+                    &encode_capture_entry(
+                        0,
+                        VRAM_BASE + 0x300_000,
+                        VRAM_BASE + 0x380_000,
+                        1600,
+                        1,
+                        0,
+                    ),
                 )
                 .unwrap();
             session.write_memory_bytes(top_info, &[0, 1, 0, 0]).unwrap();
@@ -20435,8 +20531,28 @@ mod tests {
             .dispatch_gsp_register_request(request)
             .unwrap()
             .unwrap();
-        assert_eq!(third[2..6], [0x1A00_1234, 0x1A00_5678, 1, 1600]);
+        assert_eq!(
+            third[2..6],
+            [VRAM_BASE + 0x300_000, VRAM_BASE + 0x380_000, 1, 1600]
+        );
         assert_eq!(third[6..10], response[6..10]);
+        assert_eq!(system.gsp_force_buffer_swap, [true, false]);
+        system.dispatch_frame_vblank_interrupts().unwrap();
+        assert_eq!(
+            system
+                .lcd
+                .read_register(LcdPanel::Top, PDC_FRAMEBUFFER_A_SECOND)
+                .unwrap(),
+            VRAM_BASE + 0x300_000
+        );
+        assert_eq!(
+            system
+                .lcd
+                .read_register(LcdPanel::Top, PDC_FRAMEBUFFER_B_SECOND)
+                .unwrap(),
+            VRAM_BASE + 0x380_000
+        );
+        assert_eq!(system.gsp_force_buffer_swap, [false, false]);
 
         system.release_gsp_rendering_right(0).unwrap();
         let ownerless = system
