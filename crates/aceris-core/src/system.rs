@@ -257,6 +257,23 @@ struct PendingGspFramebufferInfo {
     status: u32,
 }
 
+/// GSP's cached display-capture metadata for one LCD panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GspDisplayCaptureInfo {
+    address_left: u32,
+    address_right: u32,
+    format: u32,
+    stride: u32,
+}
+
+/// One dirty capture-info entry read from the active client's shared memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingGspDisplayCaptureInfo {
+    info: GspDisplayCaptureInfo,
+    flags_address: u32,
+    cleared_flags: u8,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ResolvedGspFramebufferInfo {
     info: PendingGspFramebufferInfo,
@@ -392,6 +409,8 @@ pub struct System {
     /// GPU I/O registers written through GSP WriteHWRegs*, keyed by the byte
     /// offset from 0x1EB00000 (physical 0x10400000 block).
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
+    /// Last capture metadata returned by GSP ImportDisplayCaptureInfo (top, bottom).
+    gsp_display_capture_info: [GspDisplayCaptureInfo; 2],
     /// GSP SetLcdForceBlack state applied at the shared LCD output boundary.
     gsp_lcd_force_black: bool,
     /// `y2r:u` YUV->RGB converter state.
@@ -1095,6 +1114,7 @@ impl System {
         options: Option<&AzaharCoreOptionsStore>,
     ) -> Result<AzaharAvInfo> {
         self.azahar.take();
+        self.gsp_display_capture_info = [GspDisplayCaptureInfo::default(); 2];
         self.gsp_lcd_force_black = false;
         let preferences = options.map_or_else(Vec::new, AzaharCoreOptionsStore::entries);
         let mut runtime = AzaharRuntime::load_with_option_preferences(
@@ -6962,6 +6982,128 @@ impl System {
         }
     }
 
+    /// Reads and caches the framebuffer metadata selected by the active GSP
+    /// client's two-entry shared-memory update rings.
+    ///
+    /// This follows Azahar's GetFrameBufferInfo cache behavior: a panel's cache
+    /// changes only when its is_dirty bit is set, and only that bit is cleared.
+    /// Framebuffer guest addresses are returned verbatim; physical translation
+    /// is reserved for the LCD scanout path.
+    fn import_gsp_display_capture_info(
+        &mut self,
+    ) -> std::result::Result<[GspDisplayCaptureInfo; 2], GspGxCommandQueueError> {
+        let Some(client_id) = self.gsp_service.rendering_right_owner() else {
+            return Ok(self.gsp_display_capture_info);
+        };
+        let Some(registration) = self.gsp_service.client_registration(client_id) else {
+            return Ok(self.gsp_display_capture_info);
+        };
+        let shared_memory_base = registration.shared_memory_base();
+
+        let top = self.read_gsp_display_capture_info_for_panel(
+            shared_memory_base,
+            client_id,
+            LcdPanel::Top,
+        )?;
+        let bottom = self.read_gsp_display_capture_info_for_panel(
+            shared_memory_base,
+            client_id,
+            LcdPanel::Bottom,
+        )?;
+
+        // Read both panels before clearing either dirty bit, so a bad second
+        // panel cannot partially advance the cached capture metadata.
+        for pending in [top, bottom].into_iter().flatten() {
+            self.ncsd_session
+                .as_mut()
+                .ok_or_else(|| Self::framebuffer_info_error("ARM11 process session is unavailable"))?
+                .write_memory_bytes(pending.flags_address, &[pending.cleared_flags])
+                .map_err(|error| Self::framebuffer_info_error(error.to_string()))?;
+        }
+
+        if let Some(pending) = top {
+            self.gsp_display_capture_info[0] = pending.info;
+        }
+        if let Some(pending) = bottom {
+            self.gsp_display_capture_info[1] = pending.info;
+        }
+        Ok(self.gsp_display_capture_info)
+    }
+
+    /// Reads the active metadata entry without imposing scanout-specific format
+    /// or address constraints. ImportDisplayCaptureInfo reports guest metadata;
+    /// the actual LCD path performs physical-range and format validation later.
+    fn read_gsp_display_capture_info_for_panel(
+        &mut self,
+        shared_memory_base: u32,
+        client_id: u8,
+        panel: LcdPanel,
+    ) -> std::result::Result<Option<PendingGspDisplayCaptureInfo>, GspGxCommandQueueError> {
+        if client_id >= crate::gpu::GSP_INTERRUPT_QUEUE_CLIENT_COUNT {
+            return Err(Self::framebuffer_info_error(format!(
+                "invalid client slot {client_id}"
+            )));
+        }
+        let panel_offset = match panel {
+            LcdPanel::Top => GSP_TOP_FRAMEBUFFER_INFO_OFFSET,
+            LcdPanel::Bottom => GSP_BOTTOM_FRAMEBUFFER_INFO_OFFSET,
+        };
+        let client_offset = u32::from(client_id)
+            .checked_mul(GSP_FRAMEBUFFER_INFO_CLIENT_STRIDE)
+            .ok_or_else(|| Self::framebuffer_info_error("client offset overflowed"))?;
+        let info_address = shared_memory_base
+            .checked_add(panel_offset)
+            .and_then(|address| address.checked_add(client_offset))
+            .ok_or_else(|| Self::framebuffer_info_error("header address overflowed"))?;
+
+        let mut header = [0u8; GSP_FRAMEBUFFER_INFO_HEADER_SIZE as usize];
+        self.ncsd_session
+            .as_mut()
+            .ok_or_else(|| Self::framebuffer_info_error("ARM11 process session is unavailable"))?
+            .read_memory_bytes(info_address, &mut header)
+            .map_err(|error| Self::framebuffer_info_error(error.to_string()))?;
+        if header[1] & GSP_FRAMEBUFFER_INFO_NEW_DATA == 0 {
+            return Ok(None);
+        }
+
+        // Azahar selects the active slot with index & 1 rather than rejecting
+        // other high bits in the byte.
+        let entry_index = u32::from(header[0] & 1);
+        let entry_offset = GSP_FRAMEBUFFER_INFO_HEADER_SIZE
+            .checked_add(entry_index * GSP_FRAMEBUFFER_INFO_ENTRY_SIZE)
+            .ok_or_else(|| Self::framebuffer_info_error("entry offset overflowed"))?;
+        let entry_address = info_address
+            .checked_add(entry_offset)
+            .ok_or_else(|| Self::framebuffer_info_error("entry address overflowed"))?;
+        let mut entry = [0u8; GSP_FRAMEBUFFER_INFO_ENTRY_SIZE as usize];
+        self.ncsd_session
+            .as_mut()
+            .ok_or_else(|| Self::framebuffer_info_error("ARM11 process session is unavailable"))?
+            .read_memory_bytes(entry_address, &mut entry)
+            .map_err(|error| Self::framebuffer_info_error(error.to_string()))?;
+
+        let word = |index: usize| {
+            u32::from_le_bytes(
+                entry[index * 4..index * 4 + 4]
+                    .try_into()
+                    .expect("capture-info entry contains complete u32 words"),
+            )
+        };
+        let flags_address = info_address
+            .checked_add(1)
+            .ok_or_else(|| Self::framebuffer_info_error("flags address overflowed"))?;
+        Ok(Some(PendingGspDisplayCaptureInfo {
+            info: GspDisplayCaptureInfo {
+                address_left: word(1),
+                address_right: word(2),
+                format: word(4),
+                stride: word(3),
+            },
+            flags_address,
+            cleared_flags: header[1] & !GSP_FRAMEBUFFER_INFO_NEW_DATA,
+        }))
+    }
+
     /// GSP register and configuration commands that are not part of the GX
     /// queue: WriteHWRegs (0x0001), WriteHWRegsWithMask (0x0002),
     /// WriteHWRegRepeat (0x0003), ReadHWRegs (0x0004) and accepted settings
@@ -7091,10 +7233,27 @@ impl System {
                 }
                 Ok(Some(vec![0x0004_0042, 0, (size << 14) | 2, address]))
             }
-            // ImportDisplayCaptureInfo: two screens x (left, right, format, stride).
+            // ImportDisplayCaptureInfo: top and bottom x (left, right, format, stride).
             0x0018 => {
-                let mut words = vec![0x0018_0240, 0];
-                words.extend([0u32; 8]);
+                let capture_info = match self.import_gsp_display_capture_info() {
+                    Ok(info) => info,
+                    Err(error) => {
+                        if std::env::var_os("ACERIS_TRACE_SVC").is_some() {
+                            eprintln!("GSP ImportDisplayCaptureInfo failed: {error}");
+                        }
+                        return Ok(Some(reply(RESULT_INVALID_ADDRESS)));
+                    }
+                };
+                let mut words = Vec::with_capacity(10);
+                words.extend([0x0018_0240, 0]);
+                for info in capture_info {
+                    words.extend([
+                        info.address_left,
+                        info.address_right,
+                        info.format,
+                        info.stride,
+                    ]);
+                }
                 Ok(Some(words))
             }
             // SetAxiConfigQoSMode, Save/RestoreVramSysArea, SetLedForceOff,
@@ -7467,6 +7626,7 @@ impl System {
     /// This is used when replacing the active process so stale process mappings
     /// cannot be reused by the next title.
     fn reset_gpu_linear_memory(&mut self) {
+        self.gsp_display_capture_info = [GspDisplayCaptureInfo::default(); 2];
         self.gsp_lcd_force_black = false;
         // A process replacement must not inherit the previous title's active
         // color/depth target or the last draw's diagnostics.
@@ -20154,6 +20314,137 @@ mod tests {
         assert_eq!(actual, firmware);
 
         let _ = std::fs::remove_dir_all(&root);
+
+    #[test]
+    fn gsp_import_display_capture_info_returns_and_caches_active_owner_metadata() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(clear_ncsd_cartridge_fixture()),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+
+        let (shared_memory_base, event_handle) = {
+            let session = system.ncsd_session.as_mut().unwrap();
+            let stack = session.address_space().layout().stack;
+            assert_eq!(stack.address & 0xFFF, 0);
+            assert!(stack.mapped_size_bytes as usize >= GSP_SHARED_MEMORY_SIZE);
+            session
+                .write_memory_bytes(stack.address, &vec![0u8; GSP_SHARED_MEMORY_SIZE])
+                .unwrap();
+            let event_handle = session
+                .create_event_handle(crate::loader::ncsd::session::kernel::EventResetType::OneShot)
+                .unwrap();
+            (stack.address, event_handle)
+        };
+        system
+            .register_gsp_client(0, shared_memory_base, event_handle)
+            .unwrap();
+        assert!(system.try_acquire_gsp_rendering_right(0).unwrap());
+
+        fn encode_capture_entry(left: u32, right: u32, stride: u32, format: u32) -> [u8; 28] {
+            let words = [0, left, right, stride, format, 0, 0];
+            let mut bytes = [0u8; 28];
+            for (index, word) in words.into_iter().enumerate() {
+                bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+            }
+            bytes
+        }
+
+        let top_info = shared_memory_base + GSP_TOP_FRAMEBUFFER_INFO_OFFSET;
+        let bottom_info = shared_memory_base + GSP_BOTTOM_FRAMEBUFFER_INFO_OFFSET;
+        {
+            let session = system.ncsd_session.as_mut().unwrap();
+            // Select entry 1 for the top panel and entry 0 for the bottom.
+            session
+                .write_memory_bytes(
+                    top_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE + GSP_FRAMEBUFFER_INFO_ENTRY_SIZE,
+                    &encode_capture_entry(0x1800_1234, 0x1800_5678, 1600, 3),
+                )
+                .unwrap();
+            session
+                .write_memory_bytes(top_info, &[1, 0x81, 0, 0])
+                .unwrap();
+            session
+                .write_memory_bytes(
+                    bottom_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE,
+                    &encode_capture_entry(0x1900_1234, 0, 960, 2),
+                )
+                .unwrap();
+            session
+                .write_memory_bytes(bottom_info, &[0, 0x41, 0, 0])
+                .unwrap();
+        }
+
+        let request = IpcMessage::decode(&[0x0018_0000]).unwrap();
+        let response = system
+            .dispatch_gsp_register_request(request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            response,
+            [
+                0x0018_0240,
+                0,
+                0x1800_1234,
+                0x1800_5678,
+                3,
+                1600,
+                0x1900_1234,
+                0,
+                2,
+                960,
+            ]
+        );
+
+        // Only the NEW_DATA bit is cleared; unrelated flag bits are retained.
+        let mut top_header = [0u8; 4];
+        let mut bottom_header = [0u8; 4];
+        {
+            let session = system.ncsd_session.as_mut().unwrap();
+            session.read_memory_bytes(top_info, &mut top_header).unwrap();
+            session
+                .read_memory_bytes(bottom_info, &mut bottom_header)
+                .unwrap();
+        }
+        assert_eq!(top_header[1], 0x80);
+        assert_eq!(bottom_header[1], 0x40);
+
+        // Without another dirty publication, the cached capture metadata is stable.
+        let second = system
+            .dispatch_gsp_register_request(request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second, response);
+
+        // A later publication updates only its panel; the bottom cache survives.
+        {
+            let session = system.ncsd_session.as_mut().unwrap();
+            session
+                .write_memory_bytes(
+                    top_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE,
+                    &encode_capture_entry(0x1A00_1234, 0x1A00_5678, 1600, 1),
+                )
+                .unwrap();
+            session.write_memory_bytes(top_info, &[0, 1, 0, 0]).unwrap();
+        }
+        let third = system
+            .dispatch_gsp_register_request(request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(third[2..6], [0x1A00_1234, 0x1A00_5678, 1, 1600]);
+        assert_eq!(third[6..10], response[6..10]);
+
+        system.release_gsp_rendering_right(0).unwrap();
+        let ownerless = system
+            .dispatch_gsp_register_request(request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ownerless, third);
+    }
+
     }
 }
 
