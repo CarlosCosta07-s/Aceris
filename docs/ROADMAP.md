@@ -1,5 +1,11 @@
 # Roadmap do Aceris
 
+## Correção incremental — GSP SetLcdForceBlack (22/12/2026)
+
+O comando IPC `gsp::Gpu::SetLcdForceBlack` (0x0B) deixou de retornar sucesso sem efeito. O handler valida a presença do parâmetro booleano e mantém o estado no `System`; quando ativo, as superfícies Top Left, Top Right e Bottom são preenchidas com preto opaco após o scanout físico do núcleo Rust e após a cópia de frames do backend Azahar. O comando de desligamento libera a saída no próximo frame novo, e a troca de título reinicializa o estado.
+
+Foi adicionada regressão para as três superfícies, reaplicação a frames subsequentes e desativação. A referência de comportamento é Azahar-RF `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`, `gsp_gpu.cpp::SetLcdForceBlack` (GPL-3.0-or-later), com a proveniência registrada. **Limite:** este é um efeito na fronteira de apresentação LCD; não implementa o pipeline PICA `ColorFill`, `ResetGpuCore` nem as regras de direito de GPU associadas ao reset forçado. Build/CI e validação em dispositivo ainda precisam concluir.
+
 ## Correção incremental — validação do SVC SetResourceLimitLimitValues (20/12/2026)
 
 O SVC agora rejeita contagens acima dos dez tipos definidos antes de acessar memória guest, trata contagem zero como operação vazia e lê previamente os vetores completos de tipos e valores de 64 bits. A validação também rejeita IDs fora do enum, valores cujo bit de sinal excede a faixa aceita e intervalos guest ilegíveis. Foram adicionadas regressões para contagem excessiva com ponteiros inválidos, contagem zero, entrada válida, vetor de valores ilegível, valor fora da faixa e tipo desconhecido.
