@@ -1,5 +1,13 @@
 # Roadmap do Aceris
 
+## Correção incremental — GSP ImportDisplayCaptureInfo (22/12/2026)
+
+O comando `gsp::Gpu::ImportDisplayCaptureInfo` (0x18) deixou de devolver oito palavras zeradas. Ele agora consulta o cliente que detém o direito de renderização, lê os dois anéis de metadados GSP no shared memory e devolve, para cada tela, os endereços guest esquerdo/direito, formato e stride. O cache segue a semântica de Azahar: só é atualizado quando `is_dirty` está ativo, seleciona a entrada com `index & 1` e limpa apenas o bit `NEW_DATA`, preservando outros bits do cabeçalho.
+
+Quando a importação encontra metadados novos, o Aceris agenda a troca de framebuffer para o próximo VBlank. A atualização é aplicada aos registradores PDC superiores/inferiores nesse limite; o caminho regular de `DisplayTransfer` também mantém o cache sincronizado. A resolução de endereço guest para backing físico continua separada e validada no caminho de scanout.
+
+A regressão cobre as duas telas, os dois slots, os valores retornados, a limpeza seletiva do bit, cache quando não há nova publicação, atualização parcial e aplicação no VBlank. Referência: Azahar-RF `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`, `gsp_gpu.cpp::GetFrameBufferInfo/ImportDisplayCaptureInfo` (GPL-3.0-or-later), com proveniência registrada. **Limite:** isso não implementa `SaveVramSysArea`, `RestoreVramSysArea` nem `ResetGpuCore`; CI e teste em hardware ainda precisam concluir.
+
 ## Correção incremental — GSP SetLcdForceBlack (22/12/2026)
 
 O comando IPC `gsp::Gpu::SetLcdForceBlack` (0x0B) deixou de retornar sucesso sem efeito. O handler valida a presença do parâmetro booleano e mantém o estado no `System`; quando ativo, as superfícies Top Left, Top Right e Bottom são preenchidas com preto opaco após o scanout físico do núcleo Rust e após a cópia de frames do backend Azahar. O comando de desligamento libera a saída no próximo frame novo, e a troca de título reinicializa o estado.
