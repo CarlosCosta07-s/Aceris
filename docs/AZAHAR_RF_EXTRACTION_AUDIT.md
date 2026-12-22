@@ -106,7 +106,7 @@ Esta seção registra a comparação direta entre os handlers da revisão Azahar
 | `SetInternalPriorities` (0x1E) | Valida prioridades, mas o efeito de prioridade permanece stubbed. | O Aceris aceita o comando sem aplicar prioridades. | Diferença pequena de validação; registrar para compatibilidade, não tratar como subsistema pronto. |
 | `StoreDataCache` (0x1F) | No-op documentado no upstream. | Aceito como no-op. | Nenhum ganho de extração. |
 
-**Prioridade GSP resultante:** primeiro preservar o caminho GX e os estados já implementados; em seguida catalogar, como unidades distintas, (1) metadados de captura de framebuffer, (2) backup/restauração da área de VRAM, (3) `ResetGpuCore` parcial e (4) registro de desempenho. O toggle `SetLcdForceBlack` já tem complemento na saída LCD, com o limite de não modelar o color-fill dentro do pipeline PICA. A ordem de integração será decidida somente após encerrar o inventário. Os auxiliares que dependem de memória guest, GPU, LCD, sessões e permissões não são módulos autônomos só porque estão em um único arquivo C++.
+**Prioridade GSP resultante:** preservar o caminho GX e os estados já implementados; seguir com (1) backup/restauração da área de VRAM, (2) `ResetGpuCore` parcial e (3) registro de desempenho. `SetLcdForceBlack` e `ImportDisplayCaptureInfo` já têm complementos no Aceris, com os limites descritos nas respectivas linhas e no ledger de proveniência. Os auxiliares que dependem de memória guest, GPU, LCD, sessões e permissões não são módulos autônomos só porque estão em um único arquivo C++.
 
 ### PTM — funções prontas e ausentes
 
