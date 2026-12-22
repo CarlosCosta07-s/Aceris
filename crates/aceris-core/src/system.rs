@@ -392,6 +392,8 @@ pub struct System {
     /// GPU I/O registers written through GSP WriteHWRegs*, keyed by the byte
     /// offset from 0x1EB00000 (physical 0x10400000 block).
     gsp_hw_regs: std::collections::BTreeMap<u32, u32>,
+    /// GSP SetLcdForceBlack state applied at the shared LCD output boundary.
+    gsp_lcd_force_black: bool,
     /// `y2r:u` YUV->RGB converter state.
     y2r: crate::services::y2r::Y2r,
     /// `ldr:ro` loaded-module state.
@@ -1093,6 +1095,7 @@ impl System {
         options: Option<&AzaharCoreOptionsStore>,
     ) -> Result<AzaharAvInfo> {
         self.azahar.take();
+        self.gsp_lcd_force_black = false;
         let preferences = options.map_or_else(Vec::new, AzaharCoreOptionsStore::entries);
         let mut runtime = AzaharRuntime::load_with_option_preferences(
             library_path,
@@ -7110,10 +7113,16 @@ impl System {
         flags: u32,
         message: IpcMessage<'_>,
     ) -> Result<Vec<u32>> {
-        // SetLcdForceBlack (0x000B0040): accepted so start-up code proceeds. The
-        // flag is not applied to the LCD scanout yet (not verified on hardware).
+        // SetLcdForceBlack (0x000B0040): the guest supplies one boolean word.
         if message.header().raw() == 0x000B_0040 {
-            return Ok(vec![0x000B_0040 & 0xFFFF_0000 | 0x40, 0]);
+            let result = match message.normal_parameters() {
+                [enabled] => {
+                    self.set_gsp_lcd_force_black(*enabled != 0);
+                    0
+                }
+                _ => RESULT_INVALID_ENUM,
+            };
+            return Ok(vec![(0x000B_0040 & 0xFFFF_0000) | 0x40, result]);
         }
         // SetBufferSwap (0x00050200): screen id plus a seven-word framebuffer
         // info block, the IPC alternative to the shared-memory GX path.
@@ -7458,6 +7467,7 @@ impl System {
     /// This is used when replacing the active process so stale process mappings
     /// cannot be reused by the next title.
     fn reset_gpu_linear_memory(&mut self) {
+        self.gsp_lcd_force_black = false;
         // A process replacement must not inherit the previous title's active
         // color/depth target or the last draw's diagnostics.
         self.pica_render_session = self.pica_render_settings.map(PicaRenderSession::new);
@@ -7564,21 +7574,47 @@ impl System {
         &mut self.display
     }
 
+    // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
+    // DERIVED FROM AZAHAR
+    // Upstream: https://github.com/rfandango/azahar-rf/blob/c6b535df8e9e157a91fa0f82ff7ab5872749cd73/src/core/hle/service/gsp/gsp_gpu.cpp
+    // Upstream commit: c6b535df8e9e157a91fa0f82ff7ab5872749cd73
+    // Upstream file license: GPL-3.0-or-later
+    // Ported on: 2026-12-22
+    // Aceris changes: applies the guest toggle to all three shared LCD surfaces;
+    //                 it does not implement the upstream PICA reset/ownership path.
+    /// Changes the GSP force-black state and updates the currently visible frame.
+    fn set_gsp_lcd_force_black(&mut self, enabled: bool) {
+        self.gsp_lcd_force_black = enabled;
+        self.apply_gsp_lcd_force_black();
+    }
+
+    /// Applies the active force-black state after every backend has produced a frame.
+    fn apply_gsp_lcd_force_black(&mut self) {
+        if !self.gsp_lcd_force_black {
+            return;
+        }
+        for target in [ScreenTarget::TopLeft, ScreenTarget::TopRight, ScreenTarget::Bottom] {
+            self.display.surface_mut(target).clear([0, 0, 0, 255]);
+        }
+    }
+
     /// Performs one physical LCD scanout from committed GPU-visible memory.
     ///
     /// This is a device read boundary: it does not snoop ARM11 D-cache lines or
     /// complete pending CPU writebacks. The guest must clean the framebuffer
     /// and execute the appropriate DMB/DSB before scanout.
     pub fn scanout_lcd(&mut self) -> Result<u8> {
-        self.lcd
+        let report = self
+            .lcd
             .scanout(&self.physical_memory, &mut self.display)
-            .map(|report| report.screens_updated)
             .map_err(|error| {
                 Error::Io(io::Error::new(
                     io::ErrorKind::InvalidData,
                     error.to_string(),
                 ))
-            })
+            })?;
+        self.apply_gsp_lcd_force_black();
+        Ok(report.screens_updated)
     }
 
     /// Reads and submits a PICA200 command list from physical FCRAM/VRAM.
@@ -9201,6 +9237,7 @@ impl System {
 
         if let Some(frame) = frame {
             copy_azahar_frame(&frame, &mut self.display)?;
+            self.apply_gsp_lcd_force_black();
         }
         self.azahar_audio_samples.extend(audio);
         if message.is_some() {
@@ -20130,5 +20167,37 @@ mod gsp_hardware_interrupt_tests {
         assert_eq!(gsp_hardware_interrupt_id(GspInterruptId::Ppf), Some(0x2C));
         assert_eq!(gsp_hardware_interrupt_id(GspInterruptId::P3d), Some(0x2D));
         assert_eq!(gsp_hardware_interrupt_id(GspInterruptId::Dma), None);
+    }
+}
+
+
+#[cfg(test)]
+mod gsp_lcd_force_black_tests {
+    use super::*;
+
+    const TARGETS: [ScreenTarget; 3] = [
+        ScreenTarget::TopLeft,
+        ScreenTarget::TopRight,
+        ScreenTarget::Bottom,
+    ];
+
+    #[test]
+    fn force_black_covers_both_top_views_and_the_bottom_screen() {
+        let mut system = System::new();
+        for (index, target) in TARGETS.iter().enumerate() {
+            system
+                .display_mut()
+                .surface_mut(*target)
+                .clear([20 + index as u8, 40, 60, 255]);
+        }
+
+        system.set_gsp_lcd_force_black(true);
+
+        for target in TARGETS {
+            assert_eq!(
+                &system.display_surface_pixels_for_test(target)[..4],
+                &[0, 0, 0, 255]
+            );
+        }
     }
 }
