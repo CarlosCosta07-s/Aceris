@@ -20181,8 +20181,16 @@ mod gsp_lcd_force_black_tests {
         ScreenTarget::Bottom,
     ];
 
+    fn pixels(system: &System, target: ScreenTarget) -> &[u8] {
+        match target {
+            ScreenTarget::TopLeft => system.display().top_left().pixels(),
+            ScreenTarget::TopRight => system.display().top_right().pixels(),
+            ScreenTarget::Bottom => system.display().bottom().pixels(),
+        }
+    }
+
     #[test]
-    fn force_black_covers_both_top_views_and_the_bottom_screen() {
+    fn force_black_covers_all_three_lcd_surfaces_and_tracks_new_frames() {
         let mut system = System::new();
         for (index, target) in TARGETS.iter().enumerate() {
             system
@@ -20192,11 +20200,35 @@ mod gsp_lcd_force_black_tests {
         }
 
         system.set_gsp_lcd_force_black(true);
-
         for target in TARGETS {
+            assert_eq!(&pixels(&system, target)[..4], &[0, 0, 0, 255]);
+        }
+
+        // A later scanout/copy is also blacked while the guest toggle is active.
+        for target in TARGETS {
+            system
+                .display_mut()
+                .surface_mut(target)
+                .clear([90, 80, 70, 255]);
+        }
+        system.apply_gsp_lcd_force_black();
+        for target in TARGETS {
+            assert_eq!(&pixels(&system, target)[..4], &[0, 0, 0, 255]);
+        }
+
+        // Disabling force-black lets the next backend-produced frame show through.
+        system.set_gsp_lcd_force_black(false);
+        for (index, target) in TARGETS.iter().enumerate() {
+            system
+                .display_mut()
+                .surface_mut(*target)
+                .clear([100 + index as u8, 110, 120, 255]);
+        }
+        system.apply_gsp_lcd_force_black();
+        for (index, target) in TARGETS.iter().enumerate() {
             assert_eq!(
-                &system.display_surface_pixels_for_test(target)[..4],
-                &[0, 0, 0, 255]
+                &pixels(&system, *target)[..4],
+                &[100 + index as u8, 110, 120, 255]
             );
         }
     }
