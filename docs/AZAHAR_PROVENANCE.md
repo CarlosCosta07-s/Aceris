@@ -125,3 +125,10 @@ Além dos ajustes anteriores, `tools/patch_azahar_rf.py` renomeia o membro de p�
 | Aceris path | Fonte | Revisão fixada | Licença do arquivo | Tipo | Escopo / validação |
 |---|---|---|---|---|---|
 | `crates/aceris-core/src/system.rs` — estado do comando `SetLcdForceBlack` (0x0B), preenchimento opaco das três superfícies LCD depois do scanout e da cópia de frames Azahar | `src/core/hle/service/gsp/gsp_gpu.cpp` (`GSP_GPU::SetLcdForceBlack`) | `c6b535df8e9e157a91fa0f82ff7ab5872749cd73` | GPL-3.0-or-later | AZAHAR-DERIVED behavior re-expressed in Rust; the Aceris implementation applies the toggle at the shared output boundary rather than adding the upstream PICA ColorFill state | Teste cobre Top Left, Top Right, Bottom, frames subsequentes e desativação. CI e validação em hardware pendentes. Não inclui `ResetGpuCore` nem o gate de propriedade ativado pelo reset forçado. |
+
+
+## GSP ImportDisplayCaptureInfo — cache de descritores e VBlank (22/12/2026)
+
+| Aceris path | Fonte | Revisão fixada | Licença do arquivo | Tipo | Escopo / validação |
+|---|---|---|---|---|---|
+| `crates/aceris-core/src/system.rs` — cache top/bottom de metadados GSP, leitura do anel de duas entradas por cliente, seleção `index & 1`, limpeza seletiva de `NEW_DATA`, resposta IPC de `ImportDisplayCaptureInfo` (0x18) e aplicação de `force_buffer_swap` no próximo VBlank | `src/core/hle/service/gsp/gsp_gpu.cpp` (`GSP_GPU::GetFrameBufferInfo`, `GSP_GPU::GetFrameBufferUpdate`, `GSP_GPU::ImportDisplayCaptureInfo`, caminho PDC0/PDC1 de `ProcessPendingInterrupt`) e `src/core/hle/service/gsp/gsp_gpu.h` (`FrameBufferInfo`, `FrameBufferUpdate`) | `c6b535df8e9e157a91fa0f82ff7ab5872749cd73` | `gsp_gpu.cpp/.h`: GPL-3.0-or-later | AZAHAR-DERIVED behavior re-expressed in Rust. O Aceris mantém estruturas próprias, preserva endereços guest no retorno e faz tradução/validação física apenas ao aplicar o framebuffer LCD. | Teste cobre cliente proprietário, slots top/bottom, campos retornados, preservação dos bits não relacionados, cache sem dirty, atualização parcial, VBlank e cache após liberação do direito. CI e validação física pendentes. |
