@@ -20516,7 +20516,7 @@ mod tests {
                 .write_memory_bytes(
                     top_info + GSP_FRAMEBUFFER_INFO_HEADER_SIZE,
                     &encode_capture_entry(
-                        0,
+                        1,
                         VRAM_BASE + 0x300_000,
                         VRAM_BASE + 0x380_000,
                         1600,
