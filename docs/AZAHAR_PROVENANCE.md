@@ -118,3 +118,10 @@ Além dos ajustes anteriores, `tools/patch_azahar_rf.py` renomeia o membro de p�
 **Implementação Aceris:** `crates/aceris-core/src/gpu/texture_usage.rs`, `texture.rs` e `fragment_pipeline.rs`. A política foi reimplementada em Rust, sem copiar o fonte C++. Ela determina o conjunto de unidades 0–2 lidas por TEV e pelos seletores de bump/shadow da iluminação; considera somente os operandos efetivamente consumidos por cada operação; intersecta as referências com o enable mask do hardware; e evita decodificar descritores habilitados, mas não utilizados. A unidade 0 com tipo Disabled também é excluída. O gerador procedural Texture3 mantém seu caminho separado.
 
 **Regressão coberta:** operandos excedentes de operações Replace/Modulate não ativam falsamente uma unidade; operações de três operandos consultam o terceiro source; unidades desabilitadas não são amostradas; e um descritor habilitado com dimensões inválidas não interrompe um draw quando não é referenciado. Testes de integração verificam que os seletores de bump mapping e shadow mantêm ativa a unidade que a iluminação realmente utiliza.
+
+
+## GSP SetLcdForceBlack — complemento de apresentação (22/12/2026)
+
+| Aceris path | Fonte | Revisão fixada | Licença do arquivo | Tipo | Escopo / validação |
+|---|---|---|---|---|---|
+| `crates/aceris-core/src/system.rs` — estado do comando `SetLcdForceBlack` (0x0B), preenchimento opaco das três superfícies LCD depois do scanout e da cópia de frames Azahar | `src/core/hle/service/gsp/gsp_gpu.cpp` (`GSP_GPU::SetLcdForceBlack`) | `c6b535df8e9e157a91fa0f82ff7ab5872749cd73` | GPL-3.0-or-later | AZAHAR-DERIVED behavior re-expressed in Rust; the Aceris implementation applies the toggle at the shared output boundary rather than adding the upstream PICA ColorFill state | Teste cobre Top Left, Top Right, Bottom, frames subsequentes e desativação. CI e validação em hardware pendentes. Não inclui `ResetGpuCore` nem o gate de propriedade ativado pelo reset forçado. |
