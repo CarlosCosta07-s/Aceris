@@ -21619,12 +21619,8 @@ mod gsp_performance_log_tests {
             Some(vec![0x0011_0040, 0])
         );
 
-        system
-            .gsp_performance
-            .record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
-        system
-            .gsp_performance
-            .record_interrupt(GspInterruptId::Pdc1, GSP_PERF_VBLANK_NANOS);
+        system.dispatch_gsp_interrupt(GspInterruptId::Pdc0).unwrap();
+        system.dispatch_gsp_interrupt(GspInterruptId::Pdc1).unwrap();
 
         let get = IpcMessage::decode(&[0x0012_0000]).unwrap();
         let response = system
