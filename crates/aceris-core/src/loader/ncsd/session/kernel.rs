@@ -215,8 +215,12 @@ pub enum ServiceSessionKind {
     Apt,
     /// HLE `fs:USER` client endpoint.
     Fs,
-    /// HLE `ptm:u` client endpoint.
+    /// HLE `ptm:u` common command endpoint.
     Ptm,
+    /// HLE `ptm:play` endpoint (common PTM commands only).
+    PtmPlay,
+    /// HLE `ptm:gets` endpoint (common PTM commands plus GetSystemTime).
+    PtmGets,
     /// HLE `dsp::DSP` client endpoint.
     Dsp,
     /// HLE `csnd:SND` client endpoint.
