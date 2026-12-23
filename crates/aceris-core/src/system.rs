@@ -350,10 +350,7 @@ impl GspVramSysAreaBackup {
             _ => return Ok(()),
         };
 
-        let mut banks_to_restore = Vec::new();
-        banks_to_restore
-            .try_reserve_exact(GSP_VRAM_BACKUP_BANK_COUNT)
-            .map_err(|_| GspVramSysAreaBackupError::Allocation)?;
+        // Validate all selected banks before writing any of them.
         for (bank, bank_mask) in GSP_VRAM_BACKUP_BANK_MASKS.iter().copied().enumerate() {
             if bank_mask & mask == 0 {
                 continue;
@@ -368,14 +365,20 @@ impl GspVramSysAreaBackup {
             if bytes.len() != GSP_VRAM_BACKUP_BANK_SIZE {
                 return Err(GspVramSysAreaBackupError::PhysicalMemory);
             }
-            banks_to_restore.push((address, bank, bytes.clone()));
         }
 
-        // Every destination is validated and every replacement staged before
-        // the first write, so a malformed backup cannot partially restore VRAM.
-        for (address, _, bytes) in banks_to_restore {
+        // The backup slices are already staged in fixed bank slots; write them
+        // directly without cloning multi-megabyte buffers.
+        for (bank, bank_mask) in GSP_VRAM_BACKUP_BANK_MASKS.iter().copied().enumerate() {
+            if bank_mask & mask == 0 {
+                continue;
+            }
+            let address = VRAM_BASE + (bank * GSP_VRAM_BACKUP_BANK_SIZE) as u32;
+            let bytes = self.banks[bank]
+                .as_deref()
+                .ok_or(GspVramSysAreaBackupError::PhysicalMemory)?;
             memory
-                .write(address, &bytes)
+                .write(address, bytes)
                 .map_err(|_| GspVramSysAreaBackupError::PhysicalMemory)?;
         }
         self.state = next_state;
@@ -8154,7 +8157,6 @@ impl System {
             let _ = self
                 .gsp_vram_sys_area_backup
                 .restore_with_state(0, &mut self.physical_memory);
-            self.gsp_force_buffer_swap = [false, false];
             return RESULT_OUT_OF_MEMORY;
         }
 
