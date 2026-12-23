@@ -221,6 +221,8 @@ pub enum ServiceSessionKind {
     PtmPlay,
     /// HLE `ptm:gets` endpoint (common PTM commands plus GetSystemTime).
     PtmGets,
+    /// HLE `mcu::HWC` endpoint (battery and information LED).
+    McuHwc,
     /// HLE `dsp::DSP` client endpoint.
     Dsp,
     /// HLE `csnd:SND` client endpoint.
