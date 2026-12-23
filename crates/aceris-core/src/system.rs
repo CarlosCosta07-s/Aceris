@@ -21085,3 +21085,200 @@ mod gsp_lcd_force_black_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gsp_vram_sys_area_tests {
+    use super::*;
+
+    fn pattern(length: usize, seed: u8) -> Vec<u8> {
+        (0..length)
+            .map(|index| seed.wrapping_add((index as u8).wrapping_mul(17)))
+            .collect()
+    }
+
+    fn read_physical(system: &System, address: u32, length: usize) -> Vec<u8> {
+        let mut bytes = vec![0; length];
+        system.physical_memory.read(address, &mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn gsp_vram_backup_restores_the_two_bank_masks_in_reverse_order() {
+        let mut memory = GpuPhysicalMemory::new();
+        let bank_3 = VRAM_BASE + 3 * GSP_VRAM_BACKUP_BANK_SIZE as u32 + 0x100;
+        let bank_7 = VRAM_BASE + 7 * GSP_VRAM_BACKUP_BANK_SIZE as u32 + 0x100;
+        let bank_0 = VRAM_BASE + 0x100;
+        let original_3 = [0x13, 0x23, 0x33, 0x43];
+        let original_7 = [0x17, 0x27, 0x37, 0x47];
+        let original_0 = [0x10, 0x20, 0x30, 0x40];
+
+        memory.write(bank_3, &original_3).unwrap();
+        memory.write(bank_7, &original_7).unwrap();
+        memory.write(bank_0, &original_0).unwrap();
+
+        let mut backup = GspVramSysAreaBackup::default();
+        backup.save_with_state(0, &memory).unwrap();
+        assert_eq!(backup.state, 1);
+
+        memory.write(bank_3, &[0xA3; 4]).unwrap();
+        backup.save_with_state(1, &memory).unwrap();
+        assert_eq!(backup.state, 2);
+
+        memory.write(bank_3, &[0xB3; 4]).unwrap();
+        memory.write(bank_7, &[0xB7; 4]).unwrap();
+        memory.write(bank_0, &[0xB0; 4]).unwrap();
+
+        backup.restore_with_state(1, &mut memory).unwrap();
+        assert_eq!(backup.state, 1);
+        assert_eq!(read_memory(&memory, bank_7, 4), original_7);
+        assert_eq!(read_memory(&memory, bank_3, 4), [0xB3; 4]);
+        assert_eq!(read_memory(&memory, bank_0, 4), [0xB0; 4]);
+
+        backup.restore_with_state(0, &mut memory).unwrap();
+        assert_eq!(backup.state, 0);
+        assert_eq!(read_memory(&memory, bank_3, 4), original_3);
+        assert_eq!(read_memory(&memory, bank_7, 4), original_7);
+        // MASK_0 banks are deliberately not part of either backup stage.
+        assert_eq!(read_memory(&memory, bank_0, 4), [0xB0; 4]);
+    }
+
+    fn read_memory(memory: &GpuPhysicalMemory, address: u32, length: usize) -> Vec<u8> {
+        let mut bytes = vec![0; length];
+        memory.read(address, &mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn save_and_restore_vram_system_area_copies_framebuffers_and_restores_banks() {
+        const WIDTH: usize = 240;
+        const BYTES_PER_PIXEL: usize = 3;
+        const ROW_BYTES: usize = WIDTH * BYTES_PER_PIXEL;
+        const TOP_HEIGHT: usize = 400;
+        const BOTTOM_HEIGHT: usize = 320;
+        const TOP_LEFT_SOURCE: u32 = VRAM_BASE + 0x10000;
+        const TOP_RIGHT_SOURCE: u32 = VRAM_BASE + 0x60000;
+        const BOTTOM_SOURCE: u32 = VRAM_BASE + 0xB0000;
+        const TOP_LEFT_SAVE: u32 = GSP_VRAM_SAVE_AREA_TOP_LEFT;
+        const TOP_RIGHT_SAVE: u32 = GSP_VRAM_SAVE_AREA_TOP_RIGHT;
+        const BOTTOM_SAVE: u32 = GSP_VRAM_SAVE_AREA_BOTTOM;
+
+        let top_left = pattern(ROW_BYTES * TOP_HEIGHT, 0x21);
+        let top_right = pattern(ROW_BYTES * TOP_HEIGHT, 0x42);
+        let bottom = pattern(ROW_BYTES * BOTTOM_HEIGHT, 0x63);
+        let bank_3 = VRAM_BASE + 3 * GSP_VRAM_BACKUP_BANK_SIZE as u32 + 0x180;
+        let bank_7 = VRAM_BASE + 7 * GSP_VRAM_BACKUP_BANK_SIZE as u32 + 0x280;
+        let bank_3_original = [0x31, 0x32, 0x33, 0x34];
+        let bank_7_original = [0x71, 0x72, 0x73, 0x74];
+        let save_area_original = [0xD1, 0xD2, 0xD3, 0xD4];
+
+        let mut system = System::new();
+        system.physical_memory.write(TOP_LEFT_SOURCE, &top_left).unwrap();
+        system.physical_memory.write(TOP_RIGHT_SOURCE, &top_right).unwrap();
+        system.physical_memory.write(BOTTOM_SOURCE, &bottom).unwrap();
+        system.physical_memory.write(bank_3, &bank_3_original).unwrap();
+        system.physical_memory.write(bank_7, &bank_7_original).unwrap();
+        system
+            .physical_memory
+            .write(TOP_LEFT_SAVE, &save_area_original)
+            .unwrap();
+
+        let original_capture = [
+            GspDisplayCaptureInfo {
+                active_buffer: 1,
+                address_left: TOP_LEFT_SOURCE,
+                address_right: TOP_RIGHT_SOURCE,
+                format: 1,
+                stride: ROW_BYTES as u32,
+                status: 0x11,
+            },
+            GspDisplayCaptureInfo {
+                active_buffer: 0,
+                address_left: BOTTOM_SOURCE,
+                address_right: 0,
+                format: 1,
+                stride: ROW_BYTES as u32,
+                status: 0x22,
+            },
+        ];
+        system.gsp_display_capture_info = original_capture;
+
+        assert_eq!(system.save_gsp_vram_sys_area(), 0);
+        assert!(system.gsp_vram_sys_area_backup.is_saved());
+        assert_eq!(system.gsp_display_capture_info[0].address_left, TOP_LEFT_SAVE);
+        assert_eq!(system.gsp_display_capture_info[0].address_right, TOP_RIGHT_SAVE);
+        assert_eq!(system.gsp_display_capture_info[1].address_left, BOTTOM_SAVE);
+        assert_eq!(system.gsp_display_capture_info[0].stride, ROW_BYTES as u32);
+        assert_eq!(system.gsp_force_buffer_swap, [true, true]);
+
+        assert_eq!(read_physical(&system, TOP_LEFT_SAVE, top_left.len()), top_left);
+        assert_eq!(read_physical(&system, TOP_RIGHT_SAVE, top_right.len()), top_right);
+        assert_eq!(read_physical(&system, BOTTOM_SAVE, bottom.len()), bottom);
+
+        system.physical_memory.write(bank_3, &[0xA3; 4]).unwrap();
+        system.physical_memory.write(bank_7, &[0xA7; 4]).unwrap();
+        system
+            .physical_memory
+            .write(TOP_LEFT_SAVE, &[0xEE; 4])
+            .unwrap();
+
+        assert_eq!(system.restore_gsp_vram_sys_area(), 0);
+        assert!(!system.gsp_vram_sys_area_backup.is_saved());
+        assert_eq!(system.gsp_display_capture_info, original_capture);
+        assert_eq!(system.gsp_force_buffer_swap, [true, true]);
+        assert_eq!(read_physical(&system, bank_3, 4), bank_3_original);
+        assert_eq!(read_physical(&system, bank_7, 4), bank_7_original);
+        assert_eq!(read_physical(&system, TOP_LEFT_SAVE, 4), save_area_original);
+    }
+
+    #[test]
+    fn gsp_save_restore_commands_enforce_relay_flag_and_reset_requires_rights() {
+        let mut system = System::new();
+
+        let save_without_permission = IpcMessage::decode(&[0x0019_0000]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(None, 0, save_without_permission)
+                .unwrap(),
+            Some(vec![
+                0x0019_0040,
+                RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION
+            ])
+        );
+
+        let restore_without_permission = IpcMessage::decode(&[0x001A_0000]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(None, 0, restore_without_permission)
+                .unwrap(),
+            Some(vec![
+                0x001A_0040,
+                RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION
+            ])
+        );
+
+        let reset_without_right = IpcMessage::decode(&[0x001B_0000]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(None, 0, reset_without_right)
+                .unwrap(),
+            Some(vec![0x001B_0040, RESULT_GSP_NO_RIGHT])
+        );
+
+        // The permission-enabled no-framebuffer case is a valid two-stage
+        // no-op save/restore, not a fabricated response while the flag is off.
+        let save_with_permission = IpcMessage::decode(&[0x0019_0000]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(None, GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA, save_with_permission)
+                .unwrap(),
+            Some(vec![0x0019_0040, 0])
+        );
+        let restore_with_permission = IpcMessage::decode(&[0x001A_0000]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(None, GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA, restore_with_permission)
+                .unwrap(),
+            Some(vec![0x001A_0040, 0])
+        );
+    }
+}
