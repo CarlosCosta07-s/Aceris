@@ -220,6 +220,14 @@ const GSP_FRAMEBUFFER_INFO_CLIENT_STRIDE: u32 = 0x80;
 const GSP_FRAMEBUFFER_INFO_HEADER_SIZE: u32 = 4;
 const GSP_FRAMEBUFFER_INFO_ENTRY_SIZE: u32 = 0x1C;
 const GSP_FRAMEBUFFER_INFO_NEW_DATA: u8 = 1;
+const GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA: u32 = 1;
+const GSP_VRAM_BACKUP_BANK_SIZE: usize = 0x80000;
+const GSP_VRAM_BACKUP_BANK_COUNT: usize = VRAM_SIZE as usize / GSP_VRAM_BACKUP_BANK_SIZE;
+const GSP_VRAM_BACKUP_BANK_MASKS: [u8; GSP_VRAM_BACKUP_BANK_COUNT] =
+    [1, 1, 1, 3, 3, 3, 1, 5, 5, 3, 3, 3];
+const GSP_VRAM_SAVE_AREA_TOP_LEFT: u32 = VRAM_BASE + 0x273000;
+const GSP_VRAM_SAVE_AREA_TOP_RIGHT: u32 = VRAM_BASE + 0x2B9800;
+const GSP_VRAM_SAVE_AREA_BOTTOM: u32 = VRAM_BASE + 0x4C7800;
 
 /// Returns the HLE endpoint class exposed by the current single-process system.
 ///
@@ -266,6 +274,117 @@ struct GspDisplayCaptureInfo {
     format: u32,
     stride: u32,
     status: u32,
+}
+
+/// Errors while saving or restoring the two-stage GSP VRAM system area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GspVramSysAreaBackupError {
+    Allocation,
+    PhysicalMemory,
+}
+
+/// Bank-granular VRAM snapshot matching Azahar's two-stage state machine.
+/// State 0 is idle, state 1 has stage 0 saved, state 2 has both stages saved.
+#[derive(Debug)]
+struct GspVramSysAreaBackup {
+    state: u8,
+    banks: [Option<Vec<u8>>; GSP_VRAM_BACKUP_BANK_COUNT],
+}
+
+impl Default for GspVramSysAreaBackup {
+    fn default() -> Self {
+        Self {
+            state: 0,
+            banks: std::array::from_fn(|_| None),
+        }
+    }
+}
+
+impl GspVramSysAreaBackup {
+    fn save_with_state(
+        &mut self,
+        requested_state: u8,
+        memory: &GpuPhysicalMemory,
+    ) -> std::result::Result<(), GspVramSysAreaBackupError> {
+        let (mask, next_state) = match (requested_state, self.state) {
+            (0, 0) => (1 << 1, 1),
+            (1, 1) => (1 << 2, 2),
+            _ => return Ok(()),
+        };
+
+        let mut pending = Vec::new();
+        pending
+            .try_reserve_exact(GSP_VRAM_BACKUP_BANK_COUNT)
+            .map_err(|_| GspVramSysAreaBackupError::Allocation)?;
+        for (bank, bank_mask) in GSP_VRAM_BACKUP_BANK_MASKS.iter().copied().enumerate() {
+            if bank_mask & mask == 0 {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(GSP_VRAM_BACKUP_BANK_SIZE)
+                .map_err(|_| GspVramSysAreaBackupError::Allocation)?;
+            bytes.resize(GSP_VRAM_BACKUP_BANK_SIZE, 0);
+            let address = VRAM_BASE + (bank * GSP_VRAM_BACKUP_BANK_SIZE) as u32;
+            memory
+                .read(address, &mut bytes)
+                .map_err(|_| GspVramSysAreaBackupError::PhysicalMemory)?;
+            pending.push((bank, bytes));
+        }
+
+        for (bank, bytes) in pending {
+            self.banks[bank] = Some(bytes);
+        }
+        self.state = next_state;
+        Ok(())
+    }
+
+    fn restore_with_state(
+        &mut self,
+        requested_state: u8,
+        memory: &mut GpuPhysicalMemory,
+    ) -> std::result::Result<(), GspVramSysAreaBackupError> {
+        let (mask, next_state) = match (requested_state, self.state) {
+            (1, 2) => (1 << 2, 1),
+            (0, 1) => (1 << 1, 0),
+            _ => return Ok(()),
+        };
+
+        let mut banks_to_restore = Vec::new();
+        banks_to_restore
+            .try_reserve_exact(GSP_VRAM_BACKUP_BANK_COUNT)
+            .map_err(|_| GspVramSysAreaBackupError::Allocation)?;
+        for (bank, bank_mask) in GSP_VRAM_BACKUP_BANK_MASKS.iter().copied().enumerate() {
+            if bank_mask & mask == 0 {
+                continue;
+            }
+            let address = VRAM_BASE + (bank * GSP_VRAM_BACKUP_BANK_SIZE) as u32;
+            memory
+                .validate_range(address, GSP_VRAM_BACKUP_BANK_SIZE)
+                .map_err(|_| GspVramSysAreaBackupError::PhysicalMemory)?;
+            let bytes = self.banks[bank]
+                .as_deref()
+                .ok_or(GspVramSysAreaBackupError::PhysicalMemory)?;
+            if bytes.len() != GSP_VRAM_BACKUP_BANK_SIZE {
+                return Err(GspVramSysAreaBackupError::PhysicalMemory);
+            }
+            banks_to_restore.push((address, bank, bytes.clone()));
+        }
+
+        // Every destination is validated and every replacement staged before
+        // the first write, so a malformed backup cannot partially restore VRAM.
+        for (address, _, bytes) in banks_to_restore {
+            memory
+                .write(address, &bytes)
+                .map_err(|_| GspVramSysAreaBackupError::PhysicalMemory)?;
+        }
+        self.state = next_state;
+        Ok(())
+    }
+
+    fn is_saved(&self) -> bool {
+        self.state == 2
+    }
 }
 
 /// One dirty capture-info entry read from the active client's shared memory.
@@ -421,6 +540,10 @@ pub struct System {
     gsp_force_buffer_swap: [bool; 2],
     /// GSP SetLcdForceBlack state applied at the shared LCD output boundary.
     gsp_lcd_force_black: bool,
+    /// Two-stage sparse VRAM backup for gsp::Gpu Save/RestoreVramSysArea.
+    gsp_vram_sys_area_backup: GspVramSysAreaBackup,
+    /// Framebuffer metadata replaced by SaveVramSysArea and restored later.
+    gsp_vram_saved_display_capture_info: Option<[GspDisplayCaptureInfo; 2]>,
     /// `y2r:u` YUV->RGB converter state.
     y2r: crate::services::y2r::Y2r,
     /// `ldr:ro` loaded-module state.
@@ -677,6 +800,8 @@ const LENIENT_REPLY_WORDS: u32 = 8;
 const RESULT_AC_NOT_CONNECTED: u32 = 0xE0A0_9D2E;
 /// Result returned by GX commands that require rendering rights.
 const RESULT_GSP_NO_RIGHT: u32 = 0xD820_2A06;
+/// GSP Save/RestoreVramSysArea permission error (GX NoPermission).
+const RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION: u32 = 0xD820_2A06;
 
 /// Maximum number of 32-bit words in the ARM11 TLS IPC command buffer.
 const ARM11_IPC_BUFFER_WORDS: usize = 0x40;
@@ -7202,6 +7327,8 @@ impl System {
     /// and read back but do not yet drive LCD/transfer side effects.
     fn dispatch_gsp_register_request(
         &mut self,
+        client_id: Option<u8>,
+        flags: u32,
         message: IpcMessage<'_>,
     ) -> Result<Option<Vec<u32>>> {
         const ERR_REGS_OUT_OF_RANGE_OR_MISALIGNED: u32 = 0xE0E0_2A01;
@@ -7346,9 +7473,42 @@ impl System {
                 }
                 Ok(Some(words))
             }
-            // SetAxiConfigQoSMode, Save/RestoreVramSysArea, SetLedForceOff,
-            // SetInternalPriorities, StoreDataCache: accepted.
-            0x0010 | 0x0019 | 0x001A | 0x001C | 0x001E | 0x001F => Ok(Some(reply(0))),
+            // SetAxiConfigQoSMode, SetLedForceOff, SetInternalPriorities and
+            // StoreDataCache are no-ops in this memory model.
+            0x0010 | 0x001C | 0x001E | 0x001F => Ok(Some(reply(0))),
+            // SaveVramSysArea requires relay-queue flag bit 0.
+            0x0019 => {
+                let result = if flags & GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA == 0 {
+                    RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION
+                } else {
+                    self.save_gsp_vram_sys_area()
+                };
+                Ok(Some(reply(result)))
+            }
+            // RestoreVramSysArea uses the same permission and reverses the two
+            // bank snapshots in the same order as the reference implementation.
+            0x001A => {
+                let result = if flags & GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA == 0 {
+                    RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION
+                } else {
+                    self.restore_gsp_vram_sys_area()
+                };
+                Ok(Some(reply(result)))
+            }
+            // ResetGpuCore requires ownership of the rendering right. The
+            // reference implementation leaves low-level PICA reset as a TODO;
+            // its observable reset path enables LCD black and reapplies buffers.
+            0x001B => {
+                let result = if client_id
+                    .is_some_and(|id| self.gsp_service.owns_rendering_right(id))
+                {
+                    self.reset_gsp_gpu_core();
+                    0
+                } else {
+                    RESULT_GSP_NO_RIGHT
+                };
+                Ok(Some(reply(result)))
+            }
             _ => Ok(None),
         }
     }
@@ -7403,7 +7563,7 @@ impl System {
             };
             return Ok(vec![(header & 0xFFFF_0000) | 0x40, result]);
         }
-        if let Some(reply) = self.dispatch_gsp_register_request(message)? {
+        if let Some(reply) = self.dispatch_gsp_register_request(client_id, flags, message)? {
             return Ok(reply);
         }
         let request = match decode_gsp_ipc_request(&message_words(message)) {
@@ -7825,14 +7985,221 @@ impl System {
         &mut self.display
     }
 
+    // ResetGpuCore parity — low-level PICA reset remains a TODO upstream.
+    fn reset_gsp_gpu_core(&mut self) {
+        self.set_gsp_lcd_force_black(true);
+        self.gsp_force_buffer_swap = [true, true];
+    }
+
+    fn copy_gsp_framebuffer_to_save_area(
+        &mut self,
+        source_address: u32,
+        source_stride: u32,
+        bytes_per_pixel: u32,
+        height: u32,
+        destination_address: u32,
+    ) -> bool {
+        const FRAMEBUFFER_WIDTH: u32 = 240;
+        let row_bytes = FRAMEBUFFER_WIDTH.saturating_mul(bytes_per_pixel);
+        if row_bytes == 0 {
+            return true;
+        }
+        let destination_length = match usize::try_from(row_bytes.saturating_mul(height)) {
+            Ok(length) => length,
+            Err(_) => return false,
+        };
+        if self.physical_memory.validate_range(destination_address, destination_length).is_err() {
+            return false;
+        }
+
+        let mut row = Vec::new();
+        if row.try_reserve_exact(row_bytes as usize).is_err() {
+            return false;
+        }
+        row.resize(row_bytes as usize, 0);
+
+        // The upstream GSP clears RGBA8 (4 BPP), invalid formats and missing
+        // framebuffer addresses instead of copying them to the save area.
+        let source_physical = if bytes_per_pixel != 4 && source_address != 0 {
+            let stride = if source_stride == 0 { row_bytes } else { source_stride };
+            if stride < row_bytes {
+                return false;
+            }
+            let source_length = u64::from(height.saturating_sub(1))
+                .saturating_mul(u64::from(stride))
+                .saturating_add(u64::from(row_bytes));
+            let Ok(source_length) = usize::try_from(source_length) else {
+                return false;
+            };
+            match self.resolve_gsp_physical_range(source_address, source_length) {
+                Ok(address) => Some((address, stride)),
+                Err(_) => return false,
+            }
+        } else {
+            None
+        };
+
+        for line in 0..height {
+            if let Some((source, stride)) = source_physical {
+                let Some(line_address) = source.checked_add(line.saturating_mul(stride)) else {
+                    return false;
+                };
+                if self.physical_memory.read(line_address, &mut row).is_err() {
+                    return false;
+                }
+            } else {
+                row.fill(0);
+            }
+            let Some(destination_line) =
+                destination_address.checked_add(line.saturating_mul(row_bytes))
+            else {
+                return false;
+            };
+            if self.physical_memory.write(destination_line, &row).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn save_gsp_vram_sys_area(&mut self) -> u32 {
+        if self.gsp_vram_sys_area_backup.is_saved() {
+            return 0;
+        }
+        if self
+            .gsp_vram_sys_area_backup
+            .save_with_state(0, &self.physical_memory)
+            .is_err()
+        {
+            return RESULT_OUT_OF_MEMORY;
+        }
+
+        let original = match self.import_gsp_display_capture_info() {
+            Ok(info) => info,
+            Err(_) => {
+                let _ = self
+                    .gsp_vram_sys_area_backup
+                    .restore_with_state(0, &mut self.physical_memory);
+                return RESULT_INVALID_ADDRESS;
+            }
+        };
+        let mut saved = original;
+
+        let top_has_framebuffer =
+            original[0].address_left != 0 || original[0].address_right != 0;
+        if top_has_framebuffer {
+            let bytes_per_pixel = match original[0].format & 0x7 {
+                0 => 4,
+                1 => 3,
+                2..=4 => 2,
+                _ => 0,
+            };
+            let top = original[0];
+            let copied = self.copy_gsp_framebuffer_to_save_area(
+                top.address_left,
+                top.stride,
+                bytes_per_pixel,
+                400,
+                GSP_VRAM_SAVE_AREA_TOP_LEFT,
+            ) && self.copy_gsp_framebuffer_to_save_area(
+                top.address_right,
+                top.stride,
+                bytes_per_pixel,
+                400,
+                GSP_VRAM_SAVE_AREA_TOP_RIGHT,
+            );
+            if !copied {
+                let _ = self
+                    .gsp_vram_sys_area_backup
+                    .restore_with_state(0, &mut self.physical_memory);
+                return RESULT_INVALID_ADDRESS;
+            }
+            saved[0].address_left = GSP_VRAM_SAVE_AREA_TOP_LEFT;
+            saved[0].address_right = GSP_VRAM_SAVE_AREA_TOP_RIGHT;
+            saved[0].stride = 240 * bytes_per_pixel;
+            self.gsp_force_buffer_swap[0] = true;
+        }
+
+        let bottom_has_framebuffer = original[1].address_left != 0;
+        if bottom_has_framebuffer {
+            let bytes_per_pixel = match original[1].format & 0x7 {
+                0 => 4,
+                1 => 3,
+                2..=4 => 2,
+                _ => 0,
+            };
+            let bottom = original[1];
+            if !self.copy_gsp_framebuffer_to_save_area(
+                bottom.address_left,
+                bottom.stride,
+                bytes_per_pixel,
+                320,
+                GSP_VRAM_SAVE_AREA_BOTTOM,
+            ) {
+                let _ = self
+                    .gsp_vram_sys_area_backup
+                    .restore_with_state(0, &mut self.physical_memory);
+                return RESULT_INVALID_ADDRESS;
+            }
+            saved[1].address_left = GSP_VRAM_SAVE_AREA_BOTTOM;
+            saved[1].stride = 240 * bytes_per_pixel;
+            self.gsp_force_buffer_swap[1] = true;
+        }
+
+        if self
+            .gsp_vram_sys_area_backup
+            .save_with_state(1, &self.physical_memory)
+            .is_err()
+        {
+            let _ = self
+                .gsp_vram_sys_area_backup
+                .restore_with_state(0, &mut self.physical_memory);
+            self.gsp_force_buffer_swap = [false, false];
+            return RESULT_OUT_OF_MEMORY;
+        }
+
+        self.gsp_vram_saved_display_capture_info = Some(original);
+        self.gsp_display_capture_info = saved;
+        0
+    }
+
+    fn restore_gsp_vram_sys_area(&mut self) -> u32 {
+        if !self.gsp_vram_sys_area_backup.is_saved() {
+            return 0;
+        }
+        if self
+            .gsp_vram_sys_area_backup
+            .restore_with_state(1, &mut self.physical_memory)
+            .is_err()
+        {
+            return RESULT_INVALID_ADDRESS;
+        }
+        if self
+            .gsp_vram_sys_area_backup
+            .restore_with_state(0, &mut self.physical_memory)
+            .is_err()
+        {
+            return RESULT_INVALID_ADDRESS;
+        }
+
+        if let Some(original) = self.gsp_vram_saved_display_capture_info.take() {
+            self.gsp_display_capture_info = original;
+            self.gsp_force_buffer_swap = [
+                original[0].address_left != 0 || original[0].address_right != 0,
+                original[1].address_left != 0,
+            ];
+        }
+        0
+    }
+
     // Copyright 2014-2026 Citra Emulator Project / Azahar Emulator Project
     // DERIVED FROM AZAHAR
     // Upstream: https://github.com/rfandango/azahar-rf/blob/c6b535df8e9e157a91fa0f82ff7ab5872749cd73/src/core/hle/service/gsp/gsp_gpu.cpp
     // Upstream commit: c6b535df8e9e157a91fa0f82ff7ab5872749cd73
     // Upstream file license: GPL-3.0-or-later
-    // Ported on: 2026-12-22
-    // Aceris changes: applies the guest toggle to all three shared LCD surfaces;
-    //                 it does not implement the upstream PICA reset/ownership path.
+    // Ported on: 2026-12-23
+    // Aceris changes: operates on its sparse physical VRAM backing; framebuffer swaps
+    //                 are applied at the next Aceris VBlank rather than suspending IPC.
     /// Changes the GSP force-black state and updates the currently visible frame.
     fn set_gsp_lcd_force_black(&mut self, enabled: bool) {
         self.gsp_lcd_force_black = enabled;
