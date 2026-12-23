@@ -128,6 +128,11 @@ unsafe extern "C" {
     fn AMotionEvent_getAxisValue(event: *const c_void, axis: i32, pointer_index: usize) -> f32;
 }
 
+#[cfg(target_os = "android")]
+unsafe extern "C" {
+    fn gettid() -> i32;
+}
+
 const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 const ALOOPER_PREPARE_ALLOW_NON_CALLBACKS: c_int = 1;
 const LOOPER_ID_INPUT: c_int = 1;
@@ -232,6 +237,7 @@ type JniMethod = *mut c_void;
 #[derive(Clone, Copy)]
 union JniValue {
     int_value: i32,
+    long_value: i64,
     object_value: JniObject,
 }
 
@@ -288,6 +294,10 @@ type ReleaseStringUtfCharsFn = unsafe extern "system" fn(JniEnv, JniObject, *con
 type ExceptionClearFn = unsafe extern "system" fn(JniEnv);
 type GetArrayLengthFn = unsafe extern "system" fn(JniEnv, JniObject) -> i32;
 type GetIntArrayRegionFn = unsafe extern "system" fn(JniEnv, JniObject, i32, i32, *mut i32);
+type NewIntArrayFn = unsafe extern "system" fn(JniEnv, i32) -> JniObject;
+type SetIntArrayRegionFn = unsafe extern "system" fn(JniEnv, JniObject, i32, i32, *const i32);
+type PushLocalFrameFn = unsafe extern "system" fn(JniEnv, i32) -> i32;
+type PopLocalFrameFn = unsafe extern "system" fn(JniEnv, JniObject) -> JniObject;
 
 /// Owns a JavaVM attachment on the app thread and polls anonymous playback
 /// attributes. No notification-listener permission or track metadata is read.
@@ -296,10 +306,13 @@ struct AttachedMediaMonitor {
     env: JniEnv,
     activity: JniObject,
     detach_current_thread: DetachCurrentThreadFn,
+    performance_hint_session: Option<JniObject>,
+    performance_hint_report_method: Option<JniMethod>,
+    performance_hint_close_method: Option<JniMethod>,
 }
 
 impl AttachedMediaMonitor {
-    fn attach(java_vm: Raw, activity: Raw, _sdk_version: i32) -> Option<Self> {
+    fn attach(java_vm: Raw, activity: Raw, sdk_version: i32) -> Option<Self> {
         // Keep JNI attachment available on the app thread for volume routing.
         // External-media queries are only made when AAudio exposes USAGE_GAME
         // (API 28+), so older Android versions never call that newer API.
@@ -329,12 +342,154 @@ impl AttachedMediaMonitor {
         {
             return None;
         }
-        Some(Self {
+        let mut monitor = Self {
             java_vm: vm,
             env,
             activity: activity.get(),
             detach_current_thread: detach,
-        })
+            performance_hint_session: None,
+            performance_hint_report_method: None,
+            performance_hint_close_method: None,
+        };
+        if sdk_version >= 31 {
+            if let Some((session, report_method, close_method)) =
+                monitor.create_performance_hint_session()
+            {
+                monitor.performance_hint_session = Some(session);
+                monitor.performance_hint_report_method = Some(report_method);
+                monitor.performance_hint_close_method = Some(close_method);
+                android_log_info("Android PerformanceHintManager session enabled");
+            }
+        }
+        Some(monitor)
+    }
+
+    /// Creates an optional API-31+ frame-work hint session for this long-lived
+    /// render/emulation thread. Failure leaves normal emulation unchanged.
+    fn create_performance_hint_session(
+        &self,
+    ) -> Option<(JniObject, JniMethod, JniMethod)> {
+        let push: PushLocalFrameFn = jni_function(self.env, 19)?;
+        let pop: PopLocalFrameFn = jni_function(self.env, 20)?;
+        // SAFETY: this thread is attached to the VM and the local frame bounds
+        // all temporary references created below.
+        if unsafe { push(self.env, 16) } < 0 || self.take_exception() {
+            return None;
+        }
+
+        let result = (|| {
+            let activity_class = self.class_of(self.activity)?;
+            let get_service = self.method(
+                activity_class,
+                b"getSystemService\\0",
+                b"(Ljava/lang/String;)Ljava/lang/Object;\\0",
+            )?;
+            let service_name = self.new_string(b"performance_hint\\0")?;
+            let call_object: CallObjectMethodAFn = jni_function(self.env, 36)?;
+            let service_args = [JniValue {
+                object_value: service_name,
+            }];
+            // SAFETY: activity is a live global reference; args match the JNI
+            // descriptor of Context.getSystemService(String).
+            let manager = unsafe {
+                call_object(self.env, self.activity, get_service, service_args.as_ptr())
+            };
+            if manager.is_null() || self.take_exception() {
+                return None;
+            }
+
+            let manager_class = self.class_of(manager)?;
+            let create_session = self.method(
+                manager_class,
+                b"createHintSession\\0",
+                b"([IJ)Landroid/os/PerformanceHintManager$Session;\\0",
+            )?;
+            let new_array: NewIntArrayFn = jni_function(self.env, 179)?;
+            let set_region: SetIntArrayRegionFn = jni_function(self.env, 208)?;
+            // SAFETY: gettid returns this attached Android worker's Linux TID.
+            let tid = unsafe { gettid() };
+            if tid <= 0 {
+                return None;
+            }
+            // SAFETY: allocate a one-element Java int[] for this thread ID.
+            let tids = unsafe { new_array(self.env, 1) };
+            if tids.is_null() || self.take_exception() {
+                return None;
+            }
+            // SAFETY: tids has exactly one element and the source points to one i32.
+            unsafe { set_region(self.env, tids, 0, 1, &tid) };
+            if self.take_exception() {
+                return None;
+            }
+
+            let target_duration = i64::try_from(FRAME_INTERVAL.as_nanos()).ok()?;
+            let session_args = [
+                JniValue {
+                    object_value: tids,
+                },
+                JniValue {
+                    long_value: target_duration,
+                },
+            ];
+            // SAFETY: the argument array matches createHintSession(int[], long).
+            let session = unsafe {
+                call_object(self.env, manager, create_session, session_args.as_ptr())
+            };
+            if session.is_null() || self.take_exception() {
+                return None;
+            }
+
+            let session_class = self.class_of(session)?;
+            let report_method = self.method(
+                session_class,
+                b"reportActualWorkDuration\\0",
+                b"(J)V\\0",
+            )?;
+            let close_method = self.method(session_class, b"close\\0", b"()V\\0")?;
+            let new_global: NewGlobalRefFn = jni_function(self.env, 21)?;
+            // SAFETY: promote the session before the local frame is popped.
+            let global_session = unsafe { new_global(self.env, session) };
+            if global_session.is_null() || self.take_exception() {
+                return None;
+            }
+            Some((global_session, report_method, close_method))
+        })();
+
+        // SAFETY: pops every temporary reference created in the local frame;
+        // the returned session is a global reference and survives the pop.
+        unsafe { pop(self.env, ptr::null_mut()) };
+        self.take_exception();
+        result
+    }
+
+    fn has_performance_hint(&self) -> bool {
+        self.performance_hint_session.is_some()
+            && self.performance_hint_report_method.is_some()
+    }
+
+    /// Reports the completed frame's host-side work duration to Android.
+    /// This is a scheduling hint only; it never changes guest clocks or budgets.
+    fn report_frame_work_duration(&self, duration: Duration) {
+        let (Some(session), Some(method)) = (
+            self.performance_hint_session,
+            self.performance_hint_report_method,
+        ) else {
+            return;
+        };
+        let Ok(nanos) = i64::try_from(duration.as_nanos()) else {
+            return;
+        };
+        if nanos <= 0 {
+            return;
+        }
+        let Some(call): Option<CallVoidMethodAFn> = jni_function(self.env, 63) else {
+            return;
+        };
+        let args = [JniValue { long_value: nanos }];
+        // SAFETY: session is a live global ref and reportActualWorkDuration
+        // takes one jlong argument.
+        unsafe { call(self.env, session, method, args.as_ptr()) };
+        self.take_exception();
     }
 
     fn exception_pending(&self) -> bool {
@@ -1026,6 +1181,20 @@ impl AttachedMediaMonitor {
 
 impl Drop for AttachedMediaMonitor {
     fn drop(&mut self) {
+        if let Some(session) = self.performance_hint_session.take() {
+            if let (Some(method), Some(call)) = (
+                self.performance_hint_close_method.take(),
+                jni_function::<CallVoidMethodAFn>(self.env, 63),
+            ) {
+                // SAFETY: this is the attached worker thread and the session is live.
+                unsafe { call(self.env, session, method, ptr::null()) };
+                self.take_exception();
+            }
+            if let Some(delete_global) = jni_function::<DeleteGlobalRefFn>(self.env, 22) {
+                // SAFETY: balances the global ref created for the session.
+                unsafe { delete_global(self.env, session) };
+            }
+        }
         // SAFETY: this is the same thread that was attached in attach().
         unsafe { (self.detach_current_thread)(self.java_vm) };
     }
@@ -2022,6 +2191,10 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
             }
             app.set_fps_counter_value(fps_counter.value());
             app.set_fps_frame_time(fps_counter.frame_time_ms_tenths());
+            let performance_hint_started = media_monitor
+                .as_ref()
+                .filter(|monitor| monitor.has_performance_hint())
+                .map(|_| Instant::now());
             let frame_presented = render(
                 host,
                 &mut app,
@@ -2037,6 +2210,12 @@ fn run_app_thread(host: &Host, games_dir: PathBuf) {
                 host.sdk_version,
                 &gpu_backend_recovery_file,
             );
+            if frame_presented
+                && let (Some(monitor), Some(started)) =
+                    (media_monitor.as_ref(), performance_hint_started)
+            {
+                monitor.report_frame_work_duration(started.elapsed());
+            }
             fps_counter.record_frame(frame_presented && matches!(app.screen(), Screen::Game));
             if frame_presented && !first_frame_logged {
                 first_frame_logged = true;
