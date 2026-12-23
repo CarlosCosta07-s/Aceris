@@ -348,7 +348,7 @@ O Aceris já implementa no dispatcher `dispatch_ir_user_request`:
 - `RequireConnection` (0x06) e `Disconnect` (0x09), mantendo o perfil sem periférico conectado;
 - `GetReceiveEvent`, `GetSendEvent` e `GetConnectionStatusEvent` (0x0A–0x0C), com eventos próprios do núcleo.
 
-As diferenças a investigar são `InitializeIrNop` (0x01), `SendIrNop` (0x0D) e `ReleaseReceivedData` (0x19), além dos comandos de consulta de estado/tamanho que permanecem nulos na tabela upstream. Antes de qualquer integração, comparar o protocolo de buffer, a resposta quando nenhum dispositivo está conectado e o ciclo de vida dos handles. O arquivo `ir_user.cpp` também depende do caminho `ExtraHID` e dos objetos de memória/evento do kernel upstream; não é um arquivo autocontido.
+As diferenças restantes são `InitializeIrNop` (0x01) e os comandos de consulta de estado/tamanho que permanecem nulos na tabela upstream. Em 23/12/2026, Aceris acrescentou respostas próprias para `SendIrNop` (0x0D) e `ReleaseReceivedData` (0x19), limitadas ao perfil sem periférico: o static buffer é validado e o envio retorna InvalidState; liberar zero pacotes é um no-op, liberar mais retorna NoData. O arquivo `ir_user.cpp` também depende do caminho `ExtraHID` e dos objetos de memória/evento do kernel upstream; não é um arquivo autocontido.
 
 **Decisão:** candidato de comparação funcional, mas não importar o endpoint completo. Só os métodos confirmados como ausentes e úteis ao perfil sem periférico devem permanecer na lista de integração.
 
@@ -379,7 +379,7 @@ A implementação Aceris existente em `ir_rst.rs` tem proveniência registrada e
 ### Resultado da trilha IR
 
 1. `ir:u`: sem handlers funcionais prontos na revisão RF.
-2. `ir:USER`: parcial nos dois projetos; três métodos funcionais são candidatos a comparação adicional, sem importar todo o serviço.
+2. `ir:USER`: Aceris já cobre a inicialização compartilhada, conexão offline, eventos e, desde 23/12/2026, as respostas offline de `SendIrNop`/`ReleaseReceivedData`. `InitializeIrNop`, recepção de pacotes e ExtraHID continuam ausentes; não classificar o endpoint como completo.
 3. `ir:rst`: já implementado no Aceris; comparar temporização e recarga de dispositivos, sem duplicar o buffer.
 4. ExtraHID: componente separado e opcional, prioridade baixa.
 5. Dependências de kernel, memória compartilhada, eventos, HID e CoreTiming impedem uma transposição direta de arquivos inteiros.
@@ -488,3 +488,13 @@ O cache valida a identidade do backing e a continuidade do código, limita bloco
 5. Antes de ativar qualquer backend novo, definir como sincronizar registradores ARM, CPSR/SPSR, VFP, CP15, MMU/TLB, exceções, interrupções, ciclos e cache de instruções com o estado que o Aceris já mantém. Sem isso, haveria dois estados de CPU divergentes dentro do mesmo console.
 
 **Resultado da comparação:** o próximo candidato de performance é Dynarmic, não FastInterp. Nenhum backend foi integrado ou executado nesta revisão. O inventário identifica o ganho possível e o contrato necessário sem substituir o executor atual.
+
+
+## Atualização — IR:USER no perfil sem periférico (23/12/2026)
+
+O commit do Aceris `4ceb47254e4c20d239a33341bcffe9e0ef61e438` acrescenta dois handlers IPC independentes em Rust:
+
+- `SendIrNop` (0x0D): exige o parâmetro de tamanho, uma tradução static-buffer correspondente e uma leitura válida da faixa guest. Como não há periférico conectado, retorna o código de InvalidState do módulo IR (`0xC8A1_0C0D`) em vez de fingir transmissão bem-sucedida.
+- `ReleaseReceivedData` (0x19): só fica disponível depois de `InitializeIrNopShared`; liberar zero pacotes responde sucesso e uma contagem positiva responde NoData (`0xC881_0FEF`), pois o buffer de recepção está vazio neste perfil.
+
+Os testes exercitam os comandos através do IPC da thread guest, incluindo evento de conexão e cabeçalho de memória compartilhada já existentes. Isso fecha a semântica de erro/empty-queue no modo offline, **não** implementa o transporte IR, `InitializeIrNop`, ReceiveIrnop ou ExtraHID. Referência: Azahar-RF `src/core/hle/service/ir/ir_user.cpp`, revisão `c6b535df8e9e157a91fa0f82ff7ab5872749cd73`, cabeçalho GPL-2.0-or-later; comportamento reexpresso em Rust, sem copiar fonte.
