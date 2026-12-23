@@ -162,3 +162,10 @@ O commit `2ef07bef3ef389fbabbd771b33da22a545594ce8` acrescenta `PendingGspVramSy
 | Aceris path | Fonte consultada | Revisão | Licença do arquivo | Tipo | Escopo / validação |
 |---|---|---|---|---|---|
 | `crates/aceris-core/src/system.rs` — `dispatch_ptm_sysm_request`, `RESULT_UNKNOWN` | `src/core/hle/service/ptm/ptm.cpp` (`SetInfoLEDPattern`, `SetInfoLEDPatternHeader`, `GetInfoLEDStatus`, `SetBatteryEmptyLEDPattern`); `src/core/hle/service/mcu/mcu_rtc.cpp` (`RTC::GetService`) | Azahar `47578f8e8a46557774abd4d3b50d8b60d27ba694` | GPL-3.0-or-later nos arquivos consultados | Resultado de erro reexpresso em Rust; nenhum trecho C++ foi copiado | Como Aceris ainda não registra/implementa `mcu::RTC`, os quatro comandos retornam `ResultUnknown` nos formatos de resposta adequados, em vez de sucesso fictício. Teste IPC cobre SetPattern (payload 0x64), Header (4 bytes), GetStatus e BatteryEmptyPattern; `GetSoftwareClosedFlag` continua respondendo falso. Não implementa animação, interpolação, estado/cor LED nem serviço MCU; a família PTM/MCU permanece parcial. |
+
+
+## GSP SetPerfLogMode / GetPerfLog (23/12/2026)
+
+| Aceris path | Fonte consultada | Revisão | Licença do arquivo | Tipo | Escopo / validação |
+|---|---|---|---|---|---|
+| `crates/aceris-core/src/system.rs` — `GspPerformanceRecorder`, comandos 0x11/0x12 e `dispatch_gsp_interrupt` | `src/core/hle/service/gsp/gsp_gpu.cpp/.h` (`SetPerfLogMode`, `GetPerfLog`, `PerformanceRecorder::SetEnabled/UpdateTime/GetResults`) e `src/core/hle/service/gsp/gsp_interrupt.h` (`InterruptId`) | Azahar `47578f8e8a46557774abd4d3b50d8b60d27ba694` | `gsp_gpu.cpp/.h`: GPL-3.0-or-later; `gsp_interrupt.h`: GPL-2.0-or-later | Contrato/estrutura reexpressos em Rust; nenhum trecho C++ foi copiado | 0x11 habilita e reinicia os sete pares; desabilitar congela valores; 0x12 responde com ResultSuccess + 14 u32 na ordem PSC0/PSC1/PDC0/PDC1/PPF/P3D/DMA. PDC0/PDC1 registram 16.713.680 ns por VBlank, calculados a partir de 4.481.136 ticks / 268.111.856 Hz; demais IDs ficam 0 até haver latência de conclusão modelada. Testes unitários e IPC passam pela entrega real de PDC0/PDC1. Hardware/CI pendentes.
