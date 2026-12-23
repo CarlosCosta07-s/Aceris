@@ -214,6 +214,6 @@ No HEAD `a9f51a703ddde5d62c62f7f1f01c9a0a7ce4f49e`:
 ## Atualização HLE GSP e PTM/MCU — 23/12/2026
 
 - **GSP:** Save/Restore suspende a thread chamadora até o VBlank, onde ambos os painéis são aplicados e a resposta IPC é escrita antes de acordar a thread. O reset continua parcial porque a referência também não realiza reset PICA de baixo nível em `DoResetGpuCore`.
-- **PTM:** `ptm:sysm` agora responde com `ResultUnknown` aos comandos LED 0x0801–0x0804 quando o serviço MCU RTC está ausente. Isso evita sucesso incorreto. A animação e a saída física do LED continuam ausentes; portanto o suporte PTM/MCU é parcial.
+- **PTM/MCU:** `ptm:sysm` agora implementa os quatro comandos LED 0x0801–0x0804 usando um estado RTC próprio no núcleo: padrão RGB de 32 posições, interpolação por canal, status de término e padrão vermelho para bateria crítica. O relógio avança com o tempo virtual em callbacks de quadro, consumindo ticks de 512 Hz. O estado de bateria é configurável pelo core e publicado na shared page. Continuam pendentes a leitura de bateria física pelos frontends, a visualização RGB/LED nos frontends, integração do serviço MCU HWC e persistência do estado RTC em save states.
 
 - **GSP performance log:** comandos 0x11/0x12 agora retornam os sete pares de delta/sum no layout documentado. O Aceris registra a cadência PDC a partir do clock ARM11; outros tempos seguem zero enquanto seus atrasos de dispositivo não forem modelados.
