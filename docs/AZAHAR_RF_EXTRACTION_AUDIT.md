@@ -305,7 +305,7 @@ Os quatro comandos confirmados na tabela do serviço PTM são:
 
 O comportamento animado não está completo apenas com os quatro handlers IPC: `mcu_rtc.cpp` contém a estrutura de padrão RGB, estado de interpolação/repetição e atualização periódica do estado de LED. Esse módulo utiliza o escalonador de tempo do upstream. Portanto, a unidade lógica a inventariar é **PTM LED + estado MCU RTC + atualização por tempo**, e não somente `ptm.cpp`.
 
-A classe `mcu_hwc.cpp` é outro serviço e contém consultas funcionais de voltagem/nível de bateria e encaminhamento do padrão de LED. Ela possui handlers nulos para várias operações de registradores, LEDs e firmware. Não deve ser classificada como implementação completa de hardware MCU.
+A classe `mcu_hwc.cpp` é outro serviço. Aceris agora registra `mcu::HWC` e implementa GetBatteryVoltage (estimativa), GetBatteryLevel (bucket percentual) e SetInfoLEDPattern (encaminhado ao mesmo McuRtc). Read/WriteRegister, GetInfoRegisters, power/Wi-Fi/camera/3D LEDs, volume, RTC e firmware seguem nulos na referência e sem handler no Aceris. Não classificar o endpoint como hardware MCU completo.
 
 ### Proveniência e licença dos arquivos PTM/MCU consultados
 
@@ -516,7 +516,7 @@ O commit `fc9f8943c96b58c6a02ad3580ce87569b97d179c` adicionou os handlers GSP 0x
 
 - **GSP 0x19/0x1A:** a diferença temporal foi fechada no caminho Aceris. `dispatch_gsp_request` suspende a thread ARM11 e registra `PendingGspVramSysAreaRequest`; após os dois LCD swaps em VBlank, o core escreve o resultado IPC e acorda a thread. Commit de implementação: `2ef07bef3ef389fbabbd771b33da22a545594ce8`; teste guest/IPC: `62846c1deca91b2b69ce85f6576de80ecd4b8a65`.
 - **PTM 0x0801–0x0804:** o antigo fallback `ResultUnknown` foi substituído pelo motor RTC em Rust (`services/mcu.rs`) e por respostas guest IPC conectadas a esse estado. O Aceris decodifica o padrão de 0x64 bytes, aplica interpolação RGB/índice/repetição, devolve `GetInfoLEDStatus` e executa o padrão de bateria crítica sobre o tempo virtual. A implementação reproduz a cadência interna de 512 Hz usando a janela de quadro do modelo Aceris; não usa timer do host.
-- **Escopo não concluído:** Android/desktop ainda não alimentam o nível real da bateria, nenhum frontend apresenta `info_led_color()` e MCU HWC/save-state ainda não serializa esse estado. Portanto o modelo lógico PTM/RTC está implementado, mas integração de hardware e apresentação visual continuam parciais.
+- **Escopo não concluído:** Android/desktop ainda não alimentam o nível real da bateria, nenhum frontend apresenta `info_led_color()` e o estado MCU/RTC ainda não entra nos save states. `mcu::HWC` cobre somente tensão estimada, nível em buckets e padrão LED; os demais comandos de registrador/periférico não estão implementados. Portanto o modelo lógico PTM/RTC é parcial, não hardware MCU completo.
 
 
 ## Atualização — GSP Performance Log (23/12/2026)
@@ -537,3 +537,14 @@ A comparação foi feita com `src/core/hle/service/mcu/mcu_rtc.cpp`, Azahar `475
 Aceris agora representa `ptm:u`, `ptm:play` e `ptm:gets` com tipos diferentes em `ServiceSessionKind`. Assim, um comando que a fonte registra somente em `ptm:gets` não é atendido por `ptm:play`. O comando 0x0401 responde com GetSystemTime somente em gets; comandos nulos de alarme/pedômetro deixam de receber sucesso genérico. `ptm:sets` permanece aberto como stub sem handler ativo, porque seu único comando SetSystemTime também está marcado nulo na revisão Azahar consultada.
 
 Os testes novos cobrem o tipo de sessão de cada porta, a resposta de GetSystemTime em gets e sua rejeição em play, além da rejeição explícita dos comandos de alarme/pedômetro sem handler. Proveniência: Azahar `ptm_play.cpp`, `ptm_gets.cpp`, `ptm_sets.cpp`, revisão `47578f8e8a46557774abd4d3b50d8b60d27ba694`, GPL-2.0-or-later.
+
+
+## Atualização — MCU::HWC (23/12/2026)
+
+Aceris agora expõe o endpoint `mcu::HWC` por `ServiceSessionKind::McuHwc` e implementa os três handlers ativos na tabela Azahar da revisão consultada:
+
+- 0x0004 `GetBatteryVoltage`: estima 3,4–3,9 V a partir do bucket de bateria e soma 0,2 V quando `charging` está ativo; converte para o valor de referência 0–255.
+- 0x0005 `GetBatteryLevel`: converte os cinco buckets do modelo Aceris em 5%, 10%, 25%, 50% e 100%. Não é a capacidade física do dispositivo host.
+- 0x000A `SetInfoLEDPattern`: lê o payload completo de 0x64 bytes e entrega ao mesmo `McuRtc` usado por `ptm:sysm`.
+
+Teste `mcu_hwc_queries_follow_battery_state_and_set_the_same_led_pattern` verifica as três respostas e a alteração da cor do RTC. A fonte `mcu_hwc.cpp` tem licença GPL-3.0-or-later e foi usada como referência de protocolo/semântica, sem transposição de código.
