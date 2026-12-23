@@ -386,6 +386,10 @@ impl Default for NdmService {
 
 /// NDM::ResumeDaemons reports InvalidState when a daemon was not suspended.
 const RESULT_NDM_INVALID_STATE: u32 = 0xC8A0_680D;
+/// IR::SendIrNop reports InvalidState while no infrared peripheral is connected.
+const RESULT_IR_INVALID_STATE: u32 = 0xC8A1_0C0D;
+/// IR::ReleaseReceivedData reports NoData when the receive queue is empty.
+const RESULT_IR_NO_DATA: u32 = 0xC881_0FEF;
 
 /// The emulated console. Front-ends create one of these, load a game and then
 /// drive it one frame at a time.
@@ -4457,6 +4461,53 @@ impl System {
                     backing.write_bytes(12, &[0]);
                 }
                 vec![0x0009_0040, 0]
+            }
+            // SendIrNop: consume and validate the guest's static buffer, then
+            // report the real offline state because Aceris has no IR peripheral.
+            0x0D => {
+                let Some(size) = message.normal_parameters().first().copied() else {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ENUM]);
+                };
+                if size >= 0x4000 {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ENUM]);
+                }
+                let translations = message.translation_parameters().ok()?;
+                let Some((buffer_size, source_address)) = translations.iter().find_map(|item| {
+                    match item {
+                        crate::loader::ncsd::session::ipc::IpcTranslationParameter::StaticBuffer {
+                            size_bytes,
+                            source_address,
+                            ..
+                        } => Some((*size_bytes, *source_address)),
+                        _ => None,
+                    }
+                }) else {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ENUM]);
+                };
+                if size != buffer_size {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ENUM]);
+                }
+                let mut payload = vec![0u8; size as usize];
+                let read_ok = self
+                    .ncsd_session
+                    .as_mut()
+                    .is_some_and(|session| session.read_memory_bytes(source_address, &mut payload).is_ok());
+                if !read_ok {
+                    return Some(vec![0x000D_0040, RESULT_INVALID_ADDRESS]);
+                }
+                vec![0x000D_0040, RESULT_IR_INVALID_STATE]
+            }
+            // ReleaseReceivedData: there is no receive queue without a connected
+            // peripheral. Releasing zero packets is a valid no-op.
+            0x19 => {
+                let count = message.normal_parameters().first().copied()?;
+                if self.ir_user_backing.is_none() {
+                    vec![0x0019_0040, RESULT_INVALID_HANDLE]
+                } else if count == 0 {
+                    vec![0x0019_0040, 0]
+                } else {
+                    vec![0x0019_0040, RESULT_IR_NO_DATA]
+                }
             }
             // GetReceiveEvent, GetSendEvent, GetConnectionStatusEvent.
             0x0A..=0x0C => {
@@ -17876,6 +17927,27 @@ mod tests {
         let event = call(&mut system, &[0x000C_0000], 4);
         assert_eq!(event[..3], [0x000C_0042, 0, 0]);
         assert_ne!(event[3], 0);
+
+        // SendIrNop validates its static buffer but reports the disconnected
+        // device state; it must not fabricate a successful transmission.
+        assert_eq!(
+            call(
+                &mut system,
+                &[0x000D_00C2, 0, 0, 0, 0x0000_0002, 0],
+                2
+            ),
+            [0x000D_0040, RESULT_IR_INVALID_STATE]
+        );
+        // The offline receive queue contains no packets: zero is a no-op,
+        // while a positive release count reports the upstream NoData result.
+        assert_eq!(
+            call(&mut system, &[0x0019_0040, 0], 2),
+            [0x0019_0040, 0]
+        );
+        assert_eq!(
+            call(&mut system, &[0x0019_0040, 1], 2),
+            [0x0019_0040, RESULT_IR_NO_DATA]
+        );
     }
 
     #[test]
