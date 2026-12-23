@@ -813,6 +813,8 @@ const RESULT_AC_NOT_CONNECTED: u32 = 0xE0A0_9D2E;
 const RESULT_GSP_NO_RIGHT: u32 = 0xD820_2A06;
 /// GSP Save/RestoreVramSysArea permission error (GX NoPermission).
 const RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION: u32 = 0xD820_2A06;
+/// Azahar's ResultUnknown when the MCU RTC service is unavailable.
+const RESULT_UNKNOWN: u32 = u32::MAX;
 
 /// Maximum number of 32-bit words in the ARM11 TLS IPC command buffer.
 const ARM11_IPC_BUFFER_WORDS: usize = 0x40;
@@ -4377,17 +4379,24 @@ impl System {
     /// this deterministic O3DS/offline device profile.
     fn dispatch_ptm_sysm_request(message: IpcMessage<'_>) -> Option<Vec<u32>> {
         let raw_header = message.header().raw();
-        let value = match raw_header {
-            0x0005_0000 => 0,               // Adapter/battery charger is not charging.
-            0x0006_0000 | 0x0811_0000 => 1, // Shell is open.
-            0x0007_0000 => 5,               // Battery level: full.
-            0x0008_0000 => 0,               // Not charging.
-            0x000C_0000 => 0,               // No recorded steps.
-            0x040A_0000 => 0,               // Aceris currently models an Old-3DS profile.
-            0x080F_0000 => 0,               // No software-closed flag.
+        let command = raw_header >> 16;
+        let value = match command {
+            0x0005 => 0, // Adapter/battery charger is not charging.
+            0x0006 | 0x0811 => 1, // Shell is open.
+            0x0007 => 5, // Battery level: full.
+            0x0008 => 0, // Not charging.
+            0x000C => 0, // No recorded steps.
+            0x040A => 0, // Aceris currently models an Old-3DS profile.
+            0x080F => 0, // No software-closed flag.
+            // MCU::RTC is not implemented. Azahar returns ResultUnknown from
+            // these handlers when the MCU service cannot be obtained.
+            0x0801 | 0x0802 | 0x0804 => {
+                return Some(vec![(command << 16) | 0x40, RESULT_UNKNOWN]);
+            }
+            0x0803 => return Some(vec![(command << 16) | 0x80, RESULT_UNKNOWN, 0]),
             _ => return None,
         };
-        Some(vec![raw_header | 0x80, 0, value])
+        Some(vec![(command << 16) | 0x80, 0, value])
     }
 
     /// `cam:u`: see [`crate::services::cam`].
@@ -21424,5 +21433,49 @@ mod gsp_vram_sys_area_tests {
             system.ncsd_session.as_ref().unwrap().current_thread_id(),
             Some(request_thread)
         );
+    }
+}
+
+#[cfg(test)]
+mod ptm_sysm_mcu_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn ptm_sysm_led_commands_report_unknown_when_mcu_rtc_is_absent() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(8)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let ptm = open_hle_service(&mut system, b"ptm:sysm");
+
+        for command in [0x0801_0040, 0x0802_0080, 0x0804_0040] {
+            let reply = write_tls_ipc_request(&mut system, ptm, &[command, 0]);
+            run_one_ipc_svc(&mut system);
+            assert_eq!(
+                read_tls_ipc_response(&mut system, reply, 2),
+                [command & 0xFFFF_0000 | 0x40, RESULT_UNKNOWN]
+            );
+        }
+
+        let reply = write_tls_ipc_request(&mut system, ptm, &[0x0803_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x0803_0080, RESULT_UNKNOWN, 0]
+        );
+
+        // The offline profile still answers the software-closed flag without
+        // requiring MCU hardware.
+        let reply = write_tls_ipc_request(&mut system, ptm, &[0x080F_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 3),
+            [0x080F_0080, 0, 0]
+        );
+        assert!(system.unhandled_requests().is_empty());
     }
 }
