@@ -21452,13 +21452,25 @@ mod ptm_sysm_mcu_fallback_tests {
             .unwrap();
         let ptm = open_hle_service(&mut system, b"ptm:sysm");
 
-        for command in [0x0801_0040, 0x0802_0080, 0x0804_0040] {
-            let reply = write_tls_ipc_request(&mut system, ptm, &[command, 0]);
+        // SetInfoLEDPattern carries the complete 0x64-byte RGB pattern.
+        let mut pattern_request = vec![0u32; 1 + 0x64 / 4];
+        pattern_request[0] = 0x0801_0640;
+        let reply = write_tls_ipc_request(&mut system, ptm, &pattern_request);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, reply, 2),
+            [0x0801_0040, RESULT_UNKNOWN]
+        );
+
+        // SetInfoLEDPatternHeader carries one 4-byte Header; the last command
+        // carries one u32 battery pattern.
+        for (request, expected) in [
+            (vec![0x0802_0040, 0], [0x0802_0040, RESULT_UNKNOWN]),
+            (vec![0x0804_0040, 0], [0x0804_0040, RESULT_UNKNOWN]),
+        ] {
+            let reply = write_tls_ipc_request(&mut system, ptm, &request);
             run_one_ipc_svc(&mut system);
-            assert_eq!(
-                read_tls_ipc_response(&mut system, reply, 2),
-                [command & 0xFFFF_0000 | 0x40, RESULT_UNKNOWN]
-            );
+            assert_eq!(read_tls_ipc_response(&mut system, reply, 2), expected);
         }
 
         let reply = write_tls_ipc_request(&mut system, ptm, &[0x0803_0000]);
