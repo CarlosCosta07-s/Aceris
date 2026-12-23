@@ -268,7 +268,7 @@ mod tests {
     fn led_pattern_uses_emulated_512hz_ticks_and_rgb_interpolation() {
         let mut rtc = McuRtc::default();
         let mut pattern = InfoLedPattern::default();
-        pattern.header.ticks_per_index = 1;
+        pattern.header.ticks_per_index = 4;
         pattern.header.ticks_to_progress = 2;
         pattern.header.last_index_repeat_times = 0xFF;
         pattern.red[1] = 200;
