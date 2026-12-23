@@ -387,10 +387,10 @@ impl AttachedMediaMonitor {
             let activity_class = self.class_of(self.activity)?;
             let get_service = self.method(
                 activity_class,
-                b"getSystemService\\0",
-                b"(Ljava/lang/String;)Ljava/lang/Object;\\0",
+                b"getSystemService\0",
+                b"(Ljava/lang/String;)Ljava/lang/Object;\0",
             )?;
-            let service_name = self.new_string(b"performance_hint\\0")?;
+            let service_name = self.new_string(b"performance_hint\0")?;
             let call_object: CallObjectMethodAFn = jni_function(self.env, 36)?;
             let service_args = [JniValue {
                 object_value: service_name,
@@ -407,8 +407,8 @@ impl AttachedMediaMonitor {
             let manager_class = self.class_of(manager)?;
             let create_session = self.method(
                 manager_class,
-                b"createHintSession\\0",
-                b"([IJ)Landroid/os/PerformanceHintManager$Session;\\0",
+                b"createHintSession\0",
+                b"([IJ)Landroid/os/PerformanceHintManager$Session;\0",
             )?;
             let new_array: NewIntArrayFn = jni_function(self.env, 179)?;
             let set_region: SetIntArrayRegionFn = jni_function(self.env, 211)?;
@@ -448,10 +448,10 @@ impl AttachedMediaMonitor {
             let session_class = self.class_of(session)?;
             let report_method = self.method(
                 session_class,
-                b"reportActualWorkDuration\\0",
-                b"(J)V\\0",
+                b"reportActualWorkDuration\0",
+                b"(J)V\0",
             )?;
-            let close_method = self.method(session_class, b"close\\0", b"()V\\0")?;
+            let close_method = self.method(session_class, b"close\0", b"()V\0")?;
             let new_global: NewGlobalRefFn = jni_function(self.env, 21)?;
             // SAFETY: promote the session before the local frame is popped.
             let global_session = unsafe { new_global(self.env, session) };
