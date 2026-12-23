@@ -82,7 +82,7 @@ struct PendingGspVramSysAreaRequest {
 }
 
 const GSP_PERF_INTERRUPT_COUNT: usize = 7;
-const GSP_PERF_VBLANK_NANOS: u32 = 16_666_667;
+const GSP_PERF_VBLANK_NANOS: u32 = 16_713_680; // 4,481,136 ARM11 ticks at 268,111,856 Hz.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct GspPerformanceEntry {
