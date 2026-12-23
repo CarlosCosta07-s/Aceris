@@ -863,8 +863,6 @@ const RESULT_AC_NOT_CONNECTED: u32 = 0xE0A0_9D2E;
 const RESULT_GSP_NO_RIGHT: u32 = 0xD820_2A06;
 /// GSP Save/RestoreVramSysArea permission error (GX NoPermission).
 const RESULT_GSP_NO_SAVE_VRAM_SYS_AREA_PERMISSION: u32 = 0xD820_2A06;
-/// Azahar's ResultUnknown when the MCU RTC service is unavailable.
-const RESULT_UNKNOWN: u32 = u32::MAX;
 
 /// Maximum number of 32-bit words in the ARM11 TLS IPC command buffer.
 const ARM11_IPC_BUFFER_WORDS: usize = 0x40;
@@ -4443,7 +4441,7 @@ impl System {
         let parameters = message.normal_parameters();
         match command {
             0x0005 | 0x0008 => {
-                let value = u32::from(self.battery_state.charging);
+                let value = self.battery_state.charging as u32;
                 Some(vec![(command << 16) | 0x80, 0, value])
             }
             0x0006 | 0x0811 => Some(vec![(command << 16) | 0x80, 0, 1]),
@@ -4489,7 +4487,7 @@ impl System {
             0x0803 => Some(vec![
                 (command << 16) | 0x80,
                 0,
-                u32::from(self.mcu_rtc.status_finished()),
+                self.mcu_rtc.status_finished() as u32,
             ]),
             0x0804 => {
                 let result = if let Some(pattern) = parameters.first().copied() {
@@ -21581,11 +21579,11 @@ mod gsp_vram_sys_area_tests {
 }
 
 #[cfg(test)]
-mod ptm_sysm_mcu_fallback_tests {
+mod ptm_sysm_mcu_rtc_ipc_tests {
     use super::*;
 
     #[test]
-    fn ptm_sysm_led_commands_report_unknown_when_mcu_rtc_is_absent() {
+    fn ptm_sysm_led_commands_update_the_mcu_rtc_via_guest_ipc() {
         let mut system = System::new();
         system
             .load_ncsd_with_keys(
@@ -21599,37 +21597,48 @@ mod ptm_sysm_mcu_fallback_tests {
         // SetInfoLEDPattern carries the complete 0x64-byte RGB pattern.
         let mut pattern_request = vec![0u32; 1 + 0x64 / 4];
         pattern_request[0] = 0x0801_0640;
+        pattern_request[1] = u32::from_le_bytes([4, 2, 0xFF, 0]);
+        pattern_request[2] = u32::from_le_bytes([0, 200, 0, 0]);
+        pattern_request[10] = u32::from_le_bytes([0, 100, 0, 0]);
+        pattern_request[18] = u32::from_le_bytes([0, 50, 0, 0]);
         let reply = write_tls_ipc_request(&mut system, ptm, &pattern_request);
         run_one_ipc_svc(&mut system);
         assert_eq!(
             read_tls_ipc_response(&mut system, reply, 2),
-            [0x0801_0040, RESULT_UNKNOWN]
+            [0x0801_0040, 0]
         );
 
-        // SetInfoLEDPatternHeader carries one 4-byte Header; the last command
-        // carries one u32 battery pattern.
-        for (request, expected) in [
-            (vec![0x0802_0040, 0], [0x0802_0040, RESULT_UNKNOWN]),
-            (vec![0x0804_0040, 0], [0x0804_0040, RESULT_UNKNOWN]),
-        ] {
-            let reply = write_tls_ipc_request(&mut system, ptm, &request);
-            run_one_ipc_svc(&mut system);
-            assert_eq!(read_tls_ipc_response(&mut system, reply, 2), expected);
-        }
-
-        let reply = write_tls_ipc_request(&mut system, ptm, &[0x0803_0000]);
+        let set_header = write_tls_ipc_request(
+            &mut system,
+            ptm,
+            &[0x0802_0040, u32::from_le_bytes([4, 2, 0xFF, 0])],
+        );
         run_one_ipc_svc(&mut system);
         assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 3),
-            [0x0803_0080, RESULT_UNKNOWN, 0]
+            read_tls_ipc_response(&mut system, set_header, 2),
+            [0x0802_0040, 0]
         );
 
-        // The offline profile still answers the software-closed flag without
-        // requiring MCU hardware.
-        let reply = write_tls_ipc_request(&mut system, ptm, &[0x080F_0000]);
+        let set_empty_pattern =
+            write_tls_ipc_request(&mut system, ptm, &[0x0804_0040, 1]);
         run_one_ipc_svc(&mut system);
         assert_eq!(
-            read_tls_ipc_response(&mut system, reply, 3),
+            read_tls_ipc_response(&mut system, set_empty_pattern, 2),
+            [0x0804_0040, 0]
+        );
+
+        // Status is an MCU state query, not a hard-coded ResultUnknown.
+        let status = write_tls_ipc_request(&mut system, ptm, &[0x0803_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, status, 3),
+            [0x0803_0080, 0, 0]
+        );
+
+        let software_closed = write_tls_ipc_request(&mut system, ptm, &[0x080F_0000]);
+        run_one_ipc_svc(&mut system);
+        assert_eq!(
+            read_tls_ipc_response(&mut system, software_closed, 3),
             [0x080F_0080, 0, 0]
         );
         assert!(system.unhandled_requests().is_empty());
