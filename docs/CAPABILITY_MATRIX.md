@@ -117,7 +117,7 @@
 | Cheats | Parcial — execução por título, persistência e carga automática; sem editor visual | O motor próprio executa códigos habilitados ao fim de cada quadro pela memória virtual ARM11. `CheatStore` salva arquivos versionados separados por Title ID em `.aceris`; desktop e Android carregam a configuração ao abrir o jogo (Android também ao reiniciar). Ainda faltam editor visual, importação pela interface, metadados de origem e integração de salvamento automático dos toggles do futuro editor. |
 | Substituição de textura | Não disponível | Sem pipeline de substituição apresentado ao usuário. |
 | Câmera, microfone, sensores, NFC e multiplayer | Não disponível | Requerem HLE, integração da plataforma, permissões e validação específica. |
-| HLE `gsp::Gpu` | Parcial | Registro de clientes, direitos de renderização, relay queues, comandos de fila GX, transferências e scanout LCD têm implementação própria. `SetLcdForceBlack`, `ImportDisplayCaptureInfo`, `ResetGpuCore` (preto + reapply, sem reset PICA de baixo nível) e `SaveVramSysArea`/`RestoreVramSysArea` (flags, cópia e backup em dois estágios) estão implementados com testes. A conclusão assíncrona IPC/VBlank e validação em hardware continuam pendentes. |
+| HLE `gsp::Gpu` | Parcial | Registro de clientes, direitos de renderização, relay queues, comandos de fila GX, transferências e scanout LCD têm implementação própria. `SetLcdForceBlack`, `ImportDisplayCaptureInfo`, `ResetGpuCore` (preto + reapply, sem reset PICA de baixo nível) e `SaveVramSysArea`/`RestoreVramSysArea` (permissão, backup de VRAM/framebuffers em dois estágios e IPC suspensa até VBlank) estão implementados com testes. Validação em hardware e fechamento de outras diferenças de sincronização ainda pendentes. |
 | HLE `ndm:u` | Parcial | Modela estado exclusivo, bloqueio, suspensão aninhada dos quatro daemons e intervalos; não executa networking nem daemons online. Comandos não suportados são registrados e retornam erro, sem sucesso genérico. |
 | HLE `ptm:sysm` | Parcial | Responde consultas de estado da bateria, tampa, passos, modelo O3DS e flag de encerramento com valores determinísticos; operações de energia e LED permanecem não implementadas e são diagnosticadas. |
 | HLE `gsp::Lcd` | Não disponível | O endpoint pode ser aberto, mas seus comandos ainda não têm implementação; eles deixam diagnóstico em `unhandled_requests()` e não retornam falso sucesso. |
@@ -209,3 +209,9 @@ No HEAD `a9f51a703ddde5d62c62f7f1f01c9a0a7ce4f49e`:
 - **Ainda não é um gerenciador completo:** faltam tela de listagem/edição, importação por seletor de arquivo, informação de origem, ações de desativar tudo e persistência automática dos toggles do editor quando este existir.
 
 **Validação observada nesta revisão:** Android ARM64 concluiu o job de build, incluindo o app, benchmark e exemplo de perfil de memória. No CI do mesmo HEAD, Rustfmt e build do workspace passaram em Ubuntu e Windows; os testes completos de workspace ainda estavam em execução e o job macOS aguardava runner na última consulta. Não interpretar essa evidência como validação manual em aparelhos físicos ou como compatibilidade de jogos comerciais.
+
+
+## Atualização HLE GSP e PTM/MCU — 23/12/2026
+
+- **GSP:** Save/Restore suspende a thread chamadora até o VBlank, onde ambos os painéis são aplicados e a resposta IPC é escrita antes de acordar a thread. O reset continua parcial porque a referência também não realiza reset PICA de baixo nível em `DoResetGpuCore`.
+- **PTM:** `ptm:sysm` agora responde com `ResultUnknown` aos comandos LED 0x0801–0x0804 quando o serviço MCU RTC está ausente. Isso evita sucesso incorreto. A animação e a saída física do LED continuam ausentes; portanto o suporte PTM/MCU é parcial.
