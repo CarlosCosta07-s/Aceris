@@ -20564,7 +20564,6 @@ mod tests {
     }
 
     }
-}
 
 #[cfg(test)]
 mod gsp_hardware_interrupt_tests {
