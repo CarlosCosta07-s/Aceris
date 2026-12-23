@@ -373,7 +373,13 @@ impl AttachedMediaMonitor {
         let pop: PopLocalFrameFn = jni_function(self.env, 20)?;
         // SAFETY: this thread is attached to the VM and the local frame bounds
         // all temporary references created below.
-        if unsafe { push(self.env, 16) } < 0 || self.take_exception() {
+        // SAFETY: this worker thread is attached to the VM.
+        let pushed = unsafe { push(self.env, 16) };
+        if pushed < 0 {
+            self.take_exception();
+            return None;
+        }
+        if self.take_exception() {
             return None;
         }
 
@@ -405,7 +411,7 @@ impl AttachedMediaMonitor {
                 b"([IJ)Landroid/os/PerformanceHintManager$Session;\\0",
             )?;
             let new_array: NewIntArrayFn = jni_function(self.env, 179)?;
-            let set_region: SetIntArrayRegionFn = jni_function(self.env, 208)?;
+            let set_region: SetIntArrayRegionFn = jni_function(self.env, 211)?;
             // SAFETY: gettid returns this attached Android worker's Linux TID.
             let tid = unsafe { gettid() };
             if tid <= 0 {
