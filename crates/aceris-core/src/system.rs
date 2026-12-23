@@ -10239,6 +10239,7 @@ impl System {
     pub fn set_battery_state(&mut self, mut state: crate::services::mcu::BatteryState) {
         state.charge_level = state.charge_level.clamp(1, 5);
         self.battery_state = state;
+        self.update_shared_page();
     }
 
     pub const fn battery_state(&self) -> crate::services::mcu::BatteryState {
@@ -10346,8 +10347,11 @@ fn map_kernel_shared_pages(
     shared.write_bytes(0x04, &[1]); // RUNNING_HW: retail unit
     shared.write_bytes(0x60, &[0x40, 0xF4, 0x07, 0xAC, 0xE1, 0x50]); // Wi-Fi MAC
     shared.write_bytes(0x66, &[0, 7]); // link level 0, network state: disconnected
-    // BATTERY_STATE: adapter connected (bit 0), charge level 5 (bits 2-4).
-    shared.write_bytes(0x85, &[(5 << 2) | 1]);
+    // BATTERY_STATE: full charge by default, no adapter or charging.
+    shared.write_bytes(
+        0x85,
+        &[crate::services::mcu::BatteryState::default().shared_page_byte()],
+    );
     for (address, backing) in [
         (CONFIG_MEMORY_BASE, config),
         (SHARED_PAGE_BASE, shared.clone()),
