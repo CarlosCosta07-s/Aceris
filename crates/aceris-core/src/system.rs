@@ -288,7 +288,9 @@ fn hle_service_kind(service_name: &[u8]) -> Option<ServiceSessionKind> {
         b"cfg:u" | b"cfg:i" | b"cfg:s" => Some(ServiceSessionKind::Cfg),
         b"APT:U" | b"APT:S" | b"APT:A" | b"apt:U" => Some(ServiceSessionKind::Apt),
         b"fs:USER" => Some(ServiceSessionKind::Fs),
-        b"ptm:u" | b"ptm:gets" | b"ptm:play" => Some(ServiceSessionKind::Ptm),
+        b"ptm:u" => Some(ServiceSessionKind::Ptm),
+        b"ptm:play" => Some(ServiceSessionKind::PtmPlay),
+        b"ptm:gets" => Some(ServiceSessionKind::PtmGets),
         b"dsp::DSP" => Some(ServiceSessionKind::Dsp),
         b"csnd:SND" => Some(ServiceSessionKind::Csnd),
         name => STUB_SERVICES
@@ -2970,7 +2972,9 @@ impl System {
             ServiceSessionKind::Cfg => self.dispatch_cfg_request(message)?,
             ServiceSessionKind::Apt => self.dispatch_apt_request(message)?,
             ServiceSessionKind::Fs => self.dispatch_fs_request(message)?,
-            ServiceSessionKind::Ptm => self.dispatch_ptm_request(message),
+            ServiceSessionKind::Ptm => self.dispatch_ptm_request("ptm:u", false, message),
+            ServiceSessionKind::PtmPlay => self.dispatch_ptm_request("ptm:play", false, message),
+            ServiceSessionKind::PtmGets => self.dispatch_ptm_request("ptm:gets", true, message),
             ServiceSessionKind::Dsp => self.dispatch_dsp_request(request_thread, message)?,
             ServiceSessionKind::Csnd => self.dispatch_csnd_request(message)?,
             ServiceSessionKind::FsRomFsFile => self.dispatch_fs_file_request(message)?,
@@ -6398,54 +6402,64 @@ impl System {
         }
     }
 
-    /// Handles `ptm:u` status queries with fixed defaults (adapter plugged in,
-    /// shell open, full battery). Command IDs are from 3dbrew; the response
-    /// shape (result + one byte) and value meanings are not hardware-verified.
-    fn dispatch_ptm_request(&mut self, message: IpcMessage<'_>) -> Vec<u32> {
+    /// Handles only commands registered on each PTM endpoint in Azahar.
+    /// Battery/touch state is shared, while GetSystemTime belongs to ptm:gets
+    /// and is deliberately rejected on ptm:u / ptm:play.
+    fn dispatch_ptm_request(
+        &mut self,
+        service_name: &'static str,
+        allow_get_system_time: bool,
+        message: IpcMessage<'_>,
+    ) -> Vec<u32> {
         let raw_header = message.header().raw();
+        let parameters = message.normal_parameters();
         let value = match raw_header {
-            0x0005_0000 => Some(0), // GetAdapterState: not charging
+            0x0005_0000 => Some(self.battery_state.charging as u32), // GetAdapterState
             0x0006_0000 => Some(1), // GetShellState: open
-            0x0007_0000 => Some(5), // GetBatteryLevel: full
-            0x0008_0000 => Some(0), // GetBatteryChargeState: not charging
-            0x0009_0000 => Some(0), // GetPedometerState: inactive
+            0x0007_0000 => Some(u32::from(self.battery_state.charge_level)), // GetBatteryLevel
+            0x0008_0000 => Some(self.battery_state.charging as u32), // GetBatteryChargeState
             0x000C_0000 => Some(0), // GetTotalStepCount
             _ => None,
         };
+
+        // GetSystemTime is registered on ptm:gets, not the other two endpoints.
+        if raw_header == 0x0401_0000 && allow_get_system_time {
+            const MS_1900_TO_2000: u64 = 3_155_673_600_000;
+            let elapsed_ms = self
+                .ncsd_session
+                .as_ref()
+                .map_or(0, |session| session.system_tick())
+                / (ARM11_TICKS_PER_SECOND / 1000);
+            let now = (self.shared_page_base_ms + elapsed_ms).saturating_sub(MS_1900_TO_2000);
+            return vec![0x0401_00C0, 0, now as u32, (now >> 32) as u32];
+        }
+
         match raw_header {
-            // RegisterAlarmClient, SetRtcAlarm, CancelRtcAlarm: accepted.
-            0x0001_0002 | 0x0002_0080 | 0x0004_0000 => {
-                return vec![raw_header & 0xFFFF_0000 | 0x40, 0];
-            }
-            // GetSystemTime (ptm:gets): milliseconds since 2000-01-01, from the
-            // same clock as the shared page.
-            0x0401_0000 => {
-                const MS_1900_TO_2000: u64 = 3_155_673_600_000;
-                let elapsed_ms = self
-                    .ncsd_session
-                    .as_ref()
-                    .map_or(0, |session| session.system_tick())
-                    / (ARM11_TICKS_PER_SECOND / 1000);
-                let now = (self.shared_page_base_ms + elapsed_ms).saturating_sub(MS_1900_TO_2000);
-                return vec![0x0401_00C0, 0, now as u32, (now >> 32) as u32];
-            }
-            // GetRtcAlarm: no alarm set (u64 zero).
-            0x0003_0000 => return vec![0x0003_00C0, 0, 0, 0],
             // GetStepHistory(hours, start time, out buffer): no steps walked.
             0x000B_00C2 => {
-                if let Some((size, address)) = Self::first_mapped_buffer(&message) {
-                    if let Some(session) = self.ncsd_session.as_mut() {
-                        let _ = session
-                            .write_memory_bytes(address, &vec![0; size.min(0x1_0000) as usize]);
+                let parameters_valid = parameters.len() >= 3;
+                if parameters_valid {
+                    if let Some((size, address)) = Self::first_mapped_buffer(&message) {
+                        if let Some(session) = self.ncsd_session.as_mut() {
+                            if session
+                                .write_memory_bytes(address, &vec![0; size.min(0x1_0000) as usize])
+                                .is_err()
+                            {
+                                return self.unimplemented_command(service_name, raw_header, RESULT_INVALID_ADDRESS);
+                            }
+                        }
                     }
+                } else {
+                    return self.unimplemented_command(service_name, raw_header, RESULT_INVALID_ENUM);
                 }
                 return vec![0x000B_0040, 0];
             }
             _ => {}
         }
+
         match value {
             Some(value) => vec![raw_header | 0x80, 0, value],
-            None => self.unimplemented_command("ptm:u", raw_header, RESULT_INVALID_ENUM),
+            None => self.unimplemented_command(service_name, raw_header, RESULT_INVALID_ENUM),
         }
     }
 
@@ -21820,5 +21834,49 @@ mod ptm_sysm_mcu_rtc_tests {
             system.dispatch_ptm_sysm_request(request(0x0008_0000, &[])),
             Some(vec![0x0008_0080, 0, 1])
         );
+    }
+}
+
+#[cfg(test)]
+mod ptm_endpoint_registration_tests {
+    use super::*;
+
+    #[test]
+    fn ptm_service_names_keep_their_own_registered_command_tables() {
+        assert_eq!(hle_service_kind(b"ptm:u"), Some(ServiceSessionKind::Ptm));
+        assert_eq!(hle_service_kind(b"ptm:play"), Some(ServiceSessionKind::PtmPlay));
+        assert_eq!(hle_service_kind(b"ptm:gets"), Some(ServiceSessionKind::PtmGets));
+        // ptm:sets has no active command in the Azahar table and remains an
+        // openable offline stub rather than being merged into PTM common.
+        assert!(hle_service_kind(b"ptm:sets").is_some());
+    }
+
+    #[test]
+    fn get_system_time_is_only_available_on_ptm_gets() {
+        let mut system = System::new();
+        let request = IpcMessage::decode(&[0x0401_0000]).unwrap();
+        let on_gets = system.dispatch_ptm_request("ptm:gets", true, request);
+        assert_eq!(on_gets[0], 0x0401_00C0);
+        assert_eq!(on_gets.len(), 4);
+
+        let on_play = system.dispatch_ptm_request("ptm:play", false, request);
+        assert_eq!(on_play, [0x0401_0040, RESULT_INVALID_ENUM]);
+        assert!(system
+            .unhandled_requests()
+            .iter()
+            .any(|entry| entry.contains("ptm:play command 0x04010000")));
+    }
+
+    #[test]
+    fn PTM_alarm_and_pedometer_commands_are_not_falsely_acknowledged() {
+        let mut system = System::new();
+        for header in [0x0001_0002, 0x0002_0080, 0x0003_0000, 0x0004_0000, 0x0009_0000, 0x000D_0000] {
+            let response = system.dispatch_ptm_request(
+                "ptm:u",
+                false,
+                IpcMessage::decode(&[header, 0]).unwrap(),
+            );
+            assert_eq!(response, [header & 0xFFFF_0000 | 0x40, RESULT_INVALID_ENUM]);
+        }
     }
 }
