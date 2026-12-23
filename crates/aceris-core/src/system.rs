@@ -635,6 +635,10 @@ pub struct System {
     shared_page_updates: u64,
     /// 3D slider position reported on the shared page (0.0 - 1.0).
     slider_3d: f32,
+    /// Deterministic MCU RTC state for the guest notification LED.
+    mcu_rtc: crate::services::mcu::McuRtc,
+    /// Battery/adapter state published through the shared page and PTM.
+    battery_state: crate::services::mcu::BatteryState,
     /// Host-configured headphone insertion simulation exposed by `dsp::DSP`.
     simulate_headphones_plugged: bool,
     dsp: DspService,
@@ -4432,26 +4436,72 @@ impl System {
 
     /// Handles read-only `ptm:sysm` queries whose values are represented by
     /// this deterministic O3DS/offline device profile.
-    fn dispatch_ptm_sysm_request(message: IpcMessage<'_>) -> Option<Vec<u32>> {
-        let raw_header = message.header().raw();
-        let command = raw_header >> 16;
-        let value = match command {
-            0x0005 => 0, // Adapter/battery charger is not charging.
-            0x0006 | 0x0811 => 1, // Shell is open.
-            0x0007 => 5, // Battery level: full.
-            0x0008 => 0, // Not charging.
-            0x000C => 0, // No recorded steps.
-            0x040A => 0, // Aceris currently models an Old-3DS profile.
-            0x080F => 0, // No software-closed flag.
-            // MCU::RTC is not implemented. Azahar returns ResultUnknown from
-            // these handlers when the MCU service cannot be obtained.
-            0x0801 | 0x0802 | 0x0804 => {
-                return Some(vec![(command << 16) | 0x40, RESULT_UNKNOWN]);
+    fn dispatch_ptm_sysm_request(&mut self, message: IpcMessage<'_>) -> Option<Vec<u32>> {
+        use crate::services::mcu::{InfoLedPattern, InfoLedPatternHeader};
+
+        let command = message.header().raw() >> 16;
+        let parameters = message.normal_parameters();
+        match command {
+            0x0005 | 0x0008 => {
+                let value = u32::from(self.battery_state.charging);
+                Some(vec![(command << 16) | 0x80, 0, value])
             }
-            0x0803 => return Some(vec![(command << 16) | 0x80, RESULT_UNKNOWN, 0]),
-            _ => return None,
-        };
-        Some(vec![(command << 16) | 0x80, 0, value])
+            0x0006 | 0x0811 => Some(vec![(command << 16) | 0x80, 0, 1]),
+            0x0007 => Some(vec![
+                (command << 16) | 0x80,
+                0,
+                u32::from(self.battery_state.charge_level),
+            ]),
+            0x000C => Some(vec![(command << 16) | 0x80, 0, 0]),
+            0x040A => Some(vec![(command << 16) | 0x80, 0, 0]),
+            0x080F => Some(vec![(command << 16) | 0x80, 0, 0]),
+            // PTM calls the internal MCU::RTC handler in Azahar. Aceris keeps
+            // the same deterministic RTC state in its machine core.
+            0x0801 => {
+                let mut bytes = Vec::with_capacity(parameters.len() * 4);
+                for word in parameters {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                let result = if let Some(pattern) = InfoLedPattern::from_bytes(&bytes) {
+                    self.mcu_rtc.set_pattern(pattern);
+                    0
+                } else {
+                    RESULT_INVALID_ENUM
+                };
+                Some(vec![(command << 16) | 0x40, result])
+            }
+            0x0802 => {
+                let result = if let Some(word) = parameters.first() {
+                    let bytes = word.to_le_bytes();
+                    let header = InfoLedPatternHeader {
+                        ticks_per_index: bytes[0],
+                        ticks_to_progress: bytes[1],
+                        last_index_repeat_times: bytes[2],
+                        padding: bytes[3],
+                    };
+                    self.mcu_rtc.set_header(header);
+                    0
+                } else {
+                    RESULT_INVALID_ENUM
+                };
+                Some(vec![(command << 16) | 0x40, result])
+            }
+            0x0803 => Some(vec![
+                (command << 16) | 0x80,
+                0,
+                u32::from(self.mcu_rtc.status_finished()),
+            ]),
+            0x0804 => {
+                let result = if let Some(pattern) = parameters.first().copied() {
+                    self.mcu_rtc.set_empty_battery_pattern(pattern);
+                    0
+                } else {
+                    RESULT_INVALID_ENUM
+                };
+                Some(vec![(command << 16) | 0x40, result])
+            }
+            _ => None,
+        }
     }
 
     /// `cam:u`: see [`crate::services::cam`].
@@ -4889,7 +4939,7 @@ impl System {
         let reply = match kind {
             StubKind::Unsupported => None,
             StubKind::Ndm => self.dispatch_ndm_request(message),
-            StubKind::PtmSysm => Self::dispatch_ptm_sysm_request(message),
+            StubKind::PtmSysm => self.dispatch_ptm_sysm_request(message),
             StubKind::Ac => self.dispatch_ac_request(&message),
             StubKind::Am => Self::dispatch_am_request(name, &message),
             StubKind::Cecd => match command >> 16 {
@@ -9995,6 +10045,11 @@ impl System {
 
         self.apply_active_cheats();
 
+        // The MCU LED controller runs at 512 Hz while the machine clock
+        // advances in deterministic frame-sized intervals.
+        self.mcu_rtc
+            .advance_time(NOMINAL_FRAME_DURATION_NS, self.battery_state.is_critical());
+
         let gpu_command_lists_submitted = self.process_pending_pica_command_buffers()?;
         let lcd_screens_scanned_out = self.scanout_lcd()?;
         let frame_number = self.display.present();
@@ -10182,6 +10237,21 @@ impl System {
         self.slider_3d = value.clamp(0.0, 1.0);
     }
 
+    /// Applies a host-reported battery state; 1 is critical and 5 is full.
+    pub fn set_battery_state(&mut self, mut state: crate::services::mcu::BatteryState) {
+        state.charge_level = state.charge_level.clamp(1, 5);
+        self.battery_state = state;
+    }
+
+    pub const fn battery_state(&self) -> crate::services::mcu::BatteryState {
+        self.battery_state
+    }
+
+    /// Current MCU notification LED duty-cycle color (RGB, 0..255 per channel).
+    pub const fn info_led_color(&self) -> [u8; 3] {
+        self.mcu_rtc.color()
+    }
+
     /// Refreshes the shared page: date/time (written to the inactive slot,
     /// then published by flipping the selector), 3D slider/LED and battery.
     ///
@@ -10206,6 +10276,7 @@ impl System {
 
         page.write_bytes(0x80, &self.slider_3d.to_le_bytes());
         page.write_bytes(0x84, &[u8::from(self.slider_3d > 0.0)]);
+        page.write_bytes(0x85, &[self.battery_state.shared_page_byte()]);
         let page = page.clone();
         if let Some(session) = self.ncsd_session.as_mut() {
             let _ = session.invalidate_shared_backing_cache(&page);
@@ -21641,6 +21712,100 @@ mod gsp_performance_log_tests {
                 .dispatch_gsp_register_request(request_thread, None, 0, disable)
                 .unwrap(),
             Some(vec![0x0011_0040, 0])
+        );
+    }
+}
+
+#[cfg(test)]
+mod ptm_sysm_mcu_rtc_tests {
+    use super::*;
+
+    fn request(command: u32, parameters: &[u32]) -> IpcMessage<'static> {
+        let mut words = vec![command];
+        words.extend_from_slice(parameters);
+        let words: &'static [u32] = Box::leak(words.into_boxed_slice());
+        IpcMessage::decode(words).unwrap()
+    }
+
+    #[test]
+    fn ptm_led_commands_update_mcu_rtc_pattern_and_status() {
+        use crate::services::mcu::{BatteryState, MCU_TICK_PERIOD_NS};
+
+        let mut system = System::new();
+        let mut bytes = [0u8; crate::services::mcu::INFO_LED_PATTERN_SIZE];
+        bytes[0] = 4; // Hold each index for four 512 Hz MCU ticks.
+        bytes[1] = 2; // Interpolate each RGB channel over two MCU ticks.
+        bytes[2] = 0xFF; // Repeat the last index indefinitely.
+        bytes[4 + 1] = 200;
+        bytes[36 + 1] = 100;
+        bytes[68 + 1] = 50;
+        let parameters: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
+
+        let set_pattern = request(0x0801_0640, &parameters);
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(set_pattern),
+            Some(vec![0x0801_0040, 0])
+        );
+        let set_header = request(0x0802_0040, &[u32::from_le_bytes([4, 2, 0xFF, 0])]);
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(set_header),
+            Some(vec![0x0802_0040, 0])
+        );
+        let set_battery_pattern = request(0x0804_0040, &[1]);
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(set_battery_pattern),
+            Some(vec![0x0804_0040, 0])
+        );
+
+        let before = request(0x0803_0000, &[]);
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(before),
+            Some(vec![0x0803_0080, 0, 0])
+        );
+
+        system.mcu_rtc.advance_time(MCU_TICK_PERIOD_NS * 3, false);
+        assert_eq!(system.info_led_color(), [200, 100, 50]);
+
+        system.set_battery_state(BatteryState {
+            charge_level: 1,
+            adapter_connected: false,
+            charging: false,
+        });
+        assert_eq!(system.battery_state().shared_page_byte(), 1 << 2);
+        system
+            .mcu_rtc
+            .advance_time(MCU_TICK_PERIOD_NS * 64, system.battery_state().is_critical());
+        assert_eq!(system.info_led_color(), [0, 0, 0]);
+
+        system.set_battery_state(BatteryState::default());
+        system.mcu_rtc.advance_time(MCU_TICK_PERIOD_NS, false);
+        assert_ne!(system.info_led_color(), [0, 0, 0]);
+    }
+
+    #[test]
+    fn ptm_battery_queries_reflect_the_published_device_state() {
+        use crate::services::mcu::BatteryState;
+
+        let mut system = System::new();
+        system.set_battery_state(BatteryState {
+            charge_level: 2,
+            adapter_connected: true,
+            charging: true,
+        });
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(request(0x0005_0000, &[])),
+            Some(vec![0x0005_0080, 0, 1])
+        );
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(request(0x0007_0000, &[])),
+            Some(vec![0x0007_0080, 0, 2])
+        );
+        assert_eq!(
+            system.dispatch_ptm_sysm_request(request(0x0008_0000, &[])),
+            Some(vec![0x0008_0080, 0, 1])
         );
     }
 }
