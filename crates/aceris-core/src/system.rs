@@ -81,6 +81,50 @@ struct PendingGspVramSysAreaRequest {
     command: u32,
 }
 
+const GSP_PERF_INTERRUPT_COUNT: usize = 7;
+const GSP_PERF_VBLANK_NANOS: u32 = 16_666_667;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GspPerformanceEntry {
+    delta_time: u32,
+    sum_time: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct GspPerformanceRecorder {
+    enabled: bool,
+    entries: [GspPerformanceEntry; GSP_PERF_INTERRUPT_COUNT],
+}
+
+impl GspPerformanceRecorder {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if enabled {
+            self.entries.fill(GspPerformanceEntry::default());
+        }
+    }
+
+    fn record_interrupt(&mut self, interrupt: GspInterruptId, elapsed_nanos: u32) {
+        if !self.enabled {
+            return;
+        }
+        let entry = &mut self.entries[interrupt.raw() as usize];
+        entry.delta_time = elapsed_nanos;
+        entry.sum_time = entry.sum_time.wrapping_add(elapsed_nanos);
+    }
+
+    /// GSP GetPerfLog has a success word followed by delta/sum pairs for
+    /// PSC0, PSC1, PDC0, PDC1, PPF, P3D and DMA.
+    fn response_words(&self) -> [u32; 15] {
+        let mut words = [0; 15];
+        for (index, entry) in self.entries.iter().enumerate() {
+            words[1 + index * 2] = entry.delta_time;
+            words[2 + index * 2] = entry.sum_time;
+        }
+        words
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingServiceLookup {
     thread_id: ThreadId,
@@ -551,6 +595,8 @@ pub struct System {
     gsp_lcd_force_black: bool,
     /// Two-stage sparse VRAM backup for gsp::Gpu Save/RestoreVramSysArea.
     gsp_vram_sys_area_backup: GspVramSysAreaBackup,
+    /// GSP performance log: guest-visible delta/sum time for its seven IRQ IDs.
+    gsp_performance: GspPerformanceRecorder,
     /// Framebuffer metadata replaced by SaveVramSysArea and restored later.
     gsp_vram_saved_display_capture_info: Option<[GspDisplayCaptureInfo; 2]>,
     /// `y2r:u` YUV->RGB converter state.
@@ -2760,6 +2806,15 @@ impl System {
         let relay_result = self
             .gsp_service
             .deliver_interrupt_to_session(session, interrupt);
+        let elapsed_nanos = if interrupt.is_pdc() {
+            GSP_PERF_VBLANK_NANOS
+        } else {
+            // Other GSP IRQs are delivered synchronously but their modeled
+            // hardware completion latency is not yet available in Aceris.
+            0
+        };
+        self.gsp_performance
+            .record_interrupt(interrupt, elapsed_nanos);
 
         if let Some(hardware_irq) = gsp_hardware_interrupt_id(interrupt) {
             let _delivery = session.raise_interrupt(hardware_irq);
@@ -7500,6 +7555,24 @@ impl System {
             // SetAxiConfigQoSMode, SetLedForceOff, SetInternalPriorities and
             // StoreDataCache are no-ops in this memory model.
             0x0010 | 0x001C | 0x001E | 0x001F => Ok(Some(reply(0))),
+            // SetPerfLogMode clears the recorder when enabling and freezes it
+            // when disabling, matching the guest-visible Azahar contract.
+            0x0011 => {
+                let Some(enabled) = message.normal_parameters().first().copied() else {
+                    return Ok(Some(reply(RESULT_INVALID_ENUM)));
+                };
+                self.gsp_performance.set_enabled(enabled != 0);
+                Ok(Some(reply(0)))
+            }
+            // GetPerfLog returns ResultSuccess plus 7 (delta,sum) pairs.
+            // Non-PDC timings remain zero until the corresponding device
+            // completion latency is modeled by the Aceris scheduler.
+            0x0012 => {
+                let mut words = Vec::with_capacity(16);
+                words.push(0x0012_03C0);
+                words.extend(self.gsp_performance.response_words());
+                Ok(Some(words))
+            }
             // SaveVramSysArea requires relay-queue flag bit 0.
             0x0019 => {
                 let result = if flags & GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA == 0 {
@@ -21489,5 +21562,89 @@ mod ptm_sysm_mcu_fallback_tests {
             [0x080F_0080, 0, 0]
         );
         assert!(system.unhandled_requests().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gsp_performance_log_tests {
+    use super::*;
+
+    #[test]
+    fn performance_recorder_tracks_only_enabled_gsp_interrupts_and_wraps_sums() {
+        let mut recorder = GspPerformanceRecorder::default();
+        recorder.record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
+        assert_eq!(recorder.response_words()[5], 0);
+
+        recorder.set_enabled(true);
+        recorder.record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
+        recorder.record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
+        recorder.record_interrupt(GspInterruptId::P3d, 0);
+        let words = recorder.response_words();
+        assert_eq!(words[0], 0);
+        assert_eq!(words[5], GSP_PERF_VBLANK_NANOS);
+        assert_eq!(words[6], GSP_PERF_VBLANK_NANOS * 2);
+        assert_eq!(words[11], 0);
+        assert_eq!(words[12], 0);
+
+        recorder.set_enabled(false);
+        recorder.record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
+        assert_eq!(recorder.response_words(), words);
+
+        recorder.set_enabled(true);
+        assert_eq!(recorder.response_words(), [0; 15]);
+    }
+
+    #[test]
+    fn gsp_set_perf_log_mode_and_get_perf_log_use_the_reference_ipc_layout() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(1)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let request_thread = system
+            .ncsd_session
+            .as_ref()
+            .unwrap()
+            .current_thread_id()
+            .unwrap();
+
+        let enable = IpcMessage::decode(&[0x0011_0040, 1]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(request_thread, None, 0, enable)
+                .unwrap(),
+            Some(vec![0x0011_0040, 0])
+        );
+
+        system
+            .gsp_performance
+            .record_interrupt(GspInterruptId::Pdc0, GSP_PERF_VBLANK_NANOS);
+        system
+            .gsp_performance
+            .record_interrupt(GspInterruptId::Pdc1, GSP_PERF_VBLANK_NANOS);
+
+        let get = IpcMessage::decode(&[0x0012_0000]).unwrap();
+        let response = system
+            .dispatch_gsp_register_request(request_thread, None, 0, get)
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.len(), 16);
+        assert_eq!(response[0], 0x0012_03C0);
+        assert_eq!(response[1], 0);
+        assert_eq!(response[5], GSP_PERF_VBLANK_NANOS);
+        assert_eq!(response[6], GSP_PERF_VBLANK_NANOS);
+        assert_eq!(response[7], GSP_PERF_VBLANK_NANOS);
+        assert_eq!(response[8], GSP_PERF_VBLANK_NANOS);
+
+        let disable = IpcMessage::decode(&[0x0011_0040, 0]).unwrap();
+        assert_eq!(
+            system
+                .dispatch_gsp_register_request(request_thread, None, 0, disable)
+                .unwrap(),
+            Some(vec![0x0011_0040, 0])
+        );
     }
 }
