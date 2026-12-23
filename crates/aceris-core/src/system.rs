@@ -291,6 +291,7 @@ fn hle_service_kind(service_name: &[u8]) -> Option<ServiceSessionKind> {
         b"ptm:u" => Some(ServiceSessionKind::Ptm),
         b"ptm:play" => Some(ServiceSessionKind::PtmPlay),
         b"ptm:gets" => Some(ServiceSessionKind::PtmGets),
+        b"mcu::HWC" => Some(ServiceSessionKind::McuHwc),
         b"dsp::DSP" => Some(ServiceSessionKind::Dsp),
         b"csnd:SND" => Some(ServiceSessionKind::Csnd),
         name => STUB_SERVICES
@@ -2975,6 +2976,7 @@ impl System {
             ServiceSessionKind::Ptm => self.dispatch_ptm_request("ptm:u", false, message),
             ServiceSessionKind::PtmPlay => self.dispatch_ptm_request("ptm:play", false, message),
             ServiceSessionKind::PtmGets => self.dispatch_ptm_request("ptm:gets", true, message),
+            ServiceSessionKind::McuHwc => self.dispatch_mcu_hwc_request(message),
             ServiceSessionKind::Dsp => self.dispatch_dsp_request(request_thread, message)?,
             ServiceSessionKind::Csnd => self.dispatch_csnd_request(message)?,
             ServiceSessionKind::FsRomFsFile => self.dispatch_fs_file_request(message)?,
@@ -6460,6 +6462,47 @@ impl System {
         match value {
             Some(value) => vec![raw_header | 0x80, 0, value],
             None => self.unimplemented_command(service_name, raw_header, RESULT_INVALID_ENUM),
+        }
+    }
+
+    /// Handles the active MCU::HWC commands from Azahar's table:
+    /// battery voltage, battery level and information LED pattern.
+    fn dispatch_mcu_hwc_request(&mut self, message: IpcMessage<'_>) -> Vec<u32> {
+        use crate::services::mcu::InfoLedPattern;
+
+        let raw_header = message.header().raw();
+        match raw_header {
+            // Azahar extrapolates voltage from the coarse 5-level battery state:
+            // 3.4V + (level / 5 * 0.5V) + 0.2V while charging, scaled by Vref=5V.
+            0x0004_0000 => {
+                let millivolts = 3_400u32
+                    .saturating_add(u32::from(self.battery_state.charge_level) * 100)
+                    .saturating_add(if self.battery_state.charging { 200 } else { 0 });
+                let value = (millivolts * 256 / 5_000).min(u32::from(u8::MAX));
+                vec![0x0004_0080, 0, value]
+            }
+            // HWC returns a percentage. Aceris currently models the PTM
+            // charge-level buckets, mapped to Azahar's fixed-level profile.
+            0x0005_0000 => {
+                const LEVEL_PERCENT: [u32; 5] = [5, 10, 25, 50, 100];
+                let index = usize::from(self.battery_state.charge_level.saturating_sub(1).min(4));
+                vec![0x0005_0080, 0, LEVEL_PERCENT[index]]
+            }
+            // The HWC setter shares the same emulated MCU RTC engine as PTM.
+            0x000A_0640 => {
+                let parameters = message.normal_parameters();
+                let mut bytes = Vec::with_capacity(parameters.len() * 4);
+                for word in parameters {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                if let Some(pattern) = InfoLedPattern::from_bytes(&bytes) {
+                    self.mcu_rtc.set_pattern(pattern);
+                    vec![0x000A_0040, 0]
+                } else {
+                    vec![0x000A_0040, RESULT_INVALID_ENUM]
+                }
+            }
+            _ => self.unimplemented_command("mcu::HWC", raw_header, RESULT_INVALID_ENUM),
         }
     }
 
@@ -21878,5 +21921,54 @@ mod ptm_endpoint_registration_tests {
             );
             assert_eq!(response, [header & 0xFFFF_0000 | 0x40, RESULT_INVALID_ENUM]);
         }
+    }
+} 
+
+#[cfg(test)]
+mod mcu_hwc_service_tests {
+    use super::*;
+
+    #[test]
+    fn mcu_hwc_queries_follow_battery_state_and_set_the_same_led_pattern() {
+        use crate::services::mcu::BatteryState;
+
+        assert_eq!(hle_service_kind(b"mcu::HWC"), Some(ServiceSessionKind::McuHwc));
+        let mut system = System::new();
+        system.set_battery_state(BatteryState {
+            charge_level: 2,
+            adapter_connected: true,
+            charging: true,
+        });
+
+        assert_eq!(
+            system.dispatch_mcu_hwc_request(IpcMessage::decode(&[0x0005_0000]).unwrap()),
+            [0x0005_0080, 0, 10]
+        );
+        // 3.4V + 0.2V at level 2 + 0.2V charging = 3.8V; 3.8/5*256 = 194.
+        assert_eq!(
+            system.dispatch_mcu_hwc_request(IpcMessage::decode(&[0x0004_0000]).unwrap()),
+            [0x0004_0080, 0, 194]
+        );
+
+        let mut pattern_bytes = [0u8; crate::services::mcu::INFO_LED_PATTERN_SIZE];
+        pattern_bytes[0] = 4;
+        pattern_bytes[1] = 1;
+        pattern_bytes[2] = 0xFF;
+        pattern_bytes[4] = 200;
+        let mut request_words = vec![0x000A_0640];
+        request_words.extend(
+            pattern_bytes
+                .chunks_exact(4)
+                .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap())),
+        );
+        assert_eq!(
+            system.dispatch_mcu_hwc_request(IpcMessage::decode(&request_words).unwrap()),
+            [0x000A_0040, 0]
+        );
+        system.mcu_rtc.advance_time(
+            crate::services::mcu::MCU_TICK_PERIOD_NS * 3,
+            false,
+        );
+        assert_eq!(system.info_led_color(), [200, 0, 0]);
     }
 }
