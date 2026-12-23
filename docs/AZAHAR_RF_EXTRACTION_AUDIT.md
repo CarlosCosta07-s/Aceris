@@ -287,9 +287,9 @@ Esta seção refina a triagem da família PTM a partir das tabelas de comandos e
 
 | Endpoint | Azahar RF: comandos com handler funcional identificado | Situação atual no Aceris | Decisão |
 |---|---|---|---|
-| `ptm:play` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`. O grupo de histórico de uso `0x0807–0x080B` está registrado com handlers nulos; vários comandos comuns de alarme e pedômetro também são nulos. | O endpoint está `StubKind::Unsupported`. As respostas comuns de bateria/tampa e histórico vazio existem em `dispatch_ptm_request`, mas não estão expostas por esse endpoint. | **Lacuna de roteamento**, não uma razão para importar o módulo PTM inteiro. Preservar a lógica Aceris e, na fase de unificação, ligar o endpoint ao dispatcher comum. |
-| `ptm:gets` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`, além de `GetSystemTime` (`0x0401`). | O endpoint está `StubKind::Unsupported`. `dispatch_ptm_request` já implementa as consultas comuns, histórico zerado e `GetSystemTime` usando o tick da sessão ARM11. | **Lacuna de roteamento**. A lógica equivalente já está no núcleo; não duplicar o cálculo do relógio. |
-| `ptm:sets` | `SetSystemTime` (`0x0001`) consta na tabela RF, mas o handler está nulo. | Endpoint não suportado. | **Não elegível para extração funcional** desta revisão, porque a fonte RF também não implementa o handler. |
+| `ptm:play` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`; histórico `0x0807–0x080B` e vários comandos de alarme/pedômetro são nulos. | Roteado para `ServiceSessionKind::PtmPlay`, com as consultas comuns ativas. | Roteamento integrado; `GetSystemTime` é rejeitado neste endpoint, conforme a tabela. |
+| `ptm:gets` | Comandos comuns `0x0005–0x0008`, `0x000B–0x000C`, além de `GetSystemTime` (`0x0401`). | Roteado para `ServiceSessionKind::PtmGets`; `GetSystemTime` usa o relógio compartilhado e só responde neste endpoint. | Roteamento integrado; testes validam que 0x0401 é rejeitado em `ptm:play`. |
+| `ptm:sets` | `SetSystemTime` (`0x0001`) consta na tabela RF, mas o handler está nulo. | Continua endpoint de stub aberto, sem responder como operação concluída. | Estado correto; manter sem sucesso fictício enquanto a própria referência não fornecer handler funcional. |
 | `ptm:sysm` / `ptm:s` | Consultas comuns, `CheckNew3DS` (`0x040A`), flags do sistema e os quatro handlers LED `0x0801–0x0804`. Comandos de suspensão/reinício/wakeup e parte do histórico permanecem com handler nulo. | `ptm:sysm` atende as consultas e conecta os quatro comandos ao novo estado `McuRtc` do Aceris. | LED lógico e status integrados; saída RGB em frontend, input físico de bateria, MCU HWC e persistência continuam parciais. |
 
 ### Unidade funcional de LED e suas dependências
@@ -531,3 +531,9 @@ A base de tempo foi corrigida no commit `858e2aabe53445d2d517af5ae30e9bbefa33048
 A lacuna de padrão/status LED registrada na auditoria anterior foi fechada no core Aceris. O novo `crate::services::mcu::McuRtc` reproduz o estado de padrão RGB e a interpolação usados pelo Azahar, avançando por ticks de 512 Hz derivados do tempo virtual de cada quadro. Os quatro comandos PTM agora operam no estado RTC; o nível de bateria também é uma estrutura compartilhada entre PTM, shared page e padrão de bateria crítica.
 
 A comparação foi feita com `src/core/hle/service/mcu/mcu_rtc.cpp`, Azahar `47578f8e8a46557774abd4d3b50d8b60d27ba694`, GPL-3.0-or-later. A implementação Aceris foi escrita independentemente em Rust. O motor lógico não significa que exista MCU HWC completo: bateria física do host, renderização do LED na UI, saída física e save-state do RTC permanecem tarefas abertas.
+
+## Atualização — roteamento distinto dos serviços PTM (23/12/2026)
+
+Aceris agora representa `ptm:u`, `ptm:play` e `ptm:gets` com tipos diferentes em `ServiceSessionKind`. Assim, um comando que a fonte registra somente em `ptm:gets` não é atendido por `ptm:play`. O comando 0x0401 responde com GetSystemTime somente em gets; comandos nulos de alarme/pedômetro deixam de receber sucesso genérico. `ptm:sets` permanece aberto como stub sem handler ativo, porque seu único comando SetSystemTime também está marcado nulo na revisão Azahar consultada.
+
+Os testes novos cobrem o tipo de sessão de cada porta, a resposta de GetSystemTime em gets e sua rejeição em play, além da rejeição explícita dos comandos de alarme/pedômetro sem handler. Proveniência: Azahar `ptm_play.cpp`, `ptm_gets.cpp`, `ptm_sets.cpp`, revisão `47578f8e8a46557774abd4d3b50d8b60d27ba694`, GPL-2.0-or-later.
