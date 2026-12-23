@@ -199,3 +199,60 @@ Valores aceitos para `mode`: `vsync`, `low-latency` ou `immediate`. A latência 
 
 A opção **Configurações > Desempenho > Mostrar FPS** foi adicionada aos frontends desktop e Android. Ela persiste em `.aceris/show_fps_counter_v1.txt`, fica desligada por padrão e desenha um indicador compacto no canto superior direito da imagem composta. A medição conta somente quadros que o host confirmou como apresentados; quadros omitidos, janelas ocultas e o menu do jogo não entram na contagem. A leitura é atualizada duas vezes por segundo e não ativa o log de diagnóstico nem altera o relógio ou a taxa de execução guest.
 
+## Atualização — 22/12/2026: ADPF, diferenças de GPU e plano de validação
+
+### ADPF no Android
+
+O Azahar 2127.0 documenta o uso do Android Dynamic Performance Framework para sinalizar ao sistema operacional rajadas de trabalho da CPU; o changelog relata melhora observada em vários aparelhos e um caso de 15% em um dispositivo Mali. Esse resultado pertence ao ambiente de teste do Azahar e **não é uma previsão de ganho para o Aceris**.
+
+O Aceris agora possui uma integração opcional em `frontends/android/src/native_activity.rs`:
+
+- Em Android 12/API 31 ou superior, tenta criar uma sessão `PerformanceHintManager` para o thread de emulação/renderização.
+- Usa o TID do próprio thread e informa o tempo real de trabalho por quadro, com alvo nominal de 16,667 ms.
+- A sessão é criada depois de a primeira apresentação ser concluída; falha de serviço/JNI deixa o caminho normal intacto.
+- Android abaixo de API 31 não chama essa API.
+- O ADPF apenas informa o escalonador do host. Não altera o relógio guest, o orçamento de instruções, a temporização do LCD ou o resultado da emulação.
+
+**Estado de validação:** código submetido à CI; ainda é necessário confirmar criação de sessão e comportamento térmico em aparelhos físicos API 31+, comparando com ADPF desativado. Até haver medições repetidas no mesmo dispositivo, não declarar percentual de ganho.
+
+Referências:
+- [Azahar 2127.0 — changelog oficial](https://github.com/azahar-emu/azahar/releases)
+- [Android Dynamic Performance Framework](https://developer.android.com/games/optimize/adpf)
+
+### Referências de otimização e limites de transferência
+
+| Referência | Técnica comprovada/documentada | Aplicação correta no Aceris | Limite |
+|---|---|---|---|
+| PPSSPP | Interpretador, IR e JIT/Dynarec; tradução de blocos MIPS para código nativo | Usar a sequência interpretador preciso → IR própria ARM11/Thumb → backends x86-64 e AArch64 | MIPS do PSP não pode ser transplantado para ARM11 |
+| Azahar | JIT ARM11, cache de shaders e melhorias Android/ADPF | Comparar o comportamento com os testes de compatibilidade e medir CPU, GPU e apresentação em separado | A arquitetura interna e o backend guest do Aceris ainda não estão completos |
+| Azahar-RF | Ajustes Vulkan/Turnip e otimizações direcionadas a GPUs Qualcomm | Usar como referência de profiling Adreno e redução de trabalho redundante | O fork se declara experimental e Adreno-only; não é backend universal para Mali/PowerVR/Intel |
+| Dolphin | Comparação entre backends e documentação de diferenças de driver/GPU | Testar Vulkan, OpenGL e software na mesma cena por fabricante e SO | Não há backend que seja sempre o mais rápido em todo hardware |
+| Android ADPF | Dicas ao scheduler com duração real do trabalho | Sinalizar o tempo de cada quadro do thread de emulação | Não força clock nem garante ganho; o resultado depende do dispositivo e do sistema |
+
+Referências primárias:
+- [PPSSPP — Developer tools / CPU core](https://www.ppsspp.org/docs/development/developer-tools/)
+- [PPSSPP — JIT recompilers](https://www.ppsspp.org/docs/development/getting-started/)
+- [Azahar-RF — escopo e GPUs suportadas](https://github.com/rfandango/azahar-rf)
+- [Dolphin — Performance Guide](https://dolphin-emu.org/docs/guides/performance-guide/)
+
+### Matriz de teste de jogos e workloads
+
+Os testes de jogo devem usar imagens fornecidas localmente pelo próprio usuário e legalmente obtidas. Nenhuma ROM, CIA, firmware, chave ou save pode entrar no Git, nos logs ou nos artefatos de CI.
+
+- **Bootstrap e serviços:** homebrews simples em 3DSX/CIA, incluindo o homebrew de diagnóstico já documentado em `docs/ANDROID_BUILD.md`. Objetivo: medir inicialização, SVC/HLE, IPC, memória e primeira apresentação.
+- **Cena 3D consistente:** escolher uma sequência curta e reproduzível em um título 3D que o mantenedor possua. Manter região, revisão, save, câmera/entrada, resolução de apresentação e configuração fixas.
+- **Carga gráfica variável:** incluir mais de um título 3D com perfis diferentes de geometria, shaders, texturas e efeitos; comparar em PC x86-64 e Android ARM64.
+- **Shader cache frio/quente:** executar uma primeira vez após limpar somente o cache de shaders do Aceris e repetir com o cache aquecido. Registrar os dois resultados separadamente.
+- **Mods de 60/120 FPS:** usar apenas como teste de estresse separado, nunca como linha de base de correção/velocidade padrão; eles mudam a cadência e podem alterar a carga do emulador.
+
+Cada execução precisa registrar SHA do commit, versão/região do título, backend, GPU/driver, SoC/CPU, SO, resolução, opções, temperatura aproximada, tempo médio e p50/p95/p99. Comparar imagens/estados guest e não aceitar uma otimização que reduza o tempo alterando pixels, registradores, interrupções ou sincronização.
+
+### Ordem de trabalho resultante
+
+1. Obter CI verde nos alvos Android e PC após a correção dos bloqueios de compilação.
+2. Validar ADPF nos emuladores Android API 30/34/36 e depois em aparelhos reais; comparar ativado/desativado.
+3. Executar a matriz Vulkan/OpenGL/software em Adreno e Mali, sem assumir que o resultado de uma família vale para outra.
+4. Avançar a IR ARM11/Thumb e o JIT x86-64/AArch64 com comparação determinística com o interpretador preciso.
+5. Conectar o pacote de draw PICA200 a um backend host acelerado apenas depois de fechar invalidação, readback e testes de pixels.
+
+Nenhum ganho percentual deve ser publicado sem três ou mais execuções repetidas por aparelho, mesma cena/configuração e revisão identificada.
