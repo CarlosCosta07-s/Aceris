@@ -76,6 +76,12 @@ struct PendingDspPipeRead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingGspVramSysAreaRequest {
+    thread_id: ThreadId,
+    command: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingServiceLookup {
     thread_id: ThreadId,
     service_manager_handle: u32,
@@ -604,6 +610,8 @@ pub struct System {
     pending_gsp_acquires: Vec<PendingGspAcquire>,
     /// DSP ReadPipe calls waiting until the complete requested payload is available.
     pending_dsp_pipe_reads: Vec<PendingDspPipeRead>,
+    /// GSP Save/RestoreVramSysArea calls waiting for the next LCD VBlank.
+    pending_gsp_vram_sys_area: Vec<PendingGspVramSysAreaRequest>,
     /// Guest GetServiceHandle calls suspended until their named service is registered
     /// or a previously-full service port releases a session slot.
     pending_service_lookups: Vec<PendingServiceLookup>,
@@ -2893,6 +2901,7 @@ impl System {
         })?;
         let pending_before = self.pending_gsp_acquires.len();
         let pending_dsp_before = self.pending_dsp_pipe_reads.len();
+        let pending_gsp_vram_before = self.pending_gsp_vram_sys_area.len();
         let pending_service_before = self.pending_service_lookups.len();
         let response_words = match service_kind {
             ServiceSessionKind::ServiceManager { .. } => {
@@ -2919,6 +2928,7 @@ impl System {
                 event_handle,
                 flags,
             } => self.dispatch_gsp_request(
+                request_thread,
                 service_handle,
                 client_id,
                 shared_memory_handle,
@@ -2937,6 +2947,7 @@ impl System {
         }
         if self.pending_gsp_acquires.len() > pending_before
             || self.pending_dsp_pipe_reads.len() > pending_dsp_before
+            || self.pending_gsp_vram_sys_area.len() > pending_gsp_vram_before
             || self.pending_service_lookups.len() > pending_service_before
         {
             return Ok(true);
@@ -7330,6 +7341,7 @@ impl System {
     /// and read back but do not yet drive LCD/transfer side effects.
     fn dispatch_gsp_register_request(
         &mut self,
+        request_thread: ThreadId,
         client_id: Option<u8>,
         flags: u32,
         message: IpcMessage<'_>,
@@ -7486,7 +7498,11 @@ impl System {
                 } else {
                     self.save_gsp_vram_sys_area()
                 };
-                Ok(Some(reply(result)))
+                if result == 0 && self.suspend_gsp_vram_sys_area_ipc(request_thread, command) {
+                    Ok(Some(Vec::new()))
+                } else {
+                    Ok(Some(reply(if result == 0 { RESULT_INVALID_HANDLE } else { result })))
+                }
             }
             // RestoreVramSysArea uses the same permission and reverses the two
             // bank snapshots in the same order as the reference implementation.
@@ -7496,7 +7512,11 @@ impl System {
                 } else {
                     self.restore_gsp_vram_sys_area()
                 };
-                Ok(Some(reply(result)))
+                if result == 0 && self.suspend_gsp_vram_sys_area_ipc(request_thread, command) {
+                    Ok(Some(Vec::new()))
+                } else {
+                    Ok(Some(reply(if result == 0 { RESULT_INVALID_HANDLE } else { result })))
+                }
             }
             // ResetGpuCore requires ownership of the rendering right. The
             // reference implementation leaves low-level PICA reset as a TODO;
@@ -7518,6 +7538,7 @@ impl System {
 
     fn dispatch_gsp_request(
         &mut self,
+        request_thread: ThreadId,
         service_handle: u32,
         client_id: Option<u8>,
         shared_memory_handle: Option<u32>,
@@ -7566,7 +7587,9 @@ impl System {
             };
             return Ok(vec![(header & 0xFFFF_0000) | 0x40, result]);
         }
-        if let Some(reply) = self.dispatch_gsp_register_request(client_id, flags, message)? {
+        if let Some(reply) =
+            self.dispatch_gsp_register_request(request_thread, client_id, flags, message)?
+        {
             return Ok(reply);
         }
         let request = match decode_gsp_ipc_request(&message_words(message)) {
@@ -7989,6 +8012,48 @@ impl System {
     }
 
     // ResetGpuCore parity — low-level PICA reset remains a TODO upstream.
+    fn suspend_gsp_vram_sys_area_ipc(&mut self, thread_id: ThreadId, command: u32) -> bool {
+        let Some(session) = self.ncsd_session.as_mut() else {
+            return false;
+        };
+        if session.current_thread_id() != Some(thread_id)
+            || session.wait_current_thread_for_ipc().is_err()
+        {
+            return false;
+        }
+        self.pending_gsp_vram_sys_area
+            .push(PendingGspVramSysAreaRequest { thread_id, command });
+        true
+    }
+
+    /// Completes Save/RestoreVramSysArea waiters after both LCD panels have
+    /// applied their pending framebuffer swap at the VBlank boundary.
+    fn wake_pending_gsp_vram_sys_area_requests(&mut self) -> Result<bool> {
+        let mut woke_any = false;
+        while let Some(pending) = self.pending_gsp_vram_sys_area.first().copied() {
+            let alive = self.ncsd_session.as_ref().is_some_and(|session| {
+                session.thread_info(pending.thread_id).is_some_and(|info| {
+                    info.state != crate::loader::ncsd::session::ThreadState::Exited
+                })
+            });
+            if !alive {
+                self.pending_gsp_vram_sys_area.remove(0);
+                continue;
+            }
+            let response = [pending.command | 0x40, 0];
+            let session = self.ncsd_session.as_mut().ok_or(Error::Unimplemented(
+                "ARM11 process session unavailable while completing GSP VRAM system-area request",
+            ))?;
+            session.write_ipc_response_to_thread(pending.thread_id, &response)?;
+            session
+                .wake_thread_for_ipc(pending.thread_id)
+                .map_err(|error| Error::Io(io::Error::other(error.to_string())))?;
+            self.pending_gsp_vram_sys_area.remove(0);
+            woke_any = true;
+        }
+        Ok(woke_any)
+    }
+
     fn reset_gsp_gpu_core(&mut self) {
         self.set_gsp_lcd_force_black(true);
         self.gsp_force_buffer_swap = [true, true];
@@ -10015,6 +10080,9 @@ impl System {
                 )))
             })?;
 
+        // Save/RestoreVramSysArea complete only after the framebuffer state
+        // has reached this VBlank boundary, matching the upstream callback path.
+        self.wake_pending_gsp_vram_sys_area_requests()?;
         let deliveries = top.deliveries.len().saturating_add(bottom.deliveries.len());
         Ok(u8::try_from(deliveries).unwrap_or(u8::MAX))
     }
