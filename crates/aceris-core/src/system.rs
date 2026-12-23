@@ -11366,8 +11366,19 @@ mod tests {
             }
         };
         let call = |system: &mut System, words: &[u32]| {
+            let request_thread = system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .current_thread_id()
+                .unwrap();
             system
-                .dispatch_gsp_register_request(IpcMessage::decode(words).unwrap())
+                .dispatch_gsp_register_request(
+                    request_thread,
+                    None,
+                    0,
+                    IpcMessage::decode(words).unwrap(),
+                )
                 .unwrap()
                 .unwrap()
         };
@@ -20979,10 +20990,19 @@ mod tests {
 
         let request_words = [0x0018_0000];
         let request = IpcMessage::decode(&request_words).unwrap();
-        let response = system
-            .dispatch_gsp_register_request(request)
-            .unwrap()
-            .unwrap();
+        let dispatch = |system: &mut System, request: IpcMessage<'_>| {
+            let request_thread = system
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .current_thread_id()
+                .unwrap();
+            system
+                .dispatch_gsp_register_request(request_thread, None, 0, request)
+                .unwrap()
+                .unwrap()
+        };
+        let response = dispatch(&mut system, request);
         assert_eq!(
             response,
             [
@@ -21013,10 +21033,7 @@ mod tests {
         assert_eq!(bottom_header[1], 0x40);
 
         // Without another dirty publication, the cached capture metadata is stable.
-        let second = system
-            .dispatch_gsp_register_request(request)
-            .unwrap()
-            .unwrap();
+        let second = dispatch(&mut system, request);
         assert_eq!(second, response);
 
         // A later publication updates only its panel; the bottom cache survives.
@@ -21037,10 +21054,7 @@ mod tests {
                 .unwrap();
             session.write_memory_bytes(top_info, &[0, 1, 0, 0]).unwrap();
         }
-        let third = system
-            .dispatch_gsp_register_request(request)
-            .unwrap()
-            .unwrap();
+        let third = dispatch(&mut system, request);
         assert_eq!(
             third[2..6],
             [VRAM_BASE + 0x300_000, VRAM_BASE + 0x380_000, 1, 1600]
@@ -21065,10 +21079,7 @@ mod tests {
         assert_eq!(system.gsp_force_buffer_swap, [false, false]);
 
         system.release_gsp_rendering_right(0).unwrap();
-        let ownerless = system
-            .dispatch_gsp_register_request(request)
-            .unwrap()
-            .unwrap();
+        let ownerless = dispatch(&mut system, request);
         assert_eq!(ownerless, third);
     }
 
@@ -21301,11 +21312,12 @@ mod gsp_vram_sys_area_tests {
     #[test]
     fn gsp_save_restore_commands_enforce_relay_flag_and_reset_requires_rights() {
         let mut system = System::new();
+        let no_thread = ThreadId::from_raw(u32::MAX);
 
         let save_without_permission = IpcMessage::decode(&[0x0019_0000]).unwrap();
         assert_eq!(
             system
-                .dispatch_gsp_register_request(None, 0, save_without_permission)
+                .dispatch_gsp_register_request(no_thread, None, 0, save_without_permission)
                 .unwrap(),
             Some(vec![
                 0x0019_0040,
@@ -21316,7 +21328,7 @@ mod gsp_vram_sys_area_tests {
         let restore_without_permission = IpcMessage::decode(&[0x001A_0000]).unwrap();
         assert_eq!(
             system
-                .dispatch_gsp_register_request(None, 0, restore_without_permission)
+                .dispatch_gsp_register_request(no_thread, None, 0, restore_without_permission)
                 .unwrap(),
             Some(vec![
                 0x001A_0040,
@@ -21327,26 +21339,90 @@ mod gsp_vram_sys_area_tests {
         let reset_without_right = IpcMessage::decode(&[0x001B_0000]).unwrap();
         assert_eq!(
             system
-                .dispatch_gsp_register_request(None, 0, reset_without_right)
+                .dispatch_gsp_register_request(no_thread, None, 0, reset_without_right)
                 .unwrap(),
             Some(vec![0x001B_0040, RESULT_GSP_NO_RIGHT])
         );
+    }
 
-        // The permission-enabled no-framebuffer case is a valid two-stage
-        // no-op save/restore, not a fabricated response while the flag is off.
-        let save_with_permission = IpcMessage::decode(&[0x0019_0000]).unwrap();
+    #[test]
+    fn gsp_vram_save_and_restore_ipc_wake_only_after_vblank() {
+        let mut system = System::new();
+        system
+            .load_ncsd_with_keys(
+                std::io::Cursor::new(ipc_svc_ncsd_cartridge_fixture(1)),
+                [0; AES_BLOCK_SIZE],
+                [0; AES_BLOCK_SIZE],
+            )
+            .unwrap();
+        let (request_thread, tls_buffer) = {
+            let session = system.ncsd_session.as_ref().unwrap();
+            (
+                session.current_thread_id().unwrap(),
+                session.current_tls_address().unwrap() + ARM11_TLS_IPC_BUFFER_OFFSET,
+            )
+        };
+
+        let save = IpcMessage::decode(&[0x0019_0000]).unwrap();
+        let deferred = system
+            .dispatch_gsp_request(
+                request_thread,
+                1,
+                None,
+                None,
+                None,
+                GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA,
+                save,
+            )
+            .unwrap();
+        assert!(deferred.is_empty());
+        assert_eq!(system.pending_gsp_vram_sys_area.len(), 1);
+        assert_eq!(system.ncsd_session.as_ref().unwrap().current_thread_id(), None);
         assert_eq!(
             system
-                .dispatch_gsp_register_request(None, GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA, save_with_permission)
-                .unwrap(),
-            Some(vec![0x0019_0040, 0])
+                .ncsd_session
+                .as_ref()
+                .unwrap()
+                .thread_info(request_thread)
+                .unwrap()
+                .state,
+            crate::loader::ncsd::session::ThreadState::Waiting
         );
-        let restore_with_permission = IpcMessage::decode(&[0x001A_0000]).unwrap();
+
+        system.dispatch_frame_vblank_interrupts().unwrap();
+        assert!(system.pending_gsp_vram_sys_area.is_empty());
         assert_eq!(
-            system
-                .dispatch_gsp_register_request(None, GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA, restore_with_permission)
-                .unwrap(),
-            Some(vec![0x001A_0040, 0])
+            read_tls_ipc_response(&mut system, tls_buffer, 2),
+            [0x0019_0040, 0]
+        );
+        assert_eq!(
+            system.ncsd_session.as_ref().unwrap().current_thread_id(),
+            Some(request_thread)
+        );
+
+        let restore = IpcMessage::decode(&[0x001A_0000]).unwrap();
+        let deferred = system
+            .dispatch_gsp_request(
+                request_thread,
+                1,
+                None,
+                None,
+                None,
+                GSP_RELAY_QUEUE_ALLOW_SAVE_VRAM_SYS_AREA,
+                restore,
+            )
+            .unwrap();
+        assert!(deferred.is_empty());
+        assert_eq!(system.pending_gsp_vram_sys_area.len(), 1);
+        system.dispatch_frame_vblank_interrupts().unwrap();
+        assert!(system.pending_gsp_vram_sys_area.is_empty());
+        assert_eq!(
+            read_tls_ipc_response(&mut system, tls_buffer, 2),
+            [0x001A_0040, 0]
+        );
+        assert_eq!(
+            system.ncsd_session.as_ref().unwrap().current_thread_id(),
+            Some(request_thread)
         );
     }
 }
