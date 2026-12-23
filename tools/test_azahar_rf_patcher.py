@@ -51,6 +51,15 @@ def main() -> int:
             )
             + "\n",
         )
+        pica_core_cpp = write(
+            root,
+            "src/video_core/pica/pica_core.cpp",
+            "PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_)\\n"
+            "    : memory{memory_}, debug_context{std::move(debug_context_)},\\n"
+            "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\\n"
+            "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\\n"
+            "      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {\\n",
+        )
         ram_header = write(
             root,
             "src/core/run_ahead_ram.h",
@@ -91,6 +100,7 @@ def main() -> int:
         files = (
             error_cpp,
             pica_cpp,
+            pica_core_cpp,
             ram_header,
             ram_cpp,
             core_cmake,
@@ -113,6 +123,14 @@ def main() -> int:
         pica = pica_cpp.read_text()
         if ".Value()" not in pica or "inverted ? 0u :" not in pica:
             raise SystemExit("PICA BitField conversions were not patched")
+        pica_core = pica_core_cpp.read_text(encoding="utf-8")
+        expected_initializers = (
+            "      list_repeat{std::make_unique<ListRepeat>()},\\n"
+            "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\\n"
+            "      few_vertices_engine{CreateEngine(false)} {"
+        )
+        if pica_core.count(expected_initializers) != 1:
+            raise SystemExit("PicaCore initializers do not follow member declaration order")
         for path in (ram_header, ram_cpp):
             if "RUN_AHEAD_PAGE_SIZE" not in path.read_text():
                 raise SystemExit(f"run-ahead page-size rename missing in {path}")
