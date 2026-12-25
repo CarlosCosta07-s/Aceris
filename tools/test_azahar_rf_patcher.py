@@ -55,10 +55,11 @@ def main() -> int:
             root,
             "src/video_core/pica/pica_core.cpp",
             "PicaCore::PicaCore(Memory::MemorySystem& memory_, std::shared_ptr<DebugContext> debug_context_)\n"
-            "    : memory{memory_}, debug_context{std::move(debug_context_)},\n"
+            "    : list_repeat{std::make_unique<ListRepeat>()}, memory{memory_},\n"
+            "      debug_context{std::move(debug_context_)},\n"
             "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n"
             "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n"
-            "      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {\n",
+            "      few_vertices_engine{CreateEngine(false)} {\n",
         )
         ram_header = write(
             root,
@@ -125,7 +126,8 @@ def main() -> int:
             raise SystemExit("PICA BitField conversions were not patched")
         pica_core = pica_core_cpp.read_text(encoding="utf-8")
         expected_initializers = (
-            "      list_repeat{std::make_unique<ListRepeat>()},\n"
+            "    : list_repeat{std::make_unique<ListRepeat>()}, memory{memory_},\n"
+            "      debug_context{std::move(debug_context_)},\n"
             "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n"
             "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n"
             "      few_vertices_engine{CreateEngine(false)} {"

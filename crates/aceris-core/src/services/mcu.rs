@@ -10,6 +10,9 @@ pub const INFO_LED_PATTERN_SIZE: usize = 0x64;
 pub const MCU_TICK_PERIOD_NS: u64 = 1_000_000_000 / 512;
 pub const DEFAULT_EMPTY_BATTERY_PATTERN: u32 = 0x5555_5555;
 
+/// Number of 512 Hz MCU ticks per warning-pattern phase.
+const EMPTY_BATTERY_TICKS_PER_INDEX: u8 = 64;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InfoLedPatternHeader {
     pub ticks_per_index: u8,
@@ -78,9 +81,7 @@ impl BatteryState {
         } else {
             self.charge_level
         };
-        (self.adapter_connected as u8)
-            | ((self.charging as u8) << 1)
-            | ((charge_level & 0x07) << 2)
+        (self.adapter_connected as u8) | ((self.charging as u8) << 1) | ((charge_level & 0x07) << 2)
     }
 }
 
@@ -194,7 +195,7 @@ impl McuRtc {
         if battery_critical {
             self.empty_battery = true;
             self.empty_battery_counter = self.empty_battery_counter.saturating_add(1);
-            if self.empty_battery_counter >= (512 / 8) {
+            if self.empty_battery_counter >= EMPTY_BATTERY_TICKS_PER_INDEX {
                 self.empty_battery_index = (self.empty_battery_index + 1) % 32;
                 self.empty_battery_counter = 0;
             }
@@ -329,5 +330,4 @@ mod tests {
             assert_eq!(state.shared_page_byte(), 0b0001_0101);
         }
     }
-
 }

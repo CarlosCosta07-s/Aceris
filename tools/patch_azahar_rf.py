@@ -174,11 +174,11 @@ def main() -> int:
     )
 
     # MSVC C5038: constructor initializer order must follow member declaration order.
-    # PicaCore declares list_repeat before geometry_pipeline, shader_engine and few_vertices_engine.
+    # list_repeat is declared before memory/debug_context and the PICA pipeline engines.
     replace_exact(
         root / "src/video_core/pica/pica_core.cpp",
-        "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {",
-        "      list_repeat{std::make_unique<ListRepeat>()},\n      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)} {",
+        "    : memory{memory_}, debug_context{std::move(debug_context_)},\n      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {",
+        "    : list_repeat{std::make_unique<ListRepeat>()}, memory{memory_},\n      debug_context{std::move(debug_context_)},\n      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)} {",
         "PicaCore member initialization order (MSVC C5038)",
     )
 
