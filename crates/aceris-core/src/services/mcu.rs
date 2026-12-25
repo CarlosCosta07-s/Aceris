@@ -317,6 +317,7 @@ mod tests {
             0b0000_0111,
         );
     }
+
     #[test]
     fn battery_charge_level_is_clamped_before_encoding() {
         for charge_level in [6, u8::MAX] {
