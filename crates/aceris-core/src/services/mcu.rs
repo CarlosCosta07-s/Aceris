@@ -73,9 +73,14 @@ impl BatteryState {
 
     /// Shared-page byte at offset 0x85: adapter, charging, then 3-bit level.
     pub const fn shared_page_byte(self) -> u8 {
+        let charge_level = if self.charge_level > 5 {
+            5
+        } else {
+            self.charge_level
+        };
         (self.adapter_connected as u8)
             | ((self.charging as u8) << 1)
-            | ((self.charge_level.min(5) & 0x07) << 2)
+            | ((charge_level & 0x07) << 2)
     }
 }
 
@@ -312,4 +317,16 @@ mod tests {
             0b0000_0111,
         );
     }
+    #[test]
+    fn battery_charge_level_is_clamped_before_encoding() {
+        for charge_level in [6, u8::MAX] {
+            let state = BatteryState {
+                charge_level,
+                adapter_connected: true,
+                charging: false,
+            };
+            assert_eq!(state.shared_page_byte(), 0b0001_0101);
+        }
+    }
+
 }

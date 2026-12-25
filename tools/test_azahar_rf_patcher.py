@@ -126,6 +126,7 @@ def main() -> int:
         pica_core = pica_core_cpp.read_text(encoding="utf-8")
         expected_initializers = (
             "      list_repeat{std::make_unique<ListRepeat>()},\n"
+            "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n"
             "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n"
             "      few_vertices_engine{CreateEngine(false)} {"
         )

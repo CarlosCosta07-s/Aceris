@@ -174,11 +174,11 @@ def main() -> int:
     )
 
     # MSVC C5038: constructor initializer order must follow member declaration order.
-    # PicaCore declares list_repeat before shader_engine and few_vertices_engine.
+    # PicaCore declares list_repeat before geometry_pipeline, shader_engine and few_vertices_engine.
     replace_exact(
         root / "src/video_core/pica/pica_core.cpp",
-        "      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {",
-        "      list_repeat{std::make_unique<ListRepeat>()},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)} {",
+        "      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)}, list_repeat{std::make_unique<ListRepeat>()} {",
+        "      list_repeat{std::make_unique<ListRepeat>()},\n      geometry_pipeline{regs.internal, gs_unit, gs_setup},\n      shader_engine{CreateEngine(Settings::values.use_shader_jit.GetValue())},\n      few_vertices_engine{CreateEngine(false)} {",
         "PicaCore member initialization order (MSVC C5038)",
     )
 
